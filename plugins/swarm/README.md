@@ -256,7 +256,7 @@ tools, budget-driven control flow, or you simply want zero setup.
 `models` asks the enabled provider registry for launchable rows and keeps the provider identity
 on every row. The Ollama adapter unions the curated recommendations endpoint with `/api/tags`,
 enriches candidates through `/api/show`, and prints the roster largest-first —
-`ollama/glm-5.2:cloud — Frontier open model (756B, 1.0M ctx)`. Claude models are not listed (their aliases are refused; name the full id with `"provider": "claude"`); an enabled Codex adapter discovers its account-visible models
+`ollama/glm-5.2:cloud — Frontier open model (756B, 1.0M ctx)`. Claude models are not listed; name the full id with `"provider": "claude"`. The shorthand names `haiku`, `sonnet`, `opus` and `fable` are removed everywhere, not just refused: they are unknown models, and `validate` fails them and lists that provider's nearest catalog ids, so one round-trip fixes a manifest, config seat or `swarm.always` default that still uses one. Grade rows stored under those names stay as they are until `swarm scores backfill-realmodel` rewrites them. An enabled Codex adapter discovers its account-visible models
 through app-server `model/list`. When the same model id exists under multiple providers, the
 provider-qualified label is required.
 
