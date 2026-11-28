@@ -1,0 +1,8 @@
+{"type":"system","subtype":"init","apiKeySource":"login","cwd":"<TMP>\\repo","session_id":"00000000-0000-4000-8000-000000000001","model":"Grok 4.7 256K Low","permissionMode":"default"}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Reply with one word: OK"}]},"session_id":"00000000-0000-4000-8000-000000000001"}
+{"type":"thinking","subtype":"delta","text":"The","session_id":"00000000-0000-4000-8000-000000000001","timestamp_ms":1795908662358}
+{"type":"thinking","subtype":"delta","text":" user","session_id":"00000000-0000-4000-8000-000000000001","timestamp_ms":1795908662359}
+{"type":"thinking","subtype":"delta","text":" wants me to reply with exactly one word: OK.","session_id":"00000000-0000-4000-8000-000000000001","timestamp_ms":1795908662360}
+{"type":"thinking","subtype":"completed","session_id":"00000000-0000-4000-8000-000000000001","timestamp_ms":1795908662360}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"OK"}]},"session_id":"00000000-0000-4000-8000-000000000001"}
+{"type":"result","subtype":"success","duration_ms":2446,"duration_api_ms":2446,"is_error":false,"result":"OK","session_id":"00000000-0000-4000-8000-000000000001","request_id":"00000000-0000-4000-8000-000000000005","usage":{"inputTokens":20953,"outputTokens":14,"cacheReadTokens":0,"cacheWriteTokens":0,"reasoningTokens":13}}
