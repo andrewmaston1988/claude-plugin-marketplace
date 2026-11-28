@@ -38,12 +38,12 @@ test("seatReport: one row per distinct seated model, naming all its leaf ids", (
   const models = [
     { model: "a:cloud", leaves: ["scan", "fix-a", "fix-b"] },
     { model: "b:cloud", leaves: ["audit"] },
-    { model: "haiku", leaves: ["digest"] },
+    { model: "d:cloud", leaves: ["digest"] },
   ];
   const rows = [
     graded({ leaf: "x" }),
     graded({ leaf: "y", model: "b:cloud" }),
-    graded({ leaf: "z", model: "haiku" }),
+    graded({ leaf: "z", model: "d:cloud" }),
   ];
   const out = report({ models, rows, costRows: [], roster: [] }).join("\n");
   // RED guard: a per-LEAF row prints a:cloud three times.
@@ -281,55 +281,50 @@ test("seatReport: pure — inputs untouched, equal output on repeat", () => {
   deepEqual(first, second);
   equal(JSON.stringify({ models, rows, costRows, roster }), before, "the inputs were mutated");
 });
-// A manifest seats a Claude tier by alias; the store records the resolved id.
-// Measured on the real store when this shipped: haiku/sonnet/opus all read
-// "never graded" against 91/462/43 actual rows — the row-3 inversion one field
-// over, and the one that would hand the exploration seat to the single
-// best-measured model on the roster.
-test("seatReport: a Claude alias finds its resolved id in the store, and says which", () => {
+// A shorthand names no model: the store holds full ids, and nothing maps
+// "sonnet" to claude-sonnet-5. The seat reads never graded, and the block shows
+// no resolution arrow.
+test("seatReport: a shorthand seat matches no row, however many claude-sonnet-5 rows exist", () => {
   const rows = [
     // Distinct leaf ids: the store dedupes on [resultsDir, leaf], so rows that
-    // share both collapse to one and the fixture would silently be n=1.
+    // share both collapse to one and the fixture would silently be n=30.
     ...Array.from({ length: 30 }, (_, i) => graded({ model: "claude-sonnet-5", leaf: `s${i}` })),
-    ...Array.from({ length: 4 }, (_, i) => graded({ model: "claude-opus-4-8", leaf: `o${i}` })),
-    ...Array.from({ length: 9 }, (_, i) => graded({ model: "claude-opus-5", leaf: `p${i}` })),
   ];
   const out = report({ models: [{ model: "sonnet", leaves: ["d"] }], rows, costRows: [], roster: [] }).join("\n");
   const line = out.split("\n").find((l) => l.includes("sonnet"));
-  ok(!line.includes("never graded"), `alias must resolve, got: ${line}`);
-  ok(line.includes("n=30"), `must carry the store's real n, got: ${line}`);
-  ok(line.includes("sonnet -> claude-sonnet-5"), `must SHOW what it resolved to, got: ${line}`);
+  ok(line.includes("never graded"), `a shorthand must not resolve, got: ${line}`);
+  ok(!line.includes("n=30"), `the store's full-id n must not leak onto the shorthand: ${line}`);
+  ok(!out.includes("->"), `nothing resolved, so nothing is shown as resolved: ${out}`);
 });
 
-test("resolveSeatModel: an alias takes the id with the most rows; a non-alias never guesses", () => {
+test("resolveSeatModel: exact ids only — an exact match is used as-is, a shorthand resolves to nothing", () => {
   const byModel = new Map([
     ["claude-opus-4-8", { n: 4 }],
     ["claude-opus-5", { n: 9 }],
     ["glm-5.3:cloud", { n: 70 }],
   ]);
-  equal(resolveSeatModel("opus", byModel), "claude-opus-5", "the tier's current model is the one still being graded");
   equal(resolveSeatModel("glm-5.3:cloud", byModel), "glm-5.3:cloud", "an exact match is used as-is");
-  equal(resolveSeatModel("fable", byModel), null, "an alias with no matching id resolves to nothing");
-  equal(resolveSeatModel("glm-5.4:cloud", byModel), null, "a non-alias never family-matches — only the four aliases take that path");
+  equal(resolveSeatModel("claude-opus-5", byModel), "claude-opus-5", "a full Claude id is an exact match too");
+  equal(resolveSeatModel("opus", byModel), null, "a shorthand is an unknown model, not the tier's current id");
+  equal(resolveSeatModel("fable", byModel), null, "every retired shorthand resolves to nothing");
+  equal(resolveSeatModel("glm-5.4:cloud", byModel), null, "an absent id is absent");
 });
 
-// The family match is positional, not substring: a claude-provided id that
-// merely CONTAINS "opus" is not the opus family. A substring test hands the
-// seat to whichever claude-provided row has the most rows — an id like
-// not-opus-9b out-polling the real model would seat a non-family id.
-test("a claude-provided id containing a family token is not that family (substring trap)", () => {
+// The retired family match was positional; it is gone outright, so a seat named
+// opus cannot reach any claude-opus-* row, nor a not-opus-9b row either.
+test("a seat named opus never matches a claude-opus-* row, however many the store holds", () => {
   const byModel = new Map([
     [JSON.stringify(["claude", "not-opus-9b"]), { n: 99 }],
     [JSON.stringify(["claude", "claude-opus-5"]), { n: 3 }],
   ]);
-  equal(resolveSeatModel("opus", byModel), "claude-opus-5", "family matching is positional: not-opus-9b is not the opus family");
-  equal(resolveSeatModel("opus", new Map([[JSON.stringify(["claude", "not-opus-9b"]), { n: 99 }]])), null, "no real family id, no resolution");
+  equal(resolveSeatModel("opus", byModel), null, "no family mapping: opus matches no stored id");
   const rows = [
     ...Array.from({ length: 3 }, (_, i) => graded({ provider: "claude", model: "not-opus-9b", leaf: `g${i}` })),
     graded({ provider: "claude", model: "claude-opus-5", leaf: "p0" }),
   ];
   const out = report({ models: [{ model: "opus", leaves: ["d"] }], rows, costRows: [], roster: [] }).join("\n");
-  ok(out.includes("opus -> claude/claude-opus-5"), `the seat must resolve to the real family id, got: ${out}`);
+  ok(out.includes("  opus (d) · never graded"), `opus must read never graded, got: ${out}`);
+  ok(!out.includes("->"), out);
 });
 
 test("seatReport: an alias with genuinely no rows still reads never graded", () => {
@@ -339,7 +334,7 @@ test("seatReport: an alias with genuinely no rows still reads never graded", () 
   ok(!out.includes("->"), "nothing was resolved, so nothing is shown as resolved");
 });
 
-test("seatReport: the unseated roster resolves aliases too", () => {
+test("seatReport: the unseated roster matches full ids exactly, and a shorthand in it reads never graded", () => {
   const rows = Array.from({ length: 12 }, (_, i) => graded({ model: "claude-haiku-4-5-20251001", leaf: `h${i}` }));
   const out = report({
     models: [{ model: "glm-5.3:cloud", leaves: ["a"] }],
@@ -347,9 +342,11 @@ test("seatReport: the unseated roster resolves aliases too", () => {
     costRows: [],
     // glm-5.3 is seated at n=1, so the exploration seat is taken and the gap
     // line stays quiet — this row is about the unseated list's own resolution.
-    roster: [{ model: "glm-5.3:cloud" }, { model: "haiku" }],
+    roster: [{ model: "glm-5.3:cloud" }, { model: "claude-haiku-4-5-20251001" }, { model: "haiku" }],
   }).join("\n");
-  ok(/haiku n=12 n<20/.test(out), `the unseated list must carry the alias's real n, got: ${out}`);
+  const tail = out.split("\n").find((l) => l.startsWith("  launchable, not seated:"));
+  ok(tail.includes("claude-haiku-4-5-20251001 n=12 n<20"), `the full id carries its real n, got: ${tail}`);
+  ok(tail.includes(" haiku never graded"), `the shorthand must not borrow that n, got: ${tail}`);
 });
 
 test("gapCandidates: the elder's rank is the combined-provider rank the table prints", () => {
