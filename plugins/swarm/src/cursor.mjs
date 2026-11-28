@@ -1,0 +1,186 @@
+import { execFile } from "node:child_process";
+import * as nodeFs from "node:fs";
+import { join } from "node:path";
+import { runResult } from "./contracts.mjs";
+import { providerConfig } from "./providers.mjs";
+import { normalizeForCompare } from "./roots.mjs";
+import "./cursor-stream.mjs"; // registers the "cursor" runner parser
+
+// The included Grok / Composer set (operator, 2026-11-27); -fast, 500k, auto and
+// third-party rows are never seated, so the catalog is filtered by this list.
+const INCLUDED_IDS = [
+  "composer-2.5",
+  ...["low", "medium", "high"].map((e) => `cursor-grok-4.5-${e}`),
+  ...["low", "medium", "high", "xhigh"].map((e) => `cursor-grok-4.6-${e}`),
+  ...["low", "medium", "high", "xhigh"].map((e) => `grok-4.7-${e}`),
+];
+
+/** `agent models` text -> the included ids, in catalog order, de-duplicated. */
+export function parseModels(text) {
+  const included = new Set(INCLUDED_IDS);
+  const out = [];
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const id = /^(\S+) - /.exec(line.trim())?.[1];
+    if (id && included.has(id) && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
+// Mirrors cursor-agent.ps1: `YYYY.M.D[-HH-MM-SS]-<hex>`, newest date (then time) wins.
+const VERSION_RE = /^(\d{4})\.(\d{1,2})\.(\d{1,2})(?:-(\d{2})-(\d{2})-(\d{2}))?-[a-f0-9]+$/;
+function versionKey(name) {
+  const m = VERSION_RE.exec(name);
+  if (!m) return null;
+  const [y, mo, d, h = 0, mi = 0, s = 0] = m.slice(1).map(Number);
+  return ((((y * 100 + mo) * 100 + d) * 100 + h) * 100 + mi) * 100 + s;
+}
+
+/** The newest installed version's `node.exe` + `index.js`; never agent.cmd or PowerShell. */
+export function resolveCursorExecutable({ localAppData = process.env.LOCALAPPDATA, fs = nodeFs } = {}) {
+  if (!localAppData) {
+    throw new Error("Cursor agent not found: LOCALAPPDATA is unset — install the Cursor Agent CLI (https://cursor.com/install)");
+  }
+  const versions = join(localAppData, "cursor-agent", "versions");
+  let names = [];
+  try { names = fs.readdirSync(versions); } catch { /* reported below */ }
+  const newest = names
+    .map((name) => ({ name, key: versionKey(name) }))
+    .filter((v) => v.key !== null && fs.existsSync(join(versions, v.name, "node.exe")))
+    .sort((a, b) => b.key - a.key)[0];
+  if (!newest) {
+    throw new Error(`Cursor agent not found under ${versions} — install the Cursor Agent CLI (https://cursor.com/install)`);
+  }
+  return { node: join(versions, newest.name, "node.exe"), script: join(versions, newest.name, "index.js") };
+}
+
+/** argv after the executable. `--mode ask`, --force, --yolo, -f, -w and
+ *  --stream-partial-output are deliberately absent (plan: not a write boundary / duplicate flushes). */
+export function buildCursorArgs(task, { tree, sessionId, prompt } = {}) {
+  const args = ["-p", String(prompt ?? task.prompt ?? ""), "--output-format", "stream-json", "--model", task.model];
+  args.push("--workspace", tree ?? task.cwd, "--trust");
+  if (sessionId) args.push("--resume", sessionId);
+  return args;
+}
+
+const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+/** Contracts the CLI cannot express fail closed, each naming its reason. null when fine. */
+export function validateCursorTask(task) {
+  const problems = [];
+  if (typeof task?.model !== "string" || !task.model.trim()) problems.push("Cursor tasks require a non-empty model");
+  if (task?.mcp?.off !== undefined) problems.push("Cursor cannot switch MCP off — ambient MCP servers always load; remove mcp.off");
+  if (task?.settings !== undefined) problems.push("Cursor has no per-leaf settings flag — remove settings");
+  if (Array.isArray(task?.writeRoots) && task.writeRoots.length) {
+    problems.push("Cursor cannot confine writes to typed roots — it writes anywhere in the tree; remove writeRoots");
+  }
+  if (task?.effort !== undefined) problems.push("Cursor takes effort in the model id (e.g. grok-4.7-high) — remove effort");
+  if (task?.contextWindow !== undefined) problems.push("Cursor has no contextWindow control — remove contextWindow");
+  // Every Cursor leaf writes, so one aimed at the live checkout (no scheduler tree) is refused.
+  if (task?.originalCwd && task.cwd && !task.worktreeName &&
+      normalizeForCompare(task.cwd) === normalizeForCompare(task.originalCwd)) {
+    problems.push("Cursor leaves always write, so they need a scheduler tree — it cannot run in the live checkout");
+  }
+  return problems.length ? problems.join("; ") : null;
+}
+
+function streamErrored(stdout) {
+  for (const line of String(stdout || "").split(/\r?\n/)) {
+    if (!line.startsWith("{")) continue;
+    try {
+      const ev = JSON.parse(line);
+      if (ev.type === "result" && ev.is_error === true) return true;
+    } catch { /* not an event line */ }
+  }
+  return false;
+}
+
+/** Non-zero exit (or an in-stream error result) -> { kind, message }; null for a clean exit. */
+export function classifyCursorExit({ code, stdout = "", stderr = "" } = {}) {
+  const err = String(stderr || "");
+  if (err.trimStart().startsWith("Cannot use this model:")) {
+    // The catalog after the first line is noise, not the answer.
+    return { kind: "unknown-model", message: err.trim().split(/\r?\n/)[0].replace(/ Available models:.*$/, "") };
+  }
+  if (err.includes("Workspace Trust Required")) {
+    return { kind: "trust", message: "Cursor Workspace Trust Required — the runner passes --trust; the workspace path may be wrong" };
+  }
+  if (code === 0 && !streamErrored(stdout)) return null;
+  const tail = err.trim().split(/\r?\n/)[0] || "";
+  return {
+    kind: "runner",
+    message: code === 0 ? "Cursor result reported is_error" : `Cursor agent exited with code ${code}${tail ? `: ${tail}` : ""}`,
+  };
+}
+
+function runAgent(exe, args, env) {
+  return new Promise((resolve) => {
+    execFile(exe.node, [exe.script, ...args], { env, timeout: 30000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
+      (error, stdout, stderr) => resolve({ code: error ? (typeof error.code === "number" ? error.code : 1) : 0, stdout, stderr }));
+  });
+}
+
+/** Cursor discovery: resolves the binary, reads `models`; a login failure names `agent login`. */
+export async function discoverCursorModels(config = {}, { localAppData, fs, run = runAgent, env = process.env } = {}) {
+  const exe = resolveCursorExecutable({ localAppData: localAppData ?? env.LOCALAPPDATA, fs });
+  const cfg = providerConfig(config, "cursor");
+  const out = await run(exe, ["models"], { ...env, ...(cfg.env || {}) });
+  if (out.code !== 0) {
+    throw new Error(`Cursor models failed (exit ${out.code}) — run \`agent login\` (or set CURSOR_API_KEY): ${String(out.stderr || "").trim().split(/\r?\n/)[0]}`);
+  }
+  const ids = parseModels(out.stdout);
+  if (!ids.length) throw new Error("Cursor models listed no included Grok or Composer ids — run `agent login` or update the CLI");
+  return ids.map((model) => ({ provider: "cursor", model, runner: "cursor" }));
+}
+
+function cursorRunner(options = {}) {
+  return {
+    id: "cursor",
+    canEditFiles: () => true,
+    buildInvocation(task, prompt, context = {}) {
+      const cfg = providerConfig(context.config || {}, "cursor");
+      const exe = options.executable || resolveCursorExecutable({ localAppData: options.localAppData, fs: options.fs });
+      const argv = buildCursorArgs(task, { tree: task.cwd, sessionId: task.resume || task.sessionId, prompt });
+      return { argv: [exe.node, exe.script, ...argv], env: { ...(cfg.env || {}) } };
+    },
+    classifyExit(exit = {}, parsed = {}, task = {}) {
+      const code = exit?.code ?? exit?.status ?? exit;
+      const failure = classifyCursorExit({ code, stdout: exit?.stdout, stderr: exit?.stderr });
+      const answer = String(parsed?.answer ?? "");
+      const error = failure
+        ? { code: failure.kind, message: failure.message }
+        : parsed?.error ? { code: "runner", message: String(parsed.error.message ?? parsed.error) }
+        : !answer ? { code: "no-final-message", message: "Cursor run ended without a final assistant message" } : undefined;
+      return runResult({
+        provider: "cursor",
+        model: task.model || "cursor",
+        output: answer,
+        terminal: !error,
+        ...(parsed?.sessionId && { sessionId: parsed.sessionId }),
+        ...(parsed?.usage && { usage: parsed.usage }),
+        ...(error && { error }),
+      });
+    },
+    cancel(child) { try { child?.kill?.(); } catch { /* already gone */ } },
+  };
+}
+
+export function createCursorProviderAdapter(options = {}) {
+  return {
+    id: "cursor",
+    runnerId: "cursor",
+    runner: cursorRunner(options),
+    enabled: (config) => providerConfig(config, "cursor").enabled === true,
+    validateTask(task, context = {}) {
+      const problems = [];
+      const problem = validateCursorTask(task);
+      if (problem) problems.push(...problem.split("; "));
+      if (context.config && !providerConfig(context.config, "cursor").enabled) problems.push("Cursor provider is disabled");
+      return problems;
+    },
+    capabilities: {
+      discoverModels: (context = {}) => discoverCursorModels(context.config || {}, { ...options, ...context }),
+    },
+  };
+}
+
+export const defaultCursorProviderAdapter = createCursorProviderAdapter();
