@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { storedTurnCount } from "../contracts.mjs";
 import { withLeafNotices, READS_PART_CEILING } from "../leaf-notices.mjs";
 import { resolveMustRead, codexCoverable, codexReadPlan, splitReadPlan } from "../coverage.mjs";
-import { isClaudeModel } from "../models.mjs";
 import { scratchPath as digestScratchPath } from "../digest.mjs";
 import { readResult, writeResult, appendRunLog, writeDigestMd, formatTokens } from "../results.mjs";
 import { taskKey, writeTaskResult } from "../task-key.mjs";
@@ -216,11 +215,13 @@ export function createLaunch(ctx) {
         collected = gate.collected;
       }
 
-      // Claude leaves record the REAL model id (from the init event) with the
-      // manifest alias kept as modelAlias — grade rows resolve model from here.
-      // Non-Claude models keep the manifest name verbatim: ':cloud' is a
-      // routing/governance identity an init-reported bare name must not clobber.
-      const stamped = r.realModel && isClaudeModel(task.model) && r.realModel !== task.model;
+      // A provider that sets `stampsRealModel` records the REAL model id (from the init
+      // event) with the authored id kept as modelAlias — grade rows resolve model from here.
+      // The provider decides, never the id's shape: ':cloud' is a routing/governance
+      // identity an init-reported bare name must not clobber.
+      const stampProvider = resultIdentity.provider ?? ctx.resolvedIdentity(task).provider;
+      const stampsReal = ctx.providerRegistry.get(stampProvider)?.stampsRealModel === true;
+      const stamped = r.realModel && stampsReal && r.realModel !== task.model;
       const result = {
         id: task.id,
         model: stamped ? r.realModel : task.model,

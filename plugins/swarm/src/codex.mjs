@@ -167,6 +167,9 @@ export function createCodexProviderAdapter(options = {}) {
         const modelProblem = codexModelProblem(task.model);
         if (modelProblem) problems.push(modelProblem);
       }
+      if (task?.contextWindow !== undefined) {
+        problems.push('Codex tasks do not support contextWindow; "1m" is a Claude CLI model-name suffix');
+      }
       if (task?.sandbox === "danger-full-access") problems.push("Codex tasks cannot use danger-full-access");
       // Codex has no `--settings`: `env` is reachable (the spawn env), and every other
       // key is Claude-only. Named individually — the blanket refusal left an author with
