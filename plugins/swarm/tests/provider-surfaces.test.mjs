@@ -9,6 +9,7 @@ import http from "node:http";
 import { fixtureRegistry, fixtureRunner, FIXTURE_MODEL } from "./fixtures/fourth-provider.mjs";
 import { createProviderRegistry } from "../src/providers.mjs";
 import { providerUsageSnapshot } from "../src/contracts.mjs";
+import { defaultProviderRegistry } from "../src/default-providers.mjs";
 import { refreshRoster, readRosterEnvelope, rosterModels, writeRosterEntry } from "../src/roster.mjs";
 import { loadManifest, effectivePlanDoc } from "../src/manifest.mjs";
 import { buildDispatch, createDispatchRegistry } from "../src/dispatch.mjs";
@@ -178,6 +179,31 @@ test("a fourth provider crosses discovery, usage, manifest, scheduler, persisten
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+// The provider owns buildInvocation and its runner is registered from the
+// provider, so a fourth provider needs no edit to dispatch.mjs. Red until the
+// provider-owned registry lands; dispatch.mjs still hard-codes the runner pair.
+test("a provider that owns buildInvocation dispatches and registers its runner with no dispatch.mjs edit", () => {
+  const selfrun = {
+    id: "selfrun",
+    runnerId: "selfrun",
+    enabled: (config = {}) => config.providers?.selfrun?.enabled === true,
+    validateTask: () => [],
+    buildInvocation: (task, prompt) => ({ argv: ["selfrun-cli", "--model", task.model, prompt], env: {}, parser: "claude" }),
+    capabilities: {},
+  };
+  const registry = defaultProviderRegistry({ additionalProviders: [selfrun] });
+  const cfg = { providers: { selfrun: { enabled: true, allowedRoots: [] } } };
+  const dispatch = createDispatchRegistry({ providerRegistry: registry });
+  ok(dispatch.runnerRegistry.get("selfrun"), "the provider's runner is in the registry");
+  const invocation = buildDispatch({ provider: "selfrun", model: "selfrun-model" }, "hi", cfg, {
+    providerRegistry: registry,
+    runnerRegistry: dispatch.runnerRegistry,
+  });
+  equal(invocation.provider, "selfrun");
+  equal(invocation.runner, "selfrun");
+  deepEqual(invocation.argv, ["selfrun-cli", "--model", "selfrun-model", "hi"]);
 });
 
 test("CLI roster hides disabled/denylisted cached providers", async () => {
