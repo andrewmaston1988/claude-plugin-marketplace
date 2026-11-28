@@ -87,6 +87,14 @@ test("a non-Claude model keeps its manifest name verbatim, never the init-report
   equal(r.modelAlias, undefined, "nothing was aliased, so no alias is recorded");
 });
 
+// The provider decides, not the id: an Ollama leaf that happens to carry a
+// `claude-` id keeps its authored id. Reddens if the stamp reads the id's shape.
+test("a non-stamping provider's leaf with a claude- id keeps its authored id", async () => {
+  const r = await runOne({ provider: "ollama", model: "claude-opus-5", realModel: "claude-opus-5-20260101" });
+  equal(r.model, "claude-opus-5");
+  equal(r.modelAlias, undefined);
+});
+
 // Stamping is a DIFFERENCE, not a presence: a Claude leaf whose reported model
 // already equals its manifest name records no alias. Reddens if the predicate
 // drops its `r.realModel !== task.model` clause.
