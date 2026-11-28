@@ -298,16 +298,19 @@ test("coverageErrorLines: one Read line per uncovered range; a >2000 range split
 
 // ── runnerOf (dispatch) ───────────────────────────────────────────────────────
 
-test("runnerOf: a Claude model → claude; env-mode non-claude (proxied through claude CLI) → claude", () => {
+test("runnerOf: the provider's runnerId decides — claude → claude; env-mode ollama (proxied through claude CLI) → claude; no provider fails closed", () => {
   equal(runnerOf({ provider: "claude", model: "claude-haiku-4-5-20251001" }, {}), "claude");
-  equal(runnerOf({ model: "glm-4.6:cloud" }, { provider: { mode: "env", url: "x", authToken: "y" } }), "claude");
+  equal(runnerOf({ provider: "ollama", model: "glm-4.6:cloud" }, { provider: { mode: "env", url: "x", authToken: "y" } }), "claude");
+  // a claude- prefixed id on ollama is still decided by the provider, not the prefix
+  equal(runnerOf({ provider: "ollama", model: "claude-looking:cloud" }, { provider: { mode: "launch", launchCmd: "ollama launch claude {args}" } }), "ollama");
+  equal(runnerOf({ model: "claude-haiku-4-5-20251001" }, {}), "unknown");
 });
 
 test("runnerOf: launch-mode wrapper whose binary isn't claude → that binary name (the rejection trigger)", () => {
   const cfg = { provider: { mode: "launch", launchCmd: "ollama launch claude --model {model} -- {args}" } };
   equal(runnerOf({ provider: "ollama", model: "glm-4.6:cloud" }, cfg), "ollama"); // mutation: return "claude" for launch mode → nothing is ever rejected
   // a launch template that IS a direct claude invocation stays claude
-  equal(runnerOf({ model: "sonnet" }, { provider: { mode: "launch", launchCmd: "claude {args}" } }), "claude");
+  equal(runnerOf({ provider: "ollama", model: "glm-4.6:cloud" }, { provider: { mode: "launch", launchCmd: "claude {args}" } }), "claude");
 });
 
 // ── manifest: mustRead shape validation, normalisation, effectivePlanDoc ───────

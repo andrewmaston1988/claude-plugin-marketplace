@@ -8,8 +8,31 @@ function descriptorShape(descriptor) {
   return descriptor;
 }
 
-export function defaultRunnerDescriptors({ codexAdapter } = {}) {
-  return [{ id: "claude" }, codexAdapter || { id: "codex" }];
+// One runner per distinct `runnerId` the registered providers name. A provider that
+// ships a full `runner` brings it; otherwise the runner delegates to the provider's
+// own `buildInvocation`, which is how claude and ollama share the `claude` runner
+// while building different argv/env. `overrides` replace a derived runner by id.
+export function defaultRunnerDescriptors({
+  providerRegistry = createProviderRegistry(defaultProviderAdapters()),
+  overrides = [],
+} = {}) {
+  const byId = new Map(overrides.map((runner) => [runner.id, runner]));
+  for (const adapter of providerRegistry.list()) {
+    if (byId.has(adapter.runnerId)) continue;
+    if (adapter.runner) { byId.set(adapter.runnerId, adapter.runner); continue; }
+    const owners = providerRegistry.list().filter((a) => a.runnerId === adapter.runnerId && typeof a.buildInvocation === "function");
+    byId.set(adapter.runnerId, {
+      id: adapter.runnerId,
+      ...(owners.length ? {
+        buildInvocation: (task, prompt, context = {}) => {
+          const owner = providerRegistry.get(context.provider);
+          if (typeof owner.buildInvocation !== "function") throw new Error(`provider '${owner.id}' does not provide buildInvocation()`);
+          return owner.buildInvocation(task, prompt, context);
+        },
+      } : {}),
+    });
+  }
+  return [...byId.values()];
 }
 
 export function createRunnerRegistry(initial = [], {
