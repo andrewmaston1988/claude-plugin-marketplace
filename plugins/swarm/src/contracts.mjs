@@ -28,7 +28,6 @@ const RECORD_FIELDS = {
   },
 };
 
-export const CLAUDE_ALIASES = new Set(["haiku", "sonnet", "opus", "fable"]);
 export const CONTEXT_WINDOW_1M = "1m";
 export const CONTEXT_WINDOWS = new Set([CONTEXT_WINDOW_1M]);
 // The window the claude CLI gives a model it runs without the [1m] suffix.
@@ -98,11 +97,6 @@ function requireError(value, name) {
 function requireEnum(value, name, allowed) {
   requireString(value, name);
   if (!allowed.has(value)) throw new Error(`${name} must be one of: ${[...allowed].join(", ")}`);
-}
-
-export function isClaudeModel(model) {
-  const value = String(model || "").toLowerCase();
-  return value.startsWith("claude-") || CLAUDE_ALIASES.has(value);
 }
 
 // The family token a Claude model id sits in, positional: the family must come
