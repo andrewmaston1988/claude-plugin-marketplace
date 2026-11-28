@@ -6,7 +6,7 @@
 
 import { aggregate, frontier, overall } from "./scores.mjs";
 import { band, DEFAULT_COST_BANDS } from "./cost.mjs";
-import { identityOf, identityKey, CLAUDE_ALIASES, claudeFamilyOf } from "./contracts.mjs";
+import { identityOf, identityKey } from "./contracts.mjs";
 import { collapseRoster } from "./discovery.mjs";
 import { costView, verdictsIn } from "./cost-view.mjs";
 import { successorPitch } from "./supersession.mjs";
@@ -29,15 +29,8 @@ const nPart = (n) => `n=${n}${n < CANON_N ? " n<20" : ""}`;
 const colPart = (label, cell) =>
   cell && cell.n > 0 ? `${label} ${cell.weighted.toFixed(2)} ${nPart(cell.n)}` : `${label} unmeasured`;
 
-// A manifest seats a Claude tier by ALIAS ("sonnet"); the store records the id
-// the run resolved to ("claude-sonnet-5"). Exact-string lookup therefore reads
-// a model with hundreds of graded rows as never graded — the same inversion
-// row 3 guards against, one field over, and it would hand the exploration seat
-// to the best-measured model on the roster. Match on the family token
-// (contracts.mjs's claudeFamilyOf — positional, so an id that merely contains
-// the token never matches), and take the id with the most rows: an alias means
-// the tier's current model, which is the one still being graded. Non-alias
-// names never take this path.
+// A seat names its model by the id its provider's catalog lists, and matches
+// that id exactly. A shorthand maps to nothing: it reads never graded.
 
 function shown(identity) {
   return identity.explicit && identity.provider ? `${identity.provider}/${identity.model}` : identity.model;
@@ -60,27 +53,12 @@ function entriesOf(byModel) {
 // reader cannot check.
 export function resolveSeatModel(name, byModel) {
   const target = identityOf(name);
-  const entries = entriesOf(byModel);
-  const exact = entries.find(({ identity }) => identity.model === target.model && (!target.provider || identity.provider === target.provider));
-  if (exact) return exact.identity.model;
-  if ((target.provider && target.provider !== "claude") || !CLAUDE_ALIASES.has(String(target.model || "").toLowerCase())) return null;
-  const family = String(target.model).toLowerCase();
-  let best = null;
-  for (const { identity, entry } of entries) {
-    if (identity.provider !== "claude" || claudeFamilyOf(identity.model) !== family) continue;
-    if (!best || (entry.n || 0) > (best.entry.n || 0)) best = { identity, entry };
-  }
-  return best?.identity.model || null;
+  const entry = entriesOf(byModel).find(({ identity }) => identity.model === target.model && (!target.provider || identity.provider === target.provider));
+  return entry?.identity.model || null;
 }
 
 function resolveSeatIdentity(target, byIdentity) {
-  const exact = byIdentity.get(identityKey(target));
-  if (exact) return exact;
-  if (target.provider !== "claude" || !CLAUDE_ALIASES.has(String(target.model || "").toLowerCase())) return null;
-  const family = String(target.model).toLowerCase();
-  return [...byIdentity.values()]
-    .filter((entry) => entry.identity.provider === "claude" && claudeFamilyOf(entry.identity.model) === family)
-    .sort((a, b) => (b.entry.n || 0) - (a.entry.n || 0))[0] || null;
+  return byIdentity.get(identityKey(target)) || null;
 }
 
 // The one frontier the block's "dominated by" and the refusal both read. Every
@@ -98,16 +76,8 @@ export function seatableFrontier({ seats = [], rows = [], costRows = [], roster 
   };
   for (const m of roster) admit(m);
   for (const s of seats) admit(s.identity ?? s);
-  const keyed = new Map(frontier(rows, costRows, { bands, canDominate: (e) => admitted.has(identityKey(identityOf(e))) })
+  return new Map(frontier(rows, costRows, { bands, canDominate: (e) => admitted.has(identityKey(identityOf(e))) })
     .map((e) => [identityKey(identityOf(e)), e]));
-  // A seat authored by alias resolves to the store's id; key it too so the
-  // caller's own name finds the row.
-  for (const s of seats) {
-    const identity = identityOf(s.identity ?? s);
-    const resolved = resolveSeatIdentity(identity, byIdentity);
-    if (resolved) keyed.set(identityKey(identity), keyed.get(identityKey(resolved.identity)));
-  }
-  return keyed;
 }
 
 // A seat whose own record is over the refusal canon and dominated by a model
@@ -205,9 +175,7 @@ export function seatReport({ models = [], seatable, rows = [], costRows = [], ro
     const target = identityOf(modelEntry);
     const resolved = resolveSeatIdentity(target, byIdentity);
     const resolvedIdentity = resolved?.identity || target;
-    const resolvedName = resolved && identityKey(resolvedIdentity) !== identityKey(target)
-      ? `${shown(target)} -> ${shown(resolvedIdentity)}` : shown(target);
-    const head = `  ${resolvedName} (${(modelEntry.leaves || []).join(", ")})`;
+    const head = `  ${shown(target)} (${(modelEntry.leaves || []).join(", ")})`;
     const entry = resolved?.entry || null;
     const verdict = seatable.get(identityKey(resolvedIdentity)) || null;
     const reason = typeof modelEntry.seatReason === "string" && modelEntry.seatReason.trim() ? modelEntry.seatReason.trim() : null;
