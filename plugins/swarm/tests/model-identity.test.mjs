@@ -89,12 +89,10 @@ test("row 5: the shape refusal reaches a primary, a fallbackModel and the digest
 
 // ── row 6: provider mismatch ──────────────────────────────────────────────────
 
-test("row 6: a claude- id under ollama or codex is refused, by either codex adapter", () => {
+test("row 6: a claude- id is not refused by ollama or codex — the provider, not the prefix, decides", () => {
   for (const registry of [createProviderRegistry(defaultProviderAdapters()), defaultProviderRegistry()]) {
-    ok(registry.get("ollama").validateTask({ provider: "ollama", model: "claude-opus-5" }, { config: CONFIG })
-      .some((p) => p.includes('use "provider": "claude"')), "ollama");
-    ok(registry.get("codex").validateTask({ provider: "codex", model: "claude-opus-5" }, { config: CONFIG })
-      .some((p) => p.includes('use "provider": "claude"')), "codex");
+    deepEqual(registry.get("ollama").validateTask({ provider: "ollama", model: "claude-opus-5" }, { config: CONFIG }), [], "ollama");
+    deepEqual(registry.get("codex").validateTask({ provider: "codex", model: "claude-opus-5" }, { config: CONFIG }), [], "codex");
   }
 });
 

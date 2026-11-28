@@ -13,6 +13,9 @@ import { band, DEFAULT_COST_BANDS } from "./cost.mjs";
 import { identityOf, identityKey } from "./contracts.mjs";
 import { isSentinelModel } from "./manifest.mjs";
 import { costEntry, costIndex } from "./cost-match.mjs";
+import { PRIOR_WEIGHT, fairPrior, shrink } from "./scores-prior.mjs";
+
+export { PRIOR_WEIGHT, fairPrior, shrink };
 
 export function scoresPath(env = process.env) {
   return join(swarmHome(env), "model-scores.jsonl");
@@ -427,30 +430,6 @@ export function overall(rows, { model, provider, domain, combineProviders = fals
   cells.sort((x, y) => (y.combined ?? -1) - (x.combined ?? -1)
     || displayIdentity(identityOf(x)).localeCompare(displayIdentity(identityOf(y))));
   return { cells, universals: universals.map((a) => a.aspect), filters: report.filters };
-}
-
-export const PRIOR_WEIGHT = 5;
-
-// The unweighted mean of per-model means — NEVER the mean of all rows.
-//
-// This is the whole fairness argument. Rows accumulate where routing already
-// sends work, so a row-weighted prior IS the most-dispatched model's mean, and
-// shrinking a rarely-used model toward it would pull it toward its busiest
-// rival — importing exactly the usage bias the store exists to remove. One
-// model, one vote.
-export function fairPrior(cells) {
-  const means = cells.map((c) => c.mean).filter((m) => m != null);
-  if (!means.length) return null;
-  return means.reduce((a, b) => a + b, 0) / means.length;
-}
-
-// Empirical-Bayes shrinkage toward the prior. A thin cell is pulled most; a
-// well-evidenced one barely moves. No cell is dropped or penalised for being
-// rare — it simply has to earn its position.
-export function shrink(mean, n, prior, k = PRIOR_WEIGHT) {
-  if (mean == null) return null;
-  if (prior == null) return mean;
-  return Number(((n * mean + k * prior) / (n + k)).toFixed(2));
 }
 
 // Pareto dominance: at least as good on score, at least as cheap, strictly

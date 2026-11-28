@@ -4,7 +4,6 @@ import { spawnSync } from "node:child_process";
 import { allowedRootsFor, providerConfig } from "./providers.mjs";
 import { defaultProviderRegistry } from "./default-providers.mjs";
 import { createRunnerRegistry, defaultRunnerDescriptors } from "./runners.mjs";
-import { defaultCodexRunnerAdapter } from "./codex.mjs";
 import { cwdAllowed, defaultGovernanceIo } from "./governance.mjs";
 import { runnerParserFactories } from "./stream.mjs";
 
@@ -12,7 +11,7 @@ export function createDispatchRegistry({ providerRegistry, runnerRegistry } = {}
   const providers = providerRegistry || defaultProviderRegistry();
   return {
     providerRegistry: providers,
-    runnerRegistry: runnerRegistry || createRunnerRegistry(defaultRunnerDescriptors({ providerRegistry: providers, overrides: [defaultCodexRunnerAdapter] }), { providerRegistry: providers }),
+    runnerRegistry: runnerRegistry || createRunnerRegistry(defaultRunnerDescriptors({ providerRegistry: providers }), { providerRegistry: providers }),
   };
 }
 
@@ -27,9 +26,6 @@ function validateDispatchPolicy(task, identity, adapter, cfg, governanceIo) {
   const problems = adapter.validateTask({ ...task, ...identity }, { config: cfg, task });
   if (Array.isArray(problems) && problems.length) {
     throw new Error(`provider '${identity.provider}' rejected task: ${problems.join("; ")}`);
-  }
-  if (identity.provider === "codex" && task.contextWindow !== undefined) {
-    throw new Error('provider \'codex\' rejected task: Codex tasks do not support contextWindow; "1m" is a Claude CLI model-name suffix');
   }
   const { roots, deniedBy } = allowedRootsFor(cfg, identity.provider);
   // Legacy hand-built configs predate canonical provider blocks. Keep their
@@ -85,7 +81,7 @@ export function buildDispatch(task, prompt, cfg = {}, options = {}) {
     // schemaPath is the scheduler's strict-copy file — the one flag a runner cannot build itself.
     { config: cfg, provider: identity.provider, schemaPath: options.schemaPath }
   );
-  const parser = runner.parser || runner.parserId || runner.id;
+  const parser = runner.parser || runner.parserId || invocation.parser || runner.id;
   if (!runnerParserFactories.has(String(parser).toLowerCase())) {
     throw new Error(`runner '${runner.id}' has no registered parser '${parser}'`);
   }

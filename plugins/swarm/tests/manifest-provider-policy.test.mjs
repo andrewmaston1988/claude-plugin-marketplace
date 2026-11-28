@@ -183,7 +183,7 @@ test("contextWindow refuses Ollama launch mode and Codex tasks", () => {
   }
 });
 
-test("provider is required: fallback, digest, unknown ids and aliases are each refused; compute steps stay exempt", () => {
+test("provider is required: fallback, digest, unknown ids are each refused; compute steps stay exempt", () => {
   const dir = tmp();
   try {
     const errs = (body) => errorsOf(() => loadManifest(writeManifest(dir, body), CFG, dir));
@@ -194,8 +194,6 @@ test("provider is required: fallback, digest, unknown ids and aliases are each r
     has(errs({ tasks: [claudeTask({ fallbackProvider: "claude" })] }), "fallbackProvider", "fallbackModel");
     has(errs({ tasks: [claudeTask(), claudeTask({ id: "b" })], digest: { model: "claude-haiku-4-5-20251001" } }), "digest", "no \"provider\"");
     has(errs({ tasks: [claudeTask({ provider: "nope" })] }), "unknown provider 'nope'", "registered: claude, ollama");
-    has(errs({ tasks: [claudeTask({ model: "sonnet" })] }), "Claude alias");
-    has(errs({ tasks: [claudeTask({ fallbackModel: "haiku", fallbackProvider: "claude" })] }), "Claude alias");
 
     // compute nodes dispatch nothing, so they carry neither model nor provider.
     const plan = loadManifest(writeManifest(dir, {

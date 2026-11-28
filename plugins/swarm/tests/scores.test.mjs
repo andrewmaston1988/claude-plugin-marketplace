@@ -372,14 +372,14 @@ test("scoresPath: derives from SWARM_HOME, never a hardcoded home", () => {
 // Red input: the old validator rejected any non-:cloud model with
 // "out of scope". A baseline row whose model is a Claude tier must pass;
 // a junk model name must still fail (two families, not any string).
-test("validateRow: Claude tiers are accepted, junk models are not", () => {
+test("validateRow: a Claude tier needs its provider named; shorthand and junk models fail", () => {
   for (const model of ["claude-sonnet-5", "claude-haiku-4-5-20251001"]) {
-    deepEqual(validateRow(row({ model })), []);
+    deepEqual(validateRow(row({ model, provider: "claude" })), []);
+    // the id's prefix no longer stands in for the provider
+    ok(validateRow(row({ model })).some((e) => e.startsWith("model:") && e.includes("name the provider")), model);
   }
-  // An alias files grades under a name the store already holds the full id for.
   for (const model of ["sonnet", "Opus", "haiku", "fable"]) {
-    const aliasErrs = validateRow(row({ model }));
-    ok(aliasErrs.some((e) => e.startsWith("model:") && /Claude alias.*claude-sonnet-5/.test(e)), String(aliasErrs));
+    ok(validateRow(row({ model })).some((e) => e.startsWith("model:")), model);
   }
   const errs = validateRow(row({ model: "not-a-model" }));
   ok(errs.some((e) => e.startsWith("model:")), String(errs));

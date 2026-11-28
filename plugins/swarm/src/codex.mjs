@@ -159,6 +159,7 @@ export function createCodexProviderAdapter(options = {}) {
   return {
     id: "codex",
     runnerId: "codex",
+    runner: createCodexRunnerAdapter(options),
     enabled: (config) => providerConfig(config, "codex").enabled === true,
     validateTask(task, context = {}) {
       const problems = [];

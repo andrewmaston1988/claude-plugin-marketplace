@@ -12,6 +12,7 @@ export function fixtureProvider(model = FIXTURE_MODEL) {
     runnerId: "fixture",
     enabled: (config = {}) => config.providers?.fixture?.enabled === true,
     validateTask: () => [],
+    buildInvocation: (task, prompt) => ({ argv: ["fixture-runner", "--model", task.model, prompt], env: {}, parser: "claude" }),
     capabilities: {
       discoverModels: async () => [modelDescriptor({ provider: "fixture", model, runner: "fixture", displayName: "Fixture model" })],
       readUsage: async () => providerUsageSnapshot({
@@ -22,14 +23,6 @@ export function fixtureProvider(model = FIXTURE_MODEL) {
         asOf: new Date().toISOString(),
       }),
     },
-  };
-}
-
-export function fixtureRunner() {
-  return {
-    id: "fixture",
-    parser: "claude",
-    buildInvocation: (task, prompt) => ({ argv: ["fixture-runner", "--model", task.model, prompt], env: {}, parser: "claude" }),
   };
 }
 

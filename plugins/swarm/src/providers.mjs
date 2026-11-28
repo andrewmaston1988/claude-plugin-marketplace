@@ -177,9 +177,10 @@ function configured(config, id, fallback) {
   return typeof block?.enabled === "boolean" ? block.enabled : fallback;
 }
 
-function descriptor({ id, runnerId, defaultEnabled, validateModel = () => null, capabilities = {}, rosterHydration, buildInvocation, transcriptRunner }) {
+function descriptor({ id, runnerId, defaultEnabled, validateModel = () => null, capabilities = {}, rosterHydration, buildInvocation, transcriptRunner, stampsRealModel }) {
   return {
     id,
+    ...(stampsRealModel ? { stampsRealModel: true } : {}),
     runnerId,
     ...(rosterHydration ? { rosterHydration } : {}),
     ...(buildInvocation ? { buildInvocation } : {}),
@@ -352,6 +353,7 @@ export function defaultProviderAdapters({ codexAdapter, ollamaCapabilities = {} 
     descriptor({
       id: "claude",
       runnerId: "claude",
+      stampsRealModel: true,
       defaultEnabled: true,
       rosterHydration: "local",
       validateModel: claudeModelProblem,
