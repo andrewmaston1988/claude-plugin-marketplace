@@ -79,6 +79,53 @@ export async function cmdCost() {
     if (section.hidden) out(dim(`${section.hidden} superseded hidden — the newest of each family is the one priced here`));
     out("");
   }
+  if (enabled.includes(CURSOR_PROVIDER)) {
+    const { cursorWeights } = await import("../src/cost.mjs");
+    const cursorSnaps = snaps.filter((s) => s.provider === CURSOR_PROVIDER);
+    const weights = cursorWeights?.(cursorSnaps) ?? {};
+    for (const line of cursorSectionLines({ latest: cursorSnaps.at(-1), weights })) out(line);
+    out("");
+  }
   out("Read beside `swarm perf` — that owns quality, this owns cost. Each section ranks within itself; no section is ever ranked against another.");
   return 0;
+}
+
+// Cursor's list sits beside Ollama's, never merged: its weight is pool-% of the
+// shared weekly allowance per million tokens, a different unit from Ollama's
+// meter points. A model with no fitted weight is `unmeasured`, never a guess.
+export const CURSOR_PROVIDER = "cursor";
+const CURSOR_UNIT = "pool-% per million tokens, relative to the cheapest measured Cursor model";
+
+export function cursorSectionLines({ latest, weights = {} } = {}) {
+  const lines = [`── ${CURSOR_PROVIDER} — ${CURSOR_UNIT}`];
+  if (!latest) {
+    lines.push("   no Cursor usage history yet — a live reading banks one snapshot");
+    return lines;
+  }
+  const pool = latest.pool || {};
+  // Unknown provenance means the last read failed: say the fix, never a 0%.
+  lines.push(pool.provenance === "unknown"
+    ? "   pool: unknown — the last reading failed; re-save the Cursor cookie in the swarm home"
+    : `   pool: ${pool.percentUsed}% of the weekly allowance, resets ${pool.resetAt} — ${pool.provenance} (whole account, shared with the editor)`);
+  const measured = Object.entries(weights).filter(([, w]) => Number.isFinite(w) && w > 0);
+  const cheapest = measured.length ? Math.min(...measured.map(([, w]) => w)) : null;
+  const models = [...new Set([...Object.keys(latest.tokensByModel || {}), ...Object.keys(weights)])];
+  const rows = models.map((model) => {
+    const w = weights[model];
+    const ok = Number.isFinite(w) && w > 0;
+    return { model, tokens: latest.tokensByModel?.[model] ?? null, w: ok ? w : null, mult: ok ? w / cheapest : null };
+  }).sort((a, b) => (a.mult ?? Infinity) - (b.mult ?? Infinity));
+  if (!rows.length) lines.push("   no models — no Cursor tokens recorded yet");
+  for (const r of rows) {
+    const notes = r.mult == null ? "unmeasured — too few in-cycle deltas to fit a weight" : "";
+    lines.push(
+      "   " + String(r.model).padEnd(26) +
+      String(r.tokens ?? "—").padStart(12) +
+      String(r.w != null ? r.w.toFixed(5) : "—").padStart(12) +
+      String(r.mult != null ? r.mult.toFixed(1) + "x" : "—").padStart(8) +
+      (notes ? "  " + notes : "")
+    );
+  }
+  for (const m of latest.nonSeatable || []) lines.push(`   ${m} — not seatable (auto, -fast or third-party), kept for the pool arithmetic`);
+  return lines;
 }
