@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import {
   buildCursorArgs,
   classifyCursorExit,
+  createCursorProviderAdapter,
   parseModels,
   resolveCursorExecutable,
   validateCursorTask,
@@ -58,6 +59,17 @@ test("a prompt with quotes and shell metacharacters reaches argv as one unchange
   const prompt = `say "hi" & rm -rf %PATH% | Set-Content x.txt; $env:X \`y\``;
   const argv = buildCursorArgs({ model: "grok-4.7-low", prompt }, { tree: "C:/wt/leaf" });
   equal(argv[argv.indexOf("-p") + 1], prompt);
+});
+
+test("Windows Cursor child clears Git Bash selectors and preserves leaf environment", () => {
+  const parent = { SHELL: "C:/Git/usr/bin/bash.exe", MSYSTEM: "MINGW64", PATH: "git;system", HOME: "home", USERPROFILE: "profile", CURSOR_API_KEY: "token", SWARM_LEAF: "1" };
+  const make = (platform) => createCursorProviderAdapter({ executable: { node: "node", script: "agent" }, platform }).runner
+    .buildInvocation({ model: "grok-4.7-low", cwd: "tree" }, "write", { config: { providers: { cursor: { env: { EXTRA: "kept" } } } } });
+  const windows = { ...parent, ...make("win32").env };
+  equal(windows.SHELL, undefined);
+  equal(windows.MSYSTEM, undefined);
+  deepEqual({ ...windows, SHELL: parent.SHELL, MSYSTEM: parent.MSYSTEM }, { ...parent, EXTRA: "kept" });
+  deepEqual({ ...parent, ...make("linux").env }, { ...parent, EXTRA: "kept" });
 });
 
 // A fake install: versions/<name>/{node.exe,index.js}. The mtime is set opposite to

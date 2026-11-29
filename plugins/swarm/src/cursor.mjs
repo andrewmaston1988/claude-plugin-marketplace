@@ -160,7 +160,9 @@ function cursorRunner(options = {}) {
       const cfg = providerConfig(context.config || {}, "cursor");
       const exe = options.executable || resolveCursorExecutable({ localAppData: options.localAppData, fs: options.fs });
       const argv = buildCursorArgs(task, { tree: task.cwd, sessionId: task.resume || task.sessionId, prompt });
-      return { argv: [exe.node, exe.script, ...argv], env: { ...(cfg.env || {}) } };
+      // Cursor otherwise selects Git Bash to execute its Windows PowerShell hooks.
+      const shellEnv = (options.platform ?? process.platform) === "win32" ? { SHELL: undefined, MSYSTEM: undefined } : {};
+      return { argv: [exe.node, exe.script, ...argv], env: { ...(cfg.env || {}), ...shellEnv } };
     },
     classifyExit(exit = {}, parsed = {}, task = {}, streams = {}) {
       const code = exit?.code ?? exit?.status ?? exit;
