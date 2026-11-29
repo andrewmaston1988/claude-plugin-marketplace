@@ -302,3 +302,16 @@ test("cursor: enabled, the refusal is gone — so the disabled case above is the
   const { result } = await runCursorLeaf({ providers: { cursor: { enabled: true } } });
   ok(!/is disabled/.test(result.output), `still refused as disabled: ${result.output}`);
 });
+
+// Cursor's usage reader is the only path to its dashboard hosts. readProviderUsage
+// skips a disabled adapter before any readUsage capability runs, so no usage surface
+// may reach those hosts. Drives the real CLI with every fetch recorded.
+const CURSOR_HOSTS = /cursor\.com|grok\.com/;
+
+test("cursor usage: disabled, usage, quota, cost and refresh-prices request no cursor or grok URL", () => {
+  for (const args of [["usage"], ["usage", "--provider", "cursor"], ["quota"], ["cost"], ["refresh-prices"]]) {
+    const r = cli(args, ["claude", "ollama"]);
+    ok(!r.urls.some((u) => CURSOR_HOSTS.test(u)), `${args.join(" ")}: cursor disabled, but requested ${r.urls}`);
+    ok(!/cursor/i.test(r.text), `${args.join(" ")}: cursor disabled, but output names it:\n${r.text}`);
+  }
+});
