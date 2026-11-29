@@ -2,30 +2,14 @@ import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { equal, deepEqual, ok } from "node:assert/strict";
 import { reapLeaves } from "../src/reap.mjs";
+import { winHarness, winOpts } from "./helpers/win-reap.mjs";
 
-// A fake process table. Rows are [pid, ppid, createdMs]; the listing text is what the
-// PowerShell call prints, and taskkill calls are recorded in order.
-function winHarness(rows, { listing } = {}) {
-  const calls = [];
-  const killed = [];
-  const spawnSync = (cmd, args) => {
-    calls.push({ cmd, args });
-    if (cmd === "taskkill") {
-      killed.push(Number(args[args.indexOf("/PID") + 1]));
-      return { status: 0 };
-    }
-    if (listing) return listing(cmd, args);
-    return { status: 0, stdout: rows.map((r) => r.join(" ")).join("\n") };
-  };
-  const listings = () => calls.filter((c) => c.cmd !== "taskkill");
-  return { spawnSync, calls, killed, listings };
-}
-const opts = (h, extra = {}) => ({ platform: "win32", spawnSync: h.spawnSync, now: 100_000, protect: [], ...extra });
+const opts = winOpts;
 
 test("an orphaned tree whose shell is gone is swept deepest first", () => {
-  // leaf 100 started at 1000; its shell 200 exited; 300 and 400 name the dead shell / each other
+  // leaf 100 started at 1000; its shell 200 exited; 300 and 400 were recorded while the leaf lived
   const h = winHarness([[300, 200, 1500], [400, 300, 1600], [999, 1, 50]]);
-  const r = reapLeaves([{ id: "a", pid: 100, startedMs: 1000, settledMs: 5000 }], opts(h));
+  const r = reapLeaves([{ id: "a", pid: 100, startedMs: 1000, settledMs: 5000, tree: [{ pid: 300, createdMs: 1500 }, { pid: 400, createdMs: 1600 }] }], opts(h));
   deepEqual(h.killed, [400, 300]);
   deepEqual(r.killed.map((k) => k.pid), [400, 300]);
   equal(r.failure, null);
@@ -61,18 +45,18 @@ test("a child of the root created after the leaf's settledMs is not killed", () 
 });
 
 test("a dead engine's unsettled leaf ends its window two heartbeats after the last beat", () => {
-  const h = winHarness([[300, 200, 11_000], [301, 200, 12_500]]);
+  const h = winHarness([[100, 1, 1200], [300, 100, 11_000], [301, 100, 12_500]]);
   reapLeaves(
     [{ id: "a", pid: 100, startedMs: 1000 }],
     opts(h, { engineAlive: false, lastBeatMs: 10_000, heartbeatMs: 1000 }),
   );
-  deepEqual(h.killed, [300], "11000 is inside (10000 + 2*1000); 12500 is after it");
+  deepEqual(h.killed, [300, 100], "11000 is inside (10000 + 2*1000); 12500 is after it");
 });
 
 test("a live engine's unsettled leaf runs its window up to now", () => {
-  const h = winHarness([[300, 200, 99_000], [301, 200, 100_500]]);
+  const h = winHarness([[100, 1, 1200], [300, 100, 99_000], [301, 100, 100_500]]);
   reapLeaves([{ id: "a", pid: 100, startedMs: 1000 }], opts(h, { engineAlive: true }));
-  deepEqual(h.killed, [300]);
+  deepEqual(h.killed, [300, 100]);
 });
 
 test("a descendant created before its alive parent (a reused pid) outside the window is spared", () => {
@@ -83,16 +67,16 @@ test("a descendant created before its alive parent (a reused pid) outside the wi
 
 test("the engine and its parent are never killed, even inside a window", () => {
   const h = winHarness([[300, 200, 1500], [301, 200, 1600]]);
-  reapLeaves([{ id: "a", pid: 100, startedMs: 1000, settledMs: 5000 }], opts(h, { protect: [301] }));
+  reapLeaves([{ id: "a", pid: 100, startedMs: 1000, settledMs: 5000, tree: [{ pid: 300, createdMs: 1500 }, { pid: 301, createdMs: 1600 }] }], opts(h, { protect: [301] }));
   deepEqual(h.killed, [300]);
 });
 
 test("three records cost exactly one process listing", () => {
   const h = winHarness([[300, 200, 1500], [310, 210, 2500], [320, 220, 3500]]);
   reapLeaves([
-    { id: "a", pid: 100, startedMs: 1000, settledMs: 2000 },
-    { id: "b", pid: 101, startedMs: 2000, settledMs: 3000 },
-    { id: "c", pid: 102, startedMs: 3000, settledMs: 4000 },
+    { id: "a", pid: 100, startedMs: 1000, settledMs: 2000, tree: [{ pid: 300, createdMs: 1500 }] },
+    { id: "b", pid: 101, startedMs: 2000, settledMs: 3000, tree: [{ pid: 310, createdMs: 2500 }] },
+    { id: "c", pid: 102, startedMs: 3000, settledMs: 4000, tree: [{ pid: 320, createdMs: 3500 }] },
   ], opts(h));
   equal(h.listings().length, 1);
   deepEqual(h.killed.sort(), [300, 310, 320]);
@@ -131,7 +115,7 @@ test("the listing is bounded at 10s and tries pwsh when powershell is absent", (
       return cmd === "powershell" ? { error: Object.assign(new Error("ENOENT"), { code: "ENOENT" }), status: null } : { status: 0, stdout: "300 200 1500\n" };
     },
   });
-  reapLeaves([{ id: "a", pid: 100, startedMs: 1000, settledMs: 5000 }], opts(h));
+  reapLeaves([{ id: "a", pid: 100, startedMs: 1000, settledMs: 5000, tree: [{ pid: 300, createdMs: 1500 }] }], opts(h));
   deepEqual(seen, ["powershell", "pwsh"]);
   deepEqual(h.killed, [300]);
   const ps = h.calls.find((c) => c.cmd === "powershell");

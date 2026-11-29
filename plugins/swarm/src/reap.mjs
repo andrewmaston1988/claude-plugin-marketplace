@@ -1,81 +1,63 @@
-// Reap every process a leaf started. A bare child.kill() ends one process and leaves its
-// tree running; taskkill /T misses a tree whose middle process has already exited. The
-// run log records each leaf's pid and lifetime, so the tree is rebuilt from those.
-//
-// Windows: one process listing; Win32_Process keeps a dead parent's pid in
-// ParentProcessId, so an orphaned subtree still names the shell that spawned it.
-// POSIX: leaves spawn detached, so a leaf is its own process group and the group dies.
-// Every kill is bounded by a time window, so a recycled pid cannot pull in a stranger.
+// Reaps every process a leaf started. Windows kills only on proof of lineage: the root, its live
+// descendants, or processes the heartbeat recorded in the leaf's tree; a bare orphan is left alone.
+// A leaf's window is always bounded: its settle, else its epoch's end, else the last beat plus two.
 import { spawnSync as nodeSpawnSync } from "node:child_process";
 import { appendRunLog } from "./runlog-append.mjs";
+import { SHELLS, LISTING_TIMEOUT_MS, listProcesses } from "./process-listing.mjs";
 
-const LISTING_TIMEOUT_MS = 10_000;
-// The longest a reap can hold an engine, for a stop that waits on one.
-export const REAP_BUDGET_MS = LISTING_TIMEOUT_MS;
 const KILL_TIMEOUT_MS = 5000;
+const REAPS_PER_STOP = 2; // requestStop reaps, then the scheduler's finally does
+// What a live stop waits out: each shell may burn its whole timeout, each reap may need a
+// slow taskkill, and a stop reaps twice. Derived, not measured; no listing time was probed.
+export const REAP_BUDGET_MS = (SHELLS.length * LISTING_TIMEOUT_MS + KILL_TIMEOUT_MS) * REAPS_PER_STOP;
 const ROOT_BIRTH_SLACK_MS = 1000;
 const POSIX_LSTART_SLACK_MS = 5000; // whole seconds, and boot-time arithmetic drifts a second or two under WSL
-const LISTING_SCRIPT = "Get-CimInstance Win32_Process | ForEach-Object { if ($_.CreationDate) { '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } }";
 
-// The end of a leaf's lifetime. A settled leaf has it on record. An unsettled one runs to
-// now while its engine lives; a dead engine can have died up to one heartbeat after its
-// last beat, so two intervals past it is the latest anything of the leaf's could have started.
+// The end of a leaf's lifetime. A settled leaf has it on record, and an earlier epoch's leaf
+// carries the end its epoch gave it. Otherwise it runs to now while its engine lives; a dead
+// engine can have died up to one heartbeat after its last beat, so two intervals past it is
+// the latest anything of the leaf's could have started.
 function windowEnd(record, { now, engineAlive, lastBeatMs, heartbeatMs }) {
   if (record.settledMs != null) return record.settledMs;
+  if (record.endMs != null) return record.endMs;
   if (engineAlive || lastBeatMs == null) return now;
   return lastBeatMs + 2 * heartbeatMs;
 }
 
-function parseListing(text) {
-  const procs = new Map();
-  for (const line of String(text ?? "").split("\n")) {
-    const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s*$/.exec(line);
-    if (m) procs.set(Number(m[1]), { pid: Number(m[1]), ppid: Number(m[2]), created: Number(m[3]) });
-  }
-  return procs;
-}
-
-function listProcesses(spawnSync) {
-  let lastError = "no PowerShell found";
-  for (const shell of ["powershell", "pwsh"]) {
-    let r;
-    try {
-      r = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-Command", LISTING_SCRIPT], {
-        encoding: "utf8", windowsHide: true, timeout: LISTING_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024,
-      });
-    } catch (e) { lastError = `${shell}: ${e.message}`; continue; }
-    if (r?.error) { lastError = `${shell}: ${r.error.code ?? r.error.message}`; continue; }
-    if (r?.status !== 0) { lastError = `${shell} exited ${r?.status}`; continue; }
-    return { procs: parseListing(r.stdout) };
-  }
-  return { error: lastError };
-}
-
-// Which listed processes belong to this leaf. A process is the leaf's when it is the leaf
-// itself (born within a second of the spawn), a child of a kept process, or an orphan whose
-// parent is gone — and, for the root's children and orphans, born inside the leaf's lifetime.
-// A parent that is alive but younger than its child is a recycled pid: the parent is dead.
+// Which listed processes belong to this leaf, with their depth below it. Kept: the root (born
+// within a second of the spawn); a live descendant of it born inside the window, by an unbroken
+// chain of parents; a process recorded in the leaf's tree whose creation time still matches; and
+// any live child of a recorded one. A parent younger than its child is a recycled pid, so the
+// child has no parent. An orphan that was never recorded has no proof of lineage and is not kept.
 function keptFor(record, procs, end) {
-  const kept = new Map(); // pid -> depth
+  const via = new Map(); // pid -> "root" | "chain" | "lineage"
   const root = procs.get(record.pid);
-  if (root && root.created >= record.startedMs && root.created <= record.startedMs + ROOT_BIRTH_SLACK_MS) kept.set(root.pid, 0);
+  if (root && root.created >= record.startedMs && root.created <= record.startedMs + ROOT_BIRTH_SLACK_MS) via.set(root.pid, "root");
+  const recorded = new Map((record.tree ?? []).map((t) => [t.pid, t.createdMs]));
   const inWindow = (p) => p.created >= record.startedMs && p.created <= end;
+  const liveParent = (p) => { const parent = procs.get(p.ppid); return parent && parent.created <= p.created ? parent : null; };
   for (let grew = true; grew;) {
     grew = false;
     for (const p of procs.values()) {
-      // The root is the leaf only if it was born with it; a recycled pid is a stranger, orphan or not.
-      if (kept.has(p.pid) || p.pid === record.pid) continue;
-      const parent = procs.get(p.ppid);
-      const parentAlive = parent !== undefined && parent.created <= p.created;
-      let depth = null;
-      if (!parentAlive) { if (inWindow(p)) depth = 1; }
-      else if (kept.has(parent.pid)) {
-        if (parent.pid !== record.pid || inWindow(p)) depth = kept.get(parent.pid) + 1;
-      }
-      if (depth !== null) { kept.set(p.pid, depth); grew = true; }
+      if (via.has(p.pid) || p.pid === record.pid) continue;
+      const parentVia = via.get(liveParent(p)?.pid);
+      let how = null;
+      if (recorded.get(p.pid) === p.created || parentVia === "lineage") how = "lineage";
+      else if (parentVia && inWindow(p)) how = "chain";
+      if (how) { via.set(p.pid, how); grew = true; }
     }
   }
-  return kept;
+  const depth = new Map();
+  const depthOf = (p) => {
+    if (depth.has(p.pid)) return depth.get(p.pid);
+    depth.set(p.pid, 1); // a cycle of equal creation times settles at 1
+    const parent = liveParent(p);
+    const d = via.get(p.pid) === "root" ? 0 : parent && via.has(parent.pid) ? depthOf(parent) + 1 : 1;
+    depth.set(p.pid, d);
+    return d;
+  };
+  for (const pid of via.keys()) depthOf(procs.get(pid));
+  return depth;
 }
 
 function reapWindows(records, { spawnSync, protect, ...win }) {
@@ -83,8 +65,7 @@ function reapWindows(records, { spawnSync, protect, ...win }) {
   if (listing.error) return { failure: listing.error };
   const doomed = new Map(); // pid -> { id, depth }
   for (const record of records) {
-    const kept = keptFor(record, listing.procs, windowEnd(record, win));
-    for (const [pid, depth] of kept) {
+    for (const [pid, depth] of keptFor(record, listing.procs, windowEnd(record, win))) {
       if (protect.includes(pid)) continue;
       if (!doomed.has(pid) || doomed.get(pid).depth < depth) doomed.set(pid, { id: record.id, depth });
     }
@@ -117,14 +98,16 @@ function reapGroups(records, { spawnSync, kill, protect, ...win }) {
   return { killed };
 }
 
-// records: [{ id, pid, startedMs, settledMs? }]. children: id -> live ChildProcess, the
-// fallback when the sweep cannot run (and the only route for a child that has no pid).
-// Returns { killed: [{ id, pid }], failure: null | { reason, ids } }.
+// records: [{ id, pid, startedMs, settledMs?, endMs?, tree?, reaped? }]; a reaped record was
+// swept at an earlier run end and is skipped. children: id -> live ChildProcess, the fallback
+// when the sweep cannot run and the way to end a child the sweep missed. killFirst ends the
+// live children before any listing, for a kill that is relieving memory. Returns { killed: [{ id, pid }], failure: null | { reason, ids } }.
 export function reapLeaves(records, {
   platform = process.platform, spawnSync = nodeSpawnSync, kill = process.kill.bind(process),
   now = Date.now(), engineAlive = true, lastBeatMs = null, heartbeatMs = 15_000,
-  children = new Map(), protect = [process.pid, process.ppid],
+  children = new Map(), protect = [process.pid, process.ppid], killFirst = false,
 } = {}) {
+  records = records.filter((r) => !r.reaped);
   const win = { now, engineAlive, lastBeatMs, heartbeatMs };
   const killLive = (id) => {
     const child = children.get(id);
@@ -132,10 +115,15 @@ export function reapLeaves(records, {
   };
   const recorded = new Set(records.map((r) => r.id));
   for (const id of children.keys()) if (!recorded.has(id)) killLive(id);
+  if (killFirst) for (const id of children.keys()) killLive(id);
   if (records.length === 0) return { killed: [], failure: null };
   const run = platform === "win32" ? reapWindows : reapGroups;
   const result = run(records, { spawnSync, kill, protect, ...win });
-  if (!result.failure) return { killed: result.killed, failure: null };
+  if (!result.failure) {
+    // A sweep that misses the root (born late, or its group out of window) is no kill of the child.
+    for (const [id, child] of children) if (!result.killed.some((k) => k.pid === child.pid)) killLive(id);
+    return { killed: result.killed, failure: null };
+  }
   for (const id of recorded) killLive(id);
   return { killed: [], failure: { reason: result.failure, ids: [...recorded] } };
 }
