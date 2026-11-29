@@ -202,8 +202,29 @@ test("row 8: a model missing from a non-empty Ollama or Codex roster warns and s
   }
 });
 
-test("row 8: an empty Ollama or Codex roster is silent", () => {
-  for (const provider of ["ollama", "codex"]) {
+test("row 8: a Cursor id missing from a non-empty roster warns and still passes", () => {
+  const provider = "cursor";
+  const errors = [];
+  const warnings = [];
+  checkModelIdentity({
+    model: "grok-4.9-low", provider, cache: [{ provider, model: "grok-4.7-low" }],
+    label: "task 'x'", errors, warnings, now: NOW,
+  });
+  deepEqual(errors, []);
+  equal(warnings.length, 1);
+  ok(warnings[0].includes("swarm models") && warnings[0].includes("banked cursor roster"), warnings[0]);
+
+  const listed = { errors: [], warnings: [] };
+  checkModelIdentity({
+    model: "grok-4.7-low", provider, cache: [{ provider, model: "grok-4.7-low" }],
+    label: "task 'x'", ...listed, now: NOW,
+  });
+  deepEqual(listed.errors, []);
+  deepEqual(listed.warnings, []);
+});
+
+test("row 8: an empty Ollama, Codex or Cursor roster is silent", () => {
+  for (const provider of ["ollama", "codex", "cursor"]) {
     const errors = [];
     const warnings = [];
     checkModelIdentity({ model: "typo-model", provider, cache: [], label: "task 'x'", errors, warnings, now: NOW });
