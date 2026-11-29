@@ -59,7 +59,10 @@ test("engine write root permits its tree and rejects a different root", async ()
   const task = normalized({ allowedTools: "Read,Write" });
   const result = await execute(task, "write");
   equal(result.ok, true, result.output);
-  const refused = await execute(normalized({ allowedTools: "Read,Write", outputDir: "out" }), "write");
+  const withOutput = normalized({ allowedTools: "Read,Write", outputDir: "out" });
+  const outputResult = await execute(withOutput, "write");
+  equal(outputResult.ok, true, outputResult.output);
+  const refused = await execute({ ...withOutput, writeRoots: [{ kind: "directory", path: join(root, "other") }] }, "write");
   match(refused.output, /writeRoots/);
 });
 

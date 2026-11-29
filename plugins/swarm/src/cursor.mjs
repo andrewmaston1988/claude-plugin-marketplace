@@ -72,7 +72,8 @@ export function validateCursorTask(task) {
   if (task?.settings !== undefined) problems.push("Cursor has no per-leaf settings flag — remove settings");
   const tree = task?.cwd && task?.originalCwd && task?.checkoutToplevel
     ? resolve(task.cwd, relative(task.originalCwd, task.checkoutToplevel)) : task?.cwd;
-  if (Array.isArray(task?.writeRoots) && task.writeRoots.some((root) => !tree || root?.kind !== "directory" || typeof root.path !== "string" || normalizeForCompare(root.path) !== normalizeForCompare(tree))) {
+  const allowedRoots = [tree, task?.outputDir].filter((root) => typeof root === "string" && root);
+  if (Array.isArray(task?.writeRoots) && task.writeRoots.some((root) => root?.kind !== "directory" || typeof root.path !== "string" || !allowedRoots.some((allowed) => normalizeForCompare(root.path) === normalizeForCompare(allowed)))) {
     problems.push("Cursor cannot confine writes to typed roots — it writes anywhere in the tree; remove writeRoots");
   }
   if (task?.effort !== undefined) problems.push("Cursor takes effort in the model id (e.g. grok-4.7-high) — remove effort");
