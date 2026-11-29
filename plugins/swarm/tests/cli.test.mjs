@@ -528,7 +528,7 @@ test("stop: live engine via the claude shim writes the stop file, run exits 1, r
 
     runPromise = runValidated(["run", manifest], { async: true,
       cwd: dir,
-      env: { SWARM_HOME: home, SWARM_SHIM_SLEEP_MS: "4000", SWARM_SHIM_LOG: shimLog },
+      env: { SWARM_HOME: home, SWARM_SHIM_SLEEP_MS: "12000", SWARM_SHIM_LOG: shimLog },
     });
 
     const deadline = Date.now() + 10000;
