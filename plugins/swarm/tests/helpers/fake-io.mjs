@@ -11,6 +11,7 @@ import { writeUsageReading } from "../../src/usage-cache.mjs";
 // mid-run state like the activity cell.
 export function fakeSpawnFactory(handler = () => ({})) {
   const calls = [];
+  let nextPid = 900_000; // a pid no real process holds on any CI box
   const gauge = { active: 0, max: 0 };
   function spawn(cmd, args, opts) {
     const call = { cmd, args, opts, startedAt: Date.now() };
@@ -19,6 +20,7 @@ export function fakeSpawnFactory(handler = () => ({})) {
     const child = new EventEmitter();
     child.stdout = new EventEmitter();
     child.stderr = new EventEmitter();
+    child.pid = nextPid++;
     // Mirror real ChildProcess: both null while alive, so the valve's
     // liveness check (exitCode/signalCode) has something real to read.
     child.exitCode = null;
@@ -61,8 +63,17 @@ export function fakeSpawnFactory(handler = () => ({})) {
 export function makeIo(spawn, over = {}) {
   const lines = [];
   const snapshots = [];
+  const reaps = [];
   return {
     spawn,
+    // Records what a run asked to reap and ends the live children it was handed, as the
+    // fallback does. The real sweep lists processes and kills strangers; tests never run it.
+    reap: (records, opts = {}) => {
+      reaps.push({ records, opts });
+      for (const child of (opts.children ?? new Map()).values()) child.kill();
+      return { killed: [], failure: null };
+    },
+    reaps,
     fetch: async () => ({ ok: true }),
     now: () => Date.now(),
     freeMemMb: () => Infinity,

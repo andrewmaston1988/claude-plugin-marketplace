@@ -1,6 +1,8 @@
 // Run identity (provider/runner stamping), the cooperative stop valve and its
 // signal handlers, and the memory floor the spawn path is gated on.
 import { appendRunLog } from "../results.mjs";
+import { readLeafRecords } from "../runlog.mjs";
+import { reapAndLog } from "../reap.mjs";
 
 export function createRunIdentity(ctx) {
   const { cfg, providerRegistry, plan } = ctx;
@@ -25,17 +27,34 @@ export function createRunIdentity(ctx) {
     ctx.stopRequested = true;
     ctx.stopReason = reason;
     appendRunLog(plan.resultsDir, { ts: new Date().toISOString(), event: "run-stop", reason });
-    for (const child of ctx.children.values()) {
-      try { child.kill(); } catch { /* already gone */ }
-    }
+    reapLeaves([...ctx.children.keys()]);
     ctx.wake();
+  };
+  // Reap the named live leaves (or, with no ids, every leaf the run ever recorded): a bare
+  // child.kill() ends one process and leaves its tree. A fallback is said out loud, since
+  // the descendants it could not reach are the operator's to find.
+  const reapLeaves = (ids) => {
+    const open = ids ?? null;
+    const records = readLeafRecords(plan.resultsDir).records.filter((r) => open === null || (open.includes(r.id) && r.settledMs === undefined));
+    const children = new Map((open ?? []).filter((id) => ctx.children.has(id)).map((id) => [id, ctx.children.get(id)]));
+    const result = reapAndLog(ctx.io, plan.resultsDir, records, { children });
+    if (result.failure) ctx.io.stdout(`⚠ reap fell back to killing the leaf process only (${result.failure.reason}); descendants may remain for: ${result.failure.ids.join(", ")}`);
+    return result;
   };
   const onSignal = (sig) => () => requestStop(`signal:${sig}`);
   const sigintHandler = onSignal("SIGINT");
   const sigtermHandler = onSignal("SIGTERM");
   process.once("SIGINT", sigintHandler);
   process.once("SIGTERM", sigtermHandler);
+  // A closed terminal: the detached POSIX leaves would otherwise outlive the engine.
+  const sighupHandler = onSignal("SIGHUP");
+  process.once("SIGHUP", sighupHandler);
+  const offSignals = () => {
+    process.off("SIGINT", sigintHandler);
+    process.off("SIGTERM", sigtermHandler);
+    process.off("SIGHUP", sighupHandler);
+  };
 
   const memLow = (mb) => mb > 0 && ctx.io.freeMemMb() < mb;
-  return { resolvedIdentity, durableIdentity, requestStop, sigintHandler, sigtermHandler, memLow };
+  return { resolvedIdentity, durableIdentity, requestStop, reapLeaves, offSignals, sigintHandler, sigtermHandler, memLow };
 }

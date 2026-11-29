@@ -215,8 +215,7 @@ export async function runPlan(plan, cfg, io = makeDefaultIo(), {
     }
 
   } catch (e) {
-    process.off("SIGINT", ctx.sigintHandler);
-    process.off("SIGTERM", ctx.sigtermHandler);
+    ctx.offSignals();
     releaseEngine(plan.resultsDir, process.pid);
     throw e;
   }
@@ -382,8 +381,10 @@ export async function runPlan(plan, cfg, io = makeDefaultIo(), {
   } finally {
     clearInterval(ctx.heartbeat); ctx.beat.stop();
     for (const timer of ctx.retryTimers) clearTimeout(timer);
-    process.off("SIGINT", ctx.sigintHandler);
-    process.off("SIGTERM", ctx.sigtermHandler);
+    ctx.offSignals();
+    // Every leaf has settled: whatever one left running goes now, before collect and the
+    // summary, so the run's worktrees are free to prune.
+    ctx.reapLeaves(null);
     // The run is over on every one of those exits, stop included — the claim goes
     // with it. A crash never reaches here; the next engine clears that lock itself.
     releaseEngine(plan.resultsDir, process.pid);

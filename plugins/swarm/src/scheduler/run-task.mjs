@@ -15,6 +15,8 @@ import { matchQuota, DEFAULT_QUOTA_PATTERNS } from "../quota.mjs";
 import { normalizeForCompare } from "../roots.mjs";
 import { hasWriteTools, resolveWorktreeName, leafWriteGuardRoots } from "../manifest-task-policy.mjs";
 import { loopStallMs, nextStallCredit } from "./loop-stall.mjs";
+import { appendRunLog } from "../runlog-append.mjs";
+import { reapAndLog, reapLeaves } from "../reap.mjs";
 
 const RATE_LIMIT_RE = /rate.?limit|429|too many requests/i;
 const EXIT_DRAIN_MS = 2000;
@@ -35,6 +37,7 @@ export function makeDefaultIo({ platform = process.platform, spawnSync = nodeSpa
         try { child.kill(); } catch { /* already gone */ }
       }
     },
+    reap: (records, opts) => reapLeaves(records, { platform, spawnSync, ...opts }),
     exitDrainMs: EXIT_DRAIN_MS,
     fetch: (...a) => globalThis.fetch(...a),
     now: () => Date.now(),
@@ -193,6 +196,8 @@ export function runTask(task, prompt, cfg, io, leafLog, { onTokens, onActivity, 
         },
         windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"],
+        // Its own process group, so a reap can kill whatever the leaf left running (POSIX).
+        detached: process.platform !== "win32",
       });
     } catch (e) {
       // same contract as settle(): the log is durable before the task resolves
@@ -204,6 +209,9 @@ export function runTask(task, prompt, cfg, io, leafLog, { onTokens, onActivity, 
       else done();
       return;
     }
+    // Recorded so a stop (even from a later process, after this engine died) can find the tree.
+    const record = child.pid && runtime.resultsDir ? { id: task.id, pid: child.pid, startedMs: started } : null;
+    if (record) appendRunLog(runtime.resultsDir, { ts: new Date().toISOString(), event: "leaf-spawn", ...record });
     onChild?.(child);
     let raw = "";
     let stdout = "", stderr = "";
@@ -276,7 +284,7 @@ export function runTask(task, prompt, cfg, io, leafLog, { onTokens, onActivity, 
         }
         timedOut = true;
         armDrain();
-        try { (io.killTree ?? ((c) => c.kill()))(child); } catch { /* best effort */ }
+        try { reapAndLog(io, runtime.resultsDir, record ? [record] : [], { children: new Map([[task.id, child]]) }); } catch { /* best effort */ }
       }, ms);
       if (timer.unref) timer.unref();
     };
@@ -297,6 +305,7 @@ export function runTask(task, prompt, cfg, io, leafLog, { onTokens, onActivity, 
       logFilter.end();
       clearTimeout(timer);
       clearTimeout(drain);
+      if (record) appendRunLog(runtime.resultsDir, { ts: new Date().toISOString(), event: "leaf-settle", id: task.id, settledMs: io.now() });
       parser.end();
       if (errMsg) raw += (raw ? "\n" : "") + errMsg;
       const parsed = parser.result();

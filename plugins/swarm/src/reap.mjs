@@ -7,6 +7,7 @@
 // POSIX: leaves spawn detached, so a leaf is its own process group and the group dies.
 // Every kill is bounded by a time window, so a recycled pid cannot pull in a stranger.
 import { spawnSync as nodeSpawnSync } from "node:child_process";
+import { appendRunLog } from "./runlog-append.mjs";
 
 const LISTING_TIMEOUT_MS = 10_000;
 const KILL_TIMEOUT_MS = 5000;
@@ -135,4 +136,14 @@ export function reapLeaves(records, {
   if (!result.failure) return { killed: result.killed, failure: null };
   for (const id of recorded) killLive(id);
   return { killed: [], failure: { reason: result.failure, ids: [...recorded] } };
+}
+
+// One reap, with its failure on the record. A fallback leaves descendants that no later
+// reap can see, so the run log names the leaves; `swarm stop` reads it back to the operator.
+export function reapAndLog(io, resultsDir, records, opts = {}) {
+  const result = io.reap(records, opts);
+  if (result?.failure) {
+    appendRunLog(resultsDir, { ts: new Date().toISOString(), event: "reap-failed", reason: result.failure.reason, ids: result.failure.ids });
+  }
+  return result;
 }

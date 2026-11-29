@@ -23,7 +23,7 @@ export function createHeartbeatTick(ctx) {
       const newest = pickNewestRunning([...ctx.running.keys()], ctx.state, ctx.startedAt, ctx.children);
       if (newest !== undefined) {
         ctx.memoryStopped.add(newest);
-        try { ctx.children.get(newest)?.kill(); } catch { /* already gone */ }
+        ctx.reapLeaves([newest]);
       }
     }
     // Re-drive (D3): once memory has recovered past the floor, OR nothing is
