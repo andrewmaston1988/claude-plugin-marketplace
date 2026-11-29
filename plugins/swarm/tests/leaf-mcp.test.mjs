@@ -84,7 +84,7 @@ test("projects: an entry with only mcp.on loads; a bad mcp.on or an entry with n
   ok(messageFor([{ name: "rts-mobile", mcp: { on: "blender" } }]).includes("projects[0].mcp.on"));
   ok(messageFor([{ name: "rts-mobile", mcp: { on: [""] } }]).includes("projects[0].mcp.on"));
   const neither = messageFor([{ name: "nothing" }]);
-  ok(neither.includes("sets neither hooks nor mcp"), neither);
+  ok(neither.includes("sets neither hooks, mcp nor plugins"), neither);
   ok(neither.includes('"mcp": {"on": ["blender"]}'), neither);
 });
 

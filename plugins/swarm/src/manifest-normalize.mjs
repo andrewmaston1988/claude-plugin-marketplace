@@ -12,6 +12,7 @@ import { checkGovernance } from "./governance.mjs";
 import { defaultToolsFor, hasWriteTools, resolveWorktreeName, runnerCanEdit } from "./manifest-task-policy.mjs";
 import { guardOf, probeGuard, defaultManifestIo, projectFor } from "./manifest-leaf-guard.mjs";
 import { leafMcpOff, toolUsesServer } from "./leaf-mcp.mjs";
+import { leafPluginsOff, overlapMessage, pluginServerOverlaps, pluginsReportLine } from "./leaf-plugins.mjs";
 import { PROVIDERS, checkDenylist, checkHeadroom, resolveProvider, validateEffort } from "./manifest-model-gates.mjs";
 import { checkModelIdentity } from "./model-identity.mjs";
 
@@ -58,6 +59,13 @@ export function normalizeTasks(rawTasks, { cwd, resultsDir, cfg, defaultTimeoutM
     if (taskOn.length) notes.push(`(task ${taskId} names ${taskOn.join(", ")})`);
     io.stdout(`leaf mcp: off ${off.length ? off.join(", ") : "none"}${notes.length ? " " + notes.join(" ") : ""}`);
   };
+  // A plugin off while its own MCP server is on is a config fault, not a task's: say it
+  // once, even across child manifests that share `errors`.
+  for (const overlap of pluginServerOverlaps({ cfg })) {
+    const message = `config: ${overlapMessage(overlap)}`;
+    if (!errors.includes(message)) errors.push(message);
+  }
+  const pluginLines = new Set();
   return rawTasks.map((t) => {
     const l = label(t);
     const isCompute = t.compute !== undefined;
@@ -131,6 +139,7 @@ export function normalizeTasks(rawTasks, { cwd, resultsDir, cfg, defaultTimeoutM
     // opting out of nothing is not worth reporting.
     let guard;
     let mcpOff = [];
+    let pluginsOff = [];
     if (!isCompute && !isManifest && !isIntegrate) {
       const { project, repoName } = projectFor(originalCwd, cfg, io);
       const resolved = guardOf(project);
@@ -143,6 +152,12 @@ export function normalizeTasks(rawTasks, { cwd, resultsDir, cfg, defaultTimeoutM
       }
       mcpOff = leafMcpOff({ project, cfg, allowedTools: t.allowedTools });
       reportMcp(repoName, project, t.id, mcpOff, t.allowedTools);
+      pluginsOff = leafPluginsOff({ project, cfg });
+      const pluginsLine = pluginsReportLine({ cfg, project, repoName, off: pluginsOff });
+      if (pluginsLine && !pluginLines.has(`${repoName}|${pluginsLine}`)) {
+        pluginLines.add(`${repoName}|${pluginsLine}`);
+        io.stdout(pluginsLine);
+      }
     }
     // ONE derivation, for every leaf. A leaf that can write gets a tree; a leaf that
     // cannot reads the live repo where it was pointed. There is no second branch for an
@@ -232,6 +247,7 @@ export function normalizeTasks(rawTasks, { cwd, resultsDir, cfg, defaultTimeoutM
       // Stamped whatever the primary provider is: a Codex task with a Claude
       // fallback becomes a Claude-CLI leaf at quota time, and only that runner reads it.
       ...(mcpOff.length && { mcpOff }),
+      ...(pluginsOff.length && { pluginsOff }),
       // Only an authored list may credit tool naming later: a defaulted one names every
       // user-scope server, so crediting it would turn every off server back on.
       ...(!isCompute && !isManifest && !isIntegrate && t.allowedTools && { toolsAuthored: true }),

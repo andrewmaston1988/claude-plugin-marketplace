@@ -16,6 +16,7 @@ import { runPlan, makeDefaultIo } from "./scheduler.mjs";
 import { claimEngine, lockRefusal } from "./engine-lock.mjs";
 import { defaultManifestIo, projectFor } from "./manifest-leaf-guard.mjs";
 import { leafMcpOff, toolUsesServer } from "./leaf-mcp.mjs";
+import { leafPluginsOff } from "./leaf-plugins.mjs";
 
 const PROVIDERS = defaultProviderRegistry();
 
@@ -92,7 +93,9 @@ export async function askLeaf({ resultsDir, taskId, question, model, provider, c
   // askLeaf's io has no repoToplevel, so the derivation goes through its own seam.
   // Tool naming credits only an AUTHORED list: a defaulted one names every user-scope
   // server, so crediting it would resurrect each server the config turned off.
-  const mcpOff = leafMcpOff({ project: _projectFor(prior.originalCwd || cwd).project, cfg, allowedTools: prior.toolsAuthored ? prior.allowedTools : "" });
+  const askProject = _projectFor(prior.originalCwd || cwd).project;
+  const mcpOff = leafMcpOff({ project: askProject, cfg, allowedTools: prior.toolsAuthored ? prior.allowedTools : "" });
+  const pluginsOff = leafPluginsOff({ project: askProject, cfg });
   const recordedTools = prior.allowedTools || fallbackTools;
   // Allow and deny must agree: a tool whose server is off cannot ride in on the record.
   const askTools = mcpOff.length
@@ -100,7 +103,7 @@ export async function askLeaf({ resultsDir, taskId, question, model, provider, c
     : recordedTools;
   const tasks = isTopLevel
     ? manifest.tasks.map((t) => (t.id === taskId
-        ? { ...t, ...(treeName !== undefined && { worktreeName: treeName }), after: t.after || [], model: askModel, provider: identity.provider, allowedTools: askTools, timeoutMs: cfg.timeoutMs ?? DEFAULT_TIMEOUT_MS, ...(mcpOff.length && { mcpOff }) }
+        ? { ...t, ...(treeName !== undefined && { worktreeName: treeName }), after: t.after || [], model: askModel, provider: identity.provider, allowedTools: askTools, timeoutMs: cfg.timeoutMs ?? DEFAULT_TIMEOUT_MS, ...(mcpOff.length && { mcpOff }), ...(pluginsOff.length && { pluginsOff }) }
         : { ...t, after: t.after || [] }))
     : [
         ...manifest.tasks.map((t) => ({ ...t, after: t.after || [] })),
@@ -115,6 +118,7 @@ export async function askLeaf({ resultsDir, taskId, question, model, provider, c
           after: [],
           ...(treeName !== undefined && { worktreeName: treeName }),
           ...(mcpOff.length && { mcpOff }),
+          ...(pluginsOff.length && { pluginsOff }),
           // The digest's cwd is engine scratch, outside every tree; without this the
           // id fallback would name `wt-__digest` and deny every write it makes there.
           ...(taskId === DIGEST_ID && { isDigest: true }),
