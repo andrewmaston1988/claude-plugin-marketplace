@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import http from "node:http";
 import { createServer } from "../src/serve/server.mjs";
+import * as costSettings from "../src/cost-settings.mjs";
 import { refreshStubs } from "./helpers/serve-fixture.mjs";
 import { loadPerfViews, H } from "./helpers/perf-views-harness.mjs";
 
@@ -45,6 +46,26 @@ async function getPerf(home, options = {}) {
     await new Promise((r) => server.close(r));
   }
 }
+
+test("dashboard and seating use the shared cost provider list", async () => {
+  assert.equal(typeof costSettings.seatCostProviders, "function", "the provider list must be shared");
+  const home = mkdtempSync(join(tmpdir(), "swarm-cost-providers-"));
+  try {
+    mkdirSync(join(home, "runs"));
+    const cfg = { providers: {
+      ollama: { enabled: false }, claude: { enabled: false },
+      codex: { enabled: true }, cursor: { enabled: true },
+    } };
+    const models = [{ provider: "codex", model: "gpt-6-luna" }, { provider: "cursor", model: "composer-2.5" }];
+    const providers = costSettings.seatCostProviders(["codex", "cursor"]);
+    assert.deepEqual(providers, ["codex", "cursor"]);
+    const rows = await costSettings.seatCostRows({ cfg, env: { SWARM_HOME: home }, models });
+    assert.deepEqual([...new Set(rows.map((row) => row.provider))], providers);
+    const { status, body } = await getPerf(home, { cfg, path: "/api/cost", seams: { _modelRoster: () => ({ models }) } });
+    assert.equal(status, 200);
+    assert.deepEqual(JSON.parse(body).sections.map((section) => section.provider), providers);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
 
 test("serve: a corrupt models-cache renders an empty cost roster instead of 500ing the perf page", async () => {
   const home = mkdtempSync(join(tmpdir(), "swarm-cost-roster-"));

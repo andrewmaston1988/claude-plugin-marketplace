@@ -164,7 +164,7 @@ async function cmdModels(rest = [], {
     const cost = mult == null ? "—" : onFrontier.has(identityKey(m)) ? `* ${mult.toFixed(1)}x` : `${mult.toFixed(1)}x`;
     write(modelLine({ ...m, displayModel: displayIdentity(m, liveRoster) }) + mark + `  ${effortsCell(m, roster)}  ${cost}`);
   }
-  write(dim("* on the quality/cost frontier · N.Nx = meter weight vs the cheapest measured model (swarm cost) · — unmeasured, not free"));
+  write(dim("* on the quality/cost frontier · N.Nx = multiplier relative to the base or cheapest measured model within the same provider's cost domain (swarm cost) · — unmeasured, not free"));
   const hidden = liveRoster.length - shown.length;
   if (hidden) write(dim(`${hidden} superseded hidden — swarm models --all shows them`));
   return 0;

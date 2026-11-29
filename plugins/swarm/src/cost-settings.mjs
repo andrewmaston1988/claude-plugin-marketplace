@@ -16,6 +16,12 @@ export async function costBands(cfg = getConfig()) {
 
 export const cloudSuffixOf = (cfg) => providerConfig(cfg, "ollama")?.cloudSuffix || ":cloud";
 
+export function seatCostProviders(enabled) {
+  const providers = costProvidersFor(enabled);
+  if (enabled.includes(CURSOR_PROVIDER) && !providers.includes(CURSOR_PROVIDER)) providers.push(CURSOR_PROVIDER);
+  return providers;
+}
+
 // The ONE cost source every seating surface reads (validate's seats block, `swarm
 // perf`, `swarm models`): the rows `swarm cost` prints, for every enabled provider
 // — Claude's and Codex's rate cards, the Ollama meter, Cursor's pool fit. Each row
@@ -26,8 +32,7 @@ export const cloudSuffixOf = (cfg) => providerConfig(cfg, "ollama")?.cloudSuffix
 // fresh install, or an exhausted Ollama allowance, is simply "unmeasured" for the
 // meter's rows and leaves the other providers' rows untouched.
 export async function seatCostRows({ cfg = getConfig(), env = process.env, registry = defaultProviderRegistry(), models = [] } = {}) {
-  const enabled = enabledProviderIds(cfg, registry);
-  const providers = [...costProvidersFor(enabled), ...(enabled.includes(CURSOR_PROVIDER) ? [CURSOR_PROVIDER] : [])];
+  const providers = seatCostProviders(enabledProviderIds(cfg, registry));
   const snaps = readSnapshots(usageHistoryPath(env));
   const cards = rateCards(rateCardStorePath(env));
   const roster = modelsByProvider(models);
