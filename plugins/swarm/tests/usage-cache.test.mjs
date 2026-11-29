@@ -4,13 +4,13 @@
 // touches the network or the real SWARM_HOME.
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
-import { equal, deepEqual, notEqual, ok } from "node:assert/strict";
+import { equal, deepEqual, notEqual, ok, match } from "node:assert/strict";
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   USAGE_TTL_MS, usageReading, cachedUsageReading, readUsageEnvelope,
-  writeUsageReading, patchUsageEnvelope, recordUsageError, usageTmpPath,
+  writeUsageReading, patchUsageEnvelope, recordUsageError, usageTmpPath, usageCachePath,
 } from "../src/usage-cache.mjs";
 
 const T0 = 1_700_000_000_000;
@@ -193,6 +193,32 @@ test("U10 an unwritable cache is best-effort: the reading that succeeded is stil
 
     const wrote = writeUsageReading("codex", { fetchedAt: T0, result: snapshot("x") }, { cachePath: path });
     equal(wrote.result.tag, "x", "a write returns what it was given whether or not it landed");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Cursor's pool reading rides the same cache. Its file is its own (never ollama's
+// or claude's), and a failed re-read keeps the banked percentage visible as stale,
+// with the re-save reason, rather than replacing it with nothing.
+test("U11 cursor has its own cache file, and a failed read keeps the banked pool % as stale with its reason", async () => {
+  const dir = tmpDir();
+  try {
+    match(usageCachePath("cursor", { SWARM_HOME: dir }), /cursor-usage\.json$/);
+    notEqual(usageCachePath("cursor", { SWARM_HOME: dir }), usageCachePath("ollama", { SWARM_HOME: dir }));
+
+    const path = join(dir, "cursor-usage.json");
+    const pool = { percentUsed: 72.26, resetAt: T0 + 86_400_000, provenance: "live" };
+    writeUsageReading("cursor", { fetchedAt: AGE(3 * USAGE_TTL_MS), result: { pool } }, { cachePath: path });
+    recordUsageError("cursor", "cookie-expired", { at: T0, cachePath: path });
+    const r = await usageReading("cursor", {
+      cachePath: path, now: () => T0,
+      fetchLive: async () => null,
+    });
+    equal(r.provenance, "stale", "RED: a failed cursor read must serve the banked reading, not drop it");
+    equal(r.pool.percentUsed, 72.26, "the banked percentage survives — a stale 72% is not a live 0%");
+    equal(r.reason, "cookie-expired", "the re-save reason rides with the stale reading");
+    equal(r.fetchedAt, AGE(3 * USAGE_TTL_MS));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
