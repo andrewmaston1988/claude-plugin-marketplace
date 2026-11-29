@@ -68,7 +68,7 @@ function cmdList(rest, { cfg, home, env, spawn, platform, out: write, err: write
   return 0;
 }
 
-function cmdSet(rest, { cfg, home, env, spawn, platform, configPath, out: write, err: writeErr }) {
+function cmdSet(rest, { cfg, env, spawn, platform, configPath, out: write, err: writeErr }) {
   const offFlags = flagValues("off", rest);
   if (!offFlags.length) {
     writeErr('swarm plugins set: needs --off <a@m,b@m> — pass --off "" to turn every plugin back on.');
