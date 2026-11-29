@@ -166,10 +166,15 @@ export async function getCursorUsage({ env = process.env, cookieFile = cursorCoo
   });
   if (!reading) return unknown(failure ?? "no-reading");
   const { provenance, result: _r, ...rest } = reading;
-  return {
+  const result = {
     pool: { ...rest.pool, provenance },
     tokensByModel: rest.tokensByModel ?? {},
     nonSeatable: rest.nonSeatable ?? [],
     ...(failure && { error: failure }),
   };
+  if (provenance === "live") {
+    const { recordCursorReading, usageHistoryPath } = await import("./cost.mjs");
+    recordCursorReading(result, { now: now(), path: usageHistoryPath(env) });
+  }
+  return result;
 }

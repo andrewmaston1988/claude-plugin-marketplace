@@ -259,14 +259,14 @@ async function cmdUsage(rest = [], {
 }
 
 async function cmdCursorUsage(rest = [], { env = process.env, fetchImpl = globalThis.fetch, write = out } = {}) {
-  const { cursorCookiePath, saveCursorCookie, readCursorUsage } = await import("../src/cursor-usage.mjs");
+  const { cursorCookiePath, saveCursorCookie, getCursorUsage } = await import("../src/cursor-usage.mjs");
   const { normalizeCursor, usageLines, notableLines } = await import("../src/usage.mjs");
   const cookieFile = cursorCookiePath(env);
   if (rest.includes("--cookie")) {
     try { saveCursorCookie(cookieFile, getFlag("cookie", rest)); }
     catch (error) { write(error.message.includes("cursor-csrf-token") ? error.message : "Unable to save Cursor cookie."); return 1; }
   }
-  const reading = await readCursorUsage({ cookieFile, fetch: fetchImpl });
+  const reading = await getCursorUsage({ env, cookieFile, fetch: fetchImpl });
   const usage = normalizeCursor(reading);
   for (const line of usageLines([usage])) write(line);
   for (const line of notableLines([usage])) write(line);

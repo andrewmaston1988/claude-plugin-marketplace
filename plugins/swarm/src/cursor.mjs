@@ -214,9 +214,7 @@ export async function cursorPreflight(readUsage, context = {}) {
 async function readCursorPool(context = {}) {
   if (context.usageOptIn !== true) return null;
   const { getCursorUsage } = await import("./cursor-usage.mjs");
-  const reading = await getCursorUsage({ env: context.env, fetch: context.fetch, force: context.force });
-  if (reading.pool.provenance === "live") (await import("./cost.mjs")).recordCursorReading(reading);
-  return reading;
+  return getCursorUsage({ env: context.env, fetch: context.fetch, force: context.force });
 }
 
 export function createCursorProviderAdapter(options = {}) {

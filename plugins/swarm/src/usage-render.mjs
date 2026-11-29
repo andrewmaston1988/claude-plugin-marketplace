@@ -112,17 +112,7 @@ export function usageLines(usages, { timeZone, now = Date.now() } = {}) {
   return lines;
 }
 
-// The one place the provenance banner is worded. A reading that was NOT
-// fetched by this process must be marked before any figure renders from it:
-// `/!\` is deliberately not the house style — the advisory line this replaces
-// (`usage unread for 33h`) was lost exactly because it looked like every
-// other line. Returns [] for `live` and for readings with no provenance at
-// all (Anthropic never gains one — its TTL cache self-heals — so its
-// rendering is untouched), and for a `cached` reading with no recorded
-// failure reason (the hook's plain cache read; the figure may be fresh from
-// a successful fetch). `stale` is the exception: the shared cache marks a
-// reading that way without recording WHY the refresh went unanswered, and a
-// reading the reader must not trust is the last one that may print nothing.
+// Stale readings need a visible banner even when the cache recorded no failure reason.
 const REASON_TITLES = {
   "no-cookie": "No Cookie",
   "expired-cookie": "Cookie Expired",

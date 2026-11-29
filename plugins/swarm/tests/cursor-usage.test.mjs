@@ -4,11 +4,15 @@
 import "./helpers/isolate-home.mjs";
 import { test, after } from "node:test";
 import { equal, ok, deepEqual, notEqual } from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { readCursorUsage, parseCurrentPeriod, parseDailyUsage } from "../src/cursor-usage.mjs";
+import { cursorSnapshot, cursorCostRows, CURSOR_UNIT_LABEL } from "../src/cost.mjs";
+import { cursorSectionLines } from "../scripts/cmd-cost.mjs";
+import { createCursorProviderAdapter } from "../src/cursor.mjs";
+import { cmdCursorUsage } from "../scripts/swarm.mjs";
 
 const fixture = (name) =>
   JSON.parse(readFileSync(fileURLToPath(new URL(`./fixtures/cursor-usage/${name}`, import.meta.url)), "utf8"));
@@ -66,6 +70,51 @@ const series = (model, tokens) => ({
   totalIncludedTokens: tokens,
   totalContractedCost: "0.0000000000",
   points: [{ dayStartTime: "2026-11-28T00:00:00.000Z", contractedCost: "0.0000000000", tokens, includedTokens: tokens }],
+});
+
+test("cost CLI renders a fixture-derived banked cycle and model rows", async () => {
+  const reading = await read(fakeFetch());
+  const earlier = cursorSnapshot(reading, NOW);
+  const later = cursorSnapshot({ ...reading, pool: { ...reading.pool, percentUsed: reading.pool.percentUsed + 1 },
+    tokensByModel: { ...reading.tokensByModel, "grok-4.7-high": reading.tokensByModel["grok-4.7-high"] + 1000 } }, NOW + 1);
+  const lines = cursorSectionLines({ latest: later, rows: cursorCostRows([earlier, later]), unitLabel: CURSOR_UNIT_LABEL }).join("\n");
+  ok(lines.includes(`pool: ${later.totalPercentUsed}%`) && lines.includes(`cycle resets ${reading.pool.resetAt}`));
+  ok(/grok-4\.7-high\s+\d+\s+[\d.]+\s+1\.0x/.test(lines));
+  ok(/grok-4\.7-low[^\n]*unmeasured/.test(lines));
+  ok(/auto[^\n]*not seatable/.test(lines));
+});
+
+test("default Cursor reader banks live only, not cached or unknown", async () => {
+  const home = mkdtempSync(join(tmpdir(), "cursor-bank-"));
+  try {
+    writeFileSync(join(home, "cursor-cookie.txt"), "cursor-csrf-token=synthetic", "utf8");
+    const readUsage = createCursorProviderAdapter().capabilities.readUsage;
+    const env = { SWARM_HOME: home };
+    const history = join(home, "usage-history.jsonl");
+    const live = await readUsage({ usageOptIn: true, env, fetch: fakeFetch() });
+    equal(live.pool.provenance, "live");
+    equal(readFileSync(history, "utf8").trim().split("\n").length, 1);
+    equal(JSON.parse(readFileSync(history, "utf8")).provider, "cursor");
+    const cached = await readUsage({ usageOptIn: true, env, fetch: () => { throw Error("unexpected fetch"); } });
+    equal(cached.pool.provenance, "cached");
+    equal(readFileSync(history, "utf8").trim().split("\n").length, 1);
+    const empty = join(home, "unknown");
+    const unknown = await readUsage({ usageOptIn: true, env: { SWARM_HOME: empty }, fetch: fakeFetch() });
+    equal(unknown.pool.provenance, "unknown");
+    ok(!existsSync(join(empty, "usage-history.jsonl")));
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("cursor-usage banks its live reading and reuses the cache", async () => {
+  const home = mkdtempSync(join(tmpdir(), "cursor-command-"));
+  try {
+    const fetch = fakeFetch();
+    const opts = { env: { SWARM_HOME: home }, fetchImpl: fetch, write: () => {} };
+    equal(await cmdCursorUsage(["--cookie", "cursor-csrf-token=synthetic"], opts), 0);
+    equal(await cmdCursorUsage([], opts), 0);
+    equal(fetch.calls.length, 2);
+    equal(readFileSync(join(home, "usage-history.jsonl"), "utf8").trim().split("\n").length, 1);
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
 test("C1 both calls hit the dashboard API base with the cookie and csrf header", async () => {
