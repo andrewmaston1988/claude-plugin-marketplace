@@ -26,12 +26,9 @@ function windowEnd(record, { now, engineAlive, lastBeatMs, heartbeatMs }) {
   return lastBeatMs + 2 * heartbeatMs;
 }
 
-// Which listed processes belong to this leaf, with their depth below it. Kept: the root (born
-// within a second of the spawn); a live descendant of it born inside the window, by an unbroken
-// chain of parents; a process recorded in the leaf's tree whose creation time still matches; and
-// any live child of a recorded one. A parent younger than its child is a recycled pid, so the
-// child has no parent. `marked` holds processes whose environment proved them the leaf's: they
-// count as recorded. An orphan with neither record nor marker has no proof and is not kept.
+// Which listed processes belong to this leaf, with their depth below it: the root, a live
+// descendant born in the window by an unbroken parent chain, a recorded process, or one whose
+// environment `marked` it. A parent younger than its child is a recycled pid. No proof, not kept.
 function keptFor(record, procs, end, marked = []) {
   const via = new Map(); // pid -> "root" | "chain" | "lineage"
   for (const pid of marked) via.set(pid, "lineage");

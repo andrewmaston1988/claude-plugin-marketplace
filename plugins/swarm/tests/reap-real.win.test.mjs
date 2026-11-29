@@ -110,12 +110,9 @@ test("a run end spares an unrelated orphan tree born inside the leaf's window", 
   } finally { killAll(dir, rootPid); killAll(other, otherRoot); rmSync(dir, { recursive: true, force: true }); rmSync(other, { recursive: true, force: true }); }
 });
 
-// The Git Bash shape the heartbeat's lineage sample cannot see: `bash -c 'node … & sleep N'`
-// puts msys intermediates between the recorded shell chain and the node, and they live tens of
-// milliseconds. Here the leaf's own shell exits at once, leaving an inner bash and the node
-// whose parent chain no longer reaches the recorded root. With NO leaf-tree sample, only the
-// environment marker (SWARM_LEAF=1 plus the leaf's CORRELATION_ID, inherited by every
-// descendant) can prove the node is the leaf's.
+// The Git Bash shape the lineage sample cannot see: msys intermediates break the parent chain to
+// the recorded root, so with NO leaf-tree sample only the environment marker (SWARM_LEAF=1 plus
+// the leaf's CORRELATION_ID) can prove the backgrounded node is the leaf's.
 const bash = process.platform === "win32" ? spawnSync("where", ["bash"], { encoding: "utf8", windowsHide: true }).stdout?.split(/\r?\n/)[0]?.trim() : "";
 const bashSkip = skip || (!bash && "no Git Bash on PATH");
 

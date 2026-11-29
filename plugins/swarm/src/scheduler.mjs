@@ -384,7 +384,10 @@ export async function runPlan(plan, cfg, io = makeDefaultIo(), {
     ctx.offSignals();
     // Every leaf has settled: whatever one left running goes now, before collect and the
     // summary, so the run's worktrees are free to prune.
-    ctx.reapLeaves(null);
+    try { ctx.reapLeaves(null); } catch (err) {
+      // A failed sweep must not skip the engine release or the summary, nor replace the run's outcome.
+      try { appendRunLog(plan.resultsDir, { ts: new Date().toISOString(), event: "reap-failed", reason: String(err?.message ?? err), ids: [] }); } catch { /* log unwritable */ }
+    }
     // The run is over on every one of those exits, stop included — the claim goes
     // with it. A crash never reaches here; the next engine clears that lock itself.
     releaseEngine(plan.resultsDir, process.pid);

@@ -177,15 +177,9 @@ export function runTask(task, prompt, cfg, io, leafLog, { onTokens, onActivity, 
     const { argv, env, provider, runner, parser: parserName } = dispatch;
     const runnerDescriptor = runtime.runnerRegistry?.get?.(runner);
     const started = io.now();
-    // A leaf is a headless session: CORRELATION_ID is the marker every session hook
-    // honours to stay out of autonomous runs, and it yields to a caller's own value
-    // so a pipeline-launched swarm keeps its id. Its default names the run as well as the
-    // task, because task ids repeat across runs and a reap reads the id as a lineage proof.
-    // SWARM_LEAF never yields — a parent claiming to be a leaf would arm foreground-guard's
-    // deny — and is spread LAST, where neither env can unset it. SWARM_LEAF_GUARD/_PROJECT
-    // come from guardFor. SWARM_WRITE_GUARD_ROOTS is the Codex route to the same roots; it is
-    // set from the adapter's own dispatch env and never inherited, so a parent that armed a
-    // guard cannot widen a leaf's.
+    // An inherited CORRELATION_ID wins (a pipeline-launched swarm keeps its id); the default names
+    // the run too, since a reap reads the id as a lineage proof. SWARM_LEAF is spread LAST so no
+    // env can unset it.
     const leafEnv = {
       ...(io.env || process.env),
       CORRELATION_ID: (io.env || process.env).CORRELATION_ID || `swarm:${runtime.resultsDir ? `${basename(runtime.resultsDir)}:` : ""}${task.id}`,
