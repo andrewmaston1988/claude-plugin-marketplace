@@ -207,7 +207,20 @@ export async function cursorPreflight(readUsage, context = {}) {
   return { ok: true, usage };
 }
 
+// Default reader: banked through usage-cache, and each LIVE reading also feeds the
+// meter's history. Like Codex, it fetches only when the caller opted in (swarm usage,
+// preflight) — a plain roster read never reaches for the network. Lazy imports keep
+// cost.mjs out of this module's load graph.
+async function readCursorPool(context = {}) {
+  if (context.usageOptIn !== true) return null;
+  const { getCursorUsage } = await import("./cursor-usage.mjs");
+  const reading = await getCursorUsage({ env: context.env, fetch: context.fetch, force: context.force });
+  if (reading.pool.provenance === "live") (await import("./cost.mjs")).recordCursorReading(reading);
+  return reading;
+}
+
 export function createCursorProviderAdapter(options = {}) {
+  const readUsage = options.readUsage ?? readCursorPool;
   return {
     id: "cursor",
     runnerId: "cursor",
@@ -222,7 +235,8 @@ export function createCursorProviderAdapter(options = {}) {
     },
     capabilities: {
       discoverModels: (context = {}) => discoverCursorModels(context.config || {}, { ...options, ...context }),
-      preflight: (context = {}) => cursorPreflight(options.readUsage, context),
+      readUsage,
+      preflight: (context = {}) => cursorPreflight(readUsage, { ...context, usageOptIn: true }),
     },
   };
 }

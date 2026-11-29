@@ -116,7 +116,8 @@ test("C3b parseCurrentPeriod reads the same pool from the body alone", () => {
 
 test("C4 included fixture models carry tokens; auto and -fast are non-seatable rows", async () => {
   const r = await read(fakeFetch());
-  deepEqual(Object.keys(r.tokensByModel).sort(), ["grok-4.7", "grok-4.7-high", "grok-4.7-low", "grok-4.7-xhigh"]);
+  // Non-seatable rows keep their tokens so the pool arithmetic adds up; nonSeatable flags them.
+  deepEqual(Object.keys(r.tokensByModel).filter((m) => !r.nonSeatable.includes(m)).sort(), ["grok-4.7", "grok-4.7-high", "grok-4.7-low", "grok-4.7-xhigh"]);
   equal(r.tokensByModel["grok-4.7-xhigh"], 141216989);
   equal(r.tokensByModel["grok-4.7-high"], 43668121);
   equal(r.tokensByModel["grok-4.7"], 1390305);
@@ -146,7 +147,7 @@ test("C5 the seatable split follows the plan's rule for ids the fixture lacks", 
   equal(r.tokensByModel["cursor-grok-4.5-medium"], 3000);
   for (const m of ["cursor-grok-4.6-high-fast", "grok-4.7-high-500k", "gemini-3-pro"]) {
     ok(r.nonSeatable.includes(m), `${m} is non-seatable`);
-    ok(!(m in r.tokensByModel), `${m} has no seatable tokens`);
+    ok(m in r.tokensByModel, `${m} keeps its tokens as a non-seatable row`);
   }
 });
 

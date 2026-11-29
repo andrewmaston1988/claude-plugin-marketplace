@@ -286,13 +286,13 @@ test("coins: 1–5 log-spaced across one provider's range; a lone price reads 1;
 // meter charges a pool RISE between two readings in one cycle to the models
 // whose tokens rose in that interval. A cycle is identified by pool.resetAt, so
 // readings either side of a rollover are never differenced. Fixtures only, in
-// the shape the reader banks: { provider, fetchedAt, pool, tokensByModel }.
+// the shape recordCursorReading banks: { provider, fetchedAt, cycle, totalPercentUsed, tokensByModel }.
 
 const M = 1_000_000;
 const CYCLE_A = 1_800_000_000_000;
 const CYCLE_B = CYCLE_A + 7 * 24 * 3_600_000;
 const cur = (fetchedAt, resetAt, percentUsed, tokensByModel) => ({
-  provider: "cursor", fetchedAt, pool: { percentUsed, resetAt }, tokensByModel,
+  provider: "cursor", fetchedAt, cycle: String(resetAt), totalPercentUsed: percentUsed, tokensByModel,
 });
 const rowFor = (rows, model) => rows.find((r) => r.model === model);
 

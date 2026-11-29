@@ -8,6 +8,7 @@
 export const CURSOR_PROVIDER = "cursor";
 export const CURSOR_UNIT = "pool-percent/Mtok";
 export const MIN_CURSOR_DELTAS = 1;
+export const CURSOR_UNIT_LABEL = "pool-% per million tokens, relative to the cheapest measured Cursor model";
 
 // A live reading with a cycle and a percent is a snapshot; anything else (cached,
 // stale, unknown) never enters the history — it would difference a guess.
@@ -28,7 +29,8 @@ export function cursorSnapshot(reading, now = Date.now()) {
 // different cycles are never differenced, nor are ones where the pool or a
 // model's cumulative tokens fell (a reset the cycle key missed).
 export function cursorCostRows(snaps) {
-  const cur = snaps.filter((s) => s?.provider === CURSOR_PROVIDER).sort((a, b) => Date.parse(a.fetchedAt) - Date.parse(b.fetchedAt));
+  // History is append-only, so file order is chronological — no re-sort.
+  const cur = snaps.filter((s) => s?.provider === CURSOR_PROVIDER);
   const acc = new Map();
   const slot = (model, nonSeatable) => {
     if (!acc.has(model)) acc.set(model, { model, charge: 0, tokens: 0, deltas: 0, nonSeatable });
