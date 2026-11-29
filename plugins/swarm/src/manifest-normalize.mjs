@@ -165,6 +165,10 @@ export function normalizeTasks(rawTasks, { cwd, resultsDir, cfg, defaultTimeoutM
         if (!t.branch) branchScope = runScopeKey(resultsDir);
       }
     }
+    if (mcpOff.length && provider === "cursor") {
+      const problems = providerRegistry.get(provider).validateTask({ model: t.model, mcpOff, originalCwd, checkoutToplevel });
+      errors.push(...problems.map((problem) => `${l}: ${problem}`));
+    }
     // An integrate node owns the `into` tree, so it owns that tree's branch — and
     // a bare `swarm/<into>` makes two runs of one manifest seed the SAME branch:
     // the second run lands on the first run's kept tree and dies on a collision.

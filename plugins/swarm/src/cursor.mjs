@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import * as nodeFs from "node:fs";
+import { homedir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { runResult } from "./contracts.mjs";
 import { providerConfig } from "./providers.mjs";
@@ -65,10 +66,23 @@ export function buildCursorArgs(task, { tree, sessionId, prompt } = {}) {
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
 /** Contracts the CLI cannot express fail closed, each naming its reason. null when fine. */
-export function validateCursorTask(task) {
+export function validateCursorTask(task, { _readFileSync = nodeFs.readFileSync, _home = homedir() } = {}) {
   const problems = [];
   if (typeof task?.model !== "string" || !task.model.trim()) problems.push("Cursor tasks require a non-empty model");
-  if (task?.mcp?.off !== undefined || task?.mcpOff?.length) problems.push("Cursor cannot switch MCP off — ambient MCP servers always load; remove mcp.off");
+  const off = task?.mcpOff ?? task?.mcp?.off ?? [];
+  if (off.length) {
+    const repo = task.checkoutToplevel || task.originalCwd || task.cwd;
+    for (const file of [join(_home, ".cursor", "mcp.json"), ...(repo ? [join(repo, ".cursor", "mcp.json")] : [])]) {
+      try {
+        const config = JSON.parse(_readFileSync(file, "utf8"));
+        if (!isObject(config) || (config.mcpServers !== undefined && !isObject(config.mcpServers))) throw new Error("invalid mcpServers");
+        const overlap = off.filter((name) => Object.hasOwn(config.mcpServers || {}, name));
+        if (overlap.length) problems.push(`Cursor cannot switch MCP off: ${overlap.join(", ")} present in ${file}`);
+      } catch (error) {
+        if (error.code !== "ENOENT") problems.push(`Cannot read Cursor MCP config ${file}: ${error.message}`);
+      }
+    }
+  }
   if (task?.settings !== undefined) problems.push("Cursor has no per-leaf settings flag — remove settings");
   const tree = task?.cwd && task?.originalCwd && task?.checkoutToplevel
     ? resolve(task.cwd, relative(task.originalCwd, task.checkoutToplevel)) : task?.cwd;
@@ -178,7 +192,7 @@ export function createCursorProviderAdapter(options = {}) {
     enabled: (config) => providerConfig(config, "cursor").enabled === true,
     validateTask(task, context = {}) {
       const problems = [];
-      const problem = validateCursorTask(task);
+      const problem = validateCursorTask(task, options);
       if (problem) problems.push(...problem.split("; "));
       if (context.config && !providerConfig(context.config, "cursor").enabled) problems.push("Cursor provider is disabled");
       return problems;

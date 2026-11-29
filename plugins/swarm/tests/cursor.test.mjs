@@ -107,7 +107,6 @@ test("a valid task validates to null", () => {
 test("authored contracts the CLI cannot express fail validation, naming the reason", () => {
   const base = { model: "grok-4.7-low", prompt: "x" };
   const refused = [
-    ["mcp.off", { mcp: { off: ["blender"] } }, /mcp/i],
     ["settings", { settings: { env: { A: "1" } } }, /settings/i],
     ["typed write root", { writeRoots: [{ kind: "file", path: "C:/x/y.txt" }] }, /write/i],
     ["effort", { effort: "high" }, /effort/i],
