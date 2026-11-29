@@ -16,7 +16,10 @@ import { costObservation as validateCostObservation } from "./contracts.mjs";
 import { deriveCloudName } from "./discovery.mjs";
 import { dropSuperseded } from "./supersession.mjs";
 import { provenanceBanner } from "./usage.mjs";
+import { cursorSnapshot } from "./cost-cursor.mjs";
 import { RATE_CARD_SOURCES, rateCardBanner, rateCards, resolveRatePrice } from "./rate-card.mjs";
+
+export { CURSOR_PROVIDER, CURSOR_UNIT, MIN_CURSOR_DELTAS, cursorSnapshot, cursorCostRows } from "./cost-cursor.mjs";
 
 export function usageHistoryPath(env = process.env) {
   return join(swarmHome(env), "usage-history.jsonl");
@@ -27,6 +30,13 @@ export function usageHistoryPath(env = process.env) {
 export function appendSnapshot(snapshot, path = usageHistoryPath()) {
   mkdirSync(dirname(path), { recursive: true });
   appendFileSync(path, JSON.stringify(snapshot) + "\n", "utf8");
+}
+
+// Only a live reading is banked; cursorSnapshot returns null for anything else.
+export function recordCursorReading(reading, { now = Date.now(), path = usageHistoryPath() } = {}) {
+  const snap = cursorSnapshot(reading, now);
+  if (snap) appendSnapshot(snap, path);
+  return snap;
 }
 
 export function readSnapshots(path) {
