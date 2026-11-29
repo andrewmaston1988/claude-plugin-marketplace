@@ -13,6 +13,7 @@ import { cursorSnapshot, cursorCostRows, CURSOR_UNIT_LABEL } from "../src/cost.m
 import { cursorSectionLines } from "../scripts/cmd-cost.mjs";
 import { createCursorProviderAdapter } from "../src/cursor.mjs";
 import { cmdCursorUsage } from "../scripts/swarm.mjs";
+import { normalizeCursor, usageLines } from "../src/usage.mjs";
 
 const fixture = (name) =>
   JSON.parse(readFileSync(fileURLToPath(new URL(`./fixtures/cursor-usage/${name}`, import.meta.url)), "utf8"));
@@ -172,6 +173,11 @@ test("C3 the period fixture reads ~72.68% of the pool, resetting at billingCycle
   equal(r.error, undefined);
 });
 
+test("C3c usage renders fixture-derived Cursor pool as a whole percent", () => {
+  const usage = normalizeCursor({ pool: { ...parseCurrentPeriod(PERIOD), provenance: "live" } });
+  equal(parseCurrentPeriod(PERIOD).percentUsed, PERIOD.planUsage.totalPercentUsed);
+  equal(usageLines([usage])[0], "cursor weekly (account-wide): 73% — resets Fri 4 Dec, 13:02");
+});
 test("C3b parseCurrentPeriod reads the same pool from the body alone", () => {
   const p = parseCurrentPeriod(PERIOD);
   ok(Math.abs(p.percentUsed - PERIOD.planUsage.totalPercentUsed) < 0.01);

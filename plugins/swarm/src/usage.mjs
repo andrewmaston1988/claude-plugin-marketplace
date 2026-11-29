@@ -107,7 +107,7 @@ export function normalizeCursor(reading, options = {}) {
   const counted = typeof percentUsed === "number" && provenance !== "unknown";
   const error = reading.error;
   const reason = (typeof error === "string" ? error : error?.reason) || (counted ? undefined : "unreadable");
-  const limits = counted ? [limit("weekly", percentUsed, resetAt ?? null, "account-wide")] : [];
+  const limits = counted ? [limit("weekly", Math.round(percentUsed), resetAt ?? null, "account-wide")] : [];
   return {
     ...snapshot("cursor", [], { source: "cursor-usage", provenance, reason, asOf: reading.fetchedAt ?? options.asOf }),
     provider: "cursor",
