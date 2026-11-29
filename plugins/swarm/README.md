@@ -186,7 +186,7 @@ swarm run <plan.json | name> [--args '<json>'] [--force]    # execute; designed 
 swarm status <resultsDir> [--watch [--interval <secs>]]  # progress view; --mine lists this session's kept runs
 swarm status --mine       # list this session's finished runs still holding kept worktrees
 swarm wait <resultsDir> [--timeout <secs>]  # wait for settlement (exit 0 clean, 1 leaf not ok, 2 engine died, 3 timed out)
-swarm stop <resultsDir>    # cooperatively stop a live engine
+swarm stop <resultsDir>    # cooperatively stop a live engine; reaps every process its leaves started
 swarm prune <resultsDir> [--dry-run] [--discard-unlanded]  # destroy kept trees and branches
 swarm compact <path> [--dry-run]  # strip inline image bytes from leaf transcripts
 swarm mcp list [--json]    # list leaf MCP servers and off/on state
@@ -541,7 +541,20 @@ claim it (`engine.lock`) before starting, so a second engine — even `--force` 
 rather than double-driving the same leaf. The claim goes when the engine exits, `stop`
 included; an engine that crashes leaves its claim behind and the next `run` clears it (owner
 pid dead *and* heartbeat stale) with no manual step. `swarm stop <resultsDir>` ends a live
-engine first. A claim whose recorded pid reads alive but is not a swarm engine — a recycled
+engine first. A stop, a timeout, the low-memory valve and a run's end each reap every process a
+leaf started, orphans of an exited shell included, so the run's worktrees prune cleanly; each leaf's
+pid and lifetime are in `run.log` (`leaf-spawn`, `leaf-settle`), so a stop of a dead engine reaps
+them too. On Windows each heartbeat takes one background process listing and logs a leaf's new
+descendants as `leaf-tree`; the reap kills the leaf, its live descendants, and the processes
+`leaf-tree` recorded (creation time must still match, so a recycled pid is spared). Every leaf
+also carries `SWARM_LEAF=1` and a `CORRELATION_ID` (`swarm:<run id>:<task id>` unless the caller
+set one), which its descendants inherit; the reap reads that environment from each process born in
+the leaf's window and kills one that carries both, so a Git Bash `node … &` the sampler never saw
+still dies. A process whose environment cannot be read, or a leaf that scrubs its environment, is
+left to the lineage rules. An orphan with neither a record nor the marker is left alone. A leaf's window is bounded: its settle, else its engine epoch's
+end, else the last heartbeat plus two; a run end records `leaf-settle` for each leaf it reaps. If
+the process listing fails the reap falls back to killing the leaf process only and says which
+leaves' descendants may remain. A claim whose recorded pid reads alive but is not a swarm engine — a recycled
 pid — is never cleared automatically; delete `<resultsDir>/engine.lock` with no engine running.
 
 `status <resultsDir>` renders the same roster read-only (`--watch` for live repaint). Past

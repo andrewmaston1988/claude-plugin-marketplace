@@ -3,16 +3,21 @@
 import { resolve, basename } from "node:path";
 import { getConfig, enginePath } from "../src/config.mjs";
 import { runLiveness, readRun, ALIVE_STATES } from "../src/runlog.mjs";
+import { readLeafRecords } from "../src/leaf-records.mjs";
+import { reapLeaves, reapAndLog, fallbackWarning, REAP_BUDGET_MS } from "../src/reap.mjs";
 import { registeredForRun, makeGit, reposFromManifest } from "../src/prune.mjs";
 import { formatKeptWorktrees, stopPath, appendRunLog, writeSummary, resultPath } from "../src/results.mjs";
 import { addTokens, emptyTokens } from "../src/stream.mjs";
 import { out, err } from "../src/ui.mjs";
 
-// Dead engine: no live process to signal, so nothing is killed. The run-stop
-// event + summary are the only record — read straight from disk (readRun),
+// Dead engine: no live process to signal, so the leaves it recorded are reaped here — a
+// dead engine is the only chance to reach a tree it left running. The run-stop
+// event + summary are the record — read straight from disk (readRun),
 // mirroring the shape runPlan itself writes so every reader treats the two
 // the same way.
-async function recordDeadEngineStop(dir, cfg) {
+async function recordDeadEngineStop(dir, cfg, { reap, abortedMs, heartbeatMs }) {
+  const records = readLeafRecords(dir, { heartbeatMs }).records;
+  const reaped = records.length ? reapAndLog({ reap }, dir, records, { engineAlive: false, lastBeatMs: abortedMs, heartbeatMs }) : { killed: [], failure: null };
   appendRunLog(dir, { ts: new Date().toISOString(), event: "run-stop", reason: "dead-engine" });
   const run = readRun(dir);
   const tasks = run.tasks.map((t) => ({
@@ -46,7 +51,9 @@ async function recordDeadEngineStop(dir, cfg) {
   };
   writeSummary(dir, summary);
   const stopped = tasks.filter((t) => t.state === "failed:stopped").map((t) => t.id);
-  out(`swarm: ${dir} — engine appears dead (stale heartbeat, no summary). Recorded run-stop; no process touched.`);
+  const touched = reaped.killed.length ? `reaped ${[...new Set(reaped.killed.map((k) => k.id))].join(", ")} (pid ${reaped.killed.map((k) => k.pid).join(", ")})` : "no process touched";
+  out(`swarm: ${dir} — engine appears dead (stale heartbeat, no summary). Recorded run-stop; ${touched}.`);
+  if (reaped.failure) out(fallbackWarning(reaped.failure.ids, reaped.failure.reason));
   out(`marked failed:stopped: ${stopped.length ? stopped.join(", ") : "(none — every leaf had already settled)"}`);
   if (worktreesKept.length) {
     // The printer names the engine to run next; it is swarm.mjs whoever called this.
@@ -55,27 +62,33 @@ async function recordDeadEngineStop(dir, cfg) {
   return 0;
 }
 
-export async function cmdStop(rest) {
+// reap is injectable so a test never kills a real process.
+export async function cmdStop(rest, { reap = reapLeaves } = {}) {
   const dir = resolve(rest[0]);
   const cfg = getConfig();
   const heartbeatMs = Math.max(50, (cfg.heartbeatSecs ?? 15) * 1000);
   const live = runLiveness(dir, { heartbeatMs });
   if (live.finishedMs != null) { err(`swarm: ${dir} already finished — nothing to stop.`); return 1; }
   if (live.stoppedMs != null) { err(`swarm: ${dir} already stopped — nothing to stop.`); return 1; }
-  if (live.abortedMs != null) return await recordDeadEngineStop(dir, cfg);
+  if (live.abortedMs != null) return await recordDeadEngineStop(dir, cfg, { reap, abortedMs: live.abortedMs, heartbeatMs });
 
   const { writeFileSync } = await import("node:fs");
   writeFileSync(stopPath(dir), "");
   const pollMs = heartbeatMs / 2;
-  const deadline = Date.now() + heartbeatMs * 2;
+  // Two beats to notice the stop file, plus the longest the engine can spend reaping.
+  const waitMs = heartbeatMs * 2 + REAP_BUDGET_MS;
+  const deadline = Date.now() + waitMs;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, pollMs));
     const l = runLiveness(dir, { heartbeatMs });
     if (l.finishedMs != null || l.stoppedMs != null) {
       out(`swarm: ${dir} stopped.`);
+      // The engine reaped its own leaves; when that fell back it logged whose descendants may remain.
+      const { reapFailed } = readLeafRecords(dir);
+      if (reapFailed.length) out(fallbackWarning(reapFailed));
       return 0;
     }
   }
-  err(`swarm: engine did not respond within ${Math.round((heartbeatMs * 2) / 1000)}s — if it is wedged, end its process and run stop again to record it.`);
+  err(`swarm: engine did not respond within ${Math.round(waitMs / 1000)}s — if it is wedged, end its process and run stop again to record it.`);
   return 1;
 }

@@ -104,7 +104,8 @@ export function readRunLog(content, { now = Date.now() } = {}) {
       children.set(entry.id, rows.map((r) => r.id));
       continue;
     }
-    if (!entry.id) continue;
+    // A lineage sample is the engine's, not the leaf's: it must not read as the leaf being active.
+    if (!entry.id || entry.event === "leaf-tree") continue;
     const row = roster.find((item) => item.id === entry.id);
     if (row) {
       if (entry.event === "fallback") {

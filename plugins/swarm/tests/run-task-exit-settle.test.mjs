@@ -84,11 +84,11 @@ test("error after exit settles as a spawn error", { timeout: 500 }, async () => 
   equal(result.errorCode, "ENOENT");
 });
 
-test("timeout kills the tree and preserves an exit code during drain", { timeout: 500 }, async () => {
+test("timeout reaps the leaf and preserves an exit code during drain", { timeout: 500 }, async () => {
   let killed;
   // exit lands at 25 ms, INSIDE a drain the 10 ms timeout already armed.
   const { io } = childIo((child) => setTimeout(() => child.emit("exit", 9), 25));
-  const result = await held(run({ ...io, exitDrainMs: 60, killTree: (child) => { killed = child; } }, 10));
+  const result = await held(run({ ...io, exitDrainMs: 60, reap: (_records, { children }) => { killed = children.get("exit-settle"); return { killed: [], failure: null }; } }, 10));
   ok(killed);
   equal(result.timedOut, true);
   equal(result.exit, 9);
@@ -104,7 +104,7 @@ test("an exit before the deadline settles as success, never as a timeout", { tim
     child.stdout.emit("data", terminal);
     setTimeout(() => child.emit("exit", 0), 5);
   });
-  const result = await held(run({ ...io, exitDrainMs: 250, killTree: () => { killCalls++; } }, 100));
+  const result = await held(run({ ...io, exitDrainMs: 250, reap: () => { killCalls++; return { killed: [], failure: null }; } }, 100));
   equal(result.ok, true);
   ok(!result.timedOut);
   equal(result.exit, 0);

@@ -2,7 +2,7 @@
 // failure classification, the stop valve's pick, and the one dispatch path.
 import { freemem } from "node:os";
 import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { spawn as nodeSpawn, spawnSync as nodeSpawnSync } from "node:child_process";
 import { toSpawnable, buildDispatch } from "../dispatch.mjs";
 import { strictSchema } from "../native-schema.mjs";
@@ -15,6 +15,9 @@ import { matchQuota, DEFAULT_QUOTA_PATTERNS } from "../quota.mjs";
 import { normalizeForCompare } from "../roots.mjs";
 import { hasWriteTools, resolveWorktreeName, leafWriteGuardRoots } from "../manifest-task-policy.mjs";
 import { loopStallMs, nextStallCredit } from "./loop-stall.mjs";
+import { appendRunLog } from "../runlog-append.mjs";
+import { reapAndLog, reapLeaves } from "../reap.mjs";
+import { listProcessesAsync } from "../process-listing.mjs";
 
 const RATE_LIMIT_RE = /rate.?limit|429|too many requests/i;
 const EXIT_DRAIN_MS = 2000;
@@ -35,6 +38,9 @@ export function makeDefaultIo({ platform = process.platform, spawnSync = nodeSpa
         try { child.kill(); } catch { /* already gone */ }
       }
     },
+    reap: (records, opts) => reapLeaves(records, { platform, spawnSync, ...opts }),
+    // Only Windows samples lineage; POSIX leaves are their own process group.
+    listProcesses: platform === "win32" ? () => listProcessesAsync() : undefined,
     exitDrainMs: EXIT_DRAIN_MS,
     fetch: (...a) => globalThis.fetch(...a),
     now: () => Date.now(),
@@ -171,28 +177,26 @@ export function runTask(task, prompt, cfg, io, leafLog, { onTokens, onActivity, 
     const { argv, env, provider, runner, parser: parserName } = dispatch;
     const runnerDescriptor = runtime.runnerRegistry?.get?.(runner);
     const started = io.now();
+    // An inherited CORRELATION_ID wins (a pipeline-launched swarm keeps its id); the default names
+    // the run too, since a reap reads the id as a lineage proof. SWARM_LEAF is spread LAST so no
+    // env can unset it.
+    const leafEnv = {
+      ...(io.env || process.env),
+      CORRELATION_ID: (io.env || process.env).CORRELATION_ID || `swarm:${runtime.resultsDir ? `${basename(runtime.resultsDir)}:` : ""}${task.id}`,
+      ...env,
+      SWARM_WRITE_GUARD_ROOTS: env.SWARM_WRITE_GUARD_ROOTS ?? "",
+      SWARM_LEAF: "1",
+      ...(task.leafGuard && { SWARM_LEAF_GUARD: task.leafGuard.command, SWARM_LEAF_GUARD_PROJECT: task.leafGuard.name }),
+    };
     let child;
     try {
       child = io.spawn(argv[0], argv.slice(1), {
         cwd: task.cwd,
-        // A leaf is a headless session: CORRELATION_ID is the marker every session hook
-        // honours to stay out of autonomous runs, and it yields to a caller's own value
-        // so a pipeline-launched swarm keeps its id. SWARM_LEAF never yields — a parent
-        // claiming to be a leaf would arm foreground-guard's deny — and is spread LAST,
-        // where neither env can unset it. SWARM_LEAF_GUARD/_PROJECT come from guardFor.
-        // SWARM_WRITE_GUARD_ROOTS is the Codex route to the same roots; it is set from
-        // the adapter's own dispatch env and never inherited, so a parent that armed a
-        // guard cannot widen a leaf's.
-        env: {
-          ...(io.env || process.env),
-          CORRELATION_ID: (io.env || process.env).CORRELATION_ID || `swarm:${task.id}`,
-          ...env,
-          SWARM_WRITE_GUARD_ROOTS: env.SWARM_WRITE_GUARD_ROOTS ?? "",
-          SWARM_LEAF: "1",
-          ...(task.leafGuard && { SWARM_LEAF_GUARD: task.leafGuard.command, SWARM_LEAF_GUARD_PROJECT: task.leafGuard.name }),
-        },
+        env: leafEnv,
         windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"],
+        // Its own process group, so a reap can kill whatever the leaf left running (POSIX).
+        detached: process.platform !== "win32",
       });
     } catch (e) {
       // same contract as settle(): the log is durable before the task resolves
@@ -204,6 +208,14 @@ export function runTask(task, prompt, cfg, io, leafLog, { onTokens, onActivity, 
       else done();
       return;
     }
+    // Recorded so a stop (even from a later process, after this engine died) can find the tree.
+    const record = child.pid && runtime.resultsDir ? { id: task.id, pid: child.pid, startedMs: started, corr: leafEnv.CORRELATION_ID } : null;
+    // A log that cannot be written must not lose the child: the reap still has the live handle.
+    const logLeaf = (fields) => {
+      if (!record) return;
+      try { appendRunLog(runtime.resultsDir, { ts: new Date().toISOString(), ...fields }); } catch { /* record only */ }
+    };
+    logLeaf({ event: "leaf-spawn", ...record });
     onChild?.(child);
     let raw = "";
     let stdout = "", stderr = "";
@@ -276,7 +288,7 @@ export function runTask(task, prompt, cfg, io, leafLog, { onTokens, onActivity, 
         }
         timedOut = true;
         armDrain();
-        try { (io.killTree ?? ((c) => c.kill()))(child); } catch { /* best effort */ }
+        try { reapAndLog(io, runtime.resultsDir, record ? [record] : [], { children: new Map([[task.id, child]]) }); } catch { /* best effort */ }
       }, ms);
       if (timer.unref) timer.unref();
     };
@@ -297,6 +309,7 @@ export function runTask(task, prompt, cfg, io, leafLog, { onTokens, onActivity, 
       logFilter.end();
       clearTimeout(timer);
       clearTimeout(drain);
+      logLeaf({ event: "leaf-settle", id: task.id, settledMs: io.now() });
       parser.end();
       if (errMsg) raw += (raw ? "\n" : "") + errMsg;
       const parsed = parser.result();
