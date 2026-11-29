@@ -1,7 +1,7 @@
 # swarm — alternative-model fan-out engine
 
 A Claude Code session authors a JSON manifest; swarm dispatches each task via the enabled
-provider registry — capable Ollama `:cloud` models, opt-in Codex app-server models, or Claude
+provider registry — capable Ollama `:cloud` models, opt-in Codex app-server and Cursor Agent models, or Claude
 models via plain `claude -p` — runs the dependency graph in the background, and compresses
 results through a digest so the session never swallows raw output.
 
@@ -50,7 +50,7 @@ their defaults — `setup` walks the ones worth touching. `allowedRoots`,
 `quotaUsageUrl`, `costWarn`/`costWarnUsd`/`costWarnTokens`, `providers.codex.additionalDirs`
 and `providers.codex.appServerArgs` are optional keys with no shipped default; without roots
 configured, dispatch is denied, and money is off unless enabled.
-Swarm never manages credentials; auth is your provider app's ambient sign-in.
+Provider CLI auth uses the provider app's sign-in; usage cookies are stored separately.
 
 **Provenance:** every fetched figure (`validate`, `run`, `models`, `ollama-usage`) says
 where it came from. A failed live fetch (expired cookie, network, timeout) still shows the
@@ -113,7 +113,7 @@ authoritative — the flags it is given ARE the new state, so a repo not passed 
 
 **Requirements:** Node and `claude` on PATH for Claude leaves. Ollama `:cloud` rows need a
 recent Ollama with `/api/experimental/model-recommendations` (~v0.23+); Codex rows are opt-in
-and need the configured `codex` app-server command.
+and need the configured `codex` app-server command. Cursor is opt-in under `providers.cursor.enabled`; its Agent CLI must be installed and signed in. See [setup](skills/swarm/references/setup.md) for its catalog and usage cookie. Cursor leaves always require a worktree and reject unsupported settings, effort, context windows and narrower write roots; see [manifest fields](skills/swarm/manifest-fields.md).
 
 ## Install
 
@@ -625,6 +625,12 @@ warns, and exits 0.
 independent of your provider app's own tooling. First run: `swarm ollama-usage --cookie
 '<value>'` saves it and fetches immediately; later calls reuse it. Exits 1 at 100% weekly,
 falls back to cache when the cookie is expired or missing.
+
+**`swarm cursor-usage`** saves a grok.com Cookie header with `--cookie '<value>'` and
+reads the account-wide Cursor pool. Expired or unreadable cookies need re-saving; a failed
+reading is unknown, not zero. Cursor's cost meter fits pool usage against per-model token
+changes, so rows without enough measurements are unmeasured. The shared account pool also
+includes editor use.
 
 Both commands share `src/usage.mjs`, also consulted by the ultraswarm hook, so a reading
 reads identically everywhere. Nothing arms itself — a provider is read only when

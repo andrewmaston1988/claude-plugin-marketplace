@@ -5,9 +5,8 @@ these fields; the decision of *whether* to use them lives in SKILL.md.
 
 ### Where a leaf runs — the write tools decide
 
-**A leaf that can write gets its own tree; a leaf that cannot reads the live repo.** Nothing
-declares this — `allowedTools` already says which a leaf is, and a second field saying the
-same thing is a second field to disagree with.
+**A leaf that can write gets its own tree; a leaf that cannot reads the live repo.** For
+Claude, Ollama and Codex, `allowedTools` determines this. Cursor always counts as a writer.
 
 Defaults vary by runner: Claude and Ollama get `Read,Grep,Glob,Skill` plus the machine's MCP servers, minus `mcp.off` unless the repo's `projects[].mcp.on` or the task's own `allowedTools` turns one back on; Codex gets `Read,Grep,Glob`. An explicit `allowedTools` list replaces that default. It is only an allow-list: under `bypassPermissions`, unlisted tools can still run. A deny rule is the other half, and it is path-aware — `Tool(specifier)` form, so `Edit(//secrets/**)` holds in every permission mode — but no path rule can see `Bash`, which reaches any file through a shell command. Swarm passes no deny rules itself, so only a matching `projects[].hooks.preToolUse` guard denies the `Bash` route mechanically.
 
@@ -80,7 +79,7 @@ remove edit tools, or rename the task if it is meant to write.
 `provider` is **required** on every leaf — Claude ones too — and nothing is inferred:
 not from the model name, not from the discovery cache, and there is no Ollama fallback.
 A leaf without it fails `validate` with the fix and an example. `provider` is one of
-`claude`, `ollama`, `codex` (or a registered provider). Compute, integrate and manifest
+`claude`, `ollama`, `codex`, `cursor` (or a registered provider). Compute, integrate and manifest
 nodes spawn no leaf and take none.
 
 ```json
@@ -112,9 +111,17 @@ get the same leaf write guard as Claude writers: `apply_patch` is confined to th
 worktree plus `outputDir` after the operator trusts swarm hooks in an interactive Codex
 session; shell writes stay unguarded on both hosts.
 
+Cursor leaves always write and require a scheduler worktree. Cursor rejects `settings` (no
+per-leaf settings flag), `effort` (choose the effort in the model id), and `contextWindow`
+(no control). It also rejects `writeRoots` that do not designate the whole tree or output
+directory, because it cannot confine writes more tightly. An `mcp.off` server is refused
+when it overlaps a server in `~/.cursor/mcp.json` or the repo's `.cursor/mcp.json`, because
+Cursor cannot switch it off.
+
+
 ### Effort — `effort`
 
-`effort` is optional. Every dispatching leaf receives an explicit effort: the manifest
+`effort` is optional for other runners; Cursor rejects it and uses the model id instead. Every other dispatching leaf receives an explicit effort: the manifest
 value wins, otherwise the model's provider-declared default is used, otherwise swarm
 uses `"medium"`. When the provider declares an effort list, swarm rejects a value that
 is not in that list; undeclared models accept any non-empty effort.
