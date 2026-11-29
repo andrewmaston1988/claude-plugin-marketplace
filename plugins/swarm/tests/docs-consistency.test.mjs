@@ -152,11 +152,27 @@ test("setup walks leaf MCP servers through swarm mcp set", () => {
   ok(/^### Stage 7e —/m.test(setup), "Stage 7e must be a stage the walk reaches");
 });
 
-test("setup's projects row describes the optional hooks and mcp keys", () => {
+test("setup walks leaf plugins through swarm plugins set", () => {
   const setup = read("setup.md");
-  ok(setup.includes("{ name, hooks?, mcp? }"), "the projects appendix row must describe all three fields");
+  for (const needle of [
+    "swarm plugins list --json",
+    "swarm plugins set --off",
+    "Do any other repos get the turned-off plugins?",
+    "--repo <repo>=<plugins>",
+    "swarm@",
+    "An empty answer is a real answer",
+  ]) {
+    ok(setup.includes(needle), `setup.md must keep: ${needle}`);
+  }
+  ok(/^### Stage 7f —/m.test(setup), "Stage 7f must be a stage the walk reaches");
+});
+
+test("setup's projects row describes the optional hooks, mcp and plugins keys", () => {
+  const setup = read("setup.md");
+  ok(setup.includes("{ name, hooks?, mcp?, plugins? }"), "the projects appendix row must describe all four fields");
   ok(setup.includes("| `mcp` |"), "the appendix must carry its own `mcp` row");
-  ok(setup.includes("Stage 7e"), "the projects row must point at the MCP stage");
+  ok(setup.includes("| `plugins` |"), "the appendix must carry its own `plugins` row");
+  ok(setup.includes("Stage 7e") && setup.includes("Stage 7f"), "the projects row must point at the MCP and plugin stages");
 });
 
 test("row 13: README names the port nudge and that pruneNudge silences both", () => {

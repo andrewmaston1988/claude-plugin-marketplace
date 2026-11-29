@@ -69,7 +69,11 @@ with write tools also occupies. The one tree it may name is its own, seeded by a
 `integrate` node — the verifier must be ordered after that node. A verifier holding `Bash` can
 inspect commits, but it runs in that private tree; a read-only one gets no tree at all and reads
 the live repo it was pointed at. The shape is spelled out in *How a verifier link works* in
-`swarm:executing-swarms`. The only accepted role value is the string `"verifier"`; any other
+`swarm:executing-swarms`. On a Claude or Ollama verifier the engine also passes `--tools` — its
+`allowedTools` as bare names, plus `ToolSearch` (and `StructuredOutput` with `returns`) — and
+`--disable-slash-commands` unless `Skill` is listed, so it loads only the tools it uses; a writer
+keeps the full built-in set. Every Claude and Ollama leaf runs with `outputStyle: "default"`, and
+the config's `plugins.off` (minus its repo's `projects[].plugins.on`) is off in it. The only accepted role value is the string `"verifier"`; any other
 value is refused. A task without `role` whose id starts with `verify-`, `review-` or `judge-`
 warns when it holds edit tools or names a workspace also named by a writer. Add the role and
 remove edit tools, or rename the task if it is meant to write.
