@@ -113,7 +113,7 @@ export function normalizeCursor(reading, options = {}) {
     provider: "cursor",
     state: !counted ? "unknown" : percentUsed >= 100 ? "exhausted" : "ok",
     limits,
-    refresh: `    Refresh: re-save the Cursor cookie${reading.cookiePath ? ` (writes ${reading.cookiePath})` : ""}, then swarm usage --provider cursor`,
+    refresh: "    Refresh: swarm cursor-usage --cookie '<value>'",
     ...(reading.tokensByModel && { tokensByModel: reading.tokensByModel }),
     ...(reading.nonSeatable && { nonSeatable: reading.nonSeatable }),
   };

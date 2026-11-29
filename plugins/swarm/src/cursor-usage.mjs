@@ -2,8 +2,9 @@
 // operator's cookie, parsed to a pool reading plus per-model tokens. Mirrors
 // ollama-usage.mjs: cookie in its own file under the swarm home (never config.json),
 // any failure is provenance "unknown" (never 0%), banked through usage-cache.
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, mkdirSync, writeFileSync, renameSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { dirname, join } from "node:path";
 import { swarmHome } from "./config.mjs";
 import { usageCachePath, usageReading, recordUsageError } from "./usage-cache.mjs";
 
@@ -64,6 +65,19 @@ export function parseDailyUsage(json) {
 }
 
 const csrfOf = (cookie) => /(?:^|;\s*)cursor-csrf-token=([^;]+)/.exec(cookie)?.[1] ?? null;
+
+export function saveCursorCookie(cookieFile, value) {
+  const cookie = String(value ?? "").trim().replace(/^cookie:\s*/i, "").trim();
+  if (!csrfOf(cookie)) throw new Error("Cookie must contain a non-empty cursor-csrf-token cookie.");
+  mkdirSync(dirname(cookieFile), { recursive: true });
+  const tmp = `${cookieFile}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(tmp, cookie + "\n", { encoding: "utf8", mode: 0o600, flag: "wx" });
+    renameSync(tmp, cookieFile);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
 
 async function post(fetchFn, path, body, cookie, timeoutMs) {
   const controller = new AbortController();
