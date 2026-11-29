@@ -100,7 +100,9 @@ test("the low-memory valve reaps the newest leaf instead of bare-killing it", as
     const p = plan(dir, [task("a", { timeoutMs: 60000 }), task("b", { timeoutMs: 60000 })]);
     const run = runPlan(p, { ...CFG, heartbeatSecs: 0.05, concurrency: 2, minFreeMemMb: 0, valveFreeMemMb: 100 }, io);
     await run;
-    ok(io.reaps.some((x) => x.records.some((r) => r.id === "b")), "the newest leaf was reaped");
+    const valve = io.reaps.find((x) => x.records.some((r) => r.id === "b"));
+    ok(valve, "the newest leaf was reaped");
+    equal(valve.opts.killFirst, true, "the live child dies before the sweep starts");
     equal(state.bare, 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -122,5 +124,35 @@ test("the run end reaps every recorded leaf, earlier epochs included, before the
     deepEqual(last.records.map((x) => x.id).sort(), ["a", "old"]);
     ok(last.records.find((x) => x.id === "a").settledMs != null, "the settled leaf's window is closed");
     equal(reapsAtSummary, io.reaps.length, "every reap happened before writeSummary");
+    equal(last.opts.engineAlive, true);
+    ok(last.opts.lastBeatMs > 0 && last.opts.heartbeatMs === 50, JSON.stringify(last.opts));
+    const old = last.records.find((x) => x.id === "old");
+    ok(Number.isFinite(old.endMs) && old.endMs <= Date.now(), "an earlier epoch's unsettled leaf has a bounded window, never now");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the run end records a reaping leaf-settle for every leaf it swept, so a later epoch skips them", async () => {
+  const dir = tmp();
+  try {
+    const { io } = guardedIo(fakeSpawnFactory(fast));
+    const p = plan(dir, [task("a")]);
+    mkdirSync(p.resultsDir, { recursive: true });
+    appendFileSync(join(p.resultsDir, "run.log"), `${JSON.stringify({ event: "leaf-spawn", id: "old", pid: 777_777, startedMs: 1 })}
+`);
+    await runPlan(p, { ...CFG, heartbeatSecs: 0.05 }, io);
+    const reaped = logOf(p).filter((e) => e.event === "leaf-settle" && e.reaped);
+    deepEqual(reaped.map((e) => e.id).sort(), ["a", "old"]);
+    ok(reaped.every((e) => Number.isFinite(e.settledMs)));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a run end whose sweep fell back marks nothing reaped, so a later reap retries", async () => {
+  const dir = tmp();
+  try {
+    const { io } = guardedIo(fakeSpawnFactory(fast));
+    io.reap = (records) => ({ killed: [], failure: { reason: "powershell: ETIMEDOUT", ids: records.map((r) => r.id) } });
+    const p = plan(dir, [task("a")]);
+    await runPlan(p, { ...CFG, heartbeatSecs: 0.05 }, io);
+    equal(logOf(p).filter((e) => e.reaped).length, 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

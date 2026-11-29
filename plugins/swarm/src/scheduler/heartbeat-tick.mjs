@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { startHeartbeat } from "../heartbeat.mjs";
 import { stopPath } from "../results.mjs";
 import { pickNewestRunning } from "./run-task.mjs";
+import { createTreeSampler } from "./leaf-tree-sampler.mjs";
 
 export function createHeartbeatTick(ctx) {
   const { cfg, plan } = ctx;
@@ -14,16 +15,18 @@ export function createHeartbeatTick(ctx) {
   // tick even between state changes. unref'd — never holds the process open.
   const heartbeatMs = Math.max(50, (cfg.heartbeatSecs ?? 15) * 1000);
   const beat = startHeartbeat(plan.resultsDir, ctx.started, heartbeatMs);
+  const sampleTrees = createTreeSampler(ctx);
   const heartbeat = setInterval(() => {
     if (!ctx.stopRequested && existsSync(stopPath(plan.resultsDir))) ctx.requestStop("stop-file");
     // Valve (D4): a deliberate, targeted kill — cheaper than the whole run
     // dying to an OOM. Only when there is a second running leaf to fall back
     // to; children.get may already be gone if it settled between ticks.
+    sampleTrees();
     if (ctx.running.size > 1 && ctx.memLow(cfg.valveFreeMemMb)) {
       const newest = pickNewestRunning([...ctx.running.keys()], ctx.state, ctx.startedAt, ctx.children);
       if (newest !== undefined) {
         ctx.memoryStopped.add(newest);
-        ctx.reapLeaves([newest]);
+        ctx.reapLeaves([newest], { killFirst: true });
       }
     }
     // Re-drive (D3): once memory has recovered past the floor, OR nothing is

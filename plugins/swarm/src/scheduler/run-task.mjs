@@ -17,6 +17,7 @@ import { hasWriteTools, resolveWorktreeName, leafWriteGuardRoots } from "../mani
 import { loopStallMs, nextStallCredit } from "./loop-stall.mjs";
 import { appendRunLog } from "../runlog-append.mjs";
 import { reapAndLog, reapLeaves } from "../reap.mjs";
+import { listProcessesAsync } from "../process-listing.mjs";
 
 const RATE_LIMIT_RE = /rate.?limit|429|too many requests/i;
 const EXIT_DRAIN_MS = 2000;
@@ -38,6 +39,8 @@ export function makeDefaultIo({ platform = process.platform, spawnSync = nodeSpa
       }
     },
     reap: (records, opts) => reapLeaves(records, { platform, spawnSync, ...opts }),
+    // Only Windows samples lineage; POSIX leaves are their own process group.
+    listProcesses: platform === "win32" ? () => listProcessesAsync() : undefined,
     exitDrainMs: EXIT_DRAIN_MS,
     fetch: (...a) => globalThis.fetch(...a),
     now: () => Date.now(),

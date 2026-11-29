@@ -16,7 +16,7 @@ import { out, err } from "../src/ui.mjs";
 // mirroring the shape runPlan itself writes so every reader treats the two
 // the same way.
 async function recordDeadEngineStop(dir, cfg, { reap, abortedMs, heartbeatMs }) {
-  const records = readLeafRecords(dir).records;
+  const records = readLeafRecords(dir, { heartbeatMs }).records;
   const reaped = records.length ? reapAndLog({ reap }, dir, records, { engineAlive: false, lastBeatMs: abortedMs, heartbeatMs }) : { killed: [], failure: null };
   appendRunLog(dir, { ts: new Date().toISOString(), event: "run-stop", reason: "dead-engine" });
   const run = readRun(dir);

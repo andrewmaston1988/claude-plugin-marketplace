@@ -32,13 +32,19 @@ export function createRunIdentity(ctx) {
   };
   // Reap the named live leaves (or, with no ids, every leaf the run ever recorded): a bare
   // child.kill() ends one process and leaves its tree. A fallback is said out loud, since
-  // the descendants it could not reach are the operator's to find.
-  const reapLeaves = (ids) => {
+  // the descendants it could not reach are the operator's to find. A run-end sweep that
+  // succeeded is logged per leaf, so a later epoch does not sweep the same leaf again.
+  const heartbeatMs = Math.max(50, (cfg.heartbeatSecs ?? 15) * 1000);
+  const reapLeaves = (ids, { killFirst = false } = {}) => {
     const open = ids ?? null;
-    const records = readLeafRecords(plan.resultsDir).records.filter((r) => open === null || (open.includes(r.id) && r.settledMs === undefined));
+    const records = readLeafRecords(plan.resultsDir, { heartbeatMs }).records.filter((r) => open === null || (open.includes(r.id) && r.settledMs === undefined));
     const children = new Map((open ?? []).filter((id) => ctx.children.has(id)).map((id) => [id, ctx.children.get(id)]));
-    const result = reapAndLog(ctx.io, plan.resultsDir, records, { children });
+    const now = ctx.io.now();
+    const result = reapAndLog(ctx.io, plan.resultsDir, records, { children, killFirst, engineAlive: true, lastBeatMs: now, heartbeatMs });
     if (result.failure) ctx.io.stdout(fallbackWarning(result.failure.ids, result.failure.reason));
+    else if (open === null) {
+      for (const r of records.filter((x) => !x.reaped)) appendRunLog(plan.resultsDir, { ts: new Date(now).toISOString(), event: "leaf-settle", id: r.id, settledMs: now, reaped: true });
+    }
     return result;
   };
   const onSignal = (sig) => () => requestStop(`signal:${sig}`);
