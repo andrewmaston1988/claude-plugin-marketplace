@@ -423,7 +423,7 @@ export function costRowsFor(provider, { models = [], snaps = [], cards = rateCar
   const card = cards[provider];
   if (card) return rateCardRows(card, models);
   if (provider === METER_PROVIDER) return ollamaCloudCostRows(snaps);
-  if (provider === CURSOR_PROVIDER) return cursorCostRows(snaps);
+  if (provider === CURSOR_PROVIDER) return cursorCostRows(snaps, models);
   return [];
 }
 

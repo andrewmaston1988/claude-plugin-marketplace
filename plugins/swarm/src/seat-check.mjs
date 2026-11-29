@@ -10,7 +10,7 @@ import { modelRoster, providerEnabled, visibleProviderModels } from "./roster.mj
 import { collapseRoster } from "./discovery.mjs";
 import { defaultProviderRegistry } from "./default-providers.mjs";
 import { providerConfig } from "./providers.mjs";
-import { costSettings, meterCostRows } from "./cost-settings.mjs";
+import { costSettings, seatCostRows } from "./cost-settings.mjs";
 import { readRows, scoresPath } from "./scores.mjs";
 import { seatRefusals, seatReport, seatableFrontier } from "./seats.mjs";
 
@@ -83,8 +83,9 @@ export async function seatCheck(plan, cfg) {
   if (!models.length) return { lines: [], refusals: [] };
   const rows = readRows(scoresPath());
   if (!rows.length) return { lines: [], refusals: [] };
-  const costRows = await meterCostRows();
   const roster = await launchableRoster(cfg);
+  // A seat on a superseded model is not in the launchable roster but still has a price.
+  const costRows = await seatCostRows({ cfg, models: [...roster, ...models.map(identityOf)] });
   const settings = await costSettings(cfg);
   const seatable = seatableFrontier({ seats, rows, costRows, roster, ...settings });
   return {

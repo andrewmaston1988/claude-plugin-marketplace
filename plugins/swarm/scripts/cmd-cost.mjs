@@ -81,7 +81,7 @@ export async function cmdCost() {
   }
   if (enabled.includes(CURSOR_PROVIDER)) {
     const cursorSnaps = snaps.filter((s) => s.provider === CURSOR_PROVIDER);
-    for (const line of cursorSectionLines({ latest: cursorSnaps.at(-1), rows: cursorCostRows(cursorSnaps), unitLabel: CURSOR_UNIT_LABEL })) out(line);
+    for (const line of cursorSectionLines({ latest: cursorSnaps.at(-1), rows: cursorCostRows(cursorSnaps, modelsByProvider(roster)[CURSOR_PROVIDER]), unitLabel: CURSOR_UNIT_LABEL })) out(line);
     out("");
   }
   out("Read beside `swarm perf` — that owns quality, this owns cost. Each section ranks within itself; no section is ever ranked against another.");

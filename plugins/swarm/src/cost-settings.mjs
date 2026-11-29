@@ -1,6 +1,10 @@
 import { getConfig } from "./config.mjs";
-import { providerConfig } from "./providers.mjs";
-import { resolveBands } from "./cost.mjs";
+import { providerConfig, enabledProviderIds } from "./providers.mjs";
+import { defaultProviderRegistry } from "./default-providers.mjs";
+import { rateCardStorePath } from "./rate-card.mjs";
+import {
+  resolveBands, costRowsFor, costProvidersFor, modelsByProvider, readSnapshots, usageHistoryPath, rateCards, CURSOR_PROVIDER,
+} from "./cost.mjs";
 
 // The cached roster, grouped by provider — what `swarm cost` asks each provider
 // to price. A model the table does not list still gets a row, marked unpriced.
@@ -12,14 +16,22 @@ export async function costBands(cfg = getConfig()) {
 
 export const cloudSuffixOf = (cfg) => providerConfig(cfg, "ollama")?.cloudSuffix || ":cloud";
 
-// The OLLAMA METER rows, for joins against the Ollama roster and the dispatch
-// frontier. Not the provider walk: another provider's rate card would be a
-// cross-provider rank, which the units forbid. The history banks the meter's own
-// names; deriveCloudName is discovery's mapping, never a second rule. A missing
-// file reads as empty — a fresh install is simply "unmeasured".
-export async function meterCostRows(env = process.env) {
-  const { ollamaCloudCostRows, readSnapshots, usageHistoryPath } = await import("./cost.mjs");
-  return ollamaCloudCostRows(readSnapshots(usageHistoryPath(env)));
+// The ONE cost source every seating surface reads (validate's seats block, `swarm
+// perf`, `swarm models`): the rows `swarm cost` prints, for every enabled provider
+// — Claude's and Codex's rate cards, the Ollama meter, Cursor's pool fit. Each row
+// carries its own `costDomain`, and every comparison downstream (bands, frontier,
+// dominance) stays inside one, so the units are never ranked against each other.
+// `models` is the roster the caller seats from (rows with a provider); a rate-card
+// provider prices those and nothing wider. A missing history reads as empty — a
+// fresh install, or an exhausted Ollama allowance, is simply "unmeasured" for the
+// meter's rows and leaves the other providers' rows untouched.
+export async function seatCostRows({ cfg = getConfig(), env = process.env, registry = defaultProviderRegistry(), models = [] } = {}) {
+  const enabled = enabledProviderIds(cfg, registry);
+  const providers = [...costProvidersFor(enabled), ...(enabled.includes(CURSOR_PROVIDER) ? [CURSOR_PROVIDER] : [])];
+  const snaps = readSnapshots(usageHistoryPath(env));
+  const cards = rateCards(rateCardStorePath(env));
+  const roster = modelsByProvider(models);
+  return providers.flatMap((provider) => costRowsFor(provider, { models: roster[provider] || [], snaps, cards }));
 }
 
 export async function costSettings(cfg = getConfig()) {

@@ -11,7 +11,7 @@ import { readRun, projectKeys, resultSuperseded, resolveTaskId } from "../runlog
 import { DIGEST_ID } from "../digest.mjs";
 import { readRows, hideDisabledRows, dedupe, aggregate, overall, scoresPath, PRIOR_WEIGHT } from "../scores.mjs";
 import { ASPECTS, UNIVERSAL } from "../aspects.mjs";
-import { costRowsFor, costProvidersFor, readSnapshots, usageHistoryPath, resolveBands, CURSOR_UNIT } from "../cost.mjs";
+import { costRowsFor, costProvidersFor, readSnapshots, usageHistoryPath, resolveBands } from "../cost.mjs";
 import { rateCardStorePath, rateCards, refreshStaleRateCards } from "../rate-card.mjs";
 import { modelRoster, refreshRoster } from "../roster.mjs";
 import { defaultProviderRegistry } from "../default-providers.mjs";
@@ -314,9 +314,6 @@ export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _
       // Cursor's usage names models a manifest cannot seat (auto, -fast, the bare id): they stay
       // in the pool fit, but the roster lists only the seatable catalog.
       if (provider === "cursor") rows = rows.filter((row) => (roster.cursor || []).includes(row.model));
-      if (provider === "cursor") for (const model of roster.cursor || []) {
-        if (!rows.some((row) => row.model === model)) rows.push({ provider, model, unit: CURSOR_UNIT, costDomain: `${provider}:${CURSOR_UNIT}`, mult: null });
-      }
       return rows;
     });
   };

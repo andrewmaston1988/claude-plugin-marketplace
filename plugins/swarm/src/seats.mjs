@@ -22,6 +22,14 @@ const CANON_N = 20;
 // freezes a model has to be firm.
 export const REFUSAL_N = 40;
 
+// Why a seat can have no cost, by provider: the meter and the pool are readings
+// that can be missing; a rate-card provider is blind only for a model its card omits.
+const BLIND_WHY = {
+  ollama: "no Ollama usage reading for it — the weekly allowance is exhausted or was never fetched",
+  cursor: "no Cursor pool reading for it yet",
+};
+const blindWhy = (provider) => BLIND_WHY[provider] ?? "no rate card prices it";
+
 const nPart = (n) => `n=${n}${n < CANON_N ? " n<20" : ""}`;
 
 // Unmeasured never renders as a number: 0.00 reads as terrible when it means
@@ -170,6 +178,13 @@ export function seatReport({ models = [], seatable, rows = [], costRows = [], ro
   };
 
   const lines = ["seats:"];
+  // When NO seat has a cost, dominance cannot fire for any of them — a per-seat
+  // "cost unmeasured" reads as routine, so the block says the seating is blind once, loudly.
+  const unpriced = models.map((m) => resolveSeatIdentity(identityOf(m), byIdentity)?.identity || identityOf(m))
+    .filter((id) => multOf.get(identityKey(id))?.mult == null);
+  if (models.length && unpriced.length === models.length) {
+    lines.push(`  BLIND SEATING: no seated model has a cost, so no seat is checked for dominance — ${unpriced.map((id) => `${shown(id)} (${blindWhy(id.provider)})`).join("; ")}`);
+  }
   const seated = new Set(models.map((m) => identityKey(identityOf(m))));
   for (const modelEntry of models) {
     const target = identityOf(modelEntry);
