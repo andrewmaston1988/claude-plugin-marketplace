@@ -4,6 +4,23 @@ import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { loadPerfViews, H } from "./helpers/perf-views-harness.mjs";
+import { normalizeCursor } from "../src/usage.mjs";
+
+test("Cursor account-wide pool, reset and expired cookie render from normalized usage", () => {
+  const at = new Date(Date.now() + 3600000);
+  const live = normalizeCursor({ pool: { percentUsed: 32, resetAt: at.toISOString(), provenance: "live" } });
+  const html = loadPerfViews().usageScreen({ usages: [live] }, H, "week");
+  assert.match(html, /68%/);
+  assert.match(html, /account-wide pool · resets/);
+});
+
+test("expired Cursor cookie renders unknown and the re-save command", () => {
+  const failed = normalizeCursor({ pool: { provenance: "unknown" }, error: "cookie expired" });
+  const unread = loadPerfViews().usageScreen({ usages: [failed] }, H, "week");
+  assert.match(unread, /unknown — cookie expired/);
+  assert.match(unread, /swarm cursor-usage --cookie/);
+  assert.doesNotMatch(unread, /0%/);
+});
 
 const lim = (kind, percent, over = {}) => ({ kind, percent, resetsAt: null, scope: null, window: null, ...over });
 const usage = (provider, limits, over = {}) => ({ provider, state: "ok", provenance: "live", limits, ...over });

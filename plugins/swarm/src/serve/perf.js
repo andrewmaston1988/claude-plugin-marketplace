@@ -282,7 +282,7 @@
     const isMeter = (r) => !r.unit || r.unit === "meter-points" || r.unit === "quota-weight" || r.unit === "meter-points/request";
     // Best value is score over cost: with grading off there is no score, so no hero and no reason for one.
     const head = data.grading === false ? "" : costHero(section, h);
-    if (!spread.some((r) => r.mult != null)) {
+    if (!spread.length || (name(section) !== "cursor" && !spread.some((r) => r.mult != null))) {
       return head + `<div class="card cfact"><b>Not measured yet</b><div class="sub">no ${esc(name(section))} model has a price or banked history yet — a live usage fetch starts it.</div></div>`;
     }
     const ptOf = new Map(points.map((p) => [p.model, p]));
@@ -375,12 +375,12 @@
         : [];
       if (spent.length) {
         const back = spent.filter((l) => l.resetsAt).map((l) => l.resetsAt).sort().pop();
-        return { left: 0, note: back ? resets(back) : "" };
+        return { left: 0, note: [spent.some((l) => l.scope === "account-wide") ? "account-wide pool" : "", back ? resets(back) : ""].filter(Boolean).join(" · ") };
       }
       const l = p.usage && limitOf(p.usage);
       if (!l) return null;
       const left = Math.max(0, Math.min(100, Math.round(100 - l.percent)));
-      return { left, note: l.resetsAt ? resets(l.resetsAt) : "" };
+      return { left, note: [l.scope === "account-wide" ? "account-wide pool" : "", l.resetsAt ? resets(l.resetsAt) : ""].filter(Boolean).join(" · ") };
     };
     // No figure is not a zero: the card stays, dim, saying why.
     const whyNot = (p) => {
@@ -414,7 +414,7 @@
       const r = reading(p);
       // A held-over reading (the endpoint refused a fresh one) keeps its figures, tagged.
       const nm = `<span class="nm">${providerLogo(p.provider)}${esc(p.provider)}${p.usage?.provenance === "stale" ? `<span class="chip warn stale">${esc(staleFor(p.usage.asOf))}</span>` : ""}</span>`;
-      if (!r) return `<div class="card upc unread"><div class="top">${nm}</div><div class="sub">${esc(`not read — ${whyNot(p)}`)}</div></div>`;
+      if (!r) return `<div class="card upc unread"><div class="top">${nm}</div><div class="sub">${esc(`${p.usage?.state === "unknown" ? "unknown" : "not read"} — ${whyNot(p)}${p.usage?.refresh ? ` · ${p.usage.refresh.trim()}` : ""}`)}</div></div>`;
       return `<div class="card upc ${tone(r.left)}"><div class="top">${nm}<span class="val ${tone(r.left)}">${r.left}%</span></div>${bar(r.left)}`
         + (r.note ? `<div class="sub">${esc(r.note)}</div>` : "") + "</div>";
     });

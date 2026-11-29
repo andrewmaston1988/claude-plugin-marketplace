@@ -5,6 +5,7 @@
   const discs = {
     claude: { disc: "#D97757", ring: "#b75e42", mark: "#fff" },
     codex: { disc: "#10A37F", ring: "#087f64", mark: "#fff" },
+    cursor: { disc: "#1b1a18", ring: "#393836" },
     ollama: { disc: "#fff", ring: "#d4d4d4", mark: "#000" },
   };
   const escapeAttr = (value) => String(value).replace(/[&<>\"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));

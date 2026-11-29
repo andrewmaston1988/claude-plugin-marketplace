@@ -10,7 +10,7 @@ export function resetForTests() {
 
 export function logosScript() {
   if (cached !== undefined) return cached;
-  const marks = Object.fromEntries(["claude", "codex", "ollama"].map((name) => [
+  const marks = Object.fromEntries(["claude", "codex", "ollama", "cursor"].map((name) => [
     name,
     readFileSync(fileURLToPath(new URL(`./logos/${name}.svg`, import.meta.url)), "utf8"),
   ]));

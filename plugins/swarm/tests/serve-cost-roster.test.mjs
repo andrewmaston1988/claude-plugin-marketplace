@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import http from "node:http";
 import { createServer } from "../src/serve/server.mjs";
 import { refreshStubs } from "./helpers/serve-fixture.mjs";
+import { loadPerfViews, H } from "./helpers/perf-views-harness.mjs";
 
 const noopEstate = {
   current: () => Promise.resolve({ version: 1, projects: [] }),
@@ -20,14 +21,15 @@ const noopEstate = {
   close: () => {},
 };
 
-async function getPerf(home) {
+async function getPerf(home, options = {}) {
   const server = createServer({ tls: null,
     home,
-    cfg: { quietWarnSecs: 60, grading: { enabled: true }, dashboard: { port: 0, bind: "127.0.0.1", token: null } },
+    cfg: { quietWarnSecs: 60, grading: { enabled: true }, dashboard: { port: 0, bind: "127.0.0.1", token: null }, ...options.cfg },
     _watch: () => ({ close() {} }),
     _estate: noopEstate,
     // The real roster reader stays: the corrupt cache is this row's subject.
     ...refreshStubs,
+    ...options.seams,
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const port = server.address().port;
@@ -57,4 +59,28 @@ test("serve: a corrupt models-cache renders an empty cost roster instead of 500i
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("Cursor meter and unmeasured roster render separately from Ollama", async () => {
+  const home = mkdtempSync(join(tmpdir(), "swarm-cursor-cost-"));
+  mkdirSync(join(home, "runs"));
+  const snapshots = [
+    { provider: "cursor", cycle: "cycle", totalPercentUsed: 10, tokensByModel: { "grok-4.7-low": 100 } },
+    { provider: "cursor", cycle: "cycle", totalPercentUsed: 12, tokensByModel: { "grok-4.7-low": 1000100 } },
+  ];
+  writeFileSync(join(home, "usage-history.jsonl"), snapshots.map(JSON.stringify).join("\n") + "\n");
+  try {
+    const { body, status } = await getPerf(home, {
+      cfg: { providers: { cursor: { enabled: true }, ollama: { enabled: true } } },
+      seams: { _modelRoster: () => ({ models: [{ provider: "cursor", model: "grok-4.7-low" }, { provider: "cursor", model: "composer-2.5" }] }) },
+    });
+    assert.equal(status, 200);
+    const cost = JSON.parse(body).views.cost;
+    const html = loadPerfViews().costScreen(cost, H, "cursor");
+    assert.match(html, /grok-4\.7-low[\s\S]*?1(?:\.0)?×/);
+    assert.match(html, /composer-2\.5[\s\S]*?unmeasured/);
+    assert.ok(cost.sections.find((s) => s.provider === "cursor").spread.every((r) => r.provider === "cursor"));
+    const unmeasured = { sections: [{ provider: "cursor", points: [], spread: [{ model: "composer-2.5", mult: null }] }] };
+    assert.match(loadPerfViews().costScreen(unmeasured, H, "cursor"), /composer-2\.5[\s\S]*?unmeasured/);
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });

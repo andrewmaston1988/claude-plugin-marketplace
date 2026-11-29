@@ -11,7 +11,7 @@ import { readRun, projectKeys, resultSuperseded, resolveTaskId } from "../runlog
 import { DIGEST_ID } from "../digest.mjs";
 import { readRows, hideDisabledRows, dedupe, aggregate, overall, scoresPath, PRIOR_WEIGHT } from "../scores.mjs";
 import { ASPECTS, UNIVERSAL } from "../aspects.mjs";
-import { costRowsFor, costProvidersFor, readSnapshots, usageHistoryPath, resolveBands } from "../cost.mjs";
+import { costRowsFor, costProvidersFor, readSnapshots, usageHistoryPath, resolveBands, CURSOR_UNIT } from "../cost.mjs";
 import { rateCardStorePath, rateCards, refreshStaleRateCards } from "../rate-card.mjs";
 import { modelRoster, refreshRoster } from "../roster.mjs";
 import { defaultProviderRegistry } from "../default-providers.mjs";
@@ -307,8 +307,15 @@ export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _
         .finally(() => { priceRefreshInFlight = false; });
     }
     const cards = rateCards(rateCardPath);
-    return costProvidersFor(enabledProviders).flatMap((provider) =>
-      costRowsFor(provider, { models: roster[provider] || [], snaps: costCache.snaps, cards }));
+    const providers = costProvidersFor(enabledProviders);
+    if (enabledProviders.includes("cursor") && !providers.includes("cursor")) providers.push("cursor");
+    return providers.flatMap((provider) => {
+      const rows = costRowsFor(provider, { models: roster[provider] || [], snaps: costCache.snaps, cards });
+      if (provider === "cursor") for (const model of roster.cursor || []) {
+        if (!rows.some((row) => row.model === model)) rows.push({ provider, model, unit: CURSOR_UNIT, costDomain: `${provider}:${CURSOR_UNIT}`, mult: null });
+      }
+      return rows;
+    });
   };
   const rankOf = (cells, model) => {
     const ranked = rankCells(cells, { cloudSuffix }).filter((c) => c.combined != null && !c.supersededBy);
