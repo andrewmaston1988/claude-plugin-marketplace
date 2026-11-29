@@ -81,7 +81,7 @@ export async function cmdCost() {
   }
   if (enabled.includes(CURSOR_PROVIDER)) {
     const cursorSnaps = snaps.filter((s) => s.provider === CURSOR_PROVIDER);
-    for (const line of cursorSectionLines({ latest: cursorSnaps.at(-1), rows: cursorCostRows(cursorSnaps), unitLabel: CURSOR_UNIT_LABEL })) out(line);
+    for (const line of cursorSectionLines({ latest: cursorSnaps.at(-1), rows: cursorCostRows(cursorSnaps, modelsByProvider(roster)[CURSOR_PROVIDER]), unitLabel: CURSOR_UNIT_LABEL })) out(line);
     out("");
   }
   out("Read beside `swarm perf` — that owns quality, this owns cost. Each section ranks within itself; no section is ever ranked against another.");
@@ -96,10 +96,10 @@ export function cursorSectionLines({ latest, rows = [], unitLabel } = {}) {
   const lines = [`── cursor — ${unitLabel}`];
   if (!latest) {
     lines.push("   no Cursor usage history yet — `swarm usage --provider cursor` banks one reading; if it reads unknown, re-save the Cursor cookie in the swarm home");
-    return lines;
+  } else {
+    lines.push(`   pool: ${latest.totalPercentUsed}% of the weekly allowance as of ${latest.fetchedAt}, cycle resets ${new Date(latest.cycle).toISOString()} (whole account, shared with the editor)`);
+    if (!rows.length) lines.push("   no models — no Cursor tokens recorded yet");
   }
-  lines.push(`   pool: ${latest.totalPercentUsed}% of the weekly allowance as of ${latest.fetchedAt}, cycle resets ${new Date(latest.cycle).toISOString()} (whole account, shared with the editor)`);
-  if (!rows.length) lines.push("   no models — no Cursor tokens recorded yet");
   for (const r of rows.filter((x) => !x.nonSeatable)) {
     lines.push(
       "   " + String(r.model).padEnd(26) +

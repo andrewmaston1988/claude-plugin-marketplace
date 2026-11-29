@@ -735,7 +735,7 @@ replaces its rows rather than double-weighting the model.
 **`swarm validate`** prints the record the seating is decided on when grading is on: a
 `seats:` block per seated model (leaf ids, scores, cost band, seatable-frontier verdict) plus one
 line for launchable models it didn't seat. `never graded` / `cost unmeasured` are written
-in words, never a number — absence is not zero. When the manifest seats no launchable model
+in words, never a number — absence is not zero. Cost comes from the same per-provider rows `swarm cost` prints (rate cards, the Ollama meter, Cursor's pool), compared only inside one provider's unit; when no seated model has a cost at all, one `BLIND SEATING:` line says why. When the manifest seats no launchable model
 below 20 graded rows, one `gap seat available:` line names the strongest candidate — seat it
 on one bounded leaf; a grade at n<20 is not a verdict.
 

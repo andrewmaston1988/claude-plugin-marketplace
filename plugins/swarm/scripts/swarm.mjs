@@ -10,7 +10,7 @@ import { resolveRef, listManifests } from "../src/registry.mjs";
 import { modelRoster, refreshRoster, providerEnabled, visibleProviderModels } from "../src/roster.mjs";
 import { collapseRoster, probeTopModels } from "../src/discovery.mjs";
 import { providerConfig, enabledProviderIds } from "../src/providers.mjs";
-import { costBands, meterCostRows } from "../src/cost-settings.mjs";
+import { costBands, seatCostRows } from "../src/cost-settings.mjs";
 import { seatCheck, launchableRoster } from "../src/seat-check.mjs";
 import { defaultProviderRegistry } from "../src/default-providers.mjs";
 import { loadCorpus, estimateRun, formatEstimate, leafCounts, integrateCaps } from "../src/estimate.mjs";
@@ -154,17 +154,17 @@ async function cmdModels(rest = [], {
     write(dim("no launchable models — run /swarm:swarm setup to enable a provider and set allowedRoots"));
   }
   const { readRows, scoresPath, frontier } = await import("../src/scores.mjs");
-  const costRows = await meterCostRows(env);
-  const multOf = new Map(costRows.map((r) => [r.model, r.mult]));
-  const onFrontier = new Set(frontier(readRows(scoresPath(env)), costRows.map((r) => ({ model: r.model, mult: r.mult })), { bands: await costBands(cfg) })
-    .filter((e) => e.onFrontier).map((e) => e.model));
+  const costRows = await seatCostRows({ cfg, env, registry, models: liveRoster });
+  const multOf = new Map(costRows.map((r) => [identityKey(r), r.mult]));
+  const onFrontier = new Set(frontier(readRows(scoresPath(env)), costRows, { bands: await costBands(cfg) })
+    .filter((e) => e.onFrontier).map(identityKey));
   for (const m of shown) {
     const mark = showAll && m.supersededBy && !visible.has(identityKey(m)) ? ` [superseded by ${m.supersededBy}]` : "";
-    const mult = multOf.get(m.model);
-    const cost = m.provider && m.provider !== "ollama" ? "—" : mult == null ? "—" : onFrontier.has(m.model) ? `* ${mult.toFixed(1)}x` : `${mult.toFixed(1)}x`;
+    const mult = multOf.get(identityKey(m));
+    const cost = mult == null ? "—" : onFrontier.has(identityKey(m)) ? `* ${mult.toFixed(1)}x` : `${mult.toFixed(1)}x`;
     write(modelLine({ ...m, displayModel: displayIdentity(m, liveRoster) }) + mark + `  ${effortsCell(m, roster)}  ${cost}`);
   }
-  write(dim("* on the quality/cost frontier · N.Nx = meter weight vs the cheapest measured model (swarm cost) · — unmeasured, not free"));
+  write(dim("* on the quality/cost frontier · N.Nx = multiplier relative to the base or cheapest measured model within the same provider's cost domain (swarm cost) · — unmeasured, not free"));
   const hidden = liveRoster.length - shown.length;
   if (hidden) write(dim(`${hidden} superseded hidden — swarm models --all shows them`));
   return 0;

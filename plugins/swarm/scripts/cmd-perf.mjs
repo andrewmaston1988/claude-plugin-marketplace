@@ -3,10 +3,11 @@
 import { getConfig } from "../src/config.mjs";
 import { modelRoster } from "../src/roster.mjs";
 import { defaultProviderRegistry } from "../src/default-providers.mjs";
-import { meterCostRows, costSettings } from "../src/cost-settings.mjs";
+import { seatCostRows, costSettings } from "../src/cost-settings.mjs";
 import { launchableRoster } from "../src/seat-check.mjs";
 import { dim, out } from "../src/ui.mjs";
 import { getFlag } from "../src/flags.mjs";
+import { identityOf } from "../src/contracts.mjs";
 
 export async function cmdPerf(rest) {
   const { readRows, hideDisabledRows, aggregate, overall, dedupe, scoresPath, frontier, PRIOR_WEIGHT } = await import("../src/scores.mjs");
@@ -18,7 +19,9 @@ export async function cmdPerf(rest) {
   const path = scoresPath();
   const registry = defaultProviderRegistry(), rows = hideDisabledRows(readRows(path), cfg, registry, modelRoster({ config: cfg, registry }).models);
   const report = aggregate(rows, { aspect, model, domain, combineProviders: true });
-  const costs = await meterCostRows();
+  // Every graded model is priced, launchable or not: a superseded model still has a rate card.
+  const roster = await launchableRoster(cfg);
+  const costs = await seatCostRows({ cfg, registry, models: [...roster, ...rows.map(identityOf)] });
   const settings = await costSettings(cfg);
   const { bands } = settings;
   // A model is dominated when another is at least as good on both and better
@@ -37,7 +40,7 @@ export async function cmdPerf(rest) {
     }
     return new Map([...grouped].map(([name, list]) => [name, list.length === 1 ? list[0] : { providerLocal: true }]));
   };
-  const LEGEND = "    cost $/$$/$$$ = meter weight band vs the cheapest measured model (swarm cost) · * on the quality/cost frontier · dom <model> = a model at least as good and as cheap, better on one, exists · provider-local = multiple providers for this model · — unmeasured, not free · seat from the frontier, never by quality÷cost";
+  const LEGEND = "    cost $/$$/$$$ = cost multiplier band relative to the base or cheapest measured model within the same provider's cost domain (swarm cost) · * on the quality/cost frontier · dom <model> = a model at least as good and as cheap, better on one, exists · provider-local = multiple providers for this model · — unmeasured, not free · seat from the frontier, never by quality÷cost";
   const filters = Object.entries(report.filters).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join(" · ");
   // Lines and rows differ after a re-grade: the store is append-only and the
   // newest row per (resultsDir, leaf) wins, so say both rather than let the raw
@@ -48,7 +51,7 @@ export async function cmdPerf(rest) {
   if (filters) out(`filters: ${filters}`);
   out("");
   if (rest.includes("--overall")) {
-    const o = (await import("../src/perf-overall.mjs")).perfOverall({ cfg, roster: await launchableRoster(cfg), rows, costRows: costs, ...settings, model, domain, out });
+    const o = (await import("../src/perf-overall.mjs")).perfOverall({ cfg, roster, rows, costRows: costs, ...settings, model, domain, out });
     const costByModel = byModel(frontier(rows, costs, { model, domain, bands }));
     const w = Math.max(5, ...o.cells.map((c) => c.model.length));
     out(`    ${"model".padEnd(w)}    n  overall  ${o.universals.map((a) => a.slice(0, 5).padStart(5)).join("  ")}  cost  frontier`);

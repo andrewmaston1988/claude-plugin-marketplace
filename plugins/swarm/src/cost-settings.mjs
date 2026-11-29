@@ -1,6 +1,10 @@
 import { getConfig } from "./config.mjs";
-import { providerConfig } from "./providers.mjs";
-import { resolveBands } from "./cost.mjs";
+import { providerConfig, enabledProviderIds } from "./providers.mjs";
+import { defaultProviderRegistry } from "./default-providers.mjs";
+import { rateCardStorePath } from "./rate-card.mjs";
+import {
+  resolveBands, costRowsFor, costProvidersFor, modelsByProvider, readSnapshots, usageHistoryPath, rateCards, CURSOR_PROVIDER,
+} from "./cost.mjs";
 
 // The cached roster, grouped by provider — what `swarm cost` asks each provider
 // to price. A model the table does not list still gets a row, marked unpriced.
@@ -12,14 +16,19 @@ export async function costBands(cfg = getConfig()) {
 
 export const cloudSuffixOf = (cfg) => providerConfig(cfg, "ollama")?.cloudSuffix || ":cloud";
 
-// The OLLAMA METER rows, for joins against the Ollama roster and the dispatch
-// frontier. Not the provider walk: another provider's rate card would be a
-// cross-provider rank, which the units forbid. The history banks the meter's own
-// names; deriveCloudName is discovery's mapping, never a second rule. A missing
-// file reads as empty — a fresh install is simply "unmeasured".
-export async function meterCostRows(env = process.env) {
-  const { ollamaCloudCostRows, readSnapshots, usageHistoryPath } = await import("./cost.mjs");
-  return ollamaCloudCostRows(readSnapshots(usageHistoryPath(env)));
+export function seatCostProviders(enabled) {
+  const providers = costProvidersFor(enabled);
+  if (enabled.includes(CURSOR_PROVIDER) && !providers.includes(CURSOR_PROVIDER)) providers.push(CURSOR_PROVIDER);
+  return providers;
+}
+
+// The one cost source for seating. Comparisons stay inside each row's costDomain.
+export async function seatCostRows({ cfg = getConfig(), env = process.env, registry = defaultProviderRegistry(), models = [] } = {}) {
+  const providers = seatCostProviders(enabledProviderIds(cfg, registry));
+  const snaps = readSnapshots(usageHistoryPath(env));
+  const cards = rateCards(rateCardStorePath(env));
+  const roster = modelsByProvider(models);
+  return providers.flatMap((provider) => costRowsFor(provider, { models: roster[provider] || [], snaps, cards }));
 }
 
 export async function costSettings(cfg = getConfig()) {

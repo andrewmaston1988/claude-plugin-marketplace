@@ -27,8 +27,10 @@ export function cursorSnapshot(reading, now = Date.now()) {
 
 // Rows per model seen: ptsPerMtok null = unmeasured. Consecutive snapshots in
 // different cycles are never differenced, nor are ones where the pool or a
-// model's cumulative tokens fell (a reset the cycle key missed).
-export function cursorCostRows(snaps) {
+// model's cumulative tokens fell (a reset the cycle key missed). `models` is the
+// seatable roster: one the pool has not recorded yet (composer-2.5 until it is
+// used) still gets its own unmeasured row, so the roster and the table agree.
+export function cursorCostRows(snaps, models = []) {
   // History is append-only, so file order is chronological — no re-sort.
   const cur = snaps.filter((s) => s?.provider === CURSOR_PROVIDER);
   const acc = new Map();
@@ -54,12 +56,14 @@ export function cursorCostRows(snaps) {
       s.deltas += 1;
     }
   }
+  for (const model of models) if (!acc.has(model)) slot(model, false);
   const rows = [...acc.values()].map((s) => ({
     provider: CURSOR_PROVIDER,
     model: s.model,
     unit: CURSOR_UNIT,
     costDomain: `${CURSOR_PROVIDER}:${CURSOR_UNIT}`,
     nonSeatable: s.nonSeatable,
+    snapshots: cur.length,
     deltas: s.deltas,
     tokens: s.tokens,
     ptsPerMtok: !s.nonSeatable && s.deltas >= MIN_CURSOR_DELTAS && s.tokens > 0 ? (s.charge / s.tokens) * 1e6 : null,
