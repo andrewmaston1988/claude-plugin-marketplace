@@ -5,14 +5,8 @@ const LEAF_LINE = /"event":"(?:leaf-|reap-failed|run-start)/;
 const TS = /"ts":"([^"]+)"/;
 const validProc = (p) => Number.isInteger(p?.pid) && Number.isFinite(p?.createdMs);
 
-// Every leaf the engine ever spawned in this run dir, across every epoch of a resume
-// (run-start does not clear them: an earlier engine's orphans are still the run's to reap).
-// A leaf-settle closes the latest open spawn of its id; a settle with `reaped` marks the
-// record swept at a run end. A leaf-tree event adds processes the engine saw in the leaf's tree.
-// An unsettled leaf from an earlier epoch gets `endMs`: that epoch's last logged line plus two
-// beats (the log holds no heartbeats, so it is a lower bound on the last one), or the next
-// epoch's start if earlier. `reapFailed` is the ids any reap fell back on, so a stop can say
-// whose descendants may remain.
+// Every leaf spawned in this run dir across every epoch; a reaped settle marks every record
+// of its id. `endMs` is a lower bound on an earlier epoch's last beat: the log holds no heartbeats.
 export function readLeafRecords(dir, { heartbeatMs = 15_000 } = {}) {
   const records = [];
   const reapFailed = [];
@@ -50,7 +44,7 @@ export function readLeafRecords(dir, { heartbeatMs = 15_000 } = {}) {
     } else if (e?.event === "leaf-settle") {
       const open = records.findLast((r) => r.id === e.id && r.settledMs === undefined);
       if (open) open.settledMs = e.settledMs;
-      if (e.reaped) { const r = records.findLast((x) => x.id === e.id); if (r) r.reaped = true; }
+      if (e.reaped) for (const r of records) if (r.id === e.id) r.reaped = true;
     } else if (e?.event === "reap-failed") {
       for (const id of e.ids ?? []) if (!reapFailed.includes(id)) reapFailed.push(id);
     }

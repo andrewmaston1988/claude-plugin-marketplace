@@ -6,6 +6,7 @@ import { appendRunLog } from "./runlog-append.mjs";
 import { SHELLS, LISTING_TIMEOUT_MS, listProcesses } from "./process-listing.mjs";
 
 const KILL_TIMEOUT_MS = 5000;
+const TASKKILL_NOT_FOUND = 128; // the process is already gone
 const REAPS_PER_STOP = 2; // requestStop reaps, then the scheduler's finally does
 // What a live stop waits out: each shell may burn its whole timeout, each reap may need a
 // slow taskkill, and a stop reaps twice. Derived, not measured; no listing time was probed.
@@ -71,11 +72,14 @@ function reapWindows(records, { spawnSync, protect, ...win }) {
     }
   }
   const killed = [];
+  const survivors = new Map(); // id -> first taskkill refusal
   for (const [pid, { id }] of [...doomed].sort((a, b) => b[1].depth - a[1].depth)) {
-    try { spawnSync("taskkill", ["/PID", String(pid), "/F"], { stdio: "ignore", windowsHide: true, timeout: KILL_TIMEOUT_MS }); } catch { /* best effort */ }
-    killed.push({ id, pid });
+    let r;
+    try { r = spawnSync("taskkill", ["/PID", String(pid), "/F"], { stdio: "ignore", windowsHide: true, timeout: KILL_TIMEOUT_MS }); } catch (error) { r = { error }; }
+    if (r?.status === 0 || r?.status === TASKKILL_NOT_FOUND) killed.push({ id, pid });
+    else if (!survivors.has(id)) survivors.set(id, `taskkill pid ${pid}: ${r?.error?.code ?? r?.error?.message ?? `exit ${r?.status}`}`);
   }
-  return { killed };
+  return { killed, survivors };
 }
 
 // ps prints lstart as "Sat Nov 29 12:34:56 2026" in local time; V8 parses that form.
@@ -119,6 +123,11 @@ export function reapLeaves(records, {
   if (records.length === 0) return { killed: [], failure: null };
   const run = platform === "win32" ? reapWindows : reapGroups;
   const result = run(records, { spawnSync, kill, protect, ...win });
+  if (result.survivors?.size) {
+    // A leaf whose descendant survived is not swept: its live child still ends, and the leaf is named.
+    for (const id of result.survivors.keys()) killLive(id);
+    return { killed: result.killed, failure: { reason: [...result.survivors.values()].join("; "), ids: [...result.survivors.keys()] } };
+  }
   if (!result.failure) {
     // A sweep that misses the root (born late, or its group out of window) is no kill of the child.
     for (const [id, child] of children) if (!result.killed.some((k) => k.pid === child.pid)) killLive(id);

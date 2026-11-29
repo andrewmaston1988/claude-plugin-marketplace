@@ -196,3 +196,17 @@ test("a leaf-tree sample is not leaf activity: it never resets the quiet clock",
     equal(readRun(dir, { now: ms(10) }).tasks[0].lastEventMs, ms(1));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("a reaping settle marks every record of a reused id spawned before it", () => {
+  const dir = logFile([
+    { event: "run-start", ts: T(0), tasks: [] },
+    { event: "leaf-spawn", ts: T(1), id: "a", pid: 11, startedMs: ms(1) },
+    { event: "leaf-settle", ts: T(2), id: "a", settledMs: ms(2) },
+    { event: "leaf-spawn", ts: T(3), id: "a", pid: 12, startedMs: ms(3) },
+    { event: "leaf-settle", ts: T(4), id: "a", settledMs: ms(4), reaped: true },
+  ]);
+  try {
+    const { records } = readLeafRecords(dir);
+    deepEqual(records.map((r) => r.reaped), [true, true]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

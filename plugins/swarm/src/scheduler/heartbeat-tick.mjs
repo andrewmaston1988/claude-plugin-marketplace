@@ -18,10 +18,10 @@ export function createHeartbeatTick(ctx) {
   const sampleTrees = createTreeSampler(ctx);
   const heartbeat = setInterval(() => {
     if (!ctx.stopRequested && existsSync(stopPath(plan.resultsDir))) ctx.requestStop("stop-file");
+    sampleTrees();
     // Valve (D4): a deliberate, targeted kill — cheaper than the whole run
     // dying to an OOM. Only when there is a second running leaf to fall back
     // to; children.get may already be gone if it settled between ticks.
-    sampleTrees();
     if (ctx.running.size > 1 && ctx.memLow(cfg.valveFreeMemMb)) {
       const newest = pickNewestRunning([...ctx.running.keys()], ctx.state, ctx.startedAt, ctx.children);
       if (newest !== undefined) {

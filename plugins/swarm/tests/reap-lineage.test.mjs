@@ -89,3 +89,19 @@ test("killFirst ends the live child before the listing starts", () => {
 test("the live-stop budget covers every shell x the timeout x both reaps of a stop, plus taskkill time", () => {
   ok(REAP_BUDGET_MS >= 2 * 10_000 * 2 + 5_000, String(REAP_BUDGET_MS));
 });
+
+test("a taskkill that is denied leaves the leaf unreaped and names it in a failure", () => {
+  const h = winHarness([[100, 1, 1200], [300, 100, 1500]]);
+  const denied = (cmd, args) => (cmd === "taskkill" ? { status: 1, error: undefined } : h.spawnSync(cmd, args));
+  const r = reapLeaves([{ id: "a", pid: 100, startedMs: 1000, settledMs: 5000 }], winOpts(h, { spawnSync: denied }));
+  deepEqual(r.failure?.ids, ["a"]);
+  ok(/taskkill/.test(r.failure?.reason), r.failure?.reason);
+});
+
+test("a taskkill that finds the process already gone counts as killed", () => {
+  const h = winHarness([[100, 1, 1200]]);
+  const gone = (cmd, args) => (cmd === "taskkill" ? { status: 128 } : h.spawnSync(cmd, args));
+  const r = reapLeaves([{ id: "a", pid: 100, startedMs: 1000, settledMs: 5000 }], winOpts(h, { spawnSync: gone }));
+  equal(r.failure, null);
+  deepEqual(r.killed.map((k) => k.pid), [100]);
+});
