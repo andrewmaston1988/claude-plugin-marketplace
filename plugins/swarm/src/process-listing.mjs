@@ -66,3 +66,82 @@ export function liveDescendants(procs, rootPid) {
   found.delete(rootPid);
   return [...found.values()].map((p) => ({ pid: p.pid, createdMs: p.created }));
 }
+
+// The environment reader. A process's environment sits in its PEB: NtQueryInformationProcess
+// gives the PEB address, whose ProcessParameters hold the environment block (x64 offsets:
+// PEB+0x20 -> parameters, +0x80 environment, +0x3F0 its size). Only the two marker variables
+// leave PowerShell, so nothing else in a leaf's environment is ever printed. Same-user
+// processes only: a process that cannot be opened or read prints ERR.
+const ENV_READER = `
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class SwarmEnvReader {
+  [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+  [DllImport("kernel32.dll", SetLastError=true)] static extern bool CloseHandle(IntPtr h);
+  [DllImport("kernel32.dll", SetLastError=true)] static extern bool ReadProcessMemory(IntPtr h, IntPtr addr, byte[] buf, IntPtr size, out IntPtr read);
+  [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr h, int cls, ref PBI info, int len, out int ret);
+  [StructLayout(LayoutKind.Sequential)] struct PBI { public IntPtr Exit; public IntPtr Peb; public IntPtr Aff; public IntPtr Prio; public IntPtr Pid; public IntPtr Ppid; }
+  static byte[] Read(IntPtr h, long addr, int n) {
+    var b = new byte[n]; IntPtr got;
+    if (!ReadProcessMemory(h, new IntPtr(addr), b, new IntPtr(n), out got) || got.ToInt64() != n) return null;
+    return b;
+  }
+  public static string Env(int pid) {
+    IntPtr h = OpenProcess(0x0410, false, pid);
+    if (h == IntPtr.Zero) return null;
+    try {
+      var pbi = new PBI(); int ret;
+      if (NtQueryInformationProcess(h, 0, ref pbi, Marshal.SizeOf(pbi), out ret) != 0 || pbi.Peb == IntPtr.Zero) return null;
+      var pp = Read(h, pbi.Peb.ToInt64() + 0x20, 8); if (pp == null) return null;
+      long parms = BitConverter.ToInt64(pp, 0);
+      var ep = Read(h, parms + 0x80, 8); var es = Read(h, parms + 0x3F0, 8);
+      if (ep == null || es == null) return null;
+      long envAddr = BitConverter.ToInt64(ep, 0); long size = BitConverter.ToInt64(es, 0);
+      if (envAddr == 0 || size <= 0 || size > 32L * 1024 * 1024) return null;
+      var env = Read(h, envAddr, (int)size); if (env == null) return null;
+      return Encoding.Unicode.GetString(env);
+    } finally { CloseHandle(h); }
+  }
+}
+'@
+foreach ($p in ($env:SWARM_REAP_PIDS -split ',')) {
+  if (-not $p) { continue }
+  $e = [SwarmEnvReader]::Env([int]$p)
+  if ($null -eq $e) { "$p\`tERR"; continue }
+  $leaf = '-'; $corr = '-'
+  foreach ($kv in ($e -split "\`0")) {
+    if ($kv.StartsWith('SWARM_LEAF=')) { $leaf = $kv.Substring(11) }
+    elseif ($kv.StartsWith('CORRELATION_ID=')) { $corr = $kv.Substring(15) }
+  }
+  "$p\`t$leaf\`t$corr"
+}
+`;
+const ENV_ARGS = ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(ENV_READER, "utf16le").toString("base64")];
+
+// pid -> { leaf, corr } (each "-" when absent), or null for a process whose environment could not be read.
+export function parseEnvReads(text) {
+  const envs = new Map();
+  for (const line of String(text ?? "").split("\n")) {
+    const m = /^(\d+)\t(?:ERR|([^\t\r]*)\t([^\r]*))\r?$/.exec(line);
+    if (m) envs.set(Number(m[1]), m[2] === undefined ? null : { leaf: m[2], corr: m[3] });
+  }
+  return envs;
+}
+
+// Reads only the pids asked about. The pids travel in the environment, not the command line,
+// so the length of the list cannot overflow it. Returns { envs } or { error }.
+export function readLeafEnvs(pids, spawnSync = nodeSpawnSync) {
+  let lastError = "no PowerShell found";
+  for (const shell of SHELLS) {
+    let r;
+    try {
+      r = spawnSync(shell, ENV_ARGS, { encoding: "utf8", windowsHide: true, timeout: LISTING_TIMEOUT_MS, maxBuffer: MAX_BUFFER, env: { ...process.env, SWARM_REAP_PIDS: pids.join(",") } });
+    } catch (e) { lastError = `${shell}: ${e.message}`; continue; }
+    if (r?.error) { lastError = `${shell}: ${r.error.code ?? r.error.message}`; continue; }
+    if (r?.status !== 0) { lastError = `${shell} exited ${r?.status}`; continue; }
+    return { envs: parseEnvReads(r.stdout) };
+  }
+  return { error: lastError };
+}

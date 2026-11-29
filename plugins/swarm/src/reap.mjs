@@ -1,9 +1,10 @@
 // Reaps every process a leaf started. Windows kills only on proof of lineage: the root, its live
-// descendants, or processes the heartbeat recorded in the leaf's tree; a bare orphan is left alone.
+// descendants, processes the heartbeat recorded in the leaf's tree, or a process in the leaf's
+// window whose environment carries the leaf's marker; a bare orphan is left alone.
 // A leaf's window is always bounded: its settle, else its epoch's end, else the last beat plus two.
 import { spawnSync as nodeSpawnSync } from "node:child_process";
 import { appendRunLog } from "./runlog-append.mjs";
-import { SHELLS, LISTING_TIMEOUT_MS, listProcesses } from "./process-listing.mjs";
+import { SHELLS, LISTING_TIMEOUT_MS, listProcesses, readLeafEnvs } from "./process-listing.mjs";
 
 const KILL_TIMEOUT_MS = 5000;
 const TASKKILL_NOT_FOUND = 128; // the process is already gone
@@ -29,9 +30,11 @@ function windowEnd(record, { now, engineAlive, lastBeatMs, heartbeatMs }) {
 // within a second of the spawn); a live descendant of it born inside the window, by an unbroken
 // chain of parents; a process recorded in the leaf's tree whose creation time still matches; and
 // any live child of a recorded one. A parent younger than its child is a recycled pid, so the
-// child has no parent. An orphan that was never recorded has no proof of lineage and is not kept.
-function keptFor(record, procs, end) {
+// child has no parent. `marked` holds processes whose environment proved them the leaf's: they
+// count as recorded. An orphan with neither record nor marker has no proof and is not kept.
+function keptFor(record, procs, end, marked = []) {
   const via = new Map(); // pid -> "root" | "chain" | "lineage"
+  for (const pid of marked) via.set(pid, "lineage");
   const root = procs.get(record.pid);
   if (root && root.created >= record.startedMs && root.created <= record.startedMs + ROOT_BIRTH_SLACK_MS) via.set(root.pid, "root");
   const recorded = new Map((record.tree ?? []).map((t) => [t.pid, t.createdMs]));
@@ -61,12 +64,31 @@ function keptFor(record, procs, end) {
   return depth;
 }
 
+// The environment marker: every leaf is spawned with SWARM_LEAF=1 and its CORRELATION_ID, and
+// every descendant inherits both. Only a process born inside the leaf's window that the chain
+// rules did not already keep is read, in one call for all records. A process whose environment
+// cannot be read, or a reader that fails, proves nothing. Returns [record, marked pids] pairs.
+function markedByEnvironment(records, procs, protect, win, spawnSync) {
+  const plans = records.map((record) => {
+    const end = windowEnd(record, win);
+    const kept = keptFor(record, procs, end);
+    const candidates = record.corr ? [...procs.values()].filter((p) => p.created >= record.startedMs && p.created <= end && !kept.has(p.pid) && !protect.includes(p.pid)) : [];
+    return { record, end, candidates };
+  });
+  const asked = [...new Set(plans.flatMap((p) => p.candidates.map((c) => c.pid)))];
+  const envs = asked.length ? (readLeafEnvs(asked, spawnSync).envs ?? new Map()) : new Map();
+  return plans.map(({ record, end, candidates }) => {
+    const marked = candidates.filter((c) => { const e = envs.get(c.pid); return e?.leaf === "1" && e.corr === record.corr; }).map((c) => c.pid);
+    return { record, end, marked };
+  });
+}
+
 function reapWindows(records, { spawnSync, protect, ...win }) {
   const listing = listProcesses(spawnSync);
   if (listing.error) return { failure: listing.error };
   const doomed = new Map(); // pid -> { id, depth }
-  for (const record of records) {
-    for (const [pid, depth] of keptFor(record, listing.procs, windowEnd(record, win))) {
+  for (const { record, end, marked } of markedByEnvironment(records, listing.procs, protect, win, spawnSync)) {
+    for (const [pid, depth] of keptFor(record, listing.procs, end, marked)) {
       if (protect.includes(pid)) continue;
       if (!doomed.has(pid) || doomed.get(pid).depth < depth) doomed.set(pid, { id: record.id, depth });
     }
