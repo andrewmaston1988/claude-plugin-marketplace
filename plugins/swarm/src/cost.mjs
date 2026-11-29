@@ -10,13 +10,17 @@
 
 import { appendFileSync, existsSync, readFileSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { swarmHome } from "./config.mjs";
 import { inferStoredIdentity } from "./results.mjs";
 import { costObservation as validateCostObservation } from "./contracts.mjs";
 import { deriveCloudName } from "./discovery.mjs";
 import { dropSuperseded } from "./supersession.mjs";
 import { provenanceBanner } from "./usage.mjs";
+import { CURSOR_PROVIDER, CURSOR_UNIT_LABEL, cursorSnapshot, cursorCostRows } from "./cost-cursor.mjs";
 import { RATE_CARD_SOURCES, rateCardBanner, rateCards, resolveRatePrice } from "./rate-card.mjs";
+
+export { CURSOR_PROVIDER, CURSOR_UNIT, CURSOR_UNIT_LABEL, MIN_CURSOR_DELTAS, cursorSnapshot, cursorCostRows } from "./cost-cursor.mjs";
 
 export function usageHistoryPath(env = process.env) {
   return join(swarmHome(env), "usage-history.jsonl");
@@ -27,6 +31,17 @@ export function usageHistoryPath(env = process.env) {
 export function appendSnapshot(snapshot, path = usageHistoryPath()) {
   mkdirSync(dirname(path), { recursive: true });
   appendFileSync(path, JSON.stringify(snapshot) + "\n", "utf8");
+}
+
+// Only a live reading is banked; cursorSnapshot returns null for anything else.
+export function recordCursorReading(reading, { now = Date.now(), path = usageHistoryPath() } = {}) {
+  const snap = cursorSnapshot(reading, now);
+  if (snap) {
+    const last = readSnapshots(path).findLast((s) => s?.provider === CURSOR_PROVIDER);
+    if (!last || last.cycle !== snap.cycle || last.totalPercentUsed !== snap.totalPercentUsed ||
+        !isDeepStrictEqual(last.tokensByModel, snap.tokensByModel)) appendSnapshot(snap, path);
+  }
+  return snap;
 }
 
 export function readSnapshots(path) {
@@ -408,6 +423,7 @@ export function costRowsFor(provider, { models = [], snaps = [], cards = rateCar
   const card = cards[provider];
   if (card) return rateCardRows(card, models);
   if (provider === METER_PROVIDER) return ollamaCloudCostRows(snaps);
+  if (provider === CURSOR_PROVIDER) return cursorCostRows(snaps);
   return [];
 }
 
@@ -416,6 +432,7 @@ export function costRowsFor(provider, { models = [], snaps = [], cards = rateCar
 // two units, not one: each names its own base.
 export function costUnitLabel(provider = METER_PROVIDER, { cards = rateCards() } = {}) {
   const card = cards[provider];
+  if (provider === CURSOR_PROVIDER) return CURSOR_UNIT_LABEL;
   return card
     ? `published price, relative (${card.baseModel} = 1x)`
     : `measured meter points/request, relative to the cheapest model with >=${THIN_REQUESTS} requests`;

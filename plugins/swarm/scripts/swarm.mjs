@@ -258,6 +258,21 @@ async function cmdUsage(rest = [], {
   return usages.some((u) => u.provider === "anthropic" && u.state === "exhausted" && u.provenance !== "stale") ? 1 : 0;
 }
 
+async function cmdCursorUsage(rest = [], { env = process.env, fetchImpl = globalThis.fetch, write = out } = {}) {
+  const { cursorCookiePath, saveCursorCookie, getCursorUsage } = await import("../src/cursor-usage.mjs");
+  const { normalizeCursor, usageLines, notableLines } = await import("../src/usage.mjs");
+  const cookieFile = cursorCookiePath(env);
+  if (rest.includes("--cookie")) {
+    try { saveCursorCookie(cookieFile, getFlag("cookie", rest)); }
+    catch (error) { write(error.message.includes("cursor-csrf-token") ? error.message : "Unable to save Cursor cookie."); return 1; }
+  }
+  const reading = await getCursorUsage({ env, cookieFile, fetch: fetchImpl });
+  const usage = normalizeCursor(reading);
+  for (const line of usageLines([usage])) write(line);
+  for (const line of notableLines([usage])) write(line);
+  return 0;
+}
+
 async function dispatch(argv) {
   const [cmd, ...rest] = argv;
   try {
@@ -440,6 +455,8 @@ async function dispatch(argv) {
         // is not exhausted; a cached 100% may describe a window that reset.
         return reading.provenance === "live" && usage.state === "exhausted" ? 1 : 0;
       }
+      case "cursor-usage":
+        return await cmdCursorUsage(rest);
       default:
         err(USAGE);
         return 1;
@@ -467,7 +484,7 @@ async function main(argv = process.argv.slice(2), { stdout = process.stdout, std
   }
 }
 
-export { main, cmdModels, cmdUsage, launchableRoster };
+export { main, cmdModels, cmdUsage, cmdCursorUsage, launchableRoster };
 
 // Delayed exit: undici's UV_ASYNC handle double-closes on immediate exit
 // after fetch on Windows (libuv UV_HANDLE_CLOSING assertion). Keeping the

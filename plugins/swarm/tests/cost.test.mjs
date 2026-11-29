@@ -5,13 +5,14 @@
 // provider rate cards and the rows built from them are in cost-rate-cards.test.mjs.
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
-import { equal, deepEqual, ok, throws, match } from "node:assert/strict";
+import { equal, deepEqual, ok, throws, match, notEqual } from "node:assert/strict";
 import { mkdtempSync, rmSync, readFileSync, appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   usageHistoryPath, appendSnapshot, readSnapshots, splitWeeks, costPerModel, multipliers, band, coins,
   resolveBands, normalizeCostObservation, codexUnpricedObservation, relativeCostRows, DEFAULT_COST_BANDS,
+  costRowsFor, costSections, costUnitLabel,
 } from "../src/cost.mjs";
 import { snap, seg } from "./helpers/cost-snapshots.mjs";
 
@@ -278,4 +279,97 @@ test("coins: 1–5 log-spaced across one provider's range; a lone price reads 1;
   equal(coins(7, { lo: 7, hi: 7 }), 1);
   equal(coins(null, claude), null);
   equal(coins(3, null), null);
+});
+
+// ── cursor meter ──────────────────────────────────────────────────────────────
+// Cursor's allowance is a percent of one account-wide pool, not requests. The
+// meter charges a pool RISE between two readings in one cycle to the models
+// whose tokens rose in that interval. A cycle is identified by pool.resetAt, so
+// readings either side of a rollover are never differenced. Fixtures only, in
+// the shape recordCursorReading banks: { provider, fetchedAt, cycle, totalPercentUsed, tokensByModel }.
+
+const M = 1_000_000;
+const CYCLE_A = 1_800_000_000_000;
+const CYCLE_B = CYCLE_A + 7 * 24 * 3_600_000;
+const cur = (fetchedAt, resetAt, percentUsed, tokensByModel) => ({
+  provider: "cursor", fetchedAt, cycle: String(resetAt), totalPercentUsed: percentUsed, tokensByModel,
+});
+const rowFor = (rows, model) => rows.find((r) => r.model === model);
+
+// Each interval moves exactly one model. grok charges 2.0 pool-% per Mtok,
+// composer 0.5, so composer is the cheapest measured model and grok reads 4x.
+test("cursor: a pool rise is charged to the one model whose tokens rose", () => {
+  const snaps = [
+    cur(1, CYCLE_A, 0, { "grok-4.7-high": 0, "composer-2.5": 0 }),
+    cur(2, CYCLE_A, 2, { "grok-4.7-high": 1 * M, "composer-2.5": 0 }),
+    cur(3, CYCLE_A, 4, { "grok-4.7-high": 2 * M, "composer-2.5": 0 }),
+    cur(4, CYCLE_A, 6, { "grok-4.7-high": 3 * M, "composer-2.5": 0 }),
+    cur(5, CYCLE_A, 6.5, { "grok-4.7-high": 3 * M, "composer-2.5": 1 * M }),
+    cur(6, CYCLE_A, 7, { "grok-4.7-high": 3 * M, "composer-2.5": 2 * M }),
+    cur(7, CYCLE_A, 7.5, { "grok-4.7-high": 3 * M, "composer-2.5": 3 * M }),
+  ];
+  const rows = costRowsFor("cursor", { snaps });
+  equal(rowFor(rows, "composer-2.5").mult, 1, "the cheapest measured model is the floor");
+  equal(rowFor(rows, "grok-4.7-high").mult, 4, "RED: a rise shared across all moving models, or charged to the pool, cannot give 2.0 vs 0.5");
+});
+
+// The rollover pair is a real drop (pool and tokens restart). A splitter that
+// differences across the boundary gets a negative-on-negative delta and skews the
+// fit: grok would read about 3x, not 2x.
+test("cursor: readings across a cycle rollover are never differenced", () => {
+  const snaps = [
+    cur(1, CYCLE_A, 0, { "grok-4.7-high": 0, "composer-2.5": 0 }),
+    cur(2, CYCLE_A, 10, { "grok-4.7-high": 1 * M, "composer-2.5": 0 }),
+    cur(3, CYCLE_A, 20, { "grok-4.7-high": 2 * M, "composer-2.5": 0 }),
+    cur(4, CYCLE_A, 30, { "grok-4.7-high": 3 * M, "composer-2.5": 0 }),
+    cur(5, CYCLE_A, 35, { "grok-4.7-high": 3 * M, "composer-2.5": 1 * M }),
+    cur(6, CYCLE_A, 40, { "grok-4.7-high": 3 * M, "composer-2.5": 2 * M }),
+    cur(7, CYCLE_A, 45, { "grok-4.7-high": 3 * M, "composer-2.5": 3 * M }),
+    cur(8, CYCLE_B, 1, { "grok-4.7-high": 0.5 * M, "composer-2.5": 0.5 * M }),
+  ];
+  const rows = costRowsFor("cursor", { snaps });
+  equal(rowFor(rows, "composer-2.5").mult, 1);
+  equal(rowFor(rows, "grok-4.7-high").mult, 2, "RED: the cross-cycle pair entered the fit; grok's weight is 10 pool-%/Mtok, composer's 5");
+});
+
+test("cursor: a model that never rose in a cycle is listed unmeasured, not 0x", () => {
+  const snaps = [
+    cur(1, CYCLE_A, 0, { "grok-4.7-high": 0, "composer-2.5": 0 }),
+    cur(2, CYCLE_A, 2, { "grok-4.7-high": 1 * M, "composer-2.5": 0 }),
+    cur(3, CYCLE_A, 4, { "grok-4.7-high": 2 * M, "composer-2.5": 0 }),
+    cur(4, CYCLE_A, 6, { "grok-4.7-high": 3 * M, "composer-2.5": 0 }),
+  ];
+  const rows = costRowsFor("cursor", { snaps });
+  const composer = rowFor(rows, "composer-2.5");
+  ok(composer, "the row is listed — a silent drop reads as never-used");
+  equal(composer.mult, null, "RED: a flat model fitted to 0 would read as free");
+  equal(rowFor(rows, "grok-4.7-high").mult, 1, "the only measured model is the floor");
+});
+
+test("cursor: a single reading per cycle has no deltas, so every row is unmeasured", () => {
+  const rows = costRowsFor("cursor", { snaps: [cur(1, CYCLE_A, 40, { "grok-4.7-high": 3 * M, "composer-2.5": 1 * M })] });
+  equal(rows.length, 2, "both models are listed");
+  for (const r of rows) equal(r.mult, null, `${r.model}: no interval, no rate`);
+});
+
+// Ollama's floor is measured in meter-points; Cursor's is pool-% per Mtok. A
+// shared floor would rank the two units against each other.
+test("cursor: its section is its own — never floored against Ollama's meter", () => {
+  const snaps = [
+    snap(1, [seg("m:cloud", 400, 90), seg("n:cloud", 100, 10)], 50),
+    cur(2, CYCLE_A, 0, { "grok-4.7-high": 0, "composer-2.5": 0 }),
+    cur(3, CYCLE_A, 2, { "grok-4.7-high": 1 * M, "composer-2.5": 0 }),
+    cur(4, CYCLE_A, 4, { "grok-4.7-high": 2 * M, "composer-2.5": 0 }),
+    cur(5, CYCLE_A, 6, { "grok-4.7-high": 3 * M, "composer-2.5": 0 }),
+    cur(6, CYCLE_A, 6.5, { "grok-4.7-high": 3 * M, "composer-2.5": 1 * M }),
+    cur(7, CYCLE_A, 7, { "grok-4.7-high": 3 * M, "composer-2.5": 2 * M }),
+    cur(8, CYCLE_A, 7.5, { "grok-4.7-high": 3 * M, "composer-2.5": 3 * M }),
+  ];
+  const [ollama, cursor] = costSections({ providers: ["ollama", "cursor"], snaps });
+  ok(ollama.rows.length && ollama.rows.every((r) => r.provider === "ollama"), "ollama's section holds only ollama rows");
+  ok(cursor.rows.length && cursor.rows.every((r) => r.provider === "cursor"), "RED: cursor rows missing from their own section");
+  equal(rowFor(cursor.rows, "composer-2.5").mult, 1, "the cursor floor is cursor's own cheapest");
+  equal(rowFor(cursor.rows, "grok-4.7-high").mult, 4);
+  notEqual(costUnitLabel("cursor"), costUnitLabel("ollama"), "RED: the cursor list is read in the ollama meter unit");
+  match(costUnitLabel("cursor"), /%/, "the unit names the pool percentage");
 });

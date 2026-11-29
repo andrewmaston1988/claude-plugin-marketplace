@@ -21,7 +21,7 @@ export async function cmdCost() {
   const enabled = enabledProviderIds(cfg, registry);
   const {
     costSections, costProvidersFor, readSnapshots, usageHistoryPath, THIN_REQUESTS, modelsByProvider,
-    METER_PROVIDER, METER_POINTS_UNIT, UNPRICED_CLASSIFICATION, API_EQUIVALENT_CLASSIFICATION,
+    CURSOR_PROVIDER, CURSOR_UNIT_LABEL, cursorCostRows, METER_PROVIDER, METER_POINTS_UNIT, UNPRICED_CLASSIFICATION, API_EQUIVALENT_CLASSIFICATION,
   } = await import("../src/cost.mjs");
   // The roster is what the cards are priced for: a model that arrives between
   // refreshes is one the banked card has never seen, and it re-prices rather than
@@ -79,6 +79,36 @@ export async function cmdCost() {
     if (section.hidden) out(dim(`${section.hidden} superseded hidden — the newest of each family is the one priced here`));
     out("");
   }
+  if (enabled.includes(CURSOR_PROVIDER)) {
+    const cursorSnaps = snaps.filter((s) => s.provider === CURSOR_PROVIDER);
+    for (const line of cursorSectionLines({ latest: cursorSnaps.at(-1), rows: cursorCostRows(cursorSnaps), unitLabel: CURSOR_UNIT_LABEL })) out(line);
+    out("");
+  }
   out("Read beside `swarm perf` — that owns quality, this owns cost. Each section ranks within itself; no section is ever ranked against another.");
   return 0;
+}
+
+// Cursor's list sits beside Ollama's, never merged: its weight is pool-% of the
+// shared weekly allowance per million tokens, a different unit from Ollama's
+// meter points. A model with no fitted weight is `unmeasured`, never a guess.
+// Reads banked history only (live readings), so `swarm cost` stays offline.
+export function cursorSectionLines({ latest, rows = [], unitLabel } = {}) {
+  const lines = [`── cursor — ${unitLabel}`];
+  if (!latest) {
+    lines.push("   no Cursor usage history yet — `swarm usage --provider cursor` banks one reading; if it reads unknown, re-save the Cursor cookie in the swarm home");
+    return lines;
+  }
+  lines.push(`   pool: ${latest.totalPercentUsed}% of the weekly allowance as of ${latest.fetchedAt}, cycle resets ${new Date(latest.cycle).toISOString()} (whole account, shared with the editor)`);
+  if (!rows.length) lines.push("   no models — no Cursor tokens recorded yet");
+  for (const r of rows.filter((x) => !x.nonSeatable)) {
+    lines.push(
+      "   " + String(r.model).padEnd(26) +
+      String(r.tokens).padStart(12) +
+      String(r.ptsPerMtok != null ? r.ptsPerMtok.toFixed(5) : "—").padStart(12) +
+      String(r.mult != null ? r.mult.toFixed(1) + "x" : "—").padStart(8) +
+      (r.mult == null ? "  unmeasured — too few in-cycle deltas to fit a weight" : "")
+    );
+  }
+  for (const r of rows.filter((x) => x.nonSeatable)) lines.push(`   ${r.model} — not seatable (auto, -fast or third-party), kept for the pool arithmetic`);
+  return lines;
 }
