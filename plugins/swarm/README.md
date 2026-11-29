@@ -522,8 +522,13 @@ pid dead *and* heartbeat stale) with no manual step. `swarm stop <resultsDir>` e
 engine first. A stop, a timeout, the low-memory valve and a run's end each reap every process a
 leaf started, orphans of an exited shell included, so the run's worktrees prune cleanly; each leaf's
 pid and lifetime are in `run.log` (`leaf-spawn`, `leaf-settle`), so a stop of a dead engine reaps
-them too. If the process listing fails the reap falls back to killing the leaf process only and
-says which leaves' descendants may remain. A claim whose recorded pid reads alive but is not a swarm engine — a recycled
+them too. On Windows each heartbeat takes one background process listing and logs a leaf's new
+descendants as `leaf-tree`; the reap kills the leaf, its live descendants, and the processes
+`leaf-tree` recorded (creation time must still match, so a recycled pid is spared). An orphan
+never recorded is left alone. A leaf's window is bounded: its settle, else its engine epoch's
+end, else the last heartbeat plus two; a run end records `leaf-settle` for each leaf it reaps. If
+the process listing fails the reap falls back to killing the leaf process only and says which
+leaves' descendants may remain. A claim whose recorded pid reads alive but is not a swarm engine — a recycled
 pid — is never cleared automatically; delete `<resultsDir>/engine.lock` with no engine running.
 
 `status <resultsDir>` renders the same roster read-only (`--watch` for live repaint). Past
