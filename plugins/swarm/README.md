@@ -524,8 +524,12 @@ leaf started, orphans of an exited shell included, so the run's worktrees prune 
 pid and lifetime are in `run.log` (`leaf-spawn`, `leaf-settle`), so a stop of a dead engine reaps
 them too. On Windows each heartbeat takes one background process listing and logs a leaf's new
 descendants as `leaf-tree`; the reap kills the leaf, its live descendants, and the processes
-`leaf-tree` recorded (creation time must still match, so a recycled pid is spared). An orphan
-never recorded is left alone. A leaf's window is bounded: its settle, else its engine epoch's
+`leaf-tree` recorded (creation time must still match, so a recycled pid is spared). Every leaf
+also carries `SWARM_LEAF=1` and a `CORRELATION_ID` (`swarm:<run id>:<task id>` unless the caller
+set one), which its descendants inherit; the reap reads that environment from each process born in
+the leaf's window and kills one that carries both, so a Git Bash `node … &` the sampler never saw
+still dies. A process whose environment cannot be read, or a leaf that scrubs its environment, is
+left to the lineage rules. An orphan with neither a record nor the marker is left alone. A leaf's window is bounded: its settle, else its engine epoch's
 end, else the last heartbeat plus two; a run end records `leaf-settle` for each leaf it reaps. If
 the process listing fails the reap falls back to killing the leaf process only and says which
 leaves' descendants may remain. A claim whose recorded pid reads alive but is not a swarm engine — a recycled

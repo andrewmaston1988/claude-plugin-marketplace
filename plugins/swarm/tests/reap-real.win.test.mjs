@@ -112,8 +112,10 @@ test("a run end spares an unrelated orphan tree born inside the leaf's window", 
 
 // The Git Bash shape the heartbeat's lineage sample cannot see: `bash -c 'node … & sleep N'`
 // puts msys intermediates between the recorded shell chain and the node, and they live tens of
-// milliseconds. With NO leaf-tree sample, only the environment marker (SWARM_LEAF=1 plus the
-// leaf's CORRELATION_ID, inherited by every descendant) can prove the node is the leaf's.
+// milliseconds. Here the leaf's own shell exits at once, leaving an inner bash and the node
+// whose parent chain no longer reaches the recorded root. With NO leaf-tree sample, only the
+// environment marker (SWARM_LEAF=1 plus the leaf's CORRELATION_ID, inherited by every
+// descendant) can prove the node is the leaf's.
 const bash = process.platform === "win32" ? spawnSync("where", ["bash"], { encoding: "utf8", windowsHide: true }).stdout?.split(/\r?\n/)[0]?.trim() : "";
 const bashSkip = skip || (!bash && "no Git Bash on PATH");
 
@@ -125,17 +127,18 @@ test("a run end kills the node a Git Bash leaf backgrounded, with no lineage sam
   const start = (cmd, args, env) => { const c = spawn(cmd, args, { env, stdio: "ignore", windowsHide: true }); spawned.push(c); return c; };
   try {
     const startedMs = Date.now();
-    const leaf = start(bash, ["-c", `node '${TREE.replaceAll("\\", "/")}' e '${dir.replaceAll("\\", "/")}' & sleep 45`], { ...scrubbed, SWARM_LEAF: "1", CORRELATION_ID: corr });
+    const fwd = (p) => p.replaceAll("\\", "/"); // the paths hold no spaces, so they travel unquoted through two shells
+    const leaf = start(bash, ["-c", `bash -c 'node ${fwd(TREE)} e ${fwd(dir)} & sleep 45' & exit`], { ...scrubbed, SWARM_LEAF: "1", CORRELATION_ID: corr });
     start(process.execPath, [TREE, "e", noMarker], scrubbed);
     start(process.execPath, [TREE, "e", otherLeaf], { ...scrubbed, SWARM_LEAF: "1", CORRELATION_ID: `${corr}-other` });
     await until(() => pidOf(dir, "e") && pidOf(noMarker, "e") && pidOf(otherLeaf, "e"), "the three nodes to come up");
     const [mine, stranger, sibling] = [pidOf(dir, "e"), pidOf(noMarker, "e"), pidOf(otherLeaf, "e")];
-    ok(alive(mine) && alive(leaf.pid), "the leaf and its backgrounded node are up");
+    await until(() => !alive(leaf.pid), "the leaf's own shell to exit");
+    ok(alive(mine), "the backgrounded node outlives the leaf's shell");
     const r = reapLeaves([{ id: "leaf", pid: leaf.pid, startedMs, corr }]);
     equal(r.failure, null, JSON.stringify(r.failure));
     await sleep(500);
     ok(!alive(mine), "the backgrounded node carried the marker and is gone");
-    ok(!alive(leaf.pid), "the leaf's bash is gone");
     ok(alive(stranger), "a node with no marker lives");
     ok(alive(sibling), "a node carrying another leaf's CORRELATION_ID lives");
   } finally {
