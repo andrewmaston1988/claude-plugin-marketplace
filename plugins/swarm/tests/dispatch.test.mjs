@@ -23,21 +23,23 @@ const task = (over = {}) => ({
 // Every dispatch asks for stream-json so the engine can extract the final
 // result text and per-turn token usage. --verbose is required by -p.
 const STREAM_FLAGS = ["--output-format", "stream-json", "--verbose"];
+// What every Claude CLI leaf carries from the engine, whatever its settings.
+const LEAF_FLAGS = ["--settings", '{"outputStyle":"default"}', "--exclude-dynamic-system-prompt-sections"];
 
 test("claude model: exact argv, no env overrides", () => {
   const d = buildDispatch(task({ provider: "claude", model: "claude-haiku-4-5-20251001", effort: "high" }), "the prompt", CFG);
-  deepEqual(d.argv, ["claude", "-p", "the prompt", "--model", "claude-haiku-4-5-20251001", "--effort", "high", "--allowedTools", "Read,Grep,Glob", ...STREAM_FLAGS]);
+  deepEqual(d.argv, ["claude", "-p", "the prompt", "--model", "claude-haiku-4-5-20251001", "--effort", "high", "--allowedTools", "Read,Grep,Glob", ...LEAF_FLAGS, ...STREAM_FLAGS]);
   deepEqual(d.env, {});
 });
 
 test("claude model with the normalized default carries --effort", () => {
   const d = buildDispatch(task(), "p", CFG);
-  deepEqual(d.argv, ["claude", "-p", "p", "--model", "claude-haiku-4-5-20251001", "--effort", "medium", "--allowedTools", "Read,Grep,Glob", ...STREAM_FLAGS]);
+  deepEqual(d.argv, ["claude", "-p", "p", "--model", "claude-haiku-4-5-20251001", "--effort", "medium", "--allowedTools", "Read,Grep,Glob", ...LEAF_FLAGS, ...STREAM_FLAGS]);
 });
 
 test("open model env mode: same argv plus exact env trio, model verbatim", () => {
   const d = buildDispatch(task({ provider: "ollama", model: "minimax-m3:cloud" }), "p", CFG);
-  deepEqual(d.argv, ["claude", "-p", "p", "--model", "minimax-m3:cloud", "--effort", "medium", "--allowedTools", "Read,Grep,Glob", ...STREAM_FLAGS]);
+  deepEqual(d.argv, ["claude", "-p", "p", "--model", "minimax-m3:cloud", "--effort", "medium", "--allowedTools", "Read,Grep,Glob", ...LEAF_FLAGS, ...STREAM_FLAGS]);
   deepEqual(d.env, {
     ANTHROPIC_BASE_URL: "http://localhost:11434",
     ANTHROPIC_API_KEY: "ollama",
@@ -47,7 +49,7 @@ test("open model env mode: same argv plus exact env trio, model verbatim", () =>
 
 test("contextWindow 1m suffixes only the CLI model name, keeping the provider model bare", () => {
   const d = buildDispatch(task({ provider: "ollama", model: "glm-5.3:cloud", contextWindow: "1m" }), "p", CFG);
-  deepEqual(d.argv, ["claude", "-p", "p", "--model", "glm-5.3:cloud[1m]", "--effort", "medium", "--allowedTools", "Read,Grep,Glob", ...STREAM_FLAGS]);
+  deepEqual(d.argv, ["claude", "-p", "p", "--model", "glm-5.3:cloud[1m]", "--effort", "medium", "--allowedTools", "Read,Grep,Glob", ...LEAF_FLAGS, ...STREAM_FLAGS]);
   deepEqual(d.env, {
     ANTHROPIC_BASE_URL: "http://localhost:11434",
     ANTHROPIC_API_KEY: "ollama",
@@ -103,7 +105,7 @@ test("launch mode: template split with {model} substitution and {args} splice", 
   const d = buildDispatch(task({ provider: "ollama", model: "qwen3-coder:cloud", effort: "high" }), "the prompt", cfg);
   deepEqual(d.argv, [
     "ollama", "launch", "claude", "--model", "qwen3-coder:cloud", "--",
-    "-p", "the prompt", "--model", "qwen3-coder:cloud", "--effort", "high", "--allowedTools", "Read,Grep,Glob", ...STREAM_FLAGS,
+    "-p", "the prompt", "--model", "qwen3-coder:cloud", "--effort", "high", "--allowedTools", "Read,Grep,Glob", ...LEAF_FLAGS, ...STREAM_FLAGS,
   ]);
   deepEqual(d.env, {});
 });
@@ -123,16 +125,15 @@ test("launch mode applies only to non-Claude models", () => {
   deepEqual(d.env, {});
 });
 
-test("task.settings adds --settings <json> right after --allowedTools", () => {
+test("task.settings adds --settings <json> right after --allowedTools, beside the engine's own keys", () => {
   const d = buildDispatch(task({ provider: "claude", model: "claude-sonnet-5", settings: { env: { X: "0" } } }), "p", CFG);
   const i = d.argv.indexOf("--allowedTools");
-  deepEqual(d.argv.slice(i, i + 4), ["--allowedTools", "Read,Grep,Glob", "--settings", '{"env":{"X":"0"}}']);
+  deepEqual(d.argv.slice(i, i + 4), ["--allowedTools", "Read,Grep,Glob", "--settings", '{"env":{"X":"0"},"outputStyle":"default"}']);
 });
 
-test("no settings key: exact argv, no --settings", () => {
+test("no task settings: --settings carries only the engine's outputStyle", () => {
   const d = buildDispatch(task(), "p", CFG);
-  deepEqual(d.argv, ["claude", "-p", "p", "--model", "claude-haiku-4-5-20251001", "--effort", "medium", "--allowedTools", "Read,Grep,Glob", ...STREAM_FLAGS]);
-  ok(!d.argv.includes("--settings"));
+  deepEqual(d.argv, ["claude", "-p", "p", "--model", "claude-haiku-4-5-20251001", "--effort", "medium", "--allowedTools", "Read,Grep,Glob", ...LEAF_FLAGS, ...STREAM_FLAGS]);
 });
 
 // ── disable1mContext (leaf context window) ──────────────────────────────────
@@ -141,27 +142,26 @@ test("disable1mContext: false + Claude model injects --settings with the 1M env 
   const cfg = { ...CFG, disable1mContext: false };
   const d = buildDispatch(task({ provider: "claude", model: "claude-sonnet-5" }), "p", cfg);
   const i = d.argv.indexOf("--allowedTools");
-  deepEqual(d.argv.slice(i, i + 4), ["--allowedTools", "Read,Grep,Glob", "--settings", '{"env":{"CLAUDE_CODE_DISABLE_1M_CONTEXT":"0"}}']);
+  deepEqual(d.argv.slice(i, i + 4), ["--allowedTools", "Read,Grep,Glob", "--settings", '{"env":{"CLAUDE_CODE_DISABLE_1M_CONTEXT":"0"},"outputStyle":"default"}']);
 });
 
-test("disable1mContext: true + no task settings → no --settings (byte-identical to the shipped-default argv)", () => {
+test("disable1mContext: true + no task settings → no env in --settings", () => {
   const cfg = { ...CFG, disable1mContext: true };
   const d = buildDispatch(task({ provider: "claude", model: "claude-sonnet-5" }), "p", cfg);
-  deepEqual(d.argv, ["claude", "-p", "p", "--model", "claude-sonnet-5", "--effort", "medium", "--allowedTools", "Read,Grep,Glob", ...STREAM_FLAGS]);
-  ok(!d.argv.includes("--settings"));
+  deepEqual(d.argv, ["claude", "-p", "p", "--model", "claude-sonnet-5", "--effort", "medium", "--allowedTools", "Read,Grep,Glob", ...LEAF_FLAGS, ...STREAM_FLAGS]);
 });
 
 test("task settings.env.CLAUDE_CODE_DISABLE_1M_CONTEXT wins over the config default; other task settings keys survive the merge", () => {
   const cfg = { ...CFG, disable1mContext: false };
   const d = buildDispatch(task({ provider: "claude", model: "claude-sonnet-5", settings: { env: { CLAUDE_CODE_DISABLE_1M_CONTEXT: "1", OTHER: "x" } } }), "p", cfg);
   const i = d.argv.indexOf("--settings");
-  deepEqual(JSON.parse(d.argv[i + 1]), { env: { CLAUDE_CODE_DISABLE_1M_CONTEXT: "1", OTHER: "x" } });
+  deepEqual(JSON.parse(d.argv[i + 1]), { env: { CLAUDE_CODE_DISABLE_1M_CONTEXT: "1", OTHER: "x" }, outputStyle: "default" });
 });
 
-test("disable1mContext: false on a non-Claude model injects nothing", () => {
+test("disable1mContext: false on a non-Claude model injects no env", () => {
   const cfg = { ...CFG, disable1mContext: false };
   const d = buildDispatch(task({ provider: "ollama", model: "minimax-m3:cloud" }), "p", cfg);
-  ok(!d.argv.includes("--settings"));
+  deepEqual(JSON.parse(d.argv[d.argv.indexOf("--settings") + 1]), { outputStyle: "default" });
 });
 
 test("cfg.claudePath overrides the executable", () => {
@@ -213,11 +213,11 @@ test("Claude: a task's own hooks and settings cannot displace the engine write g
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-// An ordinary leaf carries no writeRoots, so its --settings behavior is untouched:
-// no guard, and no --settings at all when it authored none.
-test("an ordinary leaf with no writeRoots gets no guard and no --settings", () => {
+// An ordinary leaf carries no writeRoots, so it gets no guard: its --settings is only the
+// engine's outputStyle.
+test("an ordinary leaf with no writeRoots gets no guard in its --settings", () => {
   const d = buildDispatch(task(), "p", CFG);
-  ok(!d.argv.includes("--settings"));
+  deepEqual(JSON.parse(d.argv[d.argv.indexOf("--settings") + 1]), { outputStyle: "default" });
 });
 
 test("Codex dispatch: provider registry selects exact fresh argv, runner, and parser", () => {

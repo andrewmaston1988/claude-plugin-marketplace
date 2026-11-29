@@ -2,6 +2,20 @@ import { CONTEXT_WINDOW_1M } from "./contracts.mjs";
 import { deepMerge } from "./config.mjs";
 import { applyWriteGuard } from "../hooks/leaf-write-guard.mjs";
 
+// A verifier only reads and judges, so it loads just the built-in tools it was given:
+// `--allowedTools` pre-approves but still ships every schema, `--tools` narrows the set.
+// `--tools` takes bare names, so a permission pattern (`Bash(git log:*)`) lists as `Bash`.
+// ToolSearch stays, or MCP schemas cannot be deferred and load in full. Slash commands go
+// unless the leaf names Skill. Writers keep the full set.
+function verifierProfile(task, allowed) {
+  if (task.role !== "verifier") return [];
+  const names = [...new Set([...allowed.map((t) => t.replace(/\(.*\)$/, "").trim()), "ToolSearch"])];
+  return [
+    "--tools", names.join(","),
+    ...(names.includes("Skill") ? [] : ["--disable-slash-commands"]),
+  ];
+}
+
 // The Claude CLI invocation, shared by every provider that dispatches through it.
 // `--max-budget-usd` is NEVER added: proxied dispatch costs $0 but Claude Code
 // would meter Anthropic pricing on tokens and trip the ceiling mid-task.
@@ -27,14 +41,22 @@ export function claudeCliArgs(task, prompt, cfg, { oneMillionEnv = false } = {})
   const mcpSettings = Array.isArray(task.mcpOff) && task.mcpOff.length
     ? { deniedMcpServers: task.mcpOff.map((serverName) => ({ serverName })) }
     : null;
-  const settings = base || taskSettings || mcpSettings
-    ? deepMerge(deepMerge(base || {}, taskSettings || {}), mcpSettings || {})
-    : null;
+  // Every leaf: the default output style (a leaf's voice is its prompt and `returns`),
+  // and the configured plugin off list. Merged last, so a task's own settings cannot
+  // switch either back.
+  const leafSettings = {
+    outputStyle: "default",
+    ...(Array.isArray(task.pluginsOff) && task.pluginsOff.length && {
+      enabledPlugins: Object.fromEntries(task.pluginsOff.map((id) => [id, false])),
+    }),
+  };
+  const settings = deepMerge(deepMerge(deepMerge(base || {}, taskSettings || {}), mcpSettings || {}), leafSettings);
   // `[1m]` is matched by the CLI on the model name; provider endpoints still need
   // the bare id, so this suffix must never reach ANTHROPIC_MODEL.
   const cliModel = task.contextWindow === CONTEXT_WINDOW_1M ? `${task.model}[1m]` : task.model;
   // stream-json lets the engine extract the final result text and per-turn
   // token usage from stdout; --verbose is mandatory with -p for this format.
+  const allowed = [...new Set([...String(task.allowedTools || "").split(",").map((t) => t.trim()), ...(task.returns ? ["StructuredOutput"] : [])].filter(Boolean))];
   const args = [
     "-p", prompt,
     "--model", cliModel,
@@ -43,11 +65,15 @@ export function claudeCliArgs(task, prompt, cfg, { oneMillionEnv = false } = {})
     // CLI never lists, and off bypass mode an unlisted tool is denied. Skill and the
     // MCP servers are NOT added here — they are the default normalize fills in when an
     // author names no list, so an explicit list really does replace it.
-    "--allowedTools", [...new Set([...String(task.allowedTools || "").split(",").map((t) => t.trim()), ...(task.returns ? ["StructuredOutput"] : [])].filter(Boolean))].join(","),
+    "--allowedTools", allowed.join(","),
     // A shell env var LOSES to the user's settings.json env block, and Claude Code
     // has no [1m] model alias — --settings is highest-precedence in the CLI's
     // settings chain, so it's the only route that overrides that block per-leaf.
-    ...(settings ? ["--settings", JSON.stringify(settings)] : []),
+    "--settings", JSON.stringify(settings),
+    // Cwd, env and memory paths move out of the cached system prompt, so repeat leaves
+    // in one directory read their whole setup from cache.
+    "--exclude-dynamic-system-prompt-sections",
+    ...verifierProfile(task, allowed),
     // interrogation path: continue an existing leaf session (`swarm ask`)
     ...(task.resume ? ["--resume", task.resume] : []),
     "--output-format", "stream-json", "--verbose",

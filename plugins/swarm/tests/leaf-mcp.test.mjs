@@ -267,17 +267,13 @@ test("dispatch: claude, ollama env and ollama launch all carry deniedMcpServers 
 test("dispatch: a task's own settings.env rides beside the engine's denied list", () => {
   const d = buildDispatch(dispatchTask({ mcpOff: ["blender"], settings: { env: { FOO: "1" } } }), "p",
     { ...DISPATCH_CFG, disable1mContext: true });
-  deepEqual(settingsOf(d), { env: { FOO: "1" }, deniedMcpServers: [{ serverName: "blender" }] });
+  deepEqual(settingsOf(d), { env: { FOO: "1" }, deniedMcpServers: [{ serverName: "blender" }], outputStyle: "default" });
 });
 
-test("dispatch: no mcpOff leaves the argv exactly as before, and codex ignores it", () => {
+test("dispatch: no mcpOff adds no deniedMcpServers, and codex ignores it", () => {
   const plainCfg = { ...DISPATCH_CFG, disable1mContext: true };
   const plain = buildDispatch(dispatchTask(), "p", plainCfg);
-  equal(settingsOf(plain), null);
-  deepEqual(plain.argv, [
-    "claude", "-p", "p", "--model", "claude-haiku-4-5-20251001", "--effort", "medium",
-    "--allowedTools", "Read", "--output-format", "stream-json", "--verbose",
-  ]);
+  deepEqual(settingsOf(plain), { outputStyle: "default" });
   const codex = dispatchTask({ provider: "codex", model: "gpt-5-codex", cwd: tmpdir(), originalCwd: tmpdir() });
   deepEqual(
     buildDispatch({ ...codex, mcpOff: ["blender"] }, "p", DISPATCH_CFG).argv,
