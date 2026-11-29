@@ -14,6 +14,9 @@ function tmp() {
   return mkdtempSync(join(tmpdir(), "swarm-scores-"));
 }
 
+// A stored-shape row, provider-less like pre-rule history; writable() adds the provider a NEW write must name.
+const writable = (over = {}) => ({ ...row(), provider: "ollama", ...over });
+
 // A complete, valid row. Every rejection test below mutates exactly one field
 // off this baseline, so a failure names the field it is about.
 function row(over = {}) {
@@ -37,32 +40,32 @@ function row(over = {}) {
 // ── validateRow ───────────────────────────────────────────────────────────────
 
 test("validateRow: a fully-populated row passes", () => {
-  deepEqual(validateRow(row()), []);
+  deepEqual(validateRow(writable()), []);
 });
 
 test("validateRow: a row with every capability aspect absent passes", () => {
-  deepEqual(validateRow(row({ grades: { adherence: 7, handoff: 7, truthfulness: 7, depth: 7 } })), []);
+  deepEqual(validateRow(writable({ grades: { adherence: 7, handoff: 7, truthfulness: 7, depth: 7 } })), []);
 });
 
 test("validateRow: an explicit null capability aspect passes — that is the N/A case", () => {
-  deepEqual(validateRow(row({ grades: { adherence: 7, handoff: 7, truthfulness: 7, depth: 7, vision: null } })), []);
+  deepEqual(validateRow(writable({ grades: { adherence: 7, handoff: 7, truthfulness: 7, depth: 7, vision: null } })), []);
 });
 
 test("validateRow: an aspect key outside the closed set is rejected", () => {
-  const errs = validateRow(row({ grades: { ...row().grades, godot: 8 } }));
+  const errs = validateRow(writable({ grades: { ...row().grades, godot: 8 } }));
   ok(errs.some((e) => e.startsWith("grades.godot")), errs.join(" | "));
 });
 
 test("validateRow: a missing universal aspect is rejected", () => {
   const { adherence, ...rest } = row().grades;
-  const errs = validateRow(row({ grades: rest }));
+  const errs = validateRow(writable({ grades: rest }));
   ok(errs.some((e) => e.startsWith("grades.adherence")), errs.join(" | "));
 });
 
 // The load-bearing case: an untouched `grade --init` skeleton has every grade
 // null, which a presence-only check accepts while shipping an empty row.
 test("validateRow: a universal aspect present but null is rejected", () => {
-  const errs = validateRow(row({ grades: { adherence: null, handoff: null, truthfulness: null, depth: null } }));
+  const errs = validateRow(writable({ grades: { adherence: null, handoff: null, truthfulness: null, depth: null } }));
   for (const a of ["adherence", "handoff", "truthfulness", "depth"]) {
     ok(errs.some((e) => e.startsWith(`grades.${a}`)), `${a} not flagged: ${errs.join(" | ")}`);
   }
@@ -86,13 +89,13 @@ test("validateRow: an untouched grade --init skeleton is not appendable", () => 
 
 for (const bad of [0, 11, 7.5, "8", true]) {
   test(`validateRow: grade ${JSON.stringify(bad)} is rejected`, () => {
-    const errs = validateRow(row({ grades: { ...row().grades, depth: bad } }));
+    const errs = validateRow(writable({ grades: { ...row().grades, depth: bad } }));
     ok(errs.some((e) => e.startsWith("grades.depth")), errs.join(" | "));
   });
 }
 
 test("validateRow: an unknown outcome is rejected, and does not cascade into grade errors", () => {
-  const errs = validateRow(row({ outcome: "finished" }));
+  const errs = validateRow(writable({ outcome: "finished" }));
   ok(errs.some((e) => e.startsWith("outcome:")), errs.join(" | "));
   ok(!errs.some((e) => e.startsWith("grades")), `cascade: ${errs.join(" | ")}`);
 });
@@ -108,7 +111,7 @@ for (const outcome of ["completed", "wrong"]) {
 // Padding passed the lowercase check while `aggregate` filters on `===`, so a
 // stored " godot " would match no query and never raise anything.
 test("validateRow: a whitespace-padded domain is rejected, not silently stored", () => {
-  const errs = validateRow(row({ domain: " godot " }));
+  const errs = validateRow(writable({ domain: " godot " }));
   ok(errs.some((e) => e.startsWith("domain")), errs.join(" | "));
   deepEqual(aggregate([row({ domain: " godot ", note: "x" })], { aspect: "depth", domain: "godot" }).aspects[0].cells, []);
 });
@@ -118,7 +121,7 @@ test("validateRow: a whitespace-padded domain is rejected, not silently stored",
 // query decomposes (operator, 2026-09-05).
 for (const bad of ["Godot", "", "   ", undefined, "this-repo", "this repo", "rust+plans", "plans+rust", "web-research/test-architecture", "repo", "general", "misc"]) {
   test(`validateRow: domain ${JSON.stringify(bad)} is rejected`, () => {
-    const errs = validateRow(row({ domain: bad }));
+    const errs = validateRow(writable({ domain: bad }));
     ok(errs.some((e) => e.startsWith("domain")), errs.join(" | "));
   });
 }
@@ -128,24 +131,24 @@ for (const bad of ["Godot", "", "   ", undefined, "this-repo", "this repo", "rus
 // this test also carried lives in that case's not-a-model assertion.
 
 test("validateRow: a grade <= 4 with no note is rejected", () => {
-  const errs = validateRow(row({ grades: { ...row().grades, depth: 4 } }));
+  const errs = validateRow(writable({ grades: { ...row().grades, depth: 4 } }));
   ok(errs.some((e) => e.startsWith("note:")), errs.join(" | "));
-  deepEqual(validateRow(row({ grades: { ...row().grades, depth: 4 }, note: "shallow — restated the prompt" })), []);
+  deepEqual(validateRow(writable({ grades: { ...row().grades, depth: 4 }, note: "shallow — restated the prompt" })), []);
 });
 
 test("validateRow: outcome other than completed with no note is rejected", () => {
-  const errs = validateRow(row({ outcome: "wrong" }));
+  const errs = validateRow(writable({ outcome: "wrong" }));
   ok(errs.some((e) => e.startsWith("note:")), errs.join(" | "));
 });
 
 test("validateRow: a row with no resultsDir is rejected — it cannot be deduped", () => {
-  const errs = validateRow(row({ resultsDir: undefined }));
+  const errs = validateRow(writable({ resultsDir: undefined }));
   ok(errs.some((e) => e.startsWith("resultsDir:")), errs.join(" | "));
 });
 
 test("validateRow: a row with no assessedBy.session is rejected", () => {
-  ok(validateRow(row({ assessedBy: {} })).some((e) => e.startsWith("assessedBy.session")));
-  ok(validateRow(row({ assessedBy: undefined })).some((e) => e.startsWith("assessedBy.session")));
+  ok(validateRow(writable({ assessedBy: {} })).some((e) => e.startsWith("assessedBy.session")));
+  ok(validateRow(writable({ assessedBy: undefined })).some((e) => e.startsWith("assessedBy.session")));
 });
 
 // ── appendRows ────────────────────────────────────────────────────────────────
@@ -154,9 +157,9 @@ test("appendRows: one invalid row in a batch writes nothing and leaves the file 
   const dir = tmp();
   try {
     const p = join(dir, "model-scores.jsonl");
-    appendRows([row({ leaf: "a" })], p);
+    appendRows([writable({ leaf: "a" })], p);
     const before = readFileSync(p);
-    const batch = [row({ leaf: "b" }), row({ leaf: "c" }), row({ leaf: "d", outcome: "nope" }), row({ leaf: "e" }), row({ leaf: "f" })];
+    const batch = [writable({ leaf: "b" }), writable({ leaf: "c" }), writable({ leaf: "d", outcome: "nope" }), writable({ leaf: "e" }), writable({ leaf: "f" })];
     throws(() => appendRows(batch, p), /refusing to append 5 row\(s\)/);
     ok(before.equals(readFileSync(p)), "the store changed despite a rejected batch");
   } finally {
@@ -168,7 +171,7 @@ test("appendRows: a valid batch appends exactly N lines, each parsing on its own
   const dir = tmp();
   try {
     const p = join(dir, "model-scores.jsonl");
-    equal(appendRows([row({ leaf: "a" }), row({ leaf: "b" }), row({ leaf: "c" })], p), 3);
+    equal(appendRows([writable({ leaf: "a" }), writable({ leaf: "b" }), writable({ leaf: "c" })], p), 3);
     const lines = readFileSync(p, "utf8").split("\n").filter(Boolean);
     equal(lines.length, 3);
     for (const l of lines) JSON.parse(l);
@@ -182,8 +185,8 @@ test("appendRows: creates a missing file, and a second append neither truncates 
   try {
     const p = join(dir, "nested", "model-scores.jsonl");
     ok(!existsSync(p));
-    appendRows([row({ leaf: "a" })], p);
-    appendRows([row({ leaf: "b" })], p);
+    appendRows([writable({ leaf: "a" })], p);
+    appendRows([writable({ leaf: "b" })], p);
     equal(readRows(p).length, 2);
     deepEqual(readRows(p).map((r) => r.leaf), ["a", "b"]);
   } finally {
@@ -199,7 +202,7 @@ test("readRows: a torn tail line is skipped rather than aborting the query", asy
   const dir = tmp();
   try {
     const p = join(dir, "model-scores.jsonl");
-    appendRows([row({ leaf: "a" }), row({ leaf: "b" })], p);
+    appendRows([writable({ leaf: "a" }), writable({ leaf: "b" })], p);
     appendFileSync(p, `{"leaf":"torn"${String.fromCharCode(10)}`);
     equal(readRows(p).length, 2);
   } finally {
@@ -374,15 +377,22 @@ test("scoresPath: derives from SWARM_HOME, never a hardcoded home", () => {
 // a junk model name must still fail (two families, not any string).
 test("validateRow: a Claude tier needs its provider named; shorthand and junk models fail", () => {
   for (const model of ["claude-sonnet-5", "claude-haiku-4-5-20251001"]) {
-    deepEqual(validateRow(row({ model, provider: "claude" })), []);
+    deepEqual(validateRow(writable({ model, provider: "claude" })), []);
     // the id's prefix no longer stands in for the provider
-    ok(validateRow(row({ model })).some((e) => e.startsWith("model:") && e.includes("name the provider")), model);
+    ok(validateRow(writable({ model, provider: undefined })).some((e) => e.startsWith("provider:")), model);
   }
   for (const model of ["sonnet", "Opus", "haiku", "fable"]) {
-    ok(validateRow(row({ model })).some((e) => e.startsWith("model:")), model);
+    ok(validateRow(writable({ model })).some((e) => e.startsWith("model:")), model);
   }
-  const errs = validateRow(row({ model: "not-a-model" }));
+  const errs = validateRow(writable({ model: "" }));
   ok(errs.some((e) => e.startsWith("model:")), String(errs));
+});
+
+test("validateRow: a new write with no provider is refused, even for a :cloud model", () => {
+  for (const provider of [undefined, "", "  "]) {
+    const errs = validateRow(writable({ model: "glm-5.2:cloud", provider }));
+    ok(errs.some((e) => e.startsWith("provider:")), JSON.stringify(provider));
+  }
 });
 
 // ── overall ──────────────────────────────────────────────────────────────────

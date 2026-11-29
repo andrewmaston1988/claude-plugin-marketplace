@@ -8,9 +8,8 @@ import { appendFileSync, readFileSync, existsSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { swarmHome } from "./config.mjs";
 import { UNIVERSAL, ASPECTS, OUTCOMES, GRADED_OUTCOMES, INFRA_OUTCOMES } from "./aspects.mjs";
-import { isCloudModel } from "./models.mjs";
 import { band, DEFAULT_COST_BANDS } from "./cost.mjs";
-import { identityOf, identityKey } from "./contracts.mjs";
+import { identityOf, identityKey, RETIRED_SHORTHANDS } from "./contracts.mjs";
 import { isSentinelModel } from "./manifest.mjs";
 import { costEntry, costIndex } from "./cost-match.mjs";
 import { PRIOR_WEIGHT, fairPrior, shrink } from "./scores-prior.mjs";
@@ -40,10 +39,6 @@ function explicitProvider(row) {
   return typeof row?.provider === "string" && row.provider.trim() ? row.provider.trim().toLowerCase() : null;
 }
 
-// Retired tier shorthands. Refused at write; scores-backfill rewrites the rows
-// that already carry one to the id the transcript names.
-const RETIRED_SHORTHANDS = new Set(["haiku", "sonnet", "opus", "fable"]);
-
 // A bare tier alias ("opus", "sonnet", "haiku") — never a storable model id, and
 // the shape backfill-realmodel exists to repair in rows that predate the rule.
 export function isAliasModel(model) {
@@ -66,17 +61,15 @@ export function validateRow(row) {
   if (typeof row.leaf !== "string" || !row.leaf.trim()) {
     errs.push("leaf: required, the task id as it appears in results/<id>.json");
   }
+  // A new write always names its provider; rows stored before that rule stay readable.
   const provider = explicitProvider(row);
-  if (row.provider !== undefined && !provider) {
-    errs.push("provider: must be a non-empty provider identifier when present");
+  if (!provider) {
+    errs.push('provider: required, the provider the leaf ran under, e.g. "claude" for "claude-sonnet-5" or "ollama" for a :cloud model');
   }
   if (isAliasModel(row.model)) {
     errs.push(`model: ${JSON.stringify(row.model)} is a Claude alias — grade under the full model id, e.g. "claude-sonnet-5" (the leaf result records it)`);
-  } else if (typeof row.model !== "string" || !row.model.trim() || isSentinelModel(row.model) || (!provider && !isCloudModel(row.model))) {
-    // A Claude id never identifies its own provider: a provider-less row takes :cloud only.
-    errs.push(provider
-      ? `model: must be a real provider model, not a sentinel (got ${JSON.stringify(row.model)})`
-      : `model: a row with no provider takes only a :cloud model (got ${JSON.stringify(row.model)}) — name the provider, e.g. "provider": "claude" for "claude-sonnet-5"`);
+  } else if (typeof row.model !== "string" || !row.model.trim() || isSentinelModel(row.model)) {
+    errs.push(`model: must be a real provider model, not a sentinel (got ${JSON.stringify(row.model)})`);
   }
   if (typeof row.domain !== "string" || !row.domain.trim() || PLACEHOLDER_RE.test(row.domain.trim())) {
     errs.push(`domain: required, ${DOMAIN_HINT}`);

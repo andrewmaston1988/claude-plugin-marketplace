@@ -2,13 +2,9 @@
 
 export const PRIOR_WEIGHT = 5;
 
-// The unweighted mean of per-model means — NEVER the mean of all rows.
-//
-// This is the whole fairness argument. Rows accumulate where routing already
-// sends work, so a row-weighted prior IS the most-dispatched model's mean, and
-// shrinking a rarely-used model toward it would pull it toward its busiest
-// rival — importing exactly the usage bias the store exists to remove. One
-// model, one vote.
+// Unweighted mean of per-model means, NEVER of all rows: rows pile up where
+// routing already sends work, so a row-weighted prior is the busiest model's
+// mean and would drag rarely-used models toward it. One model, one vote.
 export function fairPrior(cells) {
   const means = cells.map((c) => c.mean).filter((m) => m != null);
   if (!means.length) return null;

@@ -132,7 +132,7 @@ test("optional capabilities are explicit and unknown capabilities stay scoped", 
   equal(typeof registry.capability("claude", "familyOf"), "function");
   equal(registry.capability("claude", "familyOf")("claude-opus-4-8"), "opus");
   equal(registry.capability("claude", "familyOf")("claude-haiku-4-5-20251001"), "haiku");
-  equal(registry.capability("claude", "familyOf")("fable"), "fable");
+  equal(registry.capability("claude", "familyOf")("fable"), null, "a bare shorthand maps to nothing");
   equal(registry.capability("claude", "familyOf")("not-opus-9b"), null);
   equal(registry.capability("claude", "familyOf")("glm-4.6:cloud"), null);
   equal(registry.capability("codex", "readUsage"), null);

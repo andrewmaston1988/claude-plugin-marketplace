@@ -3,13 +3,9 @@ import { deepMerge } from "./config.mjs";
 import { applyWriteGuard } from "../hooks/leaf-write-guard.mjs";
 
 // The Claude CLI invocation, shared by every provider that dispatches through it.
-// `--max-budget-usd` is NEVER added: non-Claude dispatch routes through a proxy
-// where real cost is $0 but Claude Code would still meter Anthropic pricing on
-// token counts and trip the ceiling mid-task; Claude dispatch is interactive-
-// supervised, so the manifest preview is the budget gate.
-//
-// `oneMillionEnv` is the provider's call, not an id test: only the `claude`
-// provider may turn the 1M-context env on from `cfg.disable1mContext`.
+// `--max-budget-usd` is NEVER added: proxied dispatch costs $0 but Claude Code
+// would meter Anthropic pricing on tokens and trip the ceiling mid-task.
+// `oneMillionEnv` is the provider's call, not an id test: only `claude` sets it.
 export function claudeCliArgs(task, prompt, cfg, { oneMillionEnv = false } = {}) {
   // The engine's typed write targets reach this runner as a flat root list: the
   // injected PreToolUse guard treats an exact path as inside its own root, so a

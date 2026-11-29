@@ -76,8 +76,8 @@ function nearestIds(model, ids) {
 }
 
 // Shared by the codex descriptor here and the real adapter in codex.mjs, which
-// does not go through descriptor(): an Ollama tag or a Claude id can never be a
-// Codex model, whatever the roster says.
+// does not go through descriptor(): rejects only ids carrying an Ollama ":tag".
+// Claude ids are accepted here and on ollama (model-identity.test.mjs pins it).
 export function codexModelProblem(model) {
   const value = String(model || "");
   if (!value) return null;
