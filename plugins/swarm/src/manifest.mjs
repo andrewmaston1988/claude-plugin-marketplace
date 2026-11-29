@@ -9,6 +9,7 @@ import { checkGovernance, checkRunRoots } from "./governance.mjs";
 import { manifestCwd, checkChildTopKeys } from "./manifest-top.mjs";
 import { defaultManifestIo, projectFor } from "./manifest-leaf-guard.mjs";
 import { leafMcpOff } from "./leaf-mcp.mjs";
+import { leafPluginsOff } from "./leaf-plugins.mjs";
 import { normalizeTasks } from "./manifest-normalize.mjs";
 import { checkCommandLineLengths, measurablePrompt, validateCheckExecutables } from "./manifest-dispatch-budget.mjs";
 import { validateTaskShapes } from "./manifest-task-shape.mjs";
@@ -350,14 +351,16 @@ export function loadManifest(path, cfg, cwd = process.cwd(), { args, fromRegistr
 
   // The digest runs as a leaf in the dispatching repo, so it starts what that repo's
   // leaves start. Stamped on the plan so the scheduler's run-time rebuild matches.
-  const planOff = leafMcpOff({ project: projectFor(cwd, cfg, resolvedIo).project, cfg });
+  const planProject = projectFor(cwd, cfg, resolvedIo).project;
+  const planOff = leafMcpOff({ project: planProject, cfg });
+  const planPluginsOff = leafPluginsOff({ project: planProject, cfg });
 
   // The digest leaf is dispatched through the same buildDispatch/toSpawnable
   // path as any other task (scheduler.mjs), so its prompt is just as exposed
   // to the win32 command-line cap — build it the same way the scheduler does
   // and measure it too.
   if (digest) {
-    const digestTask = buildDigestTask({ tasks, resultsDir, goal: raw.goal || "", digest, cwd, mcpOff: planOff });
+    const digestTask = buildDigestTask({ tasks, resultsDir, goal: raw.goal || "", digest, cwd, mcpOff: planOff, pluginsOff: planPluginsOff });
     checkCommandLineLengths([digestTask], cfg, resolvedIo, errors, () => "digest");
     // ...and built once more, because the measurement above swallows a dispatch
     // exception and the engine's own task has no other reporter. Every platform,
@@ -392,6 +395,7 @@ export function loadManifest(path, cfg, cwd = process.cwd(), { args, fromRegistr
     // The dispatching repo, which the run is filed under.
     repoToplevel: toplevel,
     ...(planOff.length && { mcpOff: planOff }),
+    ...(planPluginsOff.length && { pluginsOff: planPluginsOff }),
     ...(args && Object.keys(args).length && { args }),
     ...(ref && { ref }),
     ...(warnings.length && { warnings }),

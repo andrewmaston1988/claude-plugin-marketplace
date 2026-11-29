@@ -150,6 +150,7 @@ export function buildDigestTask(plan) {
     after: plan.tasks.map((t) => t.id),
     isDigest: true,
     ...(plan.mcpOff?.length && { mcpOff: plan.mcpOff }),
+    ...(plan.pluginsOff?.length && { pluginsOff: plan.pluginsOff }),
     ...(writeRoots && { writeRoots }),
   };
 }

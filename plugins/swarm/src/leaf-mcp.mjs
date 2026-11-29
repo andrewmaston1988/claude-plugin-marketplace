@@ -49,10 +49,11 @@ export function parseMcpList(text) {
   return servers;
 }
 
-// The minimal config `swarm mcp set` writes. `off` and `repos` ARE the new state:
-// a repo's `on` is intersected with `off`, a project whose `on` empties loses it,
-// and an entry narrowed to its bare name is dropped entirely. Never mutates.
-export function cleanMcpConfig(rawCfg, { off = [], repos = [] } = {}) {
+// The minimal config `swarm mcp set` (and `swarm plugins set`, under its own `key`)
+// writes. `off` and `repos` ARE the new state: a repo's `on` is intersected with
+// `off`, a project whose `on` empties loses it, and an entry narrowed to its bare name
+// is dropped entirely. Never mutates.
+export function cleanLeafConfig(rawCfg, key, { off = [], repos = [] } = {}) {
   const offNames = [...new Set(off)].sort();
   const next = structuredClone(rawCfg || {});
   const onFor = (name) => {
@@ -63,19 +64,21 @@ export function cleanMcpConfig(rawCfg, { off = [], repos = [] } = {}) {
   const projects = existing.map((entry) => {
     const copy = { ...entry };
     const on = onFor(entry.name);
-    if (on.length) copy.mcp = { ...(entry.mcp || {}), on };
-    else delete copy.mcp;
+    if (on.length) copy[key] = { ...(entry[key] || {}), on };
+    else delete copy[key];
     return copy;
   });
   for (const repo of repos) {
     if (existing.some((entry) => namesEqual(entry.name, repo.name))) continue;
     const on = onFor(repo.name);
-    if (on.length) projects.push({ name: repo.name, mcp: { on } });
+    if (on.length) projects.push({ name: repo.name, [key]: { on } });
   }
   const kept = projects.filter((entry) => Object.keys(entry).length > 1);
   const out = { ...next, projects: kept };
   if (!kept.length && !Object.hasOwn(next, "projects")) delete out.projects;
-  if (offNames.length) out.mcp = { off: offNames };
-  else delete out.mcp;
+  if (offNames.length) out[key] = { off: offNames };
+  else delete out[key];
   return out;
 }
+
+export const cleanMcpConfig = (rawCfg, options) => cleanLeafConfig(rawCfg, "mcp", options);

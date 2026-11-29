@@ -217,7 +217,7 @@ test("write guard: present on the report-mode digest invocation, absent on the r
     equal("writeRoots" in readOnly, false, "a Read-only digest writes nothing to guard");
     equal(readOnly.settings, undefined);
     const readOnlyInvocation = buildDispatch(readOnly, readOnly.prompt, CFG);
-    ok(!readOnlyInvocation.argv.includes("--settings"), readOnlyInvocation.argv.join(" "));
+    ok(!("hooks" in JSON.parse(readOnlyInvocation.argv[readOnlyInvocation.argv.indexOf("--settings") + 1])), readOnlyInvocation.argv.join(" "));
 
     const p2 = writeManifest(dir, body(true), "report.json");
     const plan = loadManifest(p2, CFG, dir);

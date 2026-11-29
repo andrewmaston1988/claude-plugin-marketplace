@@ -6,6 +6,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { getConfig, runsKeyFor, swarmHome, updateUserConfig } from "../src/config.mjs";
 import { cleanMcpConfig, namesEqual, parseMcpList } from "../src/leaf-mcp.mjs";
+import { overlapMessage, pluginServerOverlaps } from "../src/leaf-plugins.mjs";
 import { toSpawnable } from "../src/dispatch.mjs";
 import { out as stdout, err as stderr } from "../src/ui.mjs";
 
@@ -102,8 +103,14 @@ export function mcpReport(cfg, home, listingText) {
   return { servers, repos };
 }
 
-function runListing(cfg, { spawn, env, platform }) {
-  const { cmd, args } = toSpawnable([cfg?.claudePath || "claude", "mcp", "list"], {
+// A failed `claude mcp list` leaves the overlap check with config names only; say so, and carry on.
+export function warnOverlapUnchecked(listed, writeErr) {
+  if (!listed.ok) writeErr(`swarm: overlap check ran against config only — the claude mcp list failed (${listed.reason})`);
+}
+
+// Runs `claude <argv…>` and returns its stdout; `swarm plugins` shares it.
+export function runClaudeListing(cfg, argv, { spawn, env, platform }) {
+  const { cmd, args } = toSpawnable([cfg?.claudePath || "claude", ...argv], {
     _spawnSync: spawn,
     _env: env,
     _platform: platform,
@@ -125,7 +132,7 @@ function runListing(cfg, { spawn, env, platform }) {
 }
 
 function cmdList(rest, { cfg, home, env, spawn, platform, out: write, err: writeErr }) {
-  const listed = runListing(cfg, { spawn, env, platform });
+  const listed = runClaudeListing(cfg, ["mcp", "list"], { spawn, env, platform });
   if (!listed.ok) {
     writeErr(`swarm mcp list: \`claude mcp list\` failed (${listed.reason}) — run \`claude mcp list\` by hand; nothing was changed.`);
     return 1;
@@ -151,15 +158,15 @@ function cmdList(rest, { cfg, home, env, spawn, platform, out: write, err: write
 }
 
 // Every `--repo`, not just the first: the file-wide getFlag helper drops the rest.
-function flagValues(name, args) {
+export function flagValues(name, args) {
   const values = [];
   for (let i = 0; i < args.length; i++) if (args[i] === `--${name}` && i + 1 < args.length) values.push(args[i + 1]);
   return values;
 }
 
-const splitNames = (text) => String(text ?? "").split(",").map((n) => n.trim()).filter(Boolean);
+export const splitNames = (text) => String(text ?? "").split(",").map((n) => n.trim()).filter(Boolean);
 
-function parseRepoFlag(value) {
+export function parseRepoFlag(value) {
   const at = value.indexOf("=");
   if (at < 1) return null;
   return { name: value.slice(0, at).trim(), on: splitNames(value.slice(at + 1)) };
@@ -185,9 +192,20 @@ function cmdSet(rest, { cfg, home, env, spawn, platform, configPath, out: write,
   const lastByRepo = [...new Map(repos.map((r) => [r.name.toLowerCase(), r])).values()];
   const off = splitNames(offFlags[offFlags.length - 1]);
 
+  // Listed before the write: the roster is what lets the overlap check see a plugin's
+  // server the config never names.
+  const listed = runClaudeListing(cfg, ["mcp", "list"], { spawn, env, platform });
+  warnOverlapUnchecked(listed, writeErr);
+  const installed = listed.ok ? parseMcpList(listed.text).map((s) => s.name) : [];
+
   let written;
   try {
-    written = updateUserConfig((next) => cleanMcpConfig(next, { off, repos: lastByRepo }), configPath, env);
+    written = updateUserConfig((next) => {
+      const cleaned = cleanMcpConfig(next, { off, repos: lastByRepo });
+      const [clash] = pluginServerOverlaps({ cfg: cleaned, roster: installed });
+      if (clash) throw new Error(overlapMessage(clash));
+      return cleaned;
+    }, configPath, env);
   } catch (e) {
     writeErr(`swarm: ${e.message}`);
     return 1;
@@ -201,7 +219,6 @@ function cmdSet(rest, { cfg, home, env, spawn, platform, configPath, out: write,
 
   // The full roster makes "what its leaves start" answerable; without it the table
   // still names what each repo turns back on, and says why the rest is missing.
-  const listed = runListing(cfg, { spawn, env, platform });
   const roster = listed.ok ? mcpReport(cfg, home, listed.text).servers.map((s) => s.name) : null;
   const started = (on) => (roster ? roster.filter((name) => !off.includes(name) || on.includes(name)) : null);
   const rows = lastByRepo.map((repo) => ({ label: repo.name, on: repoOnFor(written.config, repo.name) }));

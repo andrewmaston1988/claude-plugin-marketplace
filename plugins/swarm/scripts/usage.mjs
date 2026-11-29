@@ -13,6 +13,8 @@ export const USAGE = `usage: swarm.mjs <command>
   compact <path> [--dry-run]  strip inline image bytes from every leaf transcript under a results dir, run dir or runs root — --dry-run measures only, a live run is skipped
   mcp list [--json]          MCP servers a leaf starts, with today's off/on state and the repos that turn one on
   mcp set --off <a,b> [--repo <repo>=<servers>]…   write the leaf MCP config: the off list plus the repos that turn one back on
+  plugins list [--json]      installed plugins, with today's off/on state and the repos that turn one on
+  plugins set --off <a@m,b@m> [--repo <repo>=<plugins>]…   write the leaf plugin config: the off list plus the repos that turn one back on
   report <resultsDir>        render the run's digest.md/report.md → digest.html/report.html (self-contained, theme-aware; backfill for old runs)
   ask <resultsDir> <taskId> "<question>" [--model <m>]   resume a finished leaf's session with a follow-up
   quota | usage              provider utilization per limit window (exit 1 when Anthropic is exhausted)

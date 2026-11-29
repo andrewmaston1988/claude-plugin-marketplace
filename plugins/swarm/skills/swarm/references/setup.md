@@ -34,7 +34,7 @@ for it.
    ordered sequence of asks (Stage 7e does): walk that sequence in order, one ask at a time.
 4. **Edit** the file with the `Edit` tool as each answer lands, keeping JSON types (arrays stay
    arrays, numbers stay numbers, `null` is a real value for `token` / `notifyCmd`). A stage that
-   names its own write command uses it instead of `Edit` — Stage 7e's `swarm mcp set`.
+   names its own write command uses it instead of `Edit` — Stage 7e's `swarm mcp set`, Stage 7f's `swarm plugins set`.
 5. **Close** with what takes effect when: CLI keys on the next call; `swarm.*` at the next
    session start; `dashboard.*` after `serve stop` then `serve --daemon`. If the dashboard
    daemon is running and a `dashboard.*` or `grading.*` key changed, offer to restart it.
@@ -345,15 +345,15 @@ than one that blocks). Each distinct guard is probed once at `validate`, so a br
 fails the manifest before anything spends.
 
 One entry per repo, named and matched by that repo's directory name. Each entry is
-`{ name, hooks?, mcp? }` — at least one of the two keys:
+`{ name, hooks?, mcp?, plugins? }` — at least one of the three keys:
 
 ```json
 { "projects": [{ "name": "myrepo", "hooks": { "preToolUse": "python scripts/leaf_guard.py" } }] }
 ```
 
-`mcp` is the other key: `{"name": "rts-mobile", "mcp": {"on": ["blender"]}}` gives that repo's
-leaves a server back from the machine-wide off list. Stage 7e writes it and nothing here does;
-an entry with neither `hooks` nor `mcp` is refused.
+`mcp` and `plugins` are the other keys: `{"name": "rts-mobile", "mcp": {"on": ["blender"]}}` gives
+that repo's leaves a server (or, under `plugins.on`, a plugin) back from the machine-wide off
+list. Stages 7e and 7f write them and nothing here does; an entry with none of the three is refused.
 
 Uses are whatever a PreToolUse hook can express over the payload — keep builds out of lanes,
 fence writes to a directory, block installs or pushes, require a marker on edits to certain
@@ -407,6 +407,23 @@ everything. This stage asks what leaves should NOT start, then which repos get o
    you. It prints the table of what each repo's leaves start; show it. A manifest task can still
    name a tool (`mcp__blender__execute_blender_code`) to give one leaf that server without
    touching config, so no repo needs `mcp.on` just to unblock a single leaf.
+
+### Stage 7f — leaf plugins (`plugins`)
+
+Every Claude and Ollama leaf loads every enabled plugin: skill listings, SessionStart text and
+hooks land in its context before it reads the prompt. `plugins.off` lists plugin ids
+(`name@marketplace`, as `claude plugin list --json` prints them) leaves do not load;
+`projects[].plugins.on` gives a repo's leaves one back. Nothing is off unless listed, and a plugin
+installed later stays on until this stage is re-run.
+
+Walk Stage 7e's steps 1–6 with plugins for servers: `swarm plugins list --json`, the off
+question, **"Do any other repos get the turned-off plugins?"**, then
+`swarm plugins set --off <the complete off set> --repo <repo>=<plugins>` (one `--repo` per chosen repo).
+
+**An empty answer is a real answer: everything stays on.** `set` is authoritative, like
+`swarm mcp set`. It refuses `swarm@<marketplace>` (never offered: its leaf guards are plugin hooks
+keyed on `SWARM_LEAF`), and a plugin off for a repo whose `plugin:<name>:*` server is on, naming
+both fixes — give the plugin back to that repo, or turn the server off (`swarm mcp set --off …`).
 
 ### Stage 8 — advanced, only on request
 
@@ -468,7 +485,8 @@ from the appendix. If no, close.
 | `grading.enabled` | `false` | Stage 7. |
 | `display.money` | *(unset = off)* | Stage 7d. `true` adds dollar figures (`$` billed, `≈$… api-eq` estimate) beside the work tokens; a non-boolean fails the config load. |
 | `mcp` | `{ "off": [] }` | Stage 7e. Machine-wide servers leaves do not start; absent or empty = every server on. `projects[].mcp.on` turns one back on for a repo's leaves, and a task naming a server's tool turns it on for that one leaf. Names are the CLI's own (`blender`, `plugin:<plugin>:<server>`). |
-| `projects` | `[]` | Stages 7c and 7e. Array of `{ name, hooks?, mcp? }`, at least one key: `hooks.preToolUse` is the repo's own PreToolUse hook for leaves whose repo root basename matches `name` (payload on stdin, exit 0 allows, exit 2 denies with stderr, anything else denies — fail-closed; probed once at `validate`; `"leafGuard": false` opts a task out); `mcp.on` lists the servers that repo's leaves get back. |
+| `plugins` | `{ "off": [] }` | Stage 7f. Machine-wide plugin ids (`name@marketplace`) leaves do not load; absent or empty = every plugin on. `projects[].plugins.on` turns one back on for a repo's leaves. `swarm@…` is refused. |
+| `projects` | `[]` | Stages 7c, 7e and 7f. Array of `{ name, hooks?, mcp?, plugins? }`, at least one key: `hooks.preToolUse` is the repo's own PreToolUse hook for leaves whose repo root basename matches `name` (payload on stdin, exit 0 allows, exit 2 denies with stderr, anything else denies — fail-closed; probed once at `validate`; `"leafGuard": false` opts a task out); `mcp.on` / `plugins.on` list the servers / plugins that repo's leaves get back. |
 
 ## Common mistakes
 

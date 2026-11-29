@@ -2,6 +2,7 @@ import { readFileSync, existsSync, writeFileSync, renameSync, mkdirSync } from "
 import { join, dirname, isAbsolute } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { isSwarmPlugin } from "./leaf-plugins.mjs";
 
 const DEFAULTS_PATH = fileURLToPath(new URL("../config.default.json", import.meta.url));
 
@@ -28,8 +29,10 @@ function isPlainObject(v) {
 const KNOWN_PROJECT_HOOK_KEYS = new Set(["preToolUse"]);
 const PROJECTS_EXAMPLE = '"projects": [{"name": "myrepo", "hooks": {"preToolUse": "cmd"}}]';
 const PROJECT_MCP_EXAMPLE = '{"name": "rts-mobile", "mcp": {"on": ["blender"]}}';
+const PROJECT_PLUGINS_EXAMPLE = '{"name": "rts-mobile", "plugins": {"on": ["superpowers@claude-plugins-official"]}}';
+const PLUGINS_OFF_EXAMPLE = '"plugins": {"off": ["superpowers@claude-plugins-official"]}';
 
-// Each entry: name (required, non-empty, unique) + hooks and/or mcp. `hooks` is
+// Each entry: name (required, non-empty, unique) + hooks, mcp and/or plugins. `hooks` is
 // reserved for later hook events, so an unknown key there is a hard error naming
 // the known ones. `mcp.on` names the servers this repo's leaves get back.
 function validateProjects(projects) {
@@ -45,8 +48,8 @@ function validateProjects(projects) {
       throw new Error(`projects[${i}].name '${p.name}' is a duplicate — project names must be unique`);
     }
     seen.add(p.name);
-    if (p.hooks === undefined && p.mcp === undefined) {
-      throw new Error(`projects[${i}] '${p.name}' sets neither hooks nor mcp — e.g. ${PROJECT_MCP_EXAMPLE} in ~/.swarm/config.json`);
+    if (p.hooks === undefined && p.mcp === undefined && p.plugins === undefined) {
+      throw new Error(`projects[${i}] '${p.name}' sets neither hooks, mcp nor plugins — e.g. ${PROJECT_MCP_EXAMPLE} in ~/.swarm/config.json`);
     }
     if (p.hooks !== undefined) {
       if (!isPlainObject(p.hooks)) {
@@ -74,7 +77,26 @@ function validateProjects(projects) {
         throw new Error(`projects[${i}].mcp.on must be an array of non-empty server names — e.g. ${PROJECT_MCP_EXAMPLE}`);
       }
     }
+    if (p.plugins !== undefined) validatePluginNames(p.plugins, "on", `projects[${i}].plugins`, PROJECT_PLUGINS_EXAMPLE);
   });
+}
+
+// `plugins` is `{off: [ids]}` on the machine and `{on: [ids]}` on a project: one object
+// with one known key holding plugin ids (`<name>@<marketplace>`).
+function validatePluginNames(value, key, path, example, where = "") {
+  if (!isPlainObject(value)) {
+    throw new Error(`${path}${where} must be an object — e.g. ${example}`);
+  }
+  for (const k of Object.keys(value)) {
+    if (k !== key) throw new Error(`${path}${where} has unknown key '${k}' — known keys: ${key} — e.g. ${example}`);
+  }
+  if (value[key] !== undefined && (!Array.isArray(value[key]) || value[key].some((s) => typeof s !== "string" || !s))) {
+    throw new Error(`${path}.${key}${where} must be an array of non-empty plugin ids — e.g. ${example}`);
+  }
+  const swarmId = (value[key] || []).find(isSwarmPlugin);
+  if (swarmId) {
+    throw new Error(`${path}.${key}${where} names '${swarmId}' — swarm's own plugin carries the leaf guard hooks (they key off SWARM_LEAF), so it cannot be listed — e.g. ${example}`);
+  }
 }
 
 // The machine-wide off list: servers every leaf skips unless a repo or a task
@@ -219,6 +241,7 @@ function validateConfig(cfg, configPath) {
   }
   validateProjects(cfg.projects);
   validateMcp(cfg.mcp, configPath);
+  if (cfg.plugins !== undefined) validatePluginNames(cfg.plugins, "off", "plugins", PLUGINS_OFF_EXAMPLE, ` in ${configPath}`);
   validateMemFloor(cfg, "minFreeMemMb");
   validateMemFloor(cfg, "valveFreeMemMb");
   // minFreeMemMb: 0 is the documented "disabled" sentinel for the spawn floor —

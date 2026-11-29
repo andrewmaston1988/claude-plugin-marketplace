@@ -111,6 +111,26 @@ authoritative — the flags it is given ARE the new state, so a repo not passed 
 
 **Codex leaves are unaffected** — they load their servers from `~/.codex/config.toml`.
 
+### What a Claude leaf loads
+
+Every Claude and Ollama leaf gets `outputStyle: "default"` (its voice is its prompt and `returns`
+schema) and `--exclude-dynamic-system-prompt-sections` (cwd and env move out of the cached
+prefix); neither can be switched back by a task's own `settings`. Plugins work like MCP servers:
+`plugins.off` in `~/.swarm/config.json` lists plugin ids (`name@marketplace`) leaves do not load,
+and `projects[].plugins.on` gives a repo's leaves one back. Swarm passes them as
+`enabledPlugins: { "<id>": false }` in the leaf's `--settings`; `validate` prints
+`leaf plugins: off <ids>` beside `leaf mcp:`. `swarm plugins list [--json]` and
+`swarm plugins set --off <a@m,b@m> [--repo <repo>=<plugins>]…` read and write it, and
+`/swarm:swarm setup` (Stage 7f) walks both. `swarm@<marketplace>` is never offered and `set` refuses
+it, because the leaf guards are its hooks. A plugin cannot be off while its `plugin:<plugin>:*`
+MCP server is on for some repo: `swarm plugins set`, `swarm mcp set` and `validate` refuse it and
+name both fixes.
+
+A `role: "verifier"` leaf also loads only the built-in tools it names: `--tools` is its
+`allowedTools` (permission patterns reduced to the bare tool name) plus `ToolSearch`, and
+`StructuredOutput` with `returns`, and `--disable-slash-commands` unless it lists `Skill`. Writers
+keep the full built-in set.
+
 **Requirements:** Node and `claude` on PATH for Claude leaves. Ollama `:cloud` rows need a
 recent Ollama with `/api/experimental/model-recommendations` (~v0.23+); Codex rows are opt-in
 and need the configured `codex` app-server command. Cursor is opt-in under `providers.cursor.enabled`; its Agent CLI must be installed and signed in. Writer leaves need `Shell(git)` in `permissions.allow` in `~/.cursor/cli-config.json` (swarm never passes `--force`). See [setup](skills/swarm/references/setup.md) for its catalog and usage cookie. Cursor leaves always require a worktree and reject unsupported settings, effort, context windows and narrower write roots; see [manifest fields](skills/swarm/manifest-fields.md).
@@ -171,6 +191,8 @@ swarm prune <resultsDir> [--dry-run] [--discard-unlanded]  # destroy kept trees 
 swarm compact <path> [--dry-run]  # strip inline image bytes from leaf transcripts
 swarm mcp list [--json]    # list leaf MCP servers and off/on state
 swarm mcp set --off <a,b> [--repo <repo>=<servers>]…  # set leaf MCP configuration
+swarm plugins list [--json]  # list installed plugins and off/on state for leaves
+swarm plugins set --off <a@m,b@m> [--repo <repo>=<plugins>]…  # set leaf plugin configuration
 swarm ask <resultsDir> <leaf-id> "follow-up?" [--model <m>]   # interrogate a finished leaf
 swarm report <resultsDir>   # render the run's digest.md/report.md → digest.html/report.html (backfill for old runs)
 swarm quota                # Anthropic plus cached cloud-provider utilization
