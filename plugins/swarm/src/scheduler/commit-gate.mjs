@@ -11,8 +11,8 @@ export const UNCOMMITTED_WORK = "UNCOMMITTED_WORK";
 // provider rule lives. Codex edits through apply_patch and its shell, so its sandbox
 // decides (a Bash-only Codex leaf under workspace-write IS an editor); a Claude leaf
 // edits through its Edit/Write/NotebookEdit tools, and Bash alone does not count.
-export function canEditFiles(task, runner, cfg) {
-  const own = runnerCanEdit(task); // a runner that states its own answer (Cursor) wins
+export function canEditFiles(task, runner, cfg, registry) {
+  const own = runnerCanEdit(task, registry); // a runner that states its own answer (Cursor) wins
   if (own !== undefined) return own;
   if (runner !== "codex") return holdsEditTools(task.allowedTools);
   try {
@@ -51,7 +51,7 @@ function commitAsk(u, taskIds) {
 // (reviewer, verifier) authors nothing, so its tree is handed back as it always was.
 export async function enforceCommitted(task, r, collect, taskIds, deps) {
   let collected = collect();
-  if (!canEditFiles(task, deps.runner, deps.cfg)) {
+  if (!canEditFiles(task, deps.runner, deps.cfg, deps.runtime?.providerRegistry)) {
     const { uncommitted, ...rest } = collected;
     return { r, collected: rest };
   }

@@ -141,7 +141,7 @@ export function parseCursorStream(stdoutText) {
     answer: r.error ? "" : r.output,
     sessionId: r.sessionId,
     usage: r.counted ? r.usage : null,
-    error: r.error ? r.error.message : null,
+    error: r.error ? r.error.message : undefined,
   };
 }
 

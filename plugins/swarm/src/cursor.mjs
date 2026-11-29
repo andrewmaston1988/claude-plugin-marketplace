@@ -31,7 +31,7 @@ const VERSION_RE = /^(\d{4})\.(\d{1,2})\.(\d{1,2})(?:-(\d{2})-(\d{2})-(\d{2}))?-
 function versionKey(name) {
   const m = VERSION_RE.exec(name);
   if (!m) return null;
-  const [y, mo, d, h = 0, mi = 0, s = 0] = m.slice(1).map(Number);
+  const [y, mo, d, h, mi, s] = m.slice(1).map((v) => Number(v ?? 0));
   return ((((y * 100 + mo) * 100 + d) * 100 + h) * 100 + mi) * 100 + s;
 }
 
@@ -103,6 +103,9 @@ export function classifyCursorExit({ code, stdout = "", stderr = "" } = {}) {
   }
   if (err.includes("Workspace Trust Required")) {
     return { kind: "trust", message: "Cursor Workspace Trust Required — the runner passes --trust; the workspace path may be wrong" };
+  }
+  if (/Authentication required|not logged in/i.test(err)) {
+    return { kind: "login", message: "Cursor is not logged in — run `agent login` (or set CURSOR_API_KEY)" };
   }
   if (code === 0 && !streamErrored(stdout)) return null;
   const tail = err.trim().split(/\r?\n/)[0] || "";
@@ -184,3 +187,4 @@ export function createCursorProviderAdapter(options = {}) {
 }
 
 export const defaultCursorProviderAdapter = createCursorProviderAdapter();
+export const cursorProvider = defaultCursorProviderAdapter;

@@ -9,7 +9,7 @@ import { declaredEfforts, effortFor } from "./models.mjs";
 import { providerConfig } from "./providers.mjs";
 import { runScopeKey } from "./worktree.mjs";
 import { checkGovernance } from "./governance.mjs";
-import { defaultToolsFor, hasWriteTools, resolveWorktreeName } from "./manifest-task-policy.mjs";
+import { defaultToolsFor, hasWriteTools, resolveWorktreeName, runnerCanEdit } from "./manifest-task-policy.mjs";
 import { guardOf, probeGuard, defaultManifestIo, projectFor } from "./manifest-leaf-guard.mjs";
 import { leafMcpOff, toolUsesServer } from "./leaf-mcp.mjs";
 import { PROVIDERS, checkDenylist, checkHeadroom, resolveProvider, validateEffort } from "./manifest-model-gates.mjs";
@@ -151,7 +151,7 @@ export function normalizeTasks(rawTasks, { cwd, resultsDir, cfg, defaultTimeoutM
     // `"isolation": "worktree"`, landing the leaf at its tree root instead of its depth.
     let checkoutToplevel;
     let branchScope;
-    if (!isCompute && !isManifest && !isIntegrate && hasWriteTools(t.allowedTools)) {
+    if (!isCompute && !isManifest && !isIntegrate && (runnerCanEdit({ ...t, provider }, providerRegistry) ?? hasWriteTools(t.allowedTools))) {
       const top = repoTop(originalCwd);
       if (!top) {
         errors.push(
@@ -171,7 +171,7 @@ export function normalizeTasks(rawTasks, { cwd, resultsDir, cfg, defaultTimeoutM
     // Validation bars `branch` on an integrate task, so the guard only protects a
     // hand-built plan that skipped it.
     if (isIntegrate && !t.branch) branchScope = runScopeKey(resultsDir);
-    const worktreeName = isIntegrate ? t.integrate.into : resolveWorktreeName(t);
+    const worktreeName = isIntegrate ? t.integrate.into : resolveWorktreeName({ ...t, provider }, providerRegistry);
     const branchName = (isCompute || isManifest) ? undefined : t.branch;
     const whenBlock = t.when && typeof t.when === "object" && !Array.isArray(t.when)
       ? { when: { from: t.when.from, expr: t.when.expr } } : {};

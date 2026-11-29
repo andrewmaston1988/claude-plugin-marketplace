@@ -79,9 +79,11 @@ function parseCursorReadCalls(text) {
     if (evt.type !== "tool_call" || evt.subtype !== "completed") continue;
     const call = evt.tool_call?.readToolCall;
     const ok = call?.result?.success; // a rejected or errored read has no success and read nothing
-    if (!ok || ok.isEmpty || typeof ok.content !== "string" || !ok.path) continue;
+    if (!ok || ok.isEmpty || typeof ok.content !== "string") continue;
+    const file = ok.path || call.args?.path;
+    if (!file) continue;
     const limit = countLines(ok.content);
-    if (limit > 0) reads.push({ file: ok.path, offset: Math.max(1, ok.readRange?.startLine ?? call.args?.offset ?? 1), limit });
+    if (limit > 0) reads.push({ file, offset: Math.max(1, ok.readRange?.startLine ?? call.args?.offset ?? 1), limit });
   }
   return sawStart ? reads : null;
 }
@@ -480,10 +482,9 @@ export function coverageErrorLines(gaps, { indexErrors = [], runner = "claude", 
         lines.push(...codexRangeLines(path, a, b, platform));
         continue;
       }
-      const reader = runner === "cursor" ? "read tool" : "Read";
       for (let s = a; s <= b; s += READ_DEFAULT_LINES) {
         const e = Math.min(s + READ_DEFAULT_LINES - 1, b);
-        lines.push(`${path} lines ${s}-${e}: ${reader} offset ${s} limit ${e - s + 1}`);
+        lines.push(`${path} lines ${s}-${e}: Read offset ${s} limit ${e - s + 1}`);
       }
     }
   }

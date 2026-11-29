@@ -275,6 +275,7 @@ test("cursor crosses registry, roster, manifest, runner and parser surfaces", as
   const home = mkdtempSync(join(tmpdir(), "swarm-cursor-surfaces-"));
   const root = join(home, "repo");
   mkdirSync(root, { recursive: true });
+  spawnSync("git", ["init", "-q"], { cwd: root, windowsHide: true }); // a Cursor leaf always needs a repo to cut its tree from
   const manifest = join(root, "manifest.json");
   writeFileSync(manifest, JSON.stringify({ resultsDir: join(home, "run"), tasks: [{ id: "write", provider: "cursor", model: "grok-4.7-low", prompt: "write" }] }));
   // Roster is read from cache; no live `agent models` spawn in this test.

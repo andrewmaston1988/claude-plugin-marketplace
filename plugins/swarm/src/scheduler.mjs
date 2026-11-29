@@ -63,7 +63,7 @@ export async function runPlan(plan, cfg, io = makeDefaultIo(), {
     providerRegistry,
     // normalizeTasks derives worktreeName, but runPlan also accepts hand-built
     // plans — resolveWorktreeName covers both rather than silently skipping isolation.
-    nameOf: resolveWorktreeName,
+    nameOf: (t) => resolveWorktreeName(t, providerRegistry),
     children: new Map(),        // id -> live child process, for requestStop to kill
     running: new Map(),         // id -> promise resolving to task id
     state: new Map(tasks.map((t) => [t.id, "pending"])),

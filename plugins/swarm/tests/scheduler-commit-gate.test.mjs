@@ -250,7 +250,7 @@ test("an editing leaf is cut a tree inside its repo, never read in the live chec
     const errors = [];
     const [t] = normalizeTasks([{ id: "impl", provider: WRITER, model: "fixture-model", prompt: "edit", allowedTools: "Read,Grep,Glob" }], {
       cwd: dir, resultsDir: dir, cfg: writerCfg(dir), defaultTimeoutMs: 1000, errors, label: taskLabel,
-      io: { stdout: () => {} }, providerRegistry: writerRegistry(true),
+      io: { stdout: () => {}, checkoutToplevel: () => dir }, providerRegistry: writerRegistry(true),
     });
     deepEqual(errors, [], errors.join("\n"));
     equal(t.worktreeName, "impl", "the tree is the leaf's own, though its tools name no write tool");
@@ -265,7 +265,7 @@ test("an editing leaf with no repo to cut its tree from is refused at validate, 
     const errors = [];
     normalizeTasks([{ id: "impl", provider: WRITER, model: "fixture-model", prompt: "edit", allowedTools: "Read,Grep,Glob" }], {
       cwd: dir, resultsDir: dir, cfg: writerCfg(dir), defaultTimeoutMs: 1000, errors, label: taskLabel,
-      io: { stdout: () => {} }, providerRegistry: writerRegistry(true),
+      io: { stdout: () => {}, checkoutToplevel: () => null }, providerRegistry: writerRegistry(true),
     });
     ok(errors.some((e) => e.includes("cannot get a worktree")), errors.join("\n") || "no refusal raised");
   } finally {
@@ -279,7 +279,7 @@ test("Claude's read-only leaf still gets no tree and no refusal, whatever the wr
     const errors = [];
     const [t] = normalizeTasks([{ id: "verify", provider: "claude", model: "claude-haiku-4-5-20251001", prompt: "read", allowedTools: "Read,Grep,Glob" }], {
       cwd: dir, resultsDir: dir, cfg: writerCfg(dir), defaultTimeoutMs: 1000, errors, label: taskLabel,
-      io: { stdout: () => {} }, providerRegistry: writerRegistry(true),
+      io: { stdout: () => {}, checkoutToplevel: () => null }, providerRegistry: writerRegistry(true),
     });
     deepEqual(errors, [], errors.join("\n"));
     equal(t.worktreeName, undefined, "a reader owns no tree");
