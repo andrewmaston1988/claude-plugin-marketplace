@@ -6,12 +6,34 @@ import assert from "node:assert/strict";
 import { loadPerfViews, H } from "./helpers/perf-views-harness.mjs";
 import { normalizeCursor } from "../src/usage.mjs";
 
-test("Cursor account-wide pool, reset and expired cookie render from normalized usage", () => {
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const resetNote = (date) => `resets ${DAYS[date.getDay()]} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+
+test("Cursor pool percent and reset render with no account-wide pool label", () => {
   const at = new Date(Date.now() + 3600000);
   const live = normalizeCursor({ pool: { percentUsed: 32, resetAt: at.toISOString(), provenance: "live" } });
   const html = loadPerfViews().usageScreen({ usages: [live] }, H, "week");
   assert.match(html, /68%/);
-  assert.match(html, /account-wide pool · resets/);
+  assert.match(html, new RegExp(`<div class="sub">${resetNote(at)}</div>`));
+  assert.doesNotMatch(html, /account-wide pool/);
+});
+
+test("Session shows a weekly-only provider's pool and reset", () => {
+  const at = new Date(Date.now() + 3600000);
+  const live = normalizeCursor({ pool: { percentUsed: 32, resetAt: at.toISOString(), provenance: "live" } });
+  const html = loadPerfViews().usageScreen({ usages: [live] }, H, "session");
+  assert.match(html, /68%/);
+  assert.match(html, new RegExp(`<div class="sub">${resetNote(at)}</div>`));
+});
+
+test("Session retains a provider's session reading and reset", () => {
+  const session = new Date(Date.now() + 3600000);
+  const week = new Date(Date.now() + 86400000 * 3);
+  const data = { usages: [usage("ollama", [lim("session", 25, { resetsAt: session.toISOString() }), lim("weekly", 60, { resetsAt: week.toISOString() })])] };
+  const html = loadPerfViews().usageScreen(data, H, "session");
+  assert.match(html, /75%/);
+  assert.ok(html.includes(resetNote(session)));
+  assert.ok(!html.includes(resetNote(week)));
 });
 
 test("expired Cursor cookie renders unknown and the re-save command", () => {

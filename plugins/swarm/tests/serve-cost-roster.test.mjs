@@ -35,7 +35,7 @@ async function getPerf(home, options = {}) {
   const port = server.address().port;
   try {
     return await new Promise((resolve, reject) => {
-      http.get({ host: "127.0.0.1", port, path: "/api/perf" }, (res) => {
+      http.get({ host: "127.0.0.1", port, path: options.path || "/api/perf" }, (res) => {
         let body = "";
         res.on("data", (d) => { body += d; });
         res.on("end", () => resolve({ status: res.statusCode, body }));
@@ -59,6 +59,52 @@ test("serve: a corrupt models-cache renders an empty cost roster instead of 500i
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+// The twelve ids the catalog keeps. The seam is this request's roster.cursor.
+const CURSOR_ROSTER = [
+  "composer-2.5",
+  "cursor-grok-4.5-high", "cursor-grok-4.5-low", "cursor-grok-4.5-medium",
+  "cursor-grok-4.6-high", "cursor-grok-4.6-low", "cursor-grok-4.6-medium", "cursor-grok-4.6-xhigh",
+  "grok-4.7-high", "grok-4.7-low", "grok-4.7-medium", "grok-4.7-xhigh",
+];
+
+for (const path of ["/api/cost", "/api/perf"]) test(`Cursor ${path} lists the roster and keeps the pool rise of unlisted tokens`, async () => {
+  const home = mkdtempSync(join(tmpdir(), "swarm-cursor-roster-"));
+  mkdirSync(join(home, "runs"));
+  const excluded = ["auto", "grok-4.7-high-fast", "grok-4.7"];
+  const tokens = Object.fromEntries(["grok-4.7-low", ...excluded].map((id) => [id, 1000000]));
+  const snapshots = [
+    { provider: "cursor", cycle: "cycle", totalPercentUsed: 10, tokensByModel: {} },
+    { provider: "cursor", cycle: "cycle", totalPercentUsed: 12, tokensByModel: tokens, nonSeatable: excluded },
+    { provider: "cursor", cycle: "cycle", totalPercentUsed: 14, tokensByModel: { ...tokens, "composer-2.5": 1000000 }, nonSeatable: excluded },
+  ];
+  writeFileSync(join(home, "usage-history.jsonl"), snapshots.map(JSON.stringify).join("\n") + "\n");
+  try {
+    const { status, body } = await getPerf(home, {
+      path,
+      cfg: { providers: { cursor: { enabled: true } } },
+      seams: { _modelRoster: () => ({ models: CURSOR_ROSTER.map((model) => ({ provider: "cursor", model })) }) },
+    });
+    assert.equal(status, 200, body.slice(0, 200));
+    const data = JSON.parse(body);
+    const cost = path === "/api/perf" ? data.views.cost : data;
+    const rows = cost.sections.find((s) => s.provider === "cursor").spread;
+    assert.deepEqual(rows.map((r) => ({ model: r.model, mult: r.mult })).sort((a, b) => a.model.localeCompare(b.model)), [
+      { model: "composer-2.5", mult: 4 },
+      { model: "cursor-grok-4.5-high", mult: null },
+      { model: "cursor-grok-4.5-low", mult: null },
+      { model: "cursor-grok-4.5-medium", mult: null },
+      { model: "cursor-grok-4.6-high", mult: null },
+      { model: "cursor-grok-4.6-low", mult: null },
+      { model: "cursor-grok-4.6-medium", mult: null },
+      { model: "cursor-grok-4.6-xhigh", mult: null },
+      { model: "grok-4.7-high", mult: null },
+      { model: "grok-4.7-low", mult: 1 },
+      { model: "grok-4.7-medium", mult: null },
+      { model: "grok-4.7-xhigh", mult: null },
+    ]);
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
 test("Cursor meter and unmeasured roster render separately from Ollama", async () => {
