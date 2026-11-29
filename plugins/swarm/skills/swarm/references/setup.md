@@ -161,7 +161,19 @@ its usage reader is explicit rather than a background preflight.
 For Cursor, ask whether to enable `providers.cursor.enabled` (shipped off). Install the
 Cursor Agent CLI and run `agent login` (or set `CURSOR_API_KEY`). On Windows swarm resolves
 the newest installed version under `LOCALAPPDATA/cursor-agent/versions`; it passes `--trust`
-for the workspace. Discovery seats the included `composer-2.5`, `cursor-grok-4.5-{low,medium,high}`,
+for the workspace. Cursor print mode rejects every shell command outside its permissions, so a
+writer leaf that commits needs `Shell(git)` in `permissions.allow` in `~/.cursor/cli-config.json`;
+swarm never passes `--force`.
+
+```json
+{
+  "permissions": {
+    "allow": ["Shell(git)"]
+  }
+}
+```
+
+Discovery seats the included `composer-2.5`, `cursor-grok-4.5-{low,medium,high}`,
 `cursor-grok-4.6-{low,medium,high,xhigh}` and `grok-4.7-{low,medium,high,xhigh}` ids returned
 by the CLI.
 

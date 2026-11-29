@@ -113,7 +113,7 @@ authoritative — the flags it is given ARE the new state, so a repo not passed 
 
 **Requirements:** Node and `claude` on PATH for Claude leaves. Ollama `:cloud` rows need a
 recent Ollama with `/api/experimental/model-recommendations` (~v0.23+); Codex rows are opt-in
-and need the configured `codex` app-server command. Cursor is opt-in under `providers.cursor.enabled`; its Agent CLI must be installed and signed in. See [setup](skills/swarm/references/setup.md) for its catalog and usage cookie. Cursor leaves always require a worktree and reject unsupported settings, effort, context windows and narrower write roots; see [manifest fields](skills/swarm/manifest-fields.md).
+and need the configured `codex` app-server command. Cursor is opt-in under `providers.cursor.enabled`; its Agent CLI must be installed and signed in. Writer leaves need `Shell(git)` in `permissions.allow` in `~/.cursor/cli-config.json` (swarm never passes `--force`). See [setup](skills/swarm/references/setup.md) for its catalog and usage cookie. Cursor leaves always require a worktree and reject unsupported settings, effort, context windows and narrower write roots; see [manifest fields](skills/swarm/manifest-fields.md).
 
 ## Install
 
