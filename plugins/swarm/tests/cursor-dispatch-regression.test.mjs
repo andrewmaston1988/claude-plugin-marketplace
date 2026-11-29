@@ -12,6 +12,9 @@ import { loadManifest } from "../src/manifest.mjs";
 import { buildDispatch, createDispatchRegistry } from "../src/dispatch.mjs";
 import { treeDirFor } from "../src/worktree.mjs";
 import { runTask } from "../src/scheduler/run-task.mjs";
+import { runPlan } from "../src/scheduler.mjs";
+import { fakeSpawnFactory, makeIo } from "./helpers/fake-io.mjs";
+import { fakeWorktree } from "./helpers/scheduler-fixtures.mjs";
 
 const root = process.cwd();
 const resultsDir = join(root, "run");
@@ -48,6 +51,46 @@ test("normalized Cursor output survives dispatch and runTask", async () => {
   const result = await execute(task, "print");
   equal(result.ok, true, result.output);
   match(result.output, /\S/);
+});
+
+test("Cursor scheduler keeps the authored model after the display-model init", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cursor-stamp-"));
+  try {
+    const run = join(dir, "run");
+    const task = normalized();
+    const parsed = await execute(task, "print");
+    equal(parsed.realModel, null);
+    const spawn = fakeSpawnFactory(() => ({ output: fixture("print", "stdout") }));
+    const io = makeIo(spawn, { worktree: fakeWorktree([]) });
+    await runPlan({ cwd: root, resultsDir: run, concurrency: 1, goal: "", tasks: [task] }, cfg, io, { providerRegistry, runnerRegistry });
+    const result = JSON.parse(readFileSync(join(run, "results", "leaf.json"), "utf8"));
+    equal(result.ok, true, result.output);
+    equal(result.model, "grok-4.7-low");
+    equal(result.modelAlias, undefined);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("Cursor schema retry resumes the same session and workspace with the schema", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cursor-schema-"));
+  try {
+    const run = join(dir, "run");
+    const returns = { type: "string", enum: ["OK"] };
+    const task = normalized({ returns });
+    const corrected = fixture("resume", "stdout").replace('"text":"OK"', '"text":"\\\"OK\\\""');
+    const spawn = fakeSpawnFactory((_call, index) => ({ output: index === 0 ? fixture("print", "stdout") : corrected }));
+    const io = makeIo(spawn, { worktree: fakeWorktree([]) });
+    await runPlan({ cwd: root, resultsDir: run, concurrency: 1, goal: "", tasks: [task] }, cfg, io, { providerRegistry, runnerRegistry });
+    const result = JSON.parse(readFileSync(join(run, "results", "leaf.json"), "utf8"));
+    equal(result.ok, true, result.output);
+    equal(result.output, '"OK"');
+    equal(spawn.calls.length, 2);
+    const [first, retry] = spawn.calls;
+    equal(retry.args[retry.args.indexOf("--resume") + 1], "00000000-0000-4000-8000-000000000001");
+    equal(retry.opts.cwd, first.opts.cwd);
+    equal(retry.args[retry.args.indexOf("--workspace") + 1], first.args[first.args.indexOf("--workspace") + 1]);
+    match(retry.args[retry.args.indexOf("-p") + 1], /output is not JSON/);
+    equal(retry.args[retry.args.indexOf("-p") + 1].includes(JSON.stringify(returns)), true);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("normalized default effort dispatches but authored effort is refused", () => {

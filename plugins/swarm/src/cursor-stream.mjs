@@ -34,10 +34,8 @@ function toolName(evt) {
 
 export function createCursorStreamParser({ emit: emitCallback, onEvent } = {}) {
   const sink = emitCallback || onEvent;
-  const events = [];
   const send = (event) => {
     const canonical = runnerEvent(event);
-    events.push(canonical);
     sink?.(canonical);
   };
   let buf = "";
@@ -47,6 +45,7 @@ export function createCursorStreamParser({ emit: emitCallback, onEvent } = {}) {
   let endedOnTool = false;
   let usage = null;
   let terminal = false;
+  let resultSeen = false;
   let error;
 
   const fail = (code, message) => {
@@ -74,6 +73,7 @@ export function createCursorStreamParser({ emit: emitCallback, onEvent } = {}) {
       const name = toolName(evt);
       if (name && evt.subtype === "started") send({ type: "activity", ...(sessionId ? { sessionId } : {}), activity: { tool: name.replace(/ToolCall$/, "") } });
     } else if (evt.type === "result") {
+      resultSeen = true;
       usage = mapCursorUsage(evt.usage);
       if (evt.is_error === true || (evt.subtype && evt.subtype !== "success")) {
         fail("cursor_result_error", String(evt.result || `Cursor result ${evt.subtype || "is_error"}`));
@@ -83,17 +83,10 @@ export function createCursorStreamParser({ emit: emitCallback, onEvent } = {}) {
 
   const finish = () => {
     if (terminal) return;
-    if (!sawResult()) return fail("missing_terminal", "Cursor stream ended without a terminal result");
+    if (!resultSeen) return fail("missing_terminal", "Cursor stream ended without a terminal result");
     if (endedOnTool || !answer) return fail("no_final_message", "Cursor run ended on a tool call with no final assistant message");
     terminal = true;
     send({ type: "completed", ...(sessionId ? { sessionId } : {}), ...(usage ? { usage } : {}), terminal: true });
-  };
-
-  let resultSeen = false;
-  const sawResult = () => resultSeen;
-  const route = (line) => {
-    if (line.includes('"type":"result"') && parseJsonObjectLine(line)?.type === "result") resultSeen = true;
-    handleLine(line);
   };
 
   return {
@@ -102,20 +95,17 @@ export function createCursorStreamParser({ emit: emitCallback, onEvent } = {}) {
       buf += String(chunk ?? "");
       let i;
       while ((i = buf.indexOf("\n")) >= 0) {
-        route(buf.slice(0, i));
+        handleLine(buf.slice(0, i));
         buf = buf.slice(i + 1);
       }
     },
     end() {
       if (ended) return this;
-      if (buf) route(buf);
+      if (buf) handleLine(buf);
       buf = "";
       ended = true;
       finish();
       return this;
-    },
-    events() {
-      return [...events];
     },
     result() {
       return {

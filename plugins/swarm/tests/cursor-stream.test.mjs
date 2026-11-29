@@ -33,6 +33,13 @@ test("a resume keeps the session id and answers from the new turn only", () => {
   equal(r.answer, "OK");
 });
 
+test("a spaced terminal result is accepted", () => {
+  const text = fixture("resume").replace('"type":"result"', '"type": "result"');
+  const result = parseCursorStream(text);
+  equal(result.answer, "OK");
+  equal(result.error, undefined);
+});
+
 test("the write capture yields its final assistant text", () => {
   const r = parseCursorStream(fixture("write"));
   equal(r.answer, "DONE");
