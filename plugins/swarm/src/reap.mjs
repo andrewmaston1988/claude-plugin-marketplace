@@ -138,6 +138,12 @@ export function reapLeaves(records, {
   return { killed: [], failure: { reason: result.failure, ids: [...recorded] } };
 }
 
+// What an operator is told when the sweep could not run. Reason is absent when it is read
+// back from the run log (a stop of a live engine only sees the ids).
+export function fallbackWarning(ids, reason) {
+  return `⚠ reap fell back to killing the leaf process only${reason ? ` (${reason})` : ""}; descendants may remain for: ${ids.join(", ")}`;
+}
+
 // One reap, with its failure on the record. A fallback leaves descendants that no later
 // reap can see, so the run log names the leaves; `swarm stop` reads it back to the operator.
 export function reapAndLog(io, resultsDir, records, opts = {}) {

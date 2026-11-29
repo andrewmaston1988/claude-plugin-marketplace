@@ -2,7 +2,7 @@
 // signal handlers, and the memory floor the spawn path is gated on.
 import { appendRunLog } from "../results.mjs";
 import { readLeafRecords } from "../runlog.mjs";
-import { reapAndLog } from "../reap.mjs";
+import { reapAndLog, fallbackWarning } from "../reap.mjs";
 
 export function createRunIdentity(ctx) {
   const { cfg, providerRegistry, plan } = ctx;
@@ -38,7 +38,7 @@ export function createRunIdentity(ctx) {
     const records = readLeafRecords(plan.resultsDir).records.filter((r) => open === null || (open.includes(r.id) && r.settledMs === undefined));
     const children = new Map((open ?? []).filter((id) => ctx.children.has(id)).map((id) => [id, ctx.children.get(id)]));
     const result = reapAndLog(ctx.io, plan.resultsDir, records, { children });
-    if (result.failure) ctx.io.stdout(`⚠ reap fell back to killing the leaf process only (${result.failure.reason}); descendants may remain for: ${result.failure.ids.join(", ")}`);
+    if (result.failure) ctx.io.stdout(fallbackWarning(result.failure.ids, result.failure.reason));
     return result;
   };
   const onSignal = (sig) => () => requestStop(`signal:${sig}`);
