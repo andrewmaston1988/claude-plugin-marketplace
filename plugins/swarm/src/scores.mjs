@@ -8,11 +8,13 @@ import { appendFileSync, readFileSync, existsSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { swarmHome } from "./config.mjs";
 import { UNIVERSAL, ASPECTS, OUTCOMES, GRADED_OUTCOMES, INFRA_OUTCOMES } from "./aspects.mjs";
-import { isCloudModel, isClaudeModel, CLAUDE_ALIASES } from "./models.mjs";
 import { band, DEFAULT_COST_BANDS } from "./cost.mjs";
-import { identityOf, identityKey } from "./contracts.mjs";
+import { identityOf, identityKey, RETIRED_SHORTHANDS } from "./contracts.mjs";
 import { isSentinelModel } from "./manifest.mjs";
 import { costEntry, costIndex } from "./cost-match.mjs";
+import { PRIOR_WEIGHT, fairPrior, shrink } from "./scores-prior.mjs";
+
+export { PRIOR_WEIGHT, fairPrior, shrink };
 
 export function scoresPath(env = process.env) {
   return join(swarmHome(env), "model-scores.jsonl");
@@ -40,7 +42,7 @@ function explicitProvider(row) {
 // A bare tier alias ("opus", "sonnet", "haiku") — never a storable model id, and
 // the shape backfill-realmodel exists to repair in rows that predate the rule.
 export function isAliasModel(model) {
-  return typeof model === "string" && CLAUDE_ALIASES.has(model.trim().toLowerCase());
+  return typeof model === "string" && RETIRED_SHORTHANDS.has(model.trim().toLowerCase());
 }
 
 function displayIdentity(identity) {
@@ -59,16 +61,15 @@ export function validateRow(row) {
   if (typeof row.leaf !== "string" || !row.leaf.trim()) {
     errs.push("leaf: required, the task id as it appears in results/<id>.json");
   }
+  // A new write always names its provider; rows stored before that rule stay readable.
   const provider = explicitProvider(row);
-  if (row.provider !== undefined && !provider) {
-    errs.push("provider: must be a non-empty provider identifier when present");
+  if (!provider) {
+    errs.push('provider: required, the provider the leaf ran under, e.g. "claude" for "claude-sonnet-5" or "ollama" for a :cloud model');
   }
   if (isAliasModel(row.model)) {
     errs.push(`model: ${JSON.stringify(row.model)} is a Claude alias — grade under the full model id, e.g. "claude-sonnet-5" (the leaf result records it)`);
-  } else if (typeof row.model !== "string" || !row.model.trim() || isSentinelModel(row.model) || (!provider && !(isCloudModel(row.model) || isClaudeModel(row.model)))) {
-    errs.push(provider
-      ? `model: must be a real provider model, not a sentinel (got ${JSON.stringify(row.model)})`
-      : `model: must be a :cloud model name or a full Claude model id (got ${JSON.stringify(row.model)}) — e.g. "glm-5.2:cloud" or "claude-sonnet-5"`);
+  } else if (typeof row.model !== "string" || !row.model.trim() || isSentinelModel(row.model)) {
+    errs.push(`model: must be a real provider model, not a sentinel (got ${JSON.stringify(row.model)})`);
   }
   if (typeof row.domain !== "string" || !row.domain.trim() || PLACEHOLDER_RE.test(row.domain.trim())) {
     errs.push(`domain: required, ${DOMAIN_HINT}`);
@@ -148,6 +149,7 @@ export function dedupeKey(row) {
 }
 
 
+// Not validated on read: rows stored before the provider rule stay readable.
 export function readRows(path = scoresPath()) {
   if (!existsSync(path)) return [];
   const rows = [];
@@ -421,30 +423,6 @@ export function overall(rows, { model, provider, domain, combineProviders = fals
   cells.sort((x, y) => (y.combined ?? -1) - (x.combined ?? -1)
     || displayIdentity(identityOf(x)).localeCompare(displayIdentity(identityOf(y))));
   return { cells, universals: universals.map((a) => a.aspect), filters: report.filters };
-}
-
-export const PRIOR_WEIGHT = 5;
-
-// The unweighted mean of per-model means — NEVER the mean of all rows.
-//
-// This is the whole fairness argument. Rows accumulate where routing already
-// sends work, so a row-weighted prior IS the most-dispatched model's mean, and
-// shrinking a rarely-used model toward it would pull it toward its busiest
-// rival — importing exactly the usage bias the store exists to remove. One
-// model, one vote.
-export function fairPrior(cells) {
-  const means = cells.map((c) => c.mean).filter((m) => m != null);
-  if (!means.length) return null;
-  return means.reduce((a, b) => a + b, 0) / means.length;
-}
-
-// Empirical-Bayes shrinkage toward the prior. A thin cell is pulled most; a
-// well-evidenced one barely moves. No cell is dropped or penalised for being
-// rare — it simply has to earn its position.
-export function shrink(mean, n, prior, k = PRIOR_WEIGHT) {
-  if (mean == null) return null;
-  if (prior == null) return mean;
-  return Number(((n * mean + k * prior) / (n + k)).toFixed(2));
 }
 
 // Pareto dominance: at least as good on score, at least as cheap, strictly

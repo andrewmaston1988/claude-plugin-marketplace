@@ -1,4 +1,5 @@
-import { CLAUDE_ALIASES, isClaudeModel, claudeFamilyOf } from "./contracts.mjs";
+import { CONTEXT_WINDOW_1M, claudeFamilyOf } from "./contracts.mjs";
+import { buildClaudeInvocation, claudeCliArgs } from "./claude-invocation.mjs";
 import { join } from "node:path";
 import { checkQuota } from "./quota.mjs";
 import { swarmHome } from "./config.mjs";
@@ -55,21 +56,31 @@ function modelShapeProblem(authored) {
 
 // `[1m]` is the CLI window suffix dispatch appends from `contextWindow`
 // (dispatch.mjs), so an authored one is a field in the wrong place, not a model id.
-function claudeModelProblem(model) {
-  if (!isClaudeModel(model)) return `model '${model}' is not a Claude model — provider "claude" needs a full id such as "claude-opus-5"`;
+// Whether the id exists is the provider's catalog's call. A machine with no catalog
+// cannot judge, so an empty one accepts rather than blocking every Claude leaf.
+function claudeModelProblem(model, context = {}) {
   if (model.endsWith("[1m]")) {
     return `model '${model}' carries the "[1m]" window suffix — drop it and set "contextWindow": "1m" beside "model"; dispatch appends the suffix itself`;
   }
-  return null;
+  const catalog = context.catalog ?? readClaudeCatalog(context.env ?? process.env);
+  const ids = catalog.map((row) => row.model);
+  if (!ids.length || ids.includes(model)) return null;
+  return `model '${model}' is not in the claude catalog — provider "claude" takes a full catalog id; nearest: ${nearestIds(model, ids).join(", ")}`;
+}
+
+// Catalog ids containing the authored word, so a bare "opus" still lands on the opus rows.
+function nearestIds(model, ids) {
+  const word = model.toLowerCase();
+  const near = ids.filter((id) => id.toLowerCase().includes(word));
+  return (near.length ? near : ids).slice(0, 5);
 }
 
 // Shared by the codex descriptor here and the real adapter in codex.mjs, which
-// does not go through descriptor(): an Ollama tag or a Claude id can never be a
-// Codex model, whatever the roster says.
+// does not go through descriptor(): rejects only ids carrying an Ollama ":tag".
+// Claude ids are accepted here and on ollama (model-identity.test.mjs pins it).
 export function codexModelProblem(model) {
   const value = String(model || "");
   if (!value) return null;
-  if (isClaudeModel(value)) return `model '${value}' is a Claude model — use "provider": "claude"`;
   if (value.includes(":")) {
     return `model '${value}' carries an Ollama tag (a ":suffix") — provider "codex" takes a Codex model id such as "gpt-5"`;
   }
@@ -166,14 +177,17 @@ function configured(config, id, fallback) {
   return typeof block?.enabled === "boolean" ? block.enabled : fallback;
 }
 
-function descriptor({ id, runnerId, defaultEnabled, validateModel = () => null, capabilities = {}, rosterHydration }) {
+function descriptor({ id, runnerId, defaultEnabled, validateModel = () => null, capabilities = {}, rosterHydration, buildInvocation, transcriptRunner, stampsRealModel }) {
   return {
     id,
+    ...(stampsRealModel ? { stampsRealModel: true } : {}),
     runnerId,
     ...(rosterHydration ? { rosterHydration } : {}),
+    ...(buildInvocation ? { buildInvocation } : {}),
+    ...(transcriptRunner ? { transcriptRunner } : {}),
     enabled: (config) => configured(config, id, defaultEnabled),
-    validateTask: (task) => {
-      const problem = validateModel(String(task?.model || ""));
+    validateTask: (task, context) => {
+      const problem = validateModel(String(task?.model || ""), context);
       return problem ? [problem] : [];
     },
     capabilities,
@@ -293,14 +307,57 @@ async function preflightClaude({ config: cfg = {}, fetch, now, io, env, tasks = 
   return { ok: true, usage: q };
 }
 
+// Ollama reaches open models through the Claude CLI: env mode points it at the
+// provider's Anthropic-format endpoint, launch mode wraps it in a launcher template.
+function buildOllamaInvocation(task, prompt, cfg) {
+  const ollama = providerConfig(cfg, "ollama");
+  const { args, cliModel } = claudeCliArgs(task, prompt, cfg);
+  if (ollama.mode === "launch") {
+    if (task.contextWindow === CONTEXT_WINDOW_1M) {
+      throw new Error('contextWindow "1m" is unsupported with Ollama launch mode because the launcher rejects [1m] model names; use env mode or remove contextWindow');
+    }
+    // Template like "ollama launch claude --model {model} -- {args}":
+    // {model} substitutes in place; the {args} token splices the claude args.
+    const argv = [];
+    for (const token of String(ollama.launchCmd).split(/\s+/).filter(Boolean)) {
+      if (token === "{args}") argv.push(...args);
+      else argv.push(token.replaceAll("{model}", cliModel));
+    }
+    return { argv, env: {}, runner: "claude", parser: "claude" };
+  }
+  // env mode: model name passes through verbatim (`minimax-m3:cloud`-style).
+  return {
+    argv: [cfg.claudePath || "claude", ...args],
+    env: {
+      ANTHROPIC_BASE_URL: ollama.url,
+      ANTHROPIC_API_KEY: ollama.authToken,
+      ANTHROPIC_MODEL: task.model,
+    },
+    runner: "claude",
+    parser: "claude",
+  };
+}
+
+// A launch-mode wrapper that isn't claude has stdout we cannot parse, so its binary
+// name is the transcript runner — mustRead then fails the leaf closed.
+function ollamaTranscriptRunner(cfg) {
+  const ollama = providerConfig(cfg, "ollama");
+  if (ollama.mode !== "launch") return "claude";
+  const first = String(ollama.launchCmd || "").trim().split(/\s+/).filter(Boolean)[0] || "";
+  const bin = first.replace(/\.(exe|cmd|bat|com)$/i, "").split(/[\\/]/).pop();
+  return bin.toLowerCase() === "claude" ? "claude" : (bin || "unknown");
+}
+
 export function defaultProviderAdapters({ codexAdapter, ollamaCapabilities = {} } = {}) {
   return [
     descriptor({
       id: "claude",
       runnerId: "claude",
+      stampsRealModel: true,
       defaultEnabled: true,
       rosterHydration: "local",
       validateModel: claudeModelProblem,
+      buildInvocation: (task, prompt, context = {}) => buildClaudeInvocation(task, prompt, context.config || {}),
       capabilities: {
         preflight: preflightClaude,
         discoverModels: readClaudeCatalog,
@@ -318,7 +375,8 @@ export function defaultProviderAdapters({ codexAdapter, ollamaCapabilities = {} 
       runnerId: "claude",
       defaultEnabled: true,
       rosterHydration: "network",
-      validateModel: (model) => isClaudeModel(model) ? `model '${model}' is a Claude model — use "provider": "claude"` : null,
+      buildInvocation: (task, prompt, context = {}) => buildOllamaInvocation(task, prompt, context.config || {}),
+      transcriptRunner: (_task, cfg) => ollamaTranscriptRunner(cfg),
       capabilities: { preflight: pingOllamaEndpoint, ...ollamaCapabilities },
     }),
     codexAdapter || descriptor({
@@ -390,9 +448,6 @@ export function createProviderRegistry(initial = []) {
         `model '${model}' has no "provider" — every leaf names one and nothing is inferred. ` +
         `Add "provider" beside "model" (registered: ${enabledIds(config)})`
       );
-    }
-    if (CLAUDE_ALIASES.has(model.toLowerCase())) {
-      throw new Error(`model '${model}' is a Claude alias, and aliases are not accepted — name the full model id, e.g. "claude-opus-5" with "provider": "claude"`);
     }
     const wanted = task.provider.trim().toLowerCase();
     if (!adapters.has(wanted)) throw new Error(`unknown provider '${task.provider}' (registered: ${enabledIds(config)})`);

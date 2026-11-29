@@ -28,7 +28,6 @@ const RECORD_FIELDS = {
   },
 };
 
-export const CLAUDE_ALIASES = new Set(["haiku", "sonnet", "opus", "fable"]);
 export const CONTEXT_WINDOW_1M = "1m";
 export const CONTEXT_WINDOWS = new Set([CONTEXT_WINDOW_1M]);
 // The window the claude CLI gives a model it runs without the [1m] suffix.
@@ -100,18 +99,16 @@ function requireEnum(value, name, allowed) {
   if (!allowed.has(value)) throw new Error(`${name} must be one of: ${[...allowed].join(", ")}`);
 }
 
-export function isClaudeModel(model) {
-  const value = String(model || "").toLowerCase();
-  return value.startsWith("claude-") || CLAUDE_ALIASES.has(value);
-}
+// Retired bare tier names: never a model id; only the legacy read path still
+// recognises them (inferStoredIdentity), and writes refuse them.
+export const RETIRED_SHORTHANDS = new Set(["haiku", "sonnet", "opus", "fable"]);
 
 // The family token a Claude model id sits in, positional: the family must come
-// directly after the "claude-" prefix or BE the bare alias. A substring test
-// reads any id containing the token as that family. Null when the id names no
-// family — callers handle it rather than assume a string.
+// directly after the "claude-" prefix. A substring test reads any id containing
+// the token as that family, and a bare shorthand maps to nothing. Null when the
+// id names no family — callers handle it rather than assume a string.
 export function claudeFamilyOf(model) {
-  const value = String(model || "").toLowerCase();
-  const m = /^claude-(fable|opus|sonnet|haiku)(?:-|$)/.exec(value) || /^(fable|opus|sonnet|haiku)$/.exec(value);
+  const m = /^claude-(fable|opus|sonnet|haiku)(?:-|$)/.exec(String(model || "").toLowerCase());
   return m ? m[1] : null;
 }
 
@@ -216,7 +213,7 @@ export function availabilityVerdict(value) {
 export function inferStoredIdentity(model) {
   if (typeof model !== "string" || !model.trim()) return {};
   const value = model.trim();
-  if (/^(haiku|sonnet|opus|fable)$/i.test(value) || /^claude(?:-|$)/i.test(value)) {
+  if (RETIRED_SHORTHANDS.has(value.toLowerCase()) || /^claude(?:-|$)/i.test(value)) {
     return { provider: "claude", runner: "claude" };
   }
   if (OLLAMA_CLOUD_RE.test(value)) return { provider: "ollama", runner: "claude" };

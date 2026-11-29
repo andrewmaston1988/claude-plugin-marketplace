@@ -159,6 +159,7 @@ export function createCodexProviderAdapter(options = {}) {
   return {
     id: "codex",
     runnerId: "codex",
+    runner: createCodexRunnerAdapter(options),
     enabled: (config) => providerConfig(config, "codex").enabled === true,
     validateTask(task, context = {}) {
       const problems = [];
@@ -166,6 +167,9 @@ export function createCodexProviderAdapter(options = {}) {
       if (typeof task?.model === "string") {
         const modelProblem = codexModelProblem(task.model);
         if (modelProblem) problems.push(modelProblem);
+      }
+      if (task?.contextWindow !== undefined) {
+        problems.push('Codex tasks do not support contextWindow; "1m" is a Claude CLI model-name suffix');
       }
       if (task?.sandbox === "danger-full-access") problems.push("Codex tasks cannot use danger-full-access");
       // Codex has no `--settings`: `env` is reachable (the spawn env), and every other

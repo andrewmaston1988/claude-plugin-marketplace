@@ -13,6 +13,7 @@ const row = (over = {}) => ({
   resultsDir: "C:/runs/outcomes-1",
   leaf: "leaf",
   model: "glm-5.2:cloud",
+  provider: "ollama",
   domain: "godot",
   grades: { adherence: 9, handoff: 6, truthfulness: 8, depth: 7, geometry: 8 },
   outcome: "completed",

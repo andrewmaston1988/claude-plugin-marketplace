@@ -1,26 +1,12 @@
-// Claude-family detection and provider-declared effort capabilities.
+// Provider-declared effort capabilities and the ollama cloud-model test.
 
 import { identityKey, OLLAMA_CLOUD_RE } from "./contracts.mjs";
-
-export { CLAUDE_ALIASES, isClaudeModel, claudeFamilyOf } from "./contracts.mjs";
 
 // Both separators occur in the roster — discovery derives `:cloud` names from
 // bare tags, and the entitlement probe matches either. Single home: the score
 // store and the run-enumeration helper must agree on which leaves are gradeable.
 export function isCloudModel(model) {
   return OLLAMA_CLOUD_RE.test(String(model || ""));
-}
-
-// Classify a Claude model string into a tier; tolerates dated ids
-// (claude-haiku-4-5-YYYYMMDD) and bare aliases. Null when unknown.
-export function tierFromModel(model) {
-  if (!model) return null;
-  const m = String(model).toLowerCase();
-  if (/haiku/.test(m))  return "haiku";
-  if (/sonnet/.test(m)) return "sonnet";
-  if (/opus/.test(m))   return "opus";
-  if (/fable/.test(m))  return "fable";
-  return null;
 }
 
 // Validate only what the model's provider has declared. An absent declaration

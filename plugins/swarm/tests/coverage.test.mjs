@@ -14,7 +14,6 @@ import {
 } from "../src/coverage.mjs";
 import { effectivePlanDoc, ValidationError, MUST_READ_MAX_ENTRIES } from "../src/manifest.mjs";
 import { loadManifest } from "./helpers/repo-io.mjs";
-import { runnerOf } from "../src/dispatch.mjs";
 import { runPlan } from "../src/scheduler.mjs";
 import { readResult, transcriptPath } from "../src/results.mjs";
 import { fakeSpawnFactory, makeIo, promptOf } from "./helpers/fake-io.mjs";
@@ -294,20 +293,6 @@ test("coverageErrorLines: one Read line per uncovered range; a >2000 range split
   ok(lines.some((l) => l === "C:/b.mjs lines 1-2000: Read offset 1 limit 2000"));
   ok(lines.some((l) => l === "C:/b.mjs lines 2001-4000: Read offset 2001 limit 2000"));
   ok(lines.some((l) => l === "C:/b.mjs lines 4001-4500: Read offset 4001 limit 500"));
-});
-
-// ── runnerOf (dispatch) ───────────────────────────────────────────────────────
-
-test("runnerOf: a Claude model → claude; env-mode non-claude (proxied through claude CLI) → claude", () => {
-  equal(runnerOf({ provider: "claude", model: "claude-haiku-4-5-20251001" }, {}), "claude");
-  equal(runnerOf({ model: "glm-4.6:cloud" }, { provider: { mode: "env", url: "x", authToken: "y" } }), "claude");
-});
-
-test("runnerOf: launch-mode wrapper whose binary isn't claude → that binary name (the rejection trigger)", () => {
-  const cfg = { provider: { mode: "launch", launchCmd: "ollama launch claude --model {model} -- {args}" } };
-  equal(runnerOf({ provider: "ollama", model: "glm-4.6:cloud" }, cfg), "ollama"); // mutation: return "claude" for launch mode → nothing is ever rejected
-  // a launch template that IS a direct claude invocation stays claude
-  equal(runnerOf({ model: "sonnet" }, { provider: { mode: "launch", launchCmd: "claude {args}" } }), "claude");
 });
 
 // ── manifest: mustRead shape validation, normalisation, effectivePlanDoc ───────

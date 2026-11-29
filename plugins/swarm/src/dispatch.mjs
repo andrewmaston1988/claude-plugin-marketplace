@@ -1,123 +1,17 @@
 import { readFileSync } from "node:fs";
 import { dirname, sep, isAbsolute } from "node:path";
 import { spawnSync } from "node:child_process";
-import { CONTEXT_WINDOW_1M } from "./contracts.mjs";
-import { isClaudeModel } from "./models.mjs";
-import { deepMerge } from "./config.mjs";
 import { allowedRootsFor, providerConfig } from "./providers.mjs";
 import { defaultProviderRegistry } from "./default-providers.mjs";
-import { createRunnerRegistry } from "./runners.mjs";
-import { defaultCodexRunnerAdapter } from "./codex.mjs";
+import { createRunnerRegistry, defaultRunnerDescriptors } from "./runners.mjs";
 import { cwdAllowed, defaultGovernanceIo } from "./governance.mjs";
-import { applyWriteGuard } from "../hooks/leaf-write-guard.mjs";
 import { runnerParserFactories } from "./stream.mjs";
-
-// Build the argv + env for one task dispatch. Pure — no process interaction.
-//
-// Claude-family models: plain `claude -p … --model <m> [--effort <e>] --allowedTools <t>`.
-// Non-Claude models, mode "env" (default): the SAME argv plus the pipeline-proven
-// env trio pointing Claude Code at the provider's Anthropic-format endpoint.
-// Non-Claude models, mode "launch": argv built from cfg.provider.launchCmd template.
-//
-// `--max-budget-usd` is NEVER added, for any model: non-Claude dispatch routes
-// through a proxy where real cost is $0 but Claude Code would still meter
-// Anthropic pricing on token counts and trip the ceiling mid-task; Claude
-// dispatch is interactive-supervised, so the manifest preview is the budget gate.
-function buildClaudeInvocation(task, prompt, cfg, providerId) {
-  const claudePath = cfg.claudePath || "claude";
-  const ollama = providerConfig(cfg, "ollama");
-  // The engine's typed write targets reach this runner as a flat root list: the
-  // injected PreToolUse guard treats an exact path as inside its own root, so a
-  // `file` target confines writes to that one file and a `directory` target to
-  // that subtree. Merged through applyWriteGuard so a task's own PreToolUse hooks
-  // cannot displace the engine's entry.
-  const writePaths = Array.isArray(task.writeRoots)
-    ? task.writeRoots.map((target) => target?.path).filter((p) => typeof p === "string" && p)
-    : [];
-  const taskSettings = writePaths.length ? applyWriteGuard(task.settings, writePaths) : task.settings;
-  // disable1mContext: false means the CONFIG default is the 1M window; a task's
-  // own `settings` still wins (deepMerge, task second) so a leaf can opt back
-  // out (or in) regardless of the operator's default.
-  const base = providerId === "claude" && isClaudeModel(task.model) && cfg.disable1mContext === false
-    ? { env: { CLAUDE_CODE_DISABLE_1M_CONTEXT: "0" } }
-    : null;
-  // The engine's MCP off list merges LAST, like the write guard: a task's own
-  // settings must not be able to displace which servers its leaf starts.
-  const mcpSettings = Array.isArray(task.mcpOff) && task.mcpOff.length
-    ? { deniedMcpServers: task.mcpOff.map((serverName) => ({ serverName })) }
-    : null;
-  const settings = base || taskSettings || mcpSettings
-    ? deepMerge(deepMerge(base || {}, taskSettings || {}), mcpSettings || {})
-    : null;
-  // `[1m]` is matched by the CLI on the model name; provider endpoints still need
-  // the bare id, so this suffix must never reach ANTHROPIC_MODEL.
-  const cliModel = task.contextWindow === CONTEXT_WINDOW_1M ? `${task.model}[1m]` : task.model;
-  // stream-json lets the engine extract the final result text and per-turn
-  // token usage from stdout; --verbose is mandatory with -p for this format.
-  const claudeArgs = [
-    "-p", prompt,
-    "--model", cliModel,
-    "--effort", task.effort ?? "medium",
-    // The only name dispatch adds: `--json-schema` creates a StructuredOutput tool the
-    // CLI never lists, and off bypass mode an unlisted tool is denied. Skill and the
-    // MCP servers are NOT added here — they are the default normalize fills in when an
-    // author names no list, so an explicit list really does replace it.
-    "--allowedTools", [...new Set([...String(task.allowedTools || "").split(",").map((t) => t.trim()), ...(task.returns ? ["StructuredOutput"] : [])].filter(Boolean))].join(","),
-    // A shell env var LOSES to the user's settings.json env block, and Claude Code
-    // has no [1m] model alias — --settings is highest-precedence in the CLI's
-    // settings chain, so it's the only route that overrides that block per-leaf.
-    ...(settings ? ["--settings", JSON.stringify(settings)] : []),
-    // interrogation path: continue an existing leaf session (`swarm ask`)
-    ...(task.resume ? ["--resume", task.resume] : []),
-    "--output-format", "stream-json", "--verbose",
-    // The CLI hands the model a StructuredOutput tool built from this schema, so a
-    // leaf is bound to the shape from its first turn instead of only at the re-ask.
-    ...(task.returns ? ["--json-schema", JSON.stringify(task.returns)] : []),
-  ];
-
-  if (providerId === "claude") {
-    return { argv: [claudePath, ...claudeArgs], env: {}, runner: "claude", parser: "claude" };
-  }
-
-  if (ollama.mode === "launch") {
-    if (task.contextWindow === CONTEXT_WINDOW_1M) {
-      throw new Error('contextWindow "1m" is unsupported with Ollama launch mode because the launcher rejects [1m] model names; use env mode or remove contextWindow');
-    }
-    // Template like "ollama launch claude --model {model} -- {args}":
-    // {model} substitutes in place; the {args} token splices the claude args.
-    const argv = [];
-    for (const token of String(ollama.launchCmd).split(/\s+/).filter(Boolean)) {
-      if (token === "{args}") argv.push(...claudeArgs);
-      else argv.push(token.replaceAll("{model}", cliModel));
-    }
-    return { argv, env: {}, runner: "claude", parser: "claude" };
-  }
-
-  // env mode: model name passes through verbatim (`minimax-m3:cloud`-style).
-  return {
-    argv: [claudePath, ...claudeArgs],
-    env: {
-      ANTHROPIC_BASE_URL: ollama.url,
-      ANTHROPIC_API_KEY: ollama.authToken,
-      ANTHROPIC_MODEL: task.model,
-    },
-    runner: "claude",
-    parser: "claude",
-  };
-}
-
-function dispatchRunners(providerRegistry) {
-  return createRunnerRegistry([
-    { id: "claude", buildInvocation: (task, prompt, context = {}) => buildClaudeInvocation(task, prompt, context.config || {}, context.provider || "claude") },
-    defaultCodexRunnerAdapter,
-  ], { providerRegistry });
-}
 
 export function createDispatchRegistry({ providerRegistry, runnerRegistry } = {}) {
   const providers = providerRegistry || defaultProviderRegistry();
   return {
     providerRegistry: providers,
-    runnerRegistry: runnerRegistry || dispatchRunners(providers),
+    runnerRegistry: runnerRegistry || createRunnerRegistry(defaultRunnerDescriptors({ providerRegistry: providers }), { providerRegistry: providers }),
   };
 }
 
@@ -132,9 +26,6 @@ function validateDispatchPolicy(task, identity, adapter, cfg, governanceIo) {
   const problems = adapter.validateTask({ ...task, ...identity }, { config: cfg, task });
   if (Array.isArray(problems) && problems.length) {
     throw new Error(`provider '${identity.provider}' rejected task: ${problems.join("; ")}`);
-  }
-  if (identity.provider === "codex" && task.contextWindow !== undefined) {
-    throw new Error('provider \'codex\' rejected task: Codex tasks do not support contextWindow; "1m" is a Claude CLI model-name suffix');
   }
   const { roots, deniedBy } = allowedRootsFor(cfg, identity.provider);
   // Legacy hand-built configs predate canonical provider blocks. Keep their
@@ -190,7 +81,7 @@ export function buildDispatch(task, prompt, cfg = {}, options = {}) {
     // schemaPath is the scheduler's strict-copy file — the one flag a runner cannot build itself.
     { config: cfg, provider: identity.provider, schemaPath: options.schemaPath }
   );
-  const parser = runner.parser || runner.parserId || runner.id;
+  const parser = runner.parser || runner.parserId || invocation.parser || runner.id;
   if (!runnerParserFactories.has(String(parser).toLowerCase())) {
     throw new Error(`runner '${runner.id}' has no registered parser '${parser}'`);
   }
@@ -204,26 +95,18 @@ export function buildDispatch(task, prompt, cfg = {}, options = {}) {
 }
 
 // The runner whose transcript a leaf produces; claude stream-json and codex exec
-// transcripts are understood by mustRead, anything else fails closed at validate. Every model runs
-// through the claude CLI except a launch-mode wrapper that isn't claude — its
-// stdout is unknown, so the wrapper's name is returned to trigger the rejection.
-export function runnerOf(task, cfg) {
-  if (isClaudeModel(task.model)) return "claude";
-  if (cfg?.provider?.mode === "launch") {
-    const first = String(cfg.provider.launchCmd || "").trim().split(/\s+/).filter(Boolean)[0] || "";
-    const bin = first.replace(/\.(exe|cmd|bat|com)$/i, "").split(/[\\/]/).pop();
-    return bin.toLowerCase() === "claude" ? "claude" : (bin || "unknown");
-  }
-  return "claude"; // env mode dispatches the claude CLI verbatim
+// transcripts are understood by mustRead, anything else fails closed at validate.
+// The provider answers: its `transcriptRunner` when it has one (an Ollama launch
+// wrapper that isn't claude names its binary, whose stdout is not ours to read),
+// else its `runnerId`. A leaf with no provider names no runner and fails closed.
+export function runnerOf(task, cfg, providerRegistry = defaultProviderRegistry()) {
+  if (!task?.provider) return "unknown";
+  const adapter = providerRegistry.get(task.provider);
+  return adapter.transcriptRunner ? adapter.transcriptRunner(task, cfg) : adapter.runnerId;
 }
 
-// What runnerOf cannot know: a provider whose adapter owns its own binary writes a
-// transcript runnerOf names "claude" and coverage.mjs would parse as stream-json.
-// Only codex does today. Every other provider wraps the claude CLI, so runnerOf
-// still answers — including ollama's launcher, whose stdout is not ours to read.
 export function transcriptRunner(task, cfg, providerRegistry) {
-  const declared = task?.provider ? providerRegistry?.get?.(task.provider)?.runnerId : null;
-  return declared === "codex" ? "codex" : runnerOf(task, cfg);
+  return runnerOf(task, cfg, providerRegistry);
 }
 
 // ── Windows spawn resolution ──────────────────────────────────────────────────

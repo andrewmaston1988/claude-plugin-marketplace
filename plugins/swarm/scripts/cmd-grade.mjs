@@ -77,8 +77,8 @@ export async function cmdGradeFile(path) {
   for (const r of batch.rows) {
     const result = readResult(dir, r.leaf);
     const declared = cacheEntries.get(identityKey(result)) || cacheEntries.get(result.model);
-    const { isClaudeModel } = await import("../src/models.mjs");
-    if (!declared && !isClaudeModel(result.model)) err(dim(`warning: ${result.provider ? `${result.provider}/` : ""}${result.model} is not in the model roster — declared capabilities recorded as null (run \`swarm models\` to refresh)`));
+    // Claude leaves are not in the ollama/codex roster; the provider, not the id, says so.
+    if (!declared && result.provider !== "claude") err(dim(`warning: ${result.provider ? `${result.provider}/` : ""}${result.model} is not in the model roster — declared capabilities recorded as null (run \`swarm models\` to refresh)`));
     rows.push({
       ts,
       resultsDir: dir,

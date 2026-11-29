@@ -37,19 +37,28 @@ test("an unknown provider id is refused, naming the enabled ids only", () => {
   throws(() => registry.resolve({ provider: "nope", model: "x" }, { config }), /unknown provider 'nope' \(registered: claude, ollama\)/);
 });
 
-test("Claude aliases are refused as model names, under any provider", () => {
+test("shorthand names are unknown models, and the claude error lists catalog ids", () => {
   const registry = createProviderRegistry(defaultProviderAdapters());
+  const catalog = [{ model: "claude-opus-5" }, { model: "claude-sonnet-5" }];
   for (const alias of ["haiku", "sonnet", "opus", "fable", "Sonnet"]) {
-    throws(() => registry.resolve({ provider: "claude", model: alias }, { config }), /Claude alias.*claude-opus-5/, alias);
-    throws(() => registry.resolve({ provider: "ollama", model: alias }, { config }), /Claude alias/, alias);
+    // resolve no longer special-cases them; the provider's catalog rejects them at validate
+    equal(registry.resolve({ provider: "claude", model: alias }, { config }).model, alias);
+    const problems = registry.get("claude").validateTask({ provider: "claude", model: alias }, { config, catalog });
+    equal(problems.length, 1, alias);
+    ok(problems[0].includes("not in the claude catalog") && problems[0].includes(`claude-${alias.toLowerCase()}-5`) === ["opus","sonnet"].includes(alias.toLowerCase()), problems[0]);
   }
+  // the same catalog id may sit on two providers: two identities
+  const a = registry.resolve({ provider: "claude", model: "claude-opus-5" }, { config });
+  const b = registry.resolve({ provider: "ollama", model: "claude-opus-5" }, { config });
+  ok(a.provider !== b.provider);
 });
 
 test("a model that is valid but not for the named provider is refused by that provider's validateTask", () => {
   const registry = createProviderRegistry(defaultProviderAdapters());
-  ok(registry.get("ollama").validateTask({ provider: "ollama", model: "claude-opus-5" })[0].includes("use \"provider\": \"claude\""));
-  ok(registry.get("claude").validateTask({ provider: "claude", model: "gpt-oss:20b-cloud" })[0].includes("not a Claude model"));
-  deepEqual(registry.get("claude").validateTask({ provider: "claude", model: "claude-opus-5" }), []);
+  const catalog = [{ model: "claude-opus-5" }];
+  deepEqual(registry.get("ollama").validateTask({ provider: "ollama", model: "claude-opus-5" }), []);
+  ok(registry.get("claude").validateTask({ provider: "claude", model: "gpt-oss:20b-cloud" }, { catalog })[0].includes("not in the claude catalog"));
+  deepEqual(registry.get("claude").validateTask({ provider: "claude", model: "claude-opus-5" }, { catalog }), []);
   deepEqual(registry.get("ollama").validateTask({ provider: "ollama", model: "gpt-oss:20b-cloud" }), []);
 });
 
@@ -59,7 +68,7 @@ test("a [1m]-suffixed Claude id is refused by name, pointing at contextWindow", 
   equal(problems.length, 1, problems.join("\n"));
   ok(problems[0].includes('"[1m]" window suffix'), problems[0]);
   ok(problems[0].includes('"contextWindow": "1m"'), `the fix is spelled: ${problems[0]}`);
-  ok(!problems[0].includes("not a Claude model"), `the id IS a Claude id; the suffix is the problem: ${problems[0]}`);
+  ok(!problems[0].includes("catalog"), `the id IS a Claude id; the suffix is the problem: ${problems[0]}`);
   deepEqual(registry.get("claude").validateTask({ provider: "claude", model: "claude-opus-5" }, { config }), []);
 });
 
@@ -123,7 +132,7 @@ test("optional capabilities are explicit and unknown capabilities stay scoped", 
   equal(typeof registry.capability("claude", "familyOf"), "function");
   equal(registry.capability("claude", "familyOf")("claude-opus-4-8"), "opus");
   equal(registry.capability("claude", "familyOf")("claude-haiku-4-5-20251001"), "haiku");
-  equal(registry.capability("claude", "familyOf")("fable"), "fable");
+  equal(registry.capability("claude", "familyOf")("fable"), null, "a bare shorthand maps to nothing");
   equal(registry.capability("claude", "familyOf")("not-opus-9b"), null);
   equal(registry.capability("claude", "familyOf")("glm-4.6:cloud"), null);
   equal(registry.capability("codex", "readUsage"), null);
