@@ -25,6 +25,9 @@ import { createServer } from "../src/serve/server.mjs";
 import { refreshStubs } from "./helpers/serve-fixture.mjs";
 import { costView } from "../src/cost-view.mjs";
 import { identityLabel } from "../statusline/swarm-statusline.mjs";
+import { buildCursorArgs } from "../src/cursor.mjs";
+import { parseCursorStream } from "../src/cursor-stream.mjs";
+import { createRunnerParser } from "../src/stream.mjs";
 
 function config(root) {
   return {
@@ -261,6 +264,67 @@ test("readProviderUsage walks a claude adapter's reading like any provider's", a
       env: { SWARM_HOME: home },
     });
     ok(usages.some((r) => r.provider === "anthropic" && r.limits.some((l) => l.kind === "probe-marker")), JSON.stringify(usages));
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+// Cursor is the real provider, not a fixture: each surface reads its registration
+// with no cursor branch in the consumer. Usage is plan c), so it is not pinned here.
+test("cursor crosses registry, roster, manifest, runner and parser surfaces", async () => {
+  const home = mkdtempSync(join(tmpdir(), "swarm-cursor-surfaces-"));
+  const root = join(home, "repo");
+  mkdirSync(root, { recursive: true });
+  const manifest = join(root, "manifest.json");
+  writeFileSync(manifest, JSON.stringify({ resultsDir: join(home, "run"), tasks: [{ id: "write", provider: "cursor", model: "grok-4.7-low", prompt: "write" }] }));
+  // Roster is read from cache; no live `agent models` spawn in this test.
+  const env = { ...process.env, SWARM_HOME: home, HOME: home, USERPROFILE: home };
+  const registry = defaultProviderRegistry();
+  const cfg = { providers: { cursor: { enabled: true, allowedRoots: [root] } }, concurrency: 1 };
+  try {
+    // Opt-in: no config entry leaves cursor disabled.
+    equal(registry.get("cursor").enabled({}), false);
+    equal(registry.get("cursor").enabled(cfg), true);
+
+    writeRosterEntry("cursor", { hydratedAt: Date.now(), source: null, models: [
+      { provider: "cursor", model: "grok-4.7-low" },
+      { provider: "cursor", model: "composer-2.5" },
+    ] }, env);
+    const lines = [];
+    await cmdModels([], { cfg, env, registry, fetchImpl: async () => ({ ok: true }), write: (line) => lines.push(line) });
+    ok(lines.some((line) => line.includes("grok-4.7-low")), lines.join("\n"));
+
+    const hidden = [];
+    await cmdModels([], { cfg: { ...cfg, providers: {} }, env, registry, fetchImpl: async () => ({ ok: true }), write: (line) => hidden.push(line) });
+    ok(!hidden.some((line) => line.includes("grok-4.7-low")), hidden.join("\n"));
+
+    const cached = rosterModels(readRosterEnvelope(env).providers);
+    const plan = loadManifest(manifest, cfg, root, { providerRegistry: registry, cache: cached });
+    equal(plan.tasks[0].provider, "cursor");
+
+    const dispatch = createDispatchRegistry({ providerRegistry: registry });
+    const runner = dispatch.runnerRegistry.get("cursor");
+    ok(runner, "the cursor runner is registered from its provider");
+    // Every cursor leaf is a writer, so the scheduler gives it a tree even with no write tools named.
+    equal(runner.canEditFiles({ allowedTools: [] }), true);
+
+    // Pure argv helper: buildDispatch would resolve the installed binary, which CI lacks.
+    const task = { provider: "cursor", model: "grok-4.7-low", prompt: "hi" };
+    const argv = buildCursorArgs(task, { tree: root, sessionId: null });
+    equal(argv[argv.indexOf("--model") + 1], "grok-4.7-low");
+    equal(argv[argv.indexOf("--workspace") + 1], root);
+    ok(argv.includes("-p") && argv.includes("--trust"), argv.join(" "));
+    // Ask mode is not a write boundary; the others are the edit-without-prompt flags.
+    for (const flag of ["--mode", "--force", "--yolo", "-f", "-w", "--stream-partial-output"]) ok(!argv.includes(flag), flag);
+    const resumed = buildCursorArgs(task, { tree: root, sessionId: "s-1" });
+    equal(resumed[resumed.indexOf("--resume") + 1], "s-1");
+
+    // The answer is the last assistant message, not the concatenated segments.
+    const print = readFileSync(new URL("./fixtures/cursor/print.stdout", import.meta.url), "utf8");
+    const parsed = parseCursorStream(print);
+    equal(parsed.answer.trim(), "APPLE");
+    ok(parsed.sessionId, "the parser carries the session id for a re-ask");
+    ok(createRunnerParser("cursor"), "the cursor parser is registered by its module");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
