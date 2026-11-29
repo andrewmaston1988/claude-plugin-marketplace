@@ -1,6 +1,6 @@
 // Proof from a leaf's own transcript that it Read what `mustRead` declared.
-// Two runners are understood — claude stream-json (`Read` tool calls) and codex
-// (shell commands in exec events); any other runner fails closed (null → total miss).
+// Three runners are understood — claude stream-json (`Read` tool calls), codex
+// (shell commands in exec events) and cursor (`readToolCall` events); any other runner fails closed (null → total miss).
 // Only real reads count: Claude's Bash output is truncated to a preview, and codex's
 // searches are not reads, so neither is mistaken for the file itself.
 
@@ -16,7 +16,7 @@ export { codexCoverable, codexReadPlan, splitReadPlan, codexWindowedRead } from 
 export const READ_DEFAULT_LINES = 2000; // the Read tool's own default page
 // The runners whose transcript this module parses. The one list: manifest validation
 // refuses a mustRead task on any other, so a check can never silently pass.
-export const TRANSCRIPT_RUNNERS = new Set(["claude", "codex"]);
+export const TRANSCRIPT_RUNNERS = new Set(["claude", "codex", "cursor"]);
 const MAX_ERROR_LINES = 10;             // citations.mjs cap discipline: teach, don't flood
 
 const win32 = () => process.platform === "win32";
@@ -33,6 +33,7 @@ const samePath = (a, b) => {
 // `cwd` is the leaf's own, for a codex command that names a relative path.
 export function parseReadCalls(text, runner, { cwd } = {}) {
   if (runner === "codex") return parseCodexReadCalls(text, cwd);
+  if (runner === "cursor") return parseCursorReadCalls(text);
   if (runner !== "claude") return null;
 
   const reads = [];
@@ -62,6 +63,27 @@ export function parseReadCalls(text, runner, { cwd } = {}) {
   // is the silent pass this checker exists to prevent. A Read with no paired
   // result (leaf cut mid-call) does not count either.
   return reads.filter((r) => resultOk.get(r.id) === true).map(({ file, offset, limit }) => ({ file, offset, limit }));
+}
+
+// ── cursor ────────────────────────────────────────────────────────────────────
+// A completed `readToolCall` carries the text the model saw in `content`, starting at
+// `readRange.startLine`. Credit only the lines inside `content`: with `exceededLimit` it is
+// a prefix, so the tail up to `totalLines` is left uncovered and surfaces as a shortfall.
+function parseCursorReadCalls(text) {
+  const reads = [];
+  let sawStart = false;
+  for (const raw of String(text ?? "").split(/\r?\n/)) {
+    const evt = parseJsonObjectLine(raw);
+    if (!evt) continue;
+    if (evt.type === "system" || evt.type === "assistant") sawStart = true;
+    if (evt.type !== "tool_call" || evt.subtype !== "completed") continue;
+    const call = evt.tool_call?.readToolCall;
+    const ok = call?.result?.success; // a rejected or errored read has no success and read nothing
+    if (!ok || ok.isEmpty || typeof ok.content !== "string" || !ok.path) continue;
+    const limit = countLines(ok.content);
+    if (limit > 0) reads.push({ file: ok.path, offset: Math.max(1, ok.readRange?.startLine ?? call.args?.offset ?? 1), limit });
+  }
+  return sawStart ? reads : null;
 }
 
 // ── codex ─────────────────────────────────────────────────────────────────────
@@ -458,9 +480,10 @@ export function coverageErrorLines(gaps, { indexErrors = [], runner = "claude", 
         lines.push(...codexRangeLines(path, a, b, platform));
         continue;
       }
+      const reader = runner === "cursor" ? "read tool" : "Read";
       for (let s = a; s <= b; s += READ_DEFAULT_LINES) {
         const e = Math.min(s + READ_DEFAULT_LINES - 1, b);
-        lines.push(`${path} lines ${s}-${e}: Read offset ${s} limit ${e - s + 1}`);
+        lines.push(`${path} lines ${s}-${e}: ${reader} offset ${s} limit ${e - s + 1}`);
       }
     }
   }
@@ -474,7 +497,9 @@ export function coverageErrorLines(gaps, { indexErrors = [], runner = "claude", 
 export function coverageRetryBlock(gaps, { indexErrors = [], runner = "claude", platform = process.platform } = {}) {
   const how = runner === "codex"
     ? "Run the command shown for each of the following, exactly as stated, one command per call"
-    : "Read each of the following with the Read tool, exactly as stated";
+    : runner === "cursor"
+      ? "Call your read tool for each of the following with the path, offset and limit shown, exactly as stated"
+      : "Read each of the following with the Read tool, exactly as stated";
   return `You did not read everything this task requires. ${how}, then give your corrected answer:` +
     `\n  - ${coverageErrorLines(gaps, { indexErrors, runner, platform }).join("\n  - ")}`;
 }
