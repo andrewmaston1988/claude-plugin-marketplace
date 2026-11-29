@@ -1,12 +1,13 @@
 // Proof from a leaf's own transcript that it Read what `mustRead` declared.
 // Three runners are understood — claude stream-json (`Read` tool calls), codex
-// (shell commands in exec events) and cursor (`readToolCall` events); any other runner fails closed (null → total miss).
+// (shell commands in exec events) and cursor (`readToolCall`, in coverage-cursor.mjs); any other runner fails closed (null → total miss).
 // Only real reads count: Claude's Bash output is truncated to a preview, and codex's
 // searches are not reads, so neither is mistaken for the file itself.
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseJsonObjectLine } from "./jsonl.mjs";
+import { countLines, parseCursorReadCalls } from "./coverage-cursor.mjs";
 import { CODEX_MODEL_OUTPUT_BYTES, codexCoverable, codexRangeLines } from "./coverage-codex.mjs";
 
 // The page arithmetic a codex leaf's requirement is built on lives in coverage-codex.mjs;
@@ -63,29 +64,6 @@ export function parseReadCalls(text, runner, { cwd } = {}) {
   // is the silent pass this checker exists to prevent. A Read with no paired
   // result (leaf cut mid-call) does not count either.
   return reads.filter((r) => resultOk.get(r.id) === true).map(({ file, offset, limit }) => ({ file, offset, limit }));
-}
-
-// ── cursor ────────────────────────────────────────────────────────────────────
-// A completed `readToolCall` carries the text the model saw in `content`, starting at
-// `readRange.startLine`. Credit only the lines inside `content`: with `exceededLimit` it is
-// a prefix, so the tail up to `totalLines` is left uncovered and surfaces as a shortfall.
-function parseCursorReadCalls(text) {
-  const reads = [];
-  let sawStart = false;
-  for (const raw of String(text ?? "").split(/\r?\n/)) {
-    const evt = parseJsonObjectLine(raw);
-    if (!evt) continue;
-    if (evt.type === "system" || evt.type === "assistant") sawStart = true;
-    if (evt.type !== "tool_call" || evt.subtype !== "completed") continue;
-    const call = evt.tool_call?.readToolCall;
-    const ok = call?.result?.success; // a rejected or errored read has no success and read nothing
-    if (!ok || ok.isEmpty || typeof ok.content !== "string") continue;
-    const file = ok.path || call.args?.path;
-    if (!file) continue;
-    const limit = countLines(ok.content);
-    if (limit > 0) reads.push({ file, offset: Math.max(1, ok.readRange?.startLine ?? call.args?.offset ?? 1), limit });
-  }
-  return sawStart ? reads : null;
 }
 
 // ── codex ─────────────────────────────────────────────────────────────────────
@@ -529,12 +507,6 @@ function applySubstitute(rawPath, substitute, errors) {
 // glue a drive-letter path onto cwd.
 function isAbsoluteish(p) {
   return /^[A-Za-z]:[\\/]/.test(p) || p.startsWith("/") || p.startsWith("\\");
-}
-
-function countLines(content) {
-  const lines = String(content).split(/\r?\n/);
-  if (lines.length && lines[lines.length - 1] === "") lines.pop();
-  return lines.length;
 }
 
 function normaliseRanges(pairs) {
