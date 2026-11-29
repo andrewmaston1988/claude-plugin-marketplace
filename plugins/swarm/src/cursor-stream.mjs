@@ -75,6 +75,7 @@ export function createCursorStreamParser({ emit: emitCallback, onEvent } = {}) {
     } else if (evt.type === "result") {
       resultSeen = true;
       usage = mapCursorUsage(evt.usage);
+      if (usage) send({ type: "usage", ...(sessionId ? { sessionId } : {}), usage });
       if (evt.is_error === true || (evt.subtype && evt.subtype !== "success")) {
         fail("cursor_result_error", String(evt.result || `Cursor result ${evt.subtype || "is_error"}`));
       }

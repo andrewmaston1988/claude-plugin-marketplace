@@ -3,10 +3,10 @@ import { test } from "node:test";
 import { equal, ok, deepEqual } from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { parseCursorStream, mapCursorUsage } from "../src/cursor-stream.mjs";
+import { createCursorStreamParser, parseCursorStream, mapCursorUsage } from "../src/cursor-stream.mjs";
 import { runnerParserFactories } from "../src/stream.mjs";
 
-// Captures from CLI 2026.11.22-e9042b2 (2026-11-28); see fixtures/cursor/README.md.
+// Captures from the Cursor CLI.
 const fixture = (name) => readFileSync(fileURLToPath(new URL(`./fixtures/cursor/${name}.stdout`, import.meta.url)), "utf8");
 const lines = (text) => text.split("\n").filter(Boolean);
 
@@ -70,6 +70,17 @@ test("a terminal result with is_error true is a runner error (no capture yet)", 
 test("usage maps to the four buckets and excludes reasoningTokens", () => {
   const r = parseCursorStream(fixture("print"));
   deepEqual(r.usage, { input: 20952, output: 211, cacheCreation: 0, cacheRead: 20608 });
+});
+
+test("emits usage before completion", () => {
+  const events = [];
+  const parser = createCursorStreamParser({ emit: (event) => events.push(event) });
+  parser.feed(fixture("print"));
+  parser.end();
+  const usageIndex = events.findIndex((event) => event.type === "usage");
+  const completedIndex = events.findIndex((event) => event.type === "completed");
+  ok(usageIndex >= 0 && usageIndex < completedIndex);
+  deepEqual(events[usageIndex].usage, { input: 20952, output: 211, cacheCreation: 0, cacheRead: 20608 });
 });
 
 test("a result with no usage records no tokens", () => {

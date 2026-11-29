@@ -7,7 +7,7 @@ import { providerConfig } from "./providers.mjs";
 import { normalizeForCompare } from "./roots.mjs";
 import "./cursor-stream.mjs"; // registers the "cursor" runner parser
 
-// The included Grok / Composer set (operator, 2026-11-27); -fast, 500k, auto and
+// The included Grok / Composer set; -fast, 500k, auto and
 // third-party rows are never seated, so the catalog is filtered by this list.
 const INCLUDED_IDS = [
   "composer-2.5",

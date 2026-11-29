@@ -15,7 +15,7 @@ import {
   validateCursorTask,
 } from "../src/cursor.mjs";
 
-// Captured 2026-11-28 on CLI 2026.11.22-e9042b2; see fixtures/cursor/README.md.
+// Captures from the Cursor CLI.
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "cursor");
 const read = (name, ext) => readFileSync(join(FIXTURES, `${name}.${ext}`), "utf8");
 
