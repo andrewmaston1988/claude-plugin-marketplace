@@ -310,7 +310,10 @@ export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _
     const providers = costProvidersFor(enabledProviders);
     if (enabledProviders.includes("cursor") && !providers.includes("cursor")) providers.push("cursor");
     return providers.flatMap((provider) => {
-      const rows = costRowsFor(provider, { models: roster[provider] || [], snaps: costCache.snaps, cards });
+      let rows = costRowsFor(provider, { models: roster[provider] || [], snaps: costCache.snaps, cards });
+      // Cursor's usage names models a manifest cannot seat (auto, -fast, the bare id): they stay
+      // in the pool fit, but the roster lists only the seatable catalog.
+      if (provider === "cursor") rows = rows.filter((row) => (roster.cursor || []).includes(row.model));
       if (provider === "cursor") for (const model of roster.cursor || []) {
         if (!rows.some((row) => row.model === model)) rows.push({ provider, model, unit: CURSOR_UNIT, costDomain: `${provider}:${CURSOR_UNIT}`, mult: null });
       }

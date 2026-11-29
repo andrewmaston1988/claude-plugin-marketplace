@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-  <g transform="translate(128 128) scale(1.3333333333333333) translate(-128 -128)">
+  <g transform="translate(128 128) scale(1.15) translate(-128 -128)">
     <path d="M128 38 50 83 128 83Z" fill="#454545"/>
     <path d="M128 38 206 83 128 83Z" fill="#606060"/>
     <path d="M50 83 50 173 128 128Z" fill="#575757"/>

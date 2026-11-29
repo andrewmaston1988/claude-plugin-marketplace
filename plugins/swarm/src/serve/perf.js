@@ -338,7 +338,14 @@
       return unscoped.length ? unscoped : limits;
     };
     // Several buckets of one window: the most-consumed is the one that stops work.
-    const limitOf = (u) => accountLimits(u.limits || []).filter(fits).sort((a, b) => b.percent - a.percent)[0] || null;
+    // A provider with no window shorter than a week (Cursor's one pool) has no separate
+    // session: its week is what binds right now, so the Session tab shows that figure.
+    const limitOf = (u) => {
+      const limits = accountLimits(u.limits || []);
+      const worst = (ls) => [...ls].sort((a, b) => b.percent - a.percent)[0] || null;
+      const onlyLong = limits.length && limits.every((l) => (spanOf(l) ?? 0) >= 1440);
+      return worst(limits.filter(fits)) || (!week && onlyLong ? worst(limits) : null);
+    };
     // How long a limit's own window runs, in minutes — the reach a spent one has, so
     // `reading` can zero its own tab and any shorter one. The named kinds come first
     // (each provider's own vocabulary), else codex's window string; null is unplaceable.
@@ -375,12 +382,12 @@
         : [];
       if (spent.length) {
         const back = spent.filter((l) => l.resetsAt).map((l) => l.resetsAt).sort().pop();
-        return { left: 0, note: [spent.some((l) => l.scope === "account-wide") ? "account-wide pool" : "", back ? resets(back) : ""].filter(Boolean).join(" · ") };
+        return { left: 0, note: back ? resets(back) : "" };
       }
       const l = p.usage && limitOf(p.usage);
       if (!l) return null;
       const left = Math.max(0, Math.min(100, Math.round(100 - l.percent)));
-      return { left, note: [l.scope === "account-wide" ? "account-wide pool" : "", l.resetsAt ? resets(l.resetsAt) : ""].filter(Boolean).join(" · ") };
+      return { left, note: l.resetsAt ? resets(l.resetsAt) : "" };
     };
     // No figure is not a zero: the card stays, dim, saying why.
     const whyNot = (p) => {
