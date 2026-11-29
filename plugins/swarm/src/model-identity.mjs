@@ -56,7 +56,7 @@ export function checkModelIdentity({
     return;
   }
 
-  if (provider === "ollama" || provider === "codex") {
+  if (provider === "ollama" || provider === "codex" || provider === "cursor") {
     warnings?.push(
       `${label}: model '${id}' is not in the banked ${provider} roster — run 'swarm models' to refresh it; ` +
       `the seat is allowed in case the model is newer than the roster`

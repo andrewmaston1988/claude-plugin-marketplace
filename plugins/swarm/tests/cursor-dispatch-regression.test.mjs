@@ -1,0 +1,192 @@
+import "./helpers/isolate-home.mjs";
+import { test } from "node:test";
+import { deepEqual, equal, match, throws } from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createCursorProviderAdapter } from "../src/cursor.mjs";
+import { createDefaultProviderRegistry } from "../src/providers.mjs";
+import { normalizeTasks } from "../src/manifest-normalize.mjs";
+import { loadManifest } from "../src/manifest.mjs";
+import { buildDispatch, createDispatchRegistry } from "../src/dispatch.mjs";
+import { treeDirFor } from "../src/worktree.mjs";
+import { runTask } from "../src/scheduler/run-task.mjs";
+import { runPlan } from "../src/scheduler.mjs";
+import { fakeSpawnFactory, makeIo } from "./helpers/fake-io.mjs";
+import { fakeWorktree } from "./helpers/scheduler-fixtures.mjs";
+
+const root = process.cwd();
+const resultsDir = join(root, "run");
+const adapter = createCursorProviderAdapter({ executable: { node: "node", script: "agent.js" } });
+const providerRegistry = createDefaultProviderRegistry({ additionalProviders: [adapter] });
+const { runnerRegistry } = createDispatchRegistry({ providerRegistry });
+const cfg = { allowedRoots: [root], providers: { cursor: { enabled: true, allowedRoots: [root] } } };
+const fixture = (name, ext) => readFileSync(new URL(`./fixtures/cursor/${name}.${ext}`, import.meta.url), "utf8");
+function normalized(patch = {}, config = cfg) {
+  const errors = [];
+  const [task] = normalizeTasks([{ id: "leaf", provider: "cursor", model: "grok-4.7-low", prompt: "go", allowedTools: "Read", ...patch }], {
+    cwd: root, resultsDir, cfg: config, defaultTimeoutMs: 1000, errors, label: (t) => t.id,
+    io: { stdout() {}, checkoutToplevel: () => root, mcpTools: () => [] }, providerRegistry,
+  });
+  deepEqual(errors, []);
+  task.cwd = treeDirFor(resultsDir, task.worktreeName, config);
+  return task;
+}
+function dispatch(task, config = cfg) {
+  return buildDispatch(task, task.prompt, config, { providerRegistry, runnerRegistry });
+}
+function execute(task, name, stderr = fixture(name, "stderr"), exit = Number(fixture(name, "exit"))) {
+  const io = { env: {}, now: Date.now, spawn() {
+    const child = new EventEmitter(); child.stdout = new EventEmitter(); child.stderr = new EventEmitter();
+    setTimeout(() => { child.stdout.emit("data", fixture(name, "stdout")); child.stderr.emit("data", stderr); child.emit("close", exit); }, 0);
+    return child;
+  } };
+  return runTask(task, task.prompt, cfg, io, null, {}, { resultsDir, providerRegistry, runnerRegistry });
+}
+
+test("normalized Cursor output survives dispatch and runTask", async () => {
+  const task = normalized();
+  equal(dispatch(task).runner, "cursor");
+  const result = await execute(task, "print");
+  equal(result.ok, true, result.output);
+  match(result.output, /\S/);
+});
+
+test("Cursor scheduler keeps the authored model after the display-model init", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cursor-stamp-"));
+  try {
+    const run = join(dir, "run");
+    const task = normalized();
+    const parsed = await execute(task, "print");
+    equal(parsed.realModel, null);
+    const spawn = fakeSpawnFactory(() => ({ output: fixture("print", "stdout") }));
+    const io = makeIo(spawn, { worktree: fakeWorktree([]) });
+    await runPlan({ cwd: root, resultsDir: run, concurrency: 1, goal: "", tasks: [task] }, cfg, io, { providerRegistry, runnerRegistry });
+    const result = JSON.parse(readFileSync(join(run, "results", "leaf.json"), "utf8"));
+    equal(result.ok, true, result.output);
+    equal(result.model, "grok-4.7-low");
+    equal(result.modelAlias, undefined);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("Cursor schema retry resumes the same session and workspace with the schema", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cursor-schema-"));
+  try {
+    const run = join(dir, "run");
+    const returns = { type: "string", enum: ["OK"] };
+    const task = normalized({ returns });
+    const corrected = fixture("resume", "stdout").replace('"text":"OK"', '"text":"\\\"OK\\\""');
+    const spawn = fakeSpawnFactory((_call, index) => ({ output: index === 0 ? fixture("print", "stdout") : corrected }));
+    const io = makeIo(spawn, { worktree: fakeWorktree([]) });
+    await runPlan({ cwd: root, resultsDir: run, concurrency: 1, goal: "", tasks: [task] }, cfg, io, { providerRegistry, runnerRegistry });
+    const result = JSON.parse(readFileSync(join(run, "results", "leaf.json"), "utf8"));
+    equal(result.ok, true, result.output);
+    equal(result.output, '"OK"');
+    equal(spawn.calls.length, 2);
+    const [first, retry] = spawn.calls;
+    equal(retry.args[retry.args.indexOf("--resume") + 1], "00000000-0000-4000-8000-000000000001");
+    equal(retry.opts.cwd, first.opts.cwd);
+    equal(retry.args[retry.args.indexOf("--workspace") + 1], first.args[first.args.indexOf("--workspace") + 1]);
+    match(retry.args[retry.args.indexOf("-p") + 1], /output is not JSON/);
+    equal(retry.args[retry.args.indexOf("-p") + 1].includes(JSON.stringify(returns)), true);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("normalized default effort dispatches but authored effort is refused", () => {
+  equal(dispatch(normalized()).runner, "cursor");
+  throws(() => dispatch(normalized({ effort: "high" })), /effort/i);
+});
+
+test("engine write root permits its tree and rejects a different root", async () => {
+  const task = normalized({ allowedTools: "Read,Write" });
+  const result = await execute(task, "write");
+  equal(result.ok, true, result.output);
+  const withOutput = normalized({ allowedTools: "Read,Write", outputDir: "out" });
+  const outputResult = await execute(withOutput, "write");
+  equal(outputResult.ok, true, outputResult.output);
+  const refused = await execute({ ...withOutput, writeRoots: [{ kind: "directory", path: join(root, "other") }] }, "write");
+  match(refused.output, /writeRoots/);
+});
+
+test("stderr classes override missing terminal through runTask", async () => {
+  for (const [name, stderr, code] of [["badmodel", fixture("badmodel", "stderr"), "unknown-model"], ["untrusted", fixture("untrusted", "stderr"), "trust"], ["untrusted", "Authentication required", "login"]]) {
+    const result = await execute(normalized(), name, stderr, 1);
+    equal(result.errorCode, code, result.output);
+    match(result.output, /runner error/i);
+  }
+});
+
+test("verifier cannot name a Cursor writer's tree", () => {
+  const dir = mkdtempSync(join(tmpdir(), "cursor-role-"));
+  try {
+    const path = join(dir, "manifest.json");
+    writeFileSync(path, JSON.stringify({ resultsDir: dir, tasks: [
+      { id: "leaf", provider: "cursor", model: "grok-4.7-low", prompt: "go", allowedTools: "Read" },
+      { id: "review", provider: "cursor", model: "grok-4.7-low", prompt: "review", role: "verifier", workspace: "leaf", allowedTools: "Read" },
+    ] }));
+    throws(() => loadManifest(path, cfg, root, { providerRegistry }), /writers' tree/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+function mcpFixture(run, read = readFileSync) {
+  const dir = mkdtempSync(join(tmpdir(), "cursor-mcp-"));
+  const home = join(dir, "home"), repo = join(dir, "repo");
+  mkdirSync(join(home, ".cursor"), { recursive: true });
+  mkdirSync(join(repo, ".cursor"), { recursive: true });
+  const adapter = createCursorProviderAdapter({ _home: home, _readFileSync: read, executable: { node: "node", script: "agent.js" } });
+  const providerRegistry = createDefaultProviderRegistry({ additionalProviders: [adapter] });
+  const { runnerRegistry } = createDispatchRegistry({ providerRegistry });
+  const cfg = { allowedRoots: [repo], providers: { cursor: { enabled: true, allowedRoots: [repo] } }, mcp: { off: ["blender"] } };
+  const raw = { id: "leaf", provider: "cursor", model: "grok-4.7-low", prompt: "go", allowedTools: "Read" };
+  const io = { stdout() {}, repoToplevel: () => repo, checkoutToplevel: () => repo, mcpTools: () => [] };
+  const normalize = () => {
+    const errors = [];
+    const [task] = normalizeTasks([raw], { cwd: repo, resultsDir: join(dir, "run"), cfg, errors, label: (t) => t.id, io, providerRegistry });
+    task.cwd = join(dir, "tree");
+    return { task, errors };
+  };
+  const dispatch = (task) => buildDispatch(task, task.prompt, cfg, { providerRegistry, runnerRegistry });
+  try { run({ home, repo, dir, raw, cfg, io, providerRegistry, normalize, dispatch }); }
+  finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+test("Cursor MCP no overlap passes normalized dispatch", () => mcpFixture(({ home, normalize, dispatch }) => {
+  writeFileSync(join(home, ".cursor", "mcp.json"), JSON.stringify({ mcpServers: { scout: {} } }));
+  const { task, errors } = normalize();
+  deepEqual(errors, []);
+  equal(dispatch(task).runner, "cursor");
+}));
+
+for (const scope of ["home", "repo"]) {
+  test(`Cursor MCP overlap in ${scope} refuses normalized dispatch`, () => mcpFixture((f) => {
+    const file = join(f[scope], ".cursor", "mcp.json");
+    writeFileSync(file, JSON.stringify({ mcpServers: { blender: {} } }));
+    const { task, errors } = f.normalize();
+    match(errors.join("\n"), /blender/);
+    throws(() => f.dispatch(task), (error) => error.message.includes(file) && error.message.includes("blender"));
+  }));
+}
+
+test("Cursor malformed MCP config refuses normalized dispatch", () => mcpFixture(({ repo, normalize, dispatch }) => {
+  const file = join(repo, ".cursor", "mcp.json");
+  writeFileSync(file, "{");
+  const { task, errors } = normalize();
+  equal(errors.some((error) => error.includes(file)), true);
+  throws(() => dispatch(task), (error) => error.message.includes(file));
+}));
+
+test("Cursor unreadable MCP config names the file", () => mcpFixture(({ home, normalize, dispatch }) => {
+  const file = join(home, ".cursor", "mcp.json");
+  const { task, errors } = normalize();
+  equal(errors.some((error) => error.includes(file)), true);
+  throws(() => dispatch(task), (error) => error.message.includes(file));
+}, () => { throw Object.assign(new Error("access denied"), { code: "EACCES" }); }));
+
+test("manifest validation reports Cursor MCP overlap", () => mcpFixture(({ home, dir, repo, raw, cfg, io, providerRegistry }) => {
+  const file = join(home, ".cursor", "mcp.json");
+  writeFileSync(file, JSON.stringify({ mcpServers: { blender: {} } }));
+  const manifest = join(dir, "manifest.json");
+  writeFileSync(manifest, JSON.stringify({ resultsDir: join(dir, "run"), tasks: [raw] }));
+  throws(() => loadManifest(manifest, cfg, repo, { io, providerRegistry }), (error) => error.message.includes(file) && error.message.includes("blender"));
+}));

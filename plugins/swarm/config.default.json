@@ -27,6 +27,9 @@
       "enabled": false,
       "path": "codex",
       "sandbox": "workspace-write"
+    },
+    "cursor": {
+      "enabled": false
     }
   },
   "concurrency": 4,

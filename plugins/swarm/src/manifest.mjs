@@ -155,8 +155,8 @@ function loadChild(node, parentPath, cwd, cfg, resultsDir, errors, warnings, { a
   validateWorktreeGroups(raw.tasks, errors, label);
   // Judged on the authored task: normalisation fills in default tools, and a
   // defaulted list must never be what refuses a verifier.
-  errors.push(...roleErrors(raw.tasks, label));
-  warnings.push(...roleWarnings(raw.tasks, label));
+  errors.push(...roleErrors(raw.tasks, label, providerRegistry));
+  warnings.push(...roleWarnings(raw.tasks, label, providerRegistry));
   const cycle = detectCycle(raw.tasks.filter((t) => t.id));
   if (cycle) errors.push(`${nodeLabel}: dependency cycle in child manifest: ${cycle.join(" -> ")}`);
   const tasks = normalizeTasks(raw.tasks, {
@@ -256,8 +256,8 @@ export function loadManifest(path, cfg, cwd = process.cwd(), { args, fromRegistr
   validateWorktreeGroups(raw.tasks, errors, label);
   // Judged on the authored task: normalisation fills in default tools, and a
   // defaulted list must never be what refuses a verifier.
-  errors.push(...roleErrors(raw.tasks, label));
-  warnings.push(...roleWarnings(raw.tasks, label));
+  errors.push(...roleErrors(raw.tasks, label, providerRegistry));
+  warnings.push(...roleWarnings(raw.tasks, label, providerRegistry));
 
   const cycle = detectCycle(raw.tasks.filter((t) => t.id));
   if (cycle) errors.push(`dependency cycle detected: ${cycle.join(" -> ")}`);

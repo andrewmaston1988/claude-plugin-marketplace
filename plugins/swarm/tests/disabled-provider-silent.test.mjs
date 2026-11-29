@@ -9,8 +9,10 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import http from "node:http";
+import net from "node:net";
 import { enabledProviderIds } from "../src/providers.mjs";
 import { defaultProviderRegistry } from "../src/default-providers.mjs";
+import { runTask } from "../src/scheduler/run-task.mjs";
 import { refreshRateCards, CODEX_RATE_CARD_SEED, CLAUDE_RATE_CARD_SEED, RATE_CARD_REFRESH_HOURS } from "../src/rate-card.mjs";
 import { refreshPrices, refreshStaleRateCards } from "../src/rate-card-cli.mjs";
 import { costSections } from "../src/cost.mjs";
@@ -253,4 +255,50 @@ test("the Overview flyout draws no best-value section when grading is off, and d
   equal(off.findByClass("chero").length, 0, "no value hero without grades");
   ok(!/not graded yet|best value/.test(off.findByClass("ovpanel")[0].textContent), "and no reason for one");
   equal((await hub({ cost: { ...COST, grading: true } })).findByClass("chero").length, 2, "grading on keeps them");
+});
+
+// ── cursor: disabled spawns nothing and opens no socket ─────────────────────
+// Cursor's CLI is local, so its only ways out are a process and a socket. The real
+// runTask is driven with both recorded: a disabled provider must refuse in
+// buildDispatch, before any executable is resolved or any io is touched.
+const CURSOR_TASK = { id: "cursor-off", provider: "cursor", model: "grok-4.7-low", prompt: "hi", cwd: tmpdir() };
+
+async function runCursorLeaf(cfg) {
+  const spawned = [], sockets = [], fetched = [];
+  const realConnect = net.Socket.prototype.connect;
+  const realFetch = globalThis.fetch;
+  net.Socket.prototype.connect = function (...a) { sockets.push(a); throw new Error("socket must not open"); };
+  globalThis.fetch = async (url) => { fetched.push(String(url)); throw new Error("fetch must not run"); };
+  try {
+    const io = { now: () => Date.now(), env: process.env, spawn: (...a) => { spawned.push(a); throw new Error("spawn must not run"); } };
+    const result = await runTask({ ...CURSOR_TASK }, "hi", cfg, io, null, {}, { providerRegistry: defaultProviderRegistry() });
+    return { result, spawned, sockets, fetched };
+  } finally {
+    net.Socket.prototype.connect = realConnect;
+    globalThis.fetch = realFetch;
+  }
+}
+
+test("cursor: registered, shipped disabled, and absent from the enabled list by default", () => {
+  const registry = defaultProviderRegistry();
+  equal(registry.get("cursor").id, "cursor");
+  const shipped = JSON.parse(readFileSync(new URL("../config.default.json", import.meta.url), "utf8"));
+  equal(shipped.providers.cursor.enabled, false);
+  ok(!enabledProviderIds({}, registry).includes("cursor"));
+});
+
+test("cursor: disabled, a leaf is refused before any process, socket or request", async () => {
+  for (const cfg of [{}, { providers: { cursor: { enabled: false } } }]) {
+    const { result, spawned, sockets, fetched } = await runCursorLeaf(cfg);
+    equal(result.ok, false);
+    ok(/provider 'cursor' is disabled/.test(result.output), `wrong refusal: ${result.output}`);
+    deepEqual(spawned, [], "a disabled cursor spawned a process");
+    deepEqual(sockets, [], "a disabled cursor opened a socket");
+    deepEqual(fetched, [], "a disabled cursor made a request");
+  }
+});
+
+test("cursor: enabled, the refusal is gone — so the disabled case above is the flag's doing", async () => {
+  const { result } = await runCursorLeaf({ providers: { cursor: { enabled: true } } });
+  ok(!/is disabled/.test(result.output), `still refused as disabled: ${result.output}`);
 });

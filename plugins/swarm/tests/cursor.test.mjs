@@ -1,0 +1,166 @@
+import "./helpers/isolate-home.mjs";
+import { test } from "node:test";
+import { deepEqual, equal, match, notEqual, ok, throws } from "node:assert/strict";
+import * as fs from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  buildCursorArgs,
+  classifyCursorExit,
+  createCursorProviderAdapter,
+  parseModels,
+  resolveCursorExecutable,
+  validateCursorTask,
+} from "../src/cursor.mjs";
+
+// Captures from the Cursor CLI.
+const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "cursor");
+const read = (name, ext) => readFileSync(join(FIXTURES, `${name}.${ext}`), "utf8");
+
+// The twelve ids the catalog decision keeps: composer, the 4.5 and 4.6 Grok line, 4.7.
+const INCLUDED = [
+  "composer-2.5",
+  "cursor-grok-4.5-high", "cursor-grok-4.5-low", "cursor-grok-4.5-medium",
+  "cursor-grok-4.6-high", "cursor-grok-4.6-low", "cursor-grok-4.6-medium", "cursor-grok-4.6-xhigh",
+  "grok-4.7-high", "grok-4.7-low", "grok-4.7-medium", "grok-4.7-xhigh",
+];
+
+const FLAGS_NEVER_PASSED = ["--mode", "--force", "--yolo", "-f", "-w", "--stream-partial-output"];
+
+test("models text parses to exactly the included ids", () => {
+  // Compared as a set: the catalog order is the CLI's, not the contract's.
+  deepEqual([...parseModels(read("models", "stdout"))].sort(), INCLUDED);
+});
+
+test("argv is the print-mode line in the pinned order, with no forbidden flag", () => {
+  const task = { model: "grok-4.7-low", prompt: "Reply with one word: OK" };
+  const argv = buildCursorArgs(task, { tree: "C:/wt/leaf" });
+  deepEqual(argv, [
+    "-p", task.prompt, "--output-format", "stream-json",
+    "--model", "grok-4.7-low", "--workspace", "C:/wt/leaf", "--trust",
+  ]);
+  for (const flag of FLAGS_NEVER_PASSED) ok(!argv.includes(flag), `${flag} must not be passed`);
+});
+
+test("a re-ask adds --resume <session_id> and changes nothing else", () => {
+  const task = { model: "grok-4.7-low", prompt: "Reply with one word: OK" };
+  const fresh = buildCursorArgs(task, { tree: "C:/wt/leaf" });
+  const resumed = buildCursorArgs(task, { tree: "C:/wt/leaf", sessionId: "sid-1" });
+  const at = resumed.indexOf("--resume");
+  ok(at >= 0, "--resume present");
+  equal(resumed[at + 1], "sid-1");
+  deepEqual(resumed.filter((_, i) => i !== at && i !== at + 1), fresh);
+  for (const flag of FLAGS_NEVER_PASSED) ok(!resumed.includes(flag), `${flag} must not be passed`);
+});
+
+test("a prompt with quotes and shell metacharacters reaches argv as one unchanged element", () => {
+  const prompt = `say "hi" & rm -rf %PATH% | Set-Content x.txt; $env:X \`y\``;
+  const argv = buildCursorArgs({ model: "grok-4.7-low", prompt }, { tree: "C:/wt/leaf" });
+  equal(argv[argv.indexOf("-p") + 1], prompt);
+});
+
+test("Windows Cursor child clears Git Bash selectors and preserves leaf environment", () => {
+  const parent = { SHELL: "C:/Git/usr/bin/bash.exe", MSYSTEM: "MINGW64", PATH: "git;system", HOME: "home", USERPROFILE: "profile", CURSOR_API_KEY: "token", SWARM_LEAF: "1" };
+  const make = (platform) => createCursorProviderAdapter({ executable: { node: "node", script: "agent" }, platform }).runner
+    .buildInvocation({ model: "grok-4.7-low", cwd: "tree" }, "write", { config: { providers: { cursor: { env: { EXTRA: "kept" } } } } });
+  const windows = { ...parent, ...make("win32").env };
+  equal(windows.SHELL, undefined);
+  equal(windows.MSYSTEM, undefined);
+  deepEqual({ ...windows, SHELL: parent.SHELL, MSYSTEM: parent.MSYSTEM }, { ...parent, EXTRA: "kept" });
+  deepEqual({ ...parent, ...make("linux").env }, { ...parent, EXTRA: "kept" });
+});
+
+// A fake install: versions/<name>/{node.exe,index.js}. The mtime is set opposite to
+// the name's date so a resolver that sorts by mtime picks the wrong directory.
+function fakeInstall(versions) {
+  const root = mkdtempSync(join(tmpdir(), "cursor-resolve-"));
+  const versionsDir = join(root, "cursor-agent", "versions");
+  for (const name of Object.keys(versions)) {
+    const dir = join(versionsDir, name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "node.exe"), "");
+    writeFileSync(join(dir, "index.js"), "");
+  }
+  for (const [name, when] of Object.entries(versions)) utimesSync(join(versionsDir, name), when, when);
+  return { root, versionsDir };
+}
+
+test("resolution picks the newest versions/<version> by its date and spawns its node.exe + index.js", () => {
+  const { root, versionsDir } = fakeInstall({
+    "2026.11.20-aaaaaaa": new Date("2026-11-29T00:00:00Z"),
+    "2026.11.22-e9042b2": new Date("2026-11-01T00:00:00Z"),
+  });
+  try {
+    const { node, script } = resolveCursorExecutable({ localAppData: root, fs });
+    const newest = join(versionsDir, "2026.11.22-e9042b2");
+    equal(node, join(newest, "node.exe"));
+    equal(script, join(newest, "index.js"));
+    equal(basename(node), "node.exe");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a missing binary fails resolution with the install fix named", () => {
+  const empty = mkdtempSync(join(tmpdir(), "cursor-empty-"));
+  try {
+    throws(() => resolveCursorExecutable({ localAppData: empty, fs }), /install/i);
+  } finally {
+    rmSync(empty, { recursive: true, force: true });
+  }
+});
+
+test("a valid task validates to null", () => {
+  equal(validateCursorTask({ model: "grok-4.7-low", prompt: "x" }), null);
+});
+
+test("authored contracts the CLI cannot express fail validation, naming the reason", () => {
+  const base = { model: "grok-4.7-low", prompt: "x" };
+  const refused = [
+    ["settings", { settings: { env: { A: "1" } } }, /settings/i],
+    ["typed write root", { writeRoots: [{ kind: "file", path: "C:/x/y.txt" }] }, /write/i],
+    ["effort", { effort: "high" }, /effort/i],
+    ["contextWindow", { contextWindow: "1m" }, /contextWindow/],
+  ];
+  for (const [label, patch, pattern] of refused) {
+    const problem = validateCursorTask({ ...base, ...patch });
+    equal(typeof problem, "string", `${label} must fail validation`);
+    match(problem, pattern, label);
+  }
+});
+
+test("a successful print run classifies as no error", () => {
+  equal(classifyCursorExit({ code: 0, stdout: read("print", "stdout"), stderr: "" }), null);
+});
+
+test("an unknown model is an error that does not quote the catalog as the answer", () => {
+  const unknown = classifyCursorExit({
+    code: 1, stdout: read("badmodel", "stdout"), stderr: read("badmodel", "stderr"),
+  });
+  ok(unknown, "unknown model is an error");
+  ok(unknown.kind, "kind is set");
+  match(unknown.message, /not-a-cursor-model/);
+  ok(!unknown.message.includes("gpt-5.3-codex-low"), "catalog list is not the message");
+});
+
+test("a workspace trust refusal is a runner error distinct from an unknown model", () => {
+  const unknown = classifyCursorExit({
+    code: 1, stdout: read("badmodel", "stdout"), stderr: read("badmodel", "stderr"),
+  });
+  const trust = classifyCursorExit({ code: 1, stdout: "", stderr: read("untrusted", "stderr") });
+  ok(trust, "trust refusal is an error");
+  notEqual(trust.kind, unknown.kind);
+  match(trust.message, /trust/i);
+});
+
+test("exit 1 with no terminal result is a runner error", () => {
+  ok(classifyCursorExit({ code: 1, stdout: "", stderr: "" }));
+});
+
+test("a missing login fails with the login fix named", () => {
+  const problem = classifyCursorExit({ code: 1, stdout: "", stderr: "Authentication required" });
+  ok(problem, "missing login is an error");
+  match(problem.message, /login/i);
+});

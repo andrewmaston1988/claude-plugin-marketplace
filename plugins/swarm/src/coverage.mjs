@@ -1,12 +1,13 @@
 // Proof from a leaf's own transcript that it Read what `mustRead` declared.
-// Two runners are understood — claude stream-json (`Read` tool calls) and codex
-// (shell commands in exec events); any other runner fails closed (null → total miss).
+// Three runners are understood — claude stream-json (`Read` tool calls), codex
+// (shell commands in exec events) and cursor (`readToolCall`, in coverage-cursor.mjs); any other runner fails closed (null → total miss).
 // Only real reads count: Claude's Bash output is truncated to a preview, and codex's
 // searches are not reads, so neither is mistaken for the file itself.
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseJsonObjectLine } from "./jsonl.mjs";
+import { countLines, parseCursorReadCalls } from "./coverage-cursor.mjs";
 import { CODEX_MODEL_OUTPUT_BYTES, codexCoverable, codexRangeLines } from "./coverage-codex.mjs";
 
 // The page arithmetic a codex leaf's requirement is built on lives in coverage-codex.mjs;
@@ -16,7 +17,7 @@ export { codexCoverable, codexReadPlan, splitReadPlan, codexWindowedRead } from 
 export const READ_DEFAULT_LINES = 2000; // the Read tool's own default page
 // The runners whose transcript this module parses. The one list: manifest validation
 // refuses a mustRead task on any other, so a check can never silently pass.
-export const TRANSCRIPT_RUNNERS = new Set(["claude", "codex"]);
+export const TRANSCRIPT_RUNNERS = new Set(["claude", "codex", "cursor"]);
 const MAX_ERROR_LINES = 10;             // citations.mjs cap discipline: teach, don't flood
 
 const win32 = () => process.platform === "win32";
@@ -33,6 +34,7 @@ const samePath = (a, b) => {
 // `cwd` is the leaf's own, for a codex command that names a relative path.
 export function parseReadCalls(text, runner, { cwd } = {}) {
   if (runner === "codex") return parseCodexReadCalls(text, cwd);
+  if (runner === "cursor") return parseCursorReadCalls(text);
   if (runner !== "claude") return null;
 
   const reads = [];
@@ -474,7 +476,9 @@ export function coverageErrorLines(gaps, { indexErrors = [], runner = "claude", 
 export function coverageRetryBlock(gaps, { indexErrors = [], runner = "claude", platform = process.platform } = {}) {
   const how = runner === "codex"
     ? "Run the command shown for each of the following, exactly as stated, one command per call"
-    : "Read each of the following with the Read tool, exactly as stated";
+    : runner === "cursor"
+      ? "Call your read tool for each of the following with the path, offset and limit shown, exactly as stated"
+      : "Read each of the following with the Read tool, exactly as stated";
   return `You did not read everything this task requires. ${how}, then give your corrected answer:` +
     `\n  - ${coverageErrorLines(gaps, { indexErrors, runner, platform }).join("\n  - ")}`;
 }
@@ -503,12 +507,6 @@ function applySubstitute(rawPath, substitute, errors) {
 // glue a drive-letter path onto cwd.
 function isAbsoluteish(p) {
   return /^[A-Za-z]:[\\/]/.test(p) || p.startsWith("/") || p.startsWith("\\");
-}
-
-function countLines(content) {
-  const lines = String(content).split(/\r?\n/);
-  if (lines.length && lines[lines.length - 1] === "") lines.pop();
-  return lines.length;
 }
 
 function normaliseRanges(pairs) {

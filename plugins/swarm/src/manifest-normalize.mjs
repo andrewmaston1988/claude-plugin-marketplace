@@ -9,7 +9,7 @@ import { declaredEfforts, effortFor } from "./models.mjs";
 import { providerConfig } from "./providers.mjs";
 import { runScopeKey } from "./worktree.mjs";
 import { checkGovernance } from "./governance.mjs";
-import { defaultToolsFor, hasWriteTools, resolveWorktreeName } from "./manifest-task-policy.mjs";
+import { defaultToolsFor, hasWriteTools, resolveWorktreeName, runnerCanEdit } from "./manifest-task-policy.mjs";
 import { guardOf, probeGuard, defaultManifestIo, projectFor } from "./manifest-leaf-guard.mjs";
 import { leafMcpOff, toolUsesServer } from "./leaf-mcp.mjs";
 import { PROVIDERS, checkDenylist, checkHeadroom, resolveProvider, validateEffort } from "./manifest-model-gates.mjs";
@@ -151,7 +151,7 @@ export function normalizeTasks(rawTasks, { cwd, resultsDir, cfg, defaultTimeoutM
     // `"isolation": "worktree"`, landing the leaf at its tree root instead of its depth.
     let checkoutToplevel;
     let branchScope;
-    if (!isCompute && !isManifest && !isIntegrate && hasWriteTools(t.allowedTools)) {
+    if (!isCompute && !isManifest && !isIntegrate && (runnerCanEdit({ ...t, provider }, providerRegistry) ?? hasWriteTools(t.allowedTools))) {
       const top = repoTop(originalCwd);
       if (!top) {
         errors.push(
@@ -165,13 +165,17 @@ export function normalizeTasks(rawTasks, { cwd, resultsDir, cfg, defaultTimeoutM
         if (!t.branch) branchScope = runScopeKey(resultsDir);
       }
     }
+    if (mcpOff.length && provider === "cursor") {
+      const problems = providerRegistry.get(provider).validateTask({ model: t.model, mcpOff, originalCwd, checkoutToplevel });
+      errors.push(...problems.map((problem) => `${l}: ${problem}`));
+    }
     // An integrate node owns the `into` tree, so it owns that tree's branch — and
     // a bare `swarm/<into>` makes two runs of one manifest seed the SAME branch:
     // the second run lands on the first run's kept tree and dies on a collision.
     // Validation bars `branch` on an integrate task, so the guard only protects a
     // hand-built plan that skipped it.
     if (isIntegrate && !t.branch) branchScope = runScopeKey(resultsDir);
-    const worktreeName = isIntegrate ? t.integrate.into : resolveWorktreeName(t);
+    const worktreeName = isIntegrate ? t.integrate.into : resolveWorktreeName({ ...t, provider }, providerRegistry);
     const branchName = (isCompute || isManifest) ? undefined : t.branch;
     const whenBlock = t.when && typeof t.when === "object" && !Array.isArray(t.when)
       ? { when: { from: t.when.from, expr: t.when.expr } } : {};
@@ -198,7 +202,7 @@ export function normalizeTasks(rawTasks, { cwd, resultsDir, cfg, defaultTimeoutM
       // refusals were judged on — the plan you approve is the one that ran. An
       // agentless node has no leaf to carry it; the shape gate refuses it there.
       ...(!isCompute && !isManifest && !isIntegrate && t.role !== undefined && { role: t.role }),
-      effort: isCompute || isManifest || isIntegrate ? undefined : resolvedEffort,
+      effort: isCompute || isManifest || isIntegrate ? undefined : provider === "cursor" ? t.effort : resolvedEffort,
       // An authored list wins whole. The default is filled in HERE — not appended at
       // dispatch — so the snapshot and the leaf's own result record the list it got.
       allowedTools: isCompute || isManifest || isIntegrate ? "" : t.allowedTools || defaultToolsFor(provider,
