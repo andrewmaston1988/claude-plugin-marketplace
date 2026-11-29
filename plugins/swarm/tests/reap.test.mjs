@@ -192,6 +192,17 @@ test("POSIX: a recycled group (members born after the window) gets no signal", (
   deepEqual(h.signals, []);
 });
 
+// ps derives lstart from boot time plus ticks, which runs a second or two behind the wall
+// clock under WSL and other VMs: a member really started after startedMs can print before it.
+test("POSIX: an lstart a few seconds before startedMs still counts, ten seconds before does not", () => {
+  const skewed = posixHarness({ 100: [[100, T0 - 3000]] });
+  reapLeaves([{ id: "a", pid: 100, startedMs: T0, settledMs: T0 + 20_000 }], posixOpts(skewed));
+  deepEqual(skewed.signals, [[-100, "SIGKILL"]], "3s of clock skew is tolerated");
+  const old = posixHarness({ 100: [[100, T0 - 10_000]] });
+  reapLeaves([{ id: "a", pid: 100, startedMs: T0, settledMs: T0 + 20_000 }], posixOpts(old));
+  deepEqual(old.signals, [], "10s older is a different group");
+});
+
 test("POSIX: a group of members older than the leaf gets no signal", () => {
   const h = posixHarness({ 100: [[100, T0 - 600_000]] });
   reapLeaves([{ id: "a", pid: 100, startedMs: T0, settledMs: T0 + 20_000 }], posixOpts(h));

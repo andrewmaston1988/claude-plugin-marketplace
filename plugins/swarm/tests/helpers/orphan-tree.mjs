@@ -17,7 +17,7 @@ if (NEXT[role]) {
   spawn(process.execPath, [import.meta.filename, NEXT[role], dir], { cwd: role === "b" ? work : undefined, stdio: "ignore", windowsHide: true,
     // libuv puts a non-detached child in a job that dies with its parent, which would
     // reap the orphans for us; a shell that outlives nothing is what the pin models.
-    detached: role !== "a" }).unref();
+    detached: process.platform === "win32" && role !== "a" }).unref();
 }
 if (role === "b") {
   // exit once the grandchild is up, so c is parented by a dead process

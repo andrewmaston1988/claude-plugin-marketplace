@@ -12,7 +12,7 @@ import { appendRunLog } from "./runlog-append.mjs";
 const LISTING_TIMEOUT_MS = 10_000;
 const KILL_TIMEOUT_MS = 5000;
 const ROOT_BIRTH_SLACK_MS = 1000;
-const POSIX_LSTART_SLACK_MS = 1000; // ps prints whole seconds
+const POSIX_LSTART_SLACK_MS = 5000; // whole seconds, and boot-time arithmetic drifts a second or two under WSL
 const LISTING_SCRIPT = "Get-CimInstance Win32_Process | ForEach-Object { if ($_.CreationDate) { '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } }";
 
 // The end of a leaf's lifetime. A settled leaf has it on record. An unsettled one runs to
