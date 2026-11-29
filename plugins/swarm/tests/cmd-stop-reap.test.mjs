@@ -81,3 +81,16 @@ test("a live stop prints the reap-failed fallback from the run log after 'stoppe
     ok(readFileSync(join(resultsDir, "run.log"), "utf8").includes("reap-failed"));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("a live stop waits past two beats while the engine is still reaping", async () => {
+  const dir = tmp();
+  try {
+    const resultsDir = deadRun(dir, []);
+    writeFileSync(join(resultsDir, "heartbeat"), `${new Date().toISOString()} 4321\n`);
+    // Two beats are 200 ms here; a process listing legitimately takes longer than that.
+    setTimeout(() => writeFileSync(join(resultsDir, "summary.json"), JSON.stringify({ finished: new Date().toISOString(), stopped: true, tasks: [] })), 600);
+    const r = await stop(dir, () => { throw new Error("the live engine reaps, not the stop command"); });
+    equal(r.status, 0, r.stdout + r.stderr);
+    ok(r.stdout.includes("stopped"), r.stdout);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

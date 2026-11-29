@@ -10,6 +10,8 @@ import { spawnSync as nodeSpawnSync } from "node:child_process";
 import { appendRunLog } from "./runlog-append.mjs";
 
 const LISTING_TIMEOUT_MS = 10_000;
+// The longest a reap can hold an engine, for a stop that waits on one.
+export const REAP_BUDGET_MS = LISTING_TIMEOUT_MS;
 const KILL_TIMEOUT_MS = 5000;
 const ROOT_BIRTH_SLACK_MS = 1000;
 const POSIX_LSTART_SLACK_MS = 5000; // whole seconds, and boot-time arithmetic drifts a second or two under WSL

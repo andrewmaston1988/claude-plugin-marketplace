@@ -243,10 +243,10 @@ test("run: 3-task fan-out + digest end-to-end via the claude shim", async () => 
     ok(summary.started && summary.finished);
     deepEqual(summary.tasks.map((t) => t.state), ["ok", "ok", "ok", "ok"]);
     deepEqual(summary.blocked, []);
-    // run.log is JSONL: run-start + a bases event + 2 lines per task — no snapshot
+    // run.log is JSONL: run-start + a bases event + 4 lines per task (running, leaf-spawn, leaf-settle, terminal) — no snapshot
     // event, since isolation trees are no longer snapshotted into the run's results dir.
     const logLines = readFileSync(join(resultsDir, "run.log"), "utf8").trim().split("\n");
-    equal(logLines.length, 10);
+    equal(logLines.length, 18);
     // progressive per-leaf logs
     for (const id of ["scan-a", "scan-b", "scan-c", "__digest"]) {
       equal(readFileSync(join(resultsDir, "results", `${id}.log`), "utf8"), "leaf-output-text");
@@ -528,7 +528,7 @@ test("stop: live engine via the claude shim writes the stop file, run exits 1, r
 
     runPromise = runValidated(["run", manifest], { async: true,
       cwd: dir,
-      env: { SWARM_HOME: home, SWARM_SHIM_SLEEP_MS: "2000", SWARM_SHIM_LOG: shimLog },
+      env: { SWARM_HOME: home, SWARM_SHIM_SLEEP_MS: "4000", SWARM_SHIM_LOG: shimLog },
     });
 
     const deadline = Date.now() + 10000;

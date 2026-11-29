@@ -3,7 +3,7 @@
 import { resolve, basename } from "node:path";
 import { getConfig, enginePath } from "../src/config.mjs";
 import { runLiveness, readRun, readLeafRecords, ALIVE_STATES } from "../src/runlog.mjs";
-import { reapLeaves, reapAndLog, fallbackWarning } from "../src/reap.mjs";
+import { reapLeaves, reapAndLog, fallbackWarning, REAP_BUDGET_MS } from "../src/reap.mjs";
 import { registeredForRun, makeGit, reposFromManifest } from "../src/prune.mjs";
 import { formatKeptWorktrees, stopPath, appendRunLog, writeSummary, resultPath } from "../src/results.mjs";
 import { addTokens, emptyTokens } from "../src/stream.mjs";
@@ -74,7 +74,9 @@ export async function cmdStop(rest, { reap = reapLeaves } = {}) {
   const { writeFileSync } = await import("node:fs");
   writeFileSync(stopPath(dir), "");
   const pollMs = heartbeatMs / 2;
-  const deadline = Date.now() + heartbeatMs * 2;
+  // Two beats to notice the stop file, plus the longest the engine can spend reaping.
+  const waitMs = heartbeatMs * 2 + REAP_BUDGET_MS;
+  const deadline = Date.now() + waitMs;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, pollMs));
     const l = runLiveness(dir, { heartbeatMs });
@@ -86,6 +88,6 @@ export async function cmdStop(rest, { reap = reapLeaves } = {}) {
       return 0;
     }
   }
-  err(`swarm: engine did not respond within ${Math.round((heartbeatMs * 2) / 1000)}s — if it is wedged, end its process and run stop again to record it.`);
+  err(`swarm: engine did not respond within ${Math.round(waitMs / 1000)}s — if it is wedged, end its process and run stop again to record it.`);
   return 1;
 }

@@ -211,7 +211,12 @@ export function runTask(task, prompt, cfg, io, leafLog, { onTokens, onActivity, 
     }
     // Recorded so a stop (even from a later process, after this engine died) can find the tree.
     const record = child.pid && runtime.resultsDir ? { id: task.id, pid: child.pid, startedMs: started } : null;
-    if (record) appendRunLog(runtime.resultsDir, { ts: new Date().toISOString(), event: "leaf-spawn", ...record });
+    // A log that cannot be written must not lose the child: the reap still has the live handle.
+    const logLeaf = (fields) => {
+      if (!record) return;
+      try { appendRunLog(runtime.resultsDir, { ts: new Date().toISOString(), ...fields }); } catch { /* record only */ }
+    };
+    logLeaf({ event: "leaf-spawn", ...record });
     onChild?.(child);
     let raw = "";
     let stdout = "", stderr = "";
@@ -305,7 +310,7 @@ export function runTask(task, prompt, cfg, io, leafLog, { onTokens, onActivity, 
       logFilter.end();
       clearTimeout(timer);
       clearTimeout(drain);
-      if (record) appendRunLog(runtime.resultsDir, { ts: new Date().toISOString(), event: "leaf-settle", id: task.id, settledMs: io.now() });
+      logLeaf({ event: "leaf-settle", id: task.id, settledMs: io.now() });
       parser.end();
       if (errMsg) raw += (raw ? "\n" : "") + errMsg;
       const parsed = parser.result();

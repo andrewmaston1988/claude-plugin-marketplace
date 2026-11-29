@@ -166,7 +166,7 @@ swarm run <plan.json | name> [--args '<json>'] [--force]    # execute; designed 
 swarm status <resultsDir> [--watch [--interval <secs>]]  # progress view; --mine lists this session's kept runs
 swarm status --mine       # list this session's finished runs still holding kept worktrees
 swarm wait <resultsDir> [--timeout <secs>]  # wait for settlement (exit 0 clean, 1 leaf not ok, 2 engine died, 3 timed out)
-swarm stop <resultsDir>    # cooperatively stop a live engine
+swarm stop <resultsDir>    # cooperatively stop a live engine; reaps every process its leaves started
 swarm prune <resultsDir> [--dry-run] [--discard-unlanded]  # destroy kept trees and branches
 swarm compact <path> [--dry-run]  # strip inline image bytes from leaf transcripts
 swarm mcp list [--json]    # list leaf MCP servers and off/on state
@@ -519,7 +519,11 @@ claim it (`engine.lock`) before starting, so a second engine — even `--force` 
 rather than double-driving the same leaf. The claim goes when the engine exits, `stop`
 included; an engine that crashes leaves its claim behind and the next `run` clears it (owner
 pid dead *and* heartbeat stale) with no manual step. `swarm stop <resultsDir>` ends a live
-engine first. A claim whose recorded pid reads alive but is not a swarm engine — a recycled
+engine first. A stop, a timeout, the low-memory valve and a run's end each reap every process a
+leaf started, orphans of an exited shell included, so the run's worktrees prune cleanly; each leaf's
+pid and lifetime are in `run.log` (`leaf-spawn`, `leaf-settle`), so a stop of a dead engine reaps
+them too. If the process listing fails the reap falls back to killing the leaf process only and
+says which leaves' descendants may remain. A claim whose recorded pid reads alive but is not a swarm engine — a recycled
 pid — is never cleared automatically; delete `<resultsDir>/engine.lock` with no engine running.
 
 `status <resultsDir>` renders the same roster read-only (`--watch` for live repaint). Past
