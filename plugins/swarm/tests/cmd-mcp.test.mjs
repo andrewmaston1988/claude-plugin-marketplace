@@ -264,3 +264,25 @@ test("swarm mcp list: a failing listing exits 1 naming the command to run by han
     box.done();
   }
 });
+
+test("swarm mcp set: refuses a server on while its plugin is off, naming both fixes, and writes nothing", () => {
+  const box = sandbox();
+  try {
+    const plugin = "slack-bridge@andrewmaston1988-claude-plugins";
+    const original = JSON.stringify({ plugins: { off: [plugin] } }, null, 2) + "\n";
+    writeFileSync(box.configPath, original);
+    const sink = box.capture();
+    const options = { cfg: {}, configPath: box.configPath, home: box.home, spawn: fakeSpawn(), out: sink.out, err: sink.err };
+
+    equal(cmdMcp(["set", "--off", "blender"], options), 1, sink.text());
+    ok(sink.text().includes(plugin) && sink.text().includes(SLACK), sink.text());
+    ok(/give the plugin back/.test(sink.text()) && /turn the server off/.test(sink.text()), sink.text());
+    equal(readFileSync(box.configPath, "utf8"), original);
+
+    // Turning the plugin's server off clears the conflict.
+    equal(cmdMcp(["set", "--off", `blender,${SLACK}`], options), 0, sink.text());
+    deepEqual(JSON.parse(readFileSync(box.configPath, "utf8")).mcp, { off: ["blender", SLACK] });
+  } finally {
+    box.done();
+  }
+});

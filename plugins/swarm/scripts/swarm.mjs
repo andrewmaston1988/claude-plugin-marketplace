@@ -26,6 +26,7 @@ import { cmdPrune } from "./cmd-prune.mjs";
 import { cmdCompact } from "./cmd-compact.mjs";
 import { cmdStop } from "./cmd-stop.mjs";
 import { cmdMcp } from "./cmd-mcp.mjs";
+import { cmdPlugins } from "./cmd-plugins.mjs";
 import { cmdReport } from "./cmd-report.mjs";
 import { cmdCost } from "./cmd-cost.mjs";
 import { cmdScoresRealmodel } from "./cmd-scores.mjs";
@@ -310,6 +311,9 @@ async function dispatch(argv) {
       }
       case "mcp": {
         return cmdMcp(rest, { usage: USAGE });
+      }
+      case "plugins": {
+        return cmdPlugins(rest, { usage: USAGE });
       }
       case "serve":
         return await cmdServe(rest, { readProviderUsage });
