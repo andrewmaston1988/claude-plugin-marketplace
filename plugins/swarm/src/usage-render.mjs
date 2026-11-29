@@ -4,13 +4,8 @@
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-// The reader's own clock, absolute (not "in 2 days") — no arithmetic between
-// the printed digits and the provider's own site. Locale is pinned to en-GB's
-// field order but month names are hand-rolled: ICU's own `month: "short"`
-// renders "Sept", four letters, which this plugin's line shape does not use.
-// The zone defaults to the host's; tests pin one so they never depend on the
-// machine running them. Returns null (never throws) for a missing or
-// unparseable instant — callers drop the whole "resets ..." clause.
+// ICU's en-GB short month renders "Sept"; hand-rolled names keep
+// the three-letter line shape.
 export function formatResetTime(iso, { timeZone } = {}) {
   if (!iso) return null;
   const date = new Date(iso);

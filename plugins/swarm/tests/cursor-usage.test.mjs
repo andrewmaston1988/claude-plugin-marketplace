@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "no
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { readCursorUsage, parseCurrentPeriod, parseDailyUsage } from "../src/cursor-usage.mjs";
+import { getCursorUsage, readCursorUsage, parseCurrentPeriod, parseDailyUsage } from "../src/cursor-usage.mjs";
 import { cursorSnapshot, cursorCostRows, CURSOR_UNIT_LABEL } from "../src/cost.mjs";
 import { cursorSectionLines } from "../scripts/cmd-cost.mjs";
 import { createCursorProviderAdapter } from "../src/cursor.mjs";
@@ -114,6 +114,21 @@ test("cursor-usage banks its live reading and reuses the cache", async () => {
     equal(await cmdCursorUsage([], opts), 0);
     equal(fetch.calls.length, 2);
     equal(readFileSync(join(home, "usage-history.jsonl"), "utf8").trim().split("\n").length, 1);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("identical live Cursor readings do not duplicate history", async () => {
+  const home = mkdtempSync(join(tmpdir(), "cursor-dedup-"));
+  try {
+    const env = { SWARM_HOME: home };
+    const history = join(home, "usage-history.jsonl");
+    const options = { env, cookieFile, force: true, now: () => NOW };
+    await getCursorUsage({ ...options, fetch: fakeFetch() });
+    await getCursorUsage({ ...options, fetch: fakeFetch() });
+    equal(readFileSync(history, "utf8").trim().split("\n").length, 1);
+    const changed = { ...PERIOD, planUsage: { ...PERIOD.planUsage, totalPercentUsed: PERIOD.planUsage.totalPercentUsed + 1 } };
+    await getCursorUsage({ ...options, fetch: fakeFetch({ period: json(changed) }) });
+    equal(readFileSync(history, "utf8").trim().split("\n").length, 2);
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 

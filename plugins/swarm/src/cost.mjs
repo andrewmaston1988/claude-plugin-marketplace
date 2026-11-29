@@ -10,6 +10,7 @@
 
 import { appendFileSync, existsSync, readFileSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { swarmHome } from "./config.mjs";
 import { inferStoredIdentity } from "./results.mjs";
 import { costObservation as validateCostObservation } from "./contracts.mjs";
@@ -35,7 +36,11 @@ export function appendSnapshot(snapshot, path = usageHistoryPath()) {
 // Only a live reading is banked; cursorSnapshot returns null for anything else.
 export function recordCursorReading(reading, { now = Date.now(), path = usageHistoryPath() } = {}) {
   const snap = cursorSnapshot(reading, now);
-  if (snap) appendSnapshot(snap, path);
+  if (snap) {
+    const last = readSnapshots(path).findLast((s) => s?.provider === CURSOR_PROVIDER);
+    if (!last || last.cycle !== snap.cycle || last.totalPercentUsed !== snap.totalPercentUsed ||
+        !isDeepStrictEqual(last.tokensByModel, snap.tokensByModel)) appendSnapshot(snap, path);
+  }
   return snap;
 }
 
