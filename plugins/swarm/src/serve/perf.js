@@ -282,7 +282,7 @@
     const isMeter = (r) => !r.unit || r.unit === "meter-points" || r.unit === "quota-weight" || r.unit === "meter-points/request";
     // Best value is score over cost: with grading off there is no score, so no hero and no reason for one.
     const head = data.grading === false ? "" : costHero(section, h);
-    if (!spread.some((r) => r.mult != null)) {
+    if (!spread.length || (name(section) !== "cursor" && !spread.some((r) => r.mult != null))) {
       return head + `<div class="card cfact"><b>Not measured yet</b><div class="sub">no ${esc(name(section))} model has a price or banked history yet — a live usage fetch starts it.</div></div>`;
     }
     const ptOf = new Map(points.map((p) => [p.model, p]));
@@ -338,7 +338,14 @@
       return unscoped.length ? unscoped : limits;
     };
     // Several buckets of one window: the most-consumed is the one that stops work.
-    const limitOf = (u) => accountLimits(u.limits || []).filter(fits).sort((a, b) => b.percent - a.percent)[0] || null;
+    // A provider with no window shorter than a week (Cursor's one pool) has no separate
+    // session: its week is what binds right now, so the Session tab shows that figure.
+    const limitOf = (u) => {
+      const limits = accountLimits(u.limits || []);
+      const worst = (ls) => [...ls].sort((a, b) => b.percent - a.percent)[0] || null;
+      const onlyLong = limits.length && limits.every((l) => (spanOf(l) ?? 0) >= 1440);
+      return worst(limits.filter(fits)) || (!week && onlyLong ? worst(limits) : null);
+    };
     // How long a limit's own window runs, in minutes — the reach a spent one has, so
     // `reading` can zero its own tab and any shorter one. The named kinds come first
     // (each provider's own vocabulary), else codex's window string; null is unplaceable.
@@ -414,7 +421,7 @@
       const r = reading(p);
       // A held-over reading (the endpoint refused a fresh one) keeps its figures, tagged.
       const nm = `<span class="nm">${providerLogo(p.provider)}${esc(p.provider)}${p.usage?.provenance === "stale" ? `<span class="chip warn stale">${esc(staleFor(p.usage.asOf))}</span>` : ""}</span>`;
-      if (!r) return `<div class="card upc unread"><div class="top">${nm}</div><div class="sub">${esc(`not read — ${whyNot(p)}`)}</div></div>`;
+      if (!r) return `<div class="card upc unread"><div class="top">${nm}</div><div class="sub">${esc(`${p.usage?.state === "unknown" ? "unknown" : "not read"} — ${whyNot(p)}${p.usage?.refresh ? ` · ${p.usage.refresh.trim()}` : ""}`)}</div></div>`;
       return `<div class="card upc ${tone(r.left)}"><div class="top">${nm}<span class="val ${tone(r.left)}">${r.left}%</span></div>${bar(r.left)}`
         + (r.note ? `<div class="sub">${esc(r.note)}</div>` : "") + "</div>";
     });

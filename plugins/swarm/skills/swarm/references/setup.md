@@ -94,7 +94,7 @@ root that Stage 0 already located:
 node --input-type=module -e "const p=await import('./src/providers.mjs'),c=await import('./src/config.mjs');console.log(JSON.stringify(await p.probeProvider('<id>',{config:c.loadConfig()})))"
 ```
 
-`<id>` is `ollama` or `codex`. Nothing else needs passing: `probeProvider` defaults `fetch` to
+`<id>` is `ollama`, `codex` or `cursor`. Nothing else needs passing: `probeProvider` defaults `fetch` to
 the global one, which is what makes this runnable as a one-liner. The probe is bounded at ~2s,
 so a black-holed endpoint on a corporate network reports a timeout instead of hanging the
 conversation on the OS TCP timeout — a setup question that hangs is worse than one that fails.
@@ -157,6 +157,32 @@ For Ollama's meter:
 
 Codex is opt-in under `providers.codex.enabled` and uses its configured app-server command;
 its usage reader is explicit rather than a background preflight.
+
+For Cursor, ask whether to enable `providers.cursor.enabled` (shipped off). Install the
+Cursor Agent CLI and run `agent login` (or set `CURSOR_API_KEY`). On Windows swarm resolves
+the newest installed version under `LOCALAPPDATA/cursor-agent/versions`; it passes `--trust`
+for the workspace. Cursor print mode rejects every shell command outside its permissions, so a
+writer leaf that commits needs `Shell(git)` in `permissions.allow` in `~/.cursor/cli-config.json`;
+swarm never passes `--force`.
+
+```json
+{
+  "permissions": {
+    "allow": ["Shell(git)"]
+  }
+}
+```
+
+Discovery seats the included `composer-2.5`, `cursor-grok-4.5-{low,medium,high}`,
+`cursor-grok-4.6-{low,medium,high,xhigh}` and `grok-4.7-{low,medium,high,xhigh}` ids returned
+by the CLI.
+
+For its account-wide usage pool, have the operator copy the grok.com Cookie request header
+containing `cursor-csrf-token` and run `swarm cursor-usage --cookie '<value>'` themselves;
+never ask them to paste the credential into the conversation. It saves to
+`~/.swarm/cursor-cookie.txt` and reads usage immediately. If the cookie expires, re-save a
+fresh one; a failed reading is unknown rather than zero, with cached readings labelled as such.
+
 
 ### Stage 2 — where swarm may run at all (`allowedRoots`)
 

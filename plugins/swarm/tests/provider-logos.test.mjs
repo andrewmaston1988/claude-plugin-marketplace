@@ -20,10 +20,68 @@ test("provider logo files match the pinned artwork hashes", () => {
   for (const [name, expected] of Object.entries(hashes)) assert.equal(createHash("sha256").update(originals[name], "utf8").digest("hex"), expected, name);
 });
 
-test("logos script runs in a VM and embeds only the three stored marks", () => {
+test("logos script runs in a VM and embeds the stored marks", () => {
   const script = logosScript();
   assert.ok(loadLogos().providerLogo);
-  assert.ok(script.includes(JSON.stringify({ claude: originals.claude, codex: originals.codex, ollama: originals.ollama })));
+  assert.ok(script.includes(JSON.stringify({ claude: originals.claude, codex: originals.codex, ollama: originals.ollama, cursor: readFileSync(new URL("cursor.svg", dir), "utf8") })));
+});
+
+test("Cursor chip preserves the scaled eight facets and disc", () => {
+  const svg = readFileSync(new URL("cursor.svg", dir), "utf8");
+  const facets = [...svg.matchAll(/<path d="([^"]+)" fill="([^"]+)"\/>/g)];
+  assert.deepEqual(facets.map((m) => [m[1], m[2]]), [
+    ["M128 38 50 83 128 83Z", "#454545"], ["M128 38 206 83 128 83Z", "#606060"],
+    ["M50 83 50 173 128 128Z", "#575757"], ["M50 173 128 218 128 128Z", "#999999"],
+    ["M206 83 206 173 167 150Z", "#4c4c4c"], ["M206 173 128 218 167 150Z", "#777777"],
+    ["M50 83 206 83 128 128Z", "#eeeeee"], ["M128 128 206 83 128 218Z", "#c6c6c6"],
+  ]);
+  assert.doesNotMatch(svg, /<circle|fill="#(?:000|D97757)"/i);
+  assert.match(svg, /translate\(128 128\) scale\(1\.15\) translate\(-128 -128\)/);
+  const chip = loadLogos().providerLogo("cursor", { chip: true });
+  assert.match(chip, /fill="#1b1a18" stroke="#393836"/);
+  for (const [, , fill] of facets) assert.ok(chip.includes(`fill="${fill}"`));
+  const page = readFileSync(new URL("../src/serve/page.html", import.meta.url), "utf8");
+  assert.match(page, /--p-cursor:#1b1a18/);
+});
+
+test("Cursor chip text, border and body contrast with the disc", () => {
+  const page = readFileSync(new URL("../src/serve/page.html", import.meta.url), "utf8");
+  const chip = page.match(/\.pchip\.cursor\s*\{([^}]+)\}/)?.[1] || "";
+  const border = page.match(/\.pchip\.cursor:has\(>\.pdisc\)\s*\{([^}]+)\}/)?.[1] || "";
+  const colour = (block, prop) => block.match(new RegExp(`(?:^|;)\\s*${prop}:(#[0-9a-f]{6})`, "i"))?.[1]?.toLowerCase() ?? null;
+  assert.deepEqual({
+    text: colour(chip, "color"),
+    border: border.match(/box-shadow:inset 0 0 0 1px (#[0-9a-f]{6})/i)?.[1]?.toLowerCase() ?? null,
+    body: colour(chip, "background"),
+  }, { text: "#eeeeee", border: "#393836", body: "#222120" });
+});
+
+test("Cursor coin variables colour the body, details and eyes", () => {
+  const page = readFileSync(new URL("../src/serve/page.html", import.meta.url), "utf8");
+  const css = page.match(/\.coins\.cursor\s*\{([^}]+)\}/)?.[1] || "";
+  const coin = page.match(/<g id="coin">([\s\S]*?)<\/g>\s*<\/defs>/)?.[1] || "";
+  const declared = Object.fromEntries([...css.matchAll(/--coin-([a-z]+):(#[0-9a-f]{6})/gi)].map((m) => [m[1], m[2].toLowerCase()]));
+  const expected = { edge: "#1b1a18", top: "#1b1a18", face: "#222120", robot: "#1b1a18", screen: "#222120", line: "#999999", eye: "#eeeeee" };
+  assert.deepEqual({
+    declared,
+    bound: Object.keys(expected).filter((name) => coin.includes(`var(--coin-${name},`)),
+  }, { declared: expected, bound: Object.keys(expected) });
+});
+
+test("a coin with no provider class keeps the gold fallbacks", () => {
+  const page = readFileSync(new URL("../src/serve/page.html", import.meta.url), "utf8");
+  const coin = page.match(/<g id="coin">([\s\S]*?)<\/g>\s*<\/defs>/)?.[1] || "";
+  assert.deepEqual(["#ffc62e", "#ffd84b", "#8a4500"].filter((hex) => coin.includes(hex)), ["#ffc62e", "#ffd84b", "#8a4500"]);
+});
+
+test("run stack renders four provider discs and unknown initial", () => {
+  const page = readFileSync(new URL("../src/serve/page.html", import.meta.url), "utf8");
+  const stack = page.match(/const stack = \(r\) =>[^\n]+/)[0];
+  const context = { window: { swarmLogos: loadLogos() }, done: true, esc: (s) => s };
+  const html = vm.runInNewContext(`${stack}\nstack({ providerTokens: { cursor: 5, claude: 4, ollama: 3, codex: 2, mystery: 1 } })`, context);
+  assert.equal((html.match(/class="pitem/g) || []).length, 5);
+  assert.equal((html.match(/class="plogo pdisc"/g) || []).length, 4);
+  assert.match(html, /class="pinit" role="img" aria-label="mystery">M/);
 });
 
 test("providerLogo recolours black marks and keeps Claude's brand colour", () => {

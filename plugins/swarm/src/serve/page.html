@@ -239,13 +239,13 @@
   .cbadge.coins { display:inline-flex; align-items:flex-end; } .cfoot { display:flex; justify-content:space-between; align-items:flex-end; gap:10px; }
   /* one gold coin, tinted per provider; an unknown provider stays gold */
   /* provider brand colours: the chips wear these; the coins are tinted to match */
-  :root { --p-claude:#d97757; --p-codex:#3fb68b; --p-ollama:#c3c8d0; }
+  :root { --p-claude:#d97757; --p-codex:#3fb68b; --p-ollama:#c3c8d0; --p-cursor:#1b1a18; }
   /* hero chips: one shape, coloured by --pc (provider brand, or the value verdict). A chip leading with its disc drops its left and vertical padding, so the disc is the pill's full inner height and forms its rounded start; a provider with no logo wears .pinit, a disc holding its initial */ .pchip, .vchip { font-size:11px; padding:3px 9px; border-radius:999px; color:var(--pc, var(--muted)); background:color-mix(in srgb, var(--pc, var(--muted)) 16%, transparent); border:1px solid color-mix(in srgb, var(--pc, var(--muted)) 40%, transparent); } .pchip:has(>.pdisc) { padding:0 10px 0 0; border:0; box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--pc, var(--muted)) 40%, transparent); display:inline-flex; align-items:center; gap:.4em; } .pchip:has(>.pdisc) .pdisc { width:calc(1lh + 8px); height:calc(1lh + 8px); margin:0; vertical-align:0; } .pinit { display:inline-flex; align-items:center; justify-content:center; flex:none; width:1.8em; height:1.8em; font-size:.75em; font-weight:600; border-radius:50%; color:var(--ink); background:color-mix(in srgb, var(--muted) 22%, transparent); border:1px solid color-mix(in srgb, var(--muted) 45%, transparent); }
-  /* the runs-tile chip stack: overlapping discs, largest tokens rightmost and on top. .pdisc's shadow and pulse are CSS — a <filter> def per chip would repeat ids across every chip in the page */ .pchip.claude { --pc:var(--p-claude); } .pchip.codex { --pc:var(--p-codex); } .pchip.ollama { --pc:var(--p-ollama); } .plogo { width:1.35em; height:1.35em; vertical-align:-.35em; margin-right:.15em; } .pstack { isolation:isolate; display:inline-flex; flex-direction:row-reverse; align-items:center; flex:none; } .pstack:not(:has(.pulse)) { opacity:.5; } .pitem { display:inline-flex; border-radius:50%; } .pitem+.pitem { margin-inline-end:-.6em; } .pitem.dim .pdisc { filter:brightness(.5) drop-shadow(0 1.5px 1.5px rgb(0 0 0/.24)); } .pitem.pulse .pdisc { animation:discArrive .9s ease-in-out 1, discBeat 2.3s ease-in-out infinite; animation-delay:inherit; } .pchip .pdisc { filter:none; } .row .meta .pchip:has(>.pdisc) { vertical-align:middle; } .row .meta:has(.pdisc) { padding:1px; margin:-1px; } .pdisc { transform-box:fill-box; transform-origin:center; filter:drop-shadow(0 1.5px 1.5px rgb(0 0 0/.24)); }
+  /* the runs-tile chip stack: overlapping discs, largest tokens rightmost and on top. .pdisc's shadow and pulse are CSS — a <filter> def per chip would repeat ids across every chip in the page */ .pchip.claude { --pc:var(--p-claude); } .pchip.codex { --pc:var(--p-codex); } .pchip.ollama { --pc:var(--p-ollama); } .pchip.cursor { --pc:#eeeeee; color:#eeeeee; background:#222120; opacity:1; } .pchip.cursor:has(>.pdisc) { box-shadow:inset 0 0 0 1px #393836; } .plogo { width:1.35em; height:1.35em; vertical-align:-.35em; margin-right:.15em; } .pstack { isolation:isolate; display:inline-flex; flex-direction:row-reverse; align-items:center; flex:none; } .pstack:not(:has(.pulse)) { opacity:.5; } .pitem { display:inline-flex; border-radius:50%; } .pitem+.pitem { margin-inline-end:-.6em; } .pitem.dim .pdisc { filter:brightness(.5) drop-shadow(0 1.5px 1.5px rgb(0 0 0/.24)); } .pitem.pulse .pdisc { animation:discArrive .9s ease-in-out 1, discBeat 2.3s ease-in-out infinite; animation-delay:inherit; } .pchip .pdisc { filter:none; } .row .meta .pchip:has(>.pdisc) { vertical-align:middle; } .row .meta:has(.pdisc) { padding:1px; margin:-1px; } .pdisc { transform-box:fill-box; transform-origin:center; filter:drop-shadow(0 1.5px 1.5px rgb(0 0 0/.24)); }
   .vchip.good, .vchip.ok { --pc:var(--ok); } .vchip.bad { --pc:var(--bad); } .vchip.run { --pc:var(--accent); } .vchip.warn { --pc:var(--warn); } .vchip.front { --pc:var(--accent); }
   .coins.claude svg { filter:hue-rotate(-24deg) saturate(.9); }
   .coins.codex svg { filter:hue-rotate(125deg) saturate(.8); }
-  .coins.ollama svg { filter:grayscale(1) brightness(1.2); }
+  .coins.ollama svg { filter:grayscale(1) brightness(1.2); } .coins.cursor { --coin-edge:#1b1a18; --coin-top:#1b1a18; --coin-face:#222120; --coin-robot:#1b1a18; --coin-screen:#222120; --coin-eye:#eeeeee; --coin-line:#999999; }
   pre.out { margin:0; white-space:pre-wrap; word-break:break-word; font-size:12px; line-height:1.5; color:var(--ink); max-height:60vh; overflow:auto; }
   .json { font-size:12px; line-height:1.5; max-height:70vh; overflow:auto; word-break:break-word; }
   .json dl, .json ol { margin:0; padding:0; }
@@ -344,15 +344,15 @@
   <linearGradient id="coin-robot" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a75b00"/><stop offset="1" stop-color="#713400"/></linearGradient>
   <filter id="coin-shadow" x="-30%" y="-50%" width="160%" height="220%"><feGaussianBlur stdDeviation="3"/></filter>
   <g id="coin">
-    <path d="M-55 0 C-55 13-31 24 0 24S55 13 55 0v13 C55 27 31 38 0 38S-55 27-55 13Z" fill="url(#coin-edge)" stroke="#713400" stroke-width="2"/>
-    <path d="M-46 12v13 M-39 15v14 M-32 17v15 M-25 19v15 M-18 21v15 M-11 22v15 M-4 23v15 M3 23v15 M10 22v15 M17 21v15 M24 19v15 M31 17v15 M38 15v14 M45 12v13" stroke="#ffe269" stroke-width="1.4" opacity=".65"/>
-    <ellipse rx="55" ry="24" fill="#ffc62e" stroke="#713400" stroke-width="2"/>
-    <ellipse rx="49" ry="20" fill="url(#coin-face)" stroke="#d18708" stroke-width="2"/>
-    <ellipse rx="44" ry="16.5" fill="none" stroke="#ffe76b" stroke-width="1.5" opacity=".8"/>
-    <g fill="url(#coin-robot)" stroke="#6f3500" stroke-width=".7"><rect x="-20" y="-9" width="40" height="18" rx="6"/><rect x="-25" y="-5" width="6" height="10" rx="2"/><rect x="19" y="-5" width="6" height="10" rx="2"/><path d="M0-9V-15"/><ellipse cy="-16" rx="4" ry="2.7"/></g>
-    <rect x="-14" y="-5.5" width="28" height="11" rx="3" fill="#ffd84b" stroke="#a55b00" stroke-width="1"/>
-    <circle cx="-7" cy="0" r="2.6" fill="#8a4500"/><circle cx="7" cy="0" r="2.6" fill="#8a4500"/>
-    <path d="M-39-7 C-28-18 10-21 35-10" fill="none" stroke="#fff8bd" stroke-width="2.2" stroke-linecap="round" opacity=".8"/>
+    <path d="M-55 0 C-55 13-31 24 0 24S55 13 55 0v13 C55 27 31 38 0 38S-55 27-55 13Z" style="fill:var(--coin-edge,url(#coin-edge));stroke:var(--coin-line,#713400)" stroke-width="2"/>
+    <path d="M-46 12v13 M-39 15v14 M-32 17v15 M-25 19v15 M-18 21v15 M-11 22v15 M-4 23v15 M3 23v15 M10 22v15 M17 21v15 M24 19v15 M31 17v15 M38 15v14 M45 12v13" style="stroke:var(--coin-line,#ffe269)" stroke-width="1.4" opacity=".65"/>
+    <ellipse rx="55" ry="24" style="fill:var(--coin-top,#ffc62e);stroke:var(--coin-line,#713400)" stroke-width="2"/>
+    <ellipse rx="49" ry="20" style="fill:var(--coin-face,url(#coin-face));stroke:var(--coin-line,#d18708)" stroke-width="2"/>
+    <ellipse rx="44" ry="16.5" fill="none" style="stroke:var(--coin-line,#ffe76b)" stroke-width="1.5" opacity=".8"/>
+    <g style="fill:var(--coin-robot,url(#coin-robot));stroke:var(--coin-line,#6f3500)" stroke-width=".7"><rect x="-20" y="-9" width="40" height="18" rx="6"/><rect x="-25" y="-5" width="6" height="10" rx="2"/><rect x="19" y="-5" width="6" height="10" rx="2"/><path d="M0-9V-15"/><ellipse cy="-16" rx="4" ry="2.7"/></g>
+    <rect x="-14" y="-5.5" width="28" height="11" rx="3" style="fill:var(--coin-screen,#ffd84b);stroke:var(--coin-line,#a55b00)" stroke-width="1"/>
+    <circle cx="-7" cy="0" r="2.6" style="fill:var(--coin-eye,#8a4500)"/><circle cx="7" cy="0" r="2.6" style="fill:var(--coin-eye,#8a4500)"/>
+    <path d="M-39-7 C-28-18 10-21 35-10" fill="none" style="stroke:var(--coin-line,#fff8bd)" stroke-width="2.2" stroke-linecap="round" opacity=".8"/>
   </g>
 </defs></svg>
 <header id="hdr" class="home"></header>
