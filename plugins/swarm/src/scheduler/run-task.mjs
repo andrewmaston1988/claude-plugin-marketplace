@@ -2,7 +2,7 @@
 // failure classification, the stop valve's pick, and the one dispatch path.
 import { freemem } from "node:os";
 import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { spawn as nodeSpawn, spawnSync as nodeSpawnSync } from "node:child_process";
 import { toSpawnable, buildDispatch } from "../dispatch.mjs";
 import { strictSchema } from "../native-schema.mjs";
@@ -177,26 +177,28 @@ export function runTask(task, prompt, cfg, io, leafLog, { onTokens, onActivity, 
     const { argv, env, provider, runner, parser: parserName } = dispatch;
     const runnerDescriptor = runtime.runnerRegistry?.get?.(runner);
     const started = io.now();
+    // A leaf is a headless session: CORRELATION_ID is the marker every session hook
+    // honours to stay out of autonomous runs, and it yields to a caller's own value
+    // so a pipeline-launched swarm keeps its id. Its default names the run as well as the
+    // task, because task ids repeat across runs and a reap reads the id as a lineage proof.
+    // SWARM_LEAF never yields — a parent claiming to be a leaf would arm foreground-guard's
+    // deny — and is spread LAST, where neither env can unset it. SWARM_LEAF_GUARD/_PROJECT
+    // come from guardFor. SWARM_WRITE_GUARD_ROOTS is the Codex route to the same roots; it is
+    // set from the adapter's own dispatch env and never inherited, so a parent that armed a
+    // guard cannot widen a leaf's.
+    const leafEnv = {
+      ...(io.env || process.env),
+      CORRELATION_ID: (io.env || process.env).CORRELATION_ID || `swarm:${runtime.resultsDir ? `${basename(runtime.resultsDir)}:` : ""}${task.id}`,
+      ...env,
+      SWARM_WRITE_GUARD_ROOTS: env.SWARM_WRITE_GUARD_ROOTS ?? "",
+      SWARM_LEAF: "1",
+      ...(task.leafGuard && { SWARM_LEAF_GUARD: task.leafGuard.command, SWARM_LEAF_GUARD_PROJECT: task.leafGuard.name }),
+    };
     let child;
     try {
       child = io.spawn(argv[0], argv.slice(1), {
         cwd: task.cwd,
-        // A leaf is a headless session: CORRELATION_ID is the marker every session hook
-        // honours to stay out of autonomous runs, and it yields to a caller's own value
-        // so a pipeline-launched swarm keeps its id. SWARM_LEAF never yields — a parent
-        // claiming to be a leaf would arm foreground-guard's deny — and is spread LAST,
-        // where neither env can unset it. SWARM_LEAF_GUARD/_PROJECT come from guardFor.
-        // SWARM_WRITE_GUARD_ROOTS is the Codex route to the same roots; it is set from
-        // the adapter's own dispatch env and never inherited, so a parent that armed a
-        // guard cannot widen a leaf's.
-        env: {
-          ...(io.env || process.env),
-          CORRELATION_ID: (io.env || process.env).CORRELATION_ID || `swarm:${task.id}`,
-          ...env,
-          SWARM_WRITE_GUARD_ROOTS: env.SWARM_WRITE_GUARD_ROOTS ?? "",
-          SWARM_LEAF: "1",
-          ...(task.leafGuard && { SWARM_LEAF_GUARD: task.leafGuard.command, SWARM_LEAF_GUARD_PROJECT: task.leafGuard.name }),
-        },
+        env: leafEnv,
         windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"],
         // Its own process group, so a reap can kill whatever the leaf left running (POSIX).
@@ -213,7 +215,7 @@ export function runTask(task, prompt, cfg, io, leafLog, { onTokens, onActivity, 
       return;
     }
     // Recorded so a stop (even from a later process, after this engine died) can find the tree.
-    const record = child.pid && runtime.resultsDir ? { id: task.id, pid: child.pid, startedMs: started } : null;
+    const record = child.pid && runtime.resultsDir ? { id: task.id, pid: child.pid, startedMs: started, corr: leafEnv.CORRELATION_ID } : null;
     // A log that cannot be written must not lose the child: the reap still has the live handle.
     const logLeaf = (fields) => {
       if (!record) return;

@@ -210,3 +210,53 @@ test("a reaping settle marks every record of a reused id spawned before it", () 
     deepEqual(records.map((r) => r.reaped), [true, true]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// ── the environment marker ───────────────────────────────────────────────────────
+import { basename } from "node:path";
+
+test("a leaf's default CORRELATION_ID is swarm:<run id>:<task id>, so two runs with one task id differ", { timeout: 2000 }, async () => {
+  const emit = (c) => { c.stdout.emit("data", terminal); c.emit("exit", 0); c.emit("close", 0); };
+  const a = harness({ emit });
+  const b = harness({ emit });
+  try {
+    a.io.env = { ...process.env, CORRELATION_ID: "" };
+    b.io.env = { ...process.env, CORRELATION_ID: "" };
+    await held(a.run());
+    await held(b.run());
+    equal(a.spawned[0].env.CORRELATION_ID, `swarm:${basename(a.dir)}:leaf-a`);
+    equal(b.spawned[0].env.CORRELATION_ID, `swarm:${basename(b.dir)}:leaf-a`);
+    ok(a.spawned[0].env.CORRELATION_ID !== b.spawned[0].env.CORRELATION_ID);
+  } finally { rmSync(a.dir, { recursive: true, force: true }); rmSync(b.dir, { recursive: true, force: true }); }
+});
+
+test("an inherited CORRELATION_ID wins and is the one recorded in leaf-spawn", { timeout: 2000 }, async () => {
+  const h = harness({ emit: (c) => { c.stdout.emit("data", terminal); c.emit("exit", 0); c.emit("close", 0); } });
+  try {
+    h.io.env = { ...process.env, CORRELATION_ID: "pipeline-77" };
+    await held(h.run());
+    equal(h.spawned[0].env.CORRELATION_ID, "pipeline-77");
+    equal(h.log().find((e) => e.event === "leaf-spawn").corr, "pipeline-77");
+  } finally { rmSync(h.dir, { recursive: true, force: true }); }
+});
+
+test("leaf-spawn records the CORRELATION_ID the leaf was given", { timeout: 2000 }, async () => {
+  const h = harness({ emit: (c) => { c.stdout.emit("data", terminal); c.emit("exit", 0); c.emit("close", 0); } });
+  try {
+    h.io.env = { ...process.env, CORRELATION_ID: "" };
+    await held(h.run());
+    equal(h.log().find((e) => e.event === "leaf-spawn").corr, h.spawned[0].env.CORRELATION_ID);
+  } finally { rmSync(h.dir, { recursive: true, force: true }); }
+});
+
+test("readLeafRecords reads a leaf's corr back, and leaves it off a record that had none", () => {
+  const dir = logFile([
+    { event: "run-start", ts: T(0), tasks: [] },
+    { event: "leaf-spawn", ts: T(1), id: "a", pid: 11, startedMs: ms(1), corr: "swarm:r:a" },
+    { event: "leaf-spawn", ts: T(1), id: "b", pid: 12, startedMs: ms(1) },
+  ]);
+  try {
+    const { records } = readLeafRecords(dir);
+    equal(records[0].corr, "swarm:r:a");
+    ok(!("corr" in records[1]));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
