@@ -22,15 +22,7 @@ export function seatCostProviders(enabled) {
   return providers;
 }
 
-// The ONE cost source every seating surface reads (validate's seats block, `swarm
-// perf`, `swarm models`): the rows `swarm cost` prints, for every enabled provider
-// — Claude's and Codex's rate cards, the Ollama meter, Cursor's pool fit. Each row
-// carries its own `costDomain`, and every comparison downstream (bands, frontier,
-// dominance) stays inside one, so the units are never ranked against each other.
-// `models` is the roster the caller seats from (rows with a provider); a rate-card
-// provider prices those and nothing wider. A missing history reads as empty — a
-// fresh install, or an exhausted Ollama allowance, is simply "unmeasured" for the
-// meter's rows and leaves the other providers' rows untouched.
+// The one cost source for seating. Comparisons stay inside each row's costDomain.
 export async function seatCostRows({ cfg = getConfig(), env = process.env, registry = defaultProviderRegistry(), models = [] } = {}) {
   const providers = seatCostProviders(enabledProviderIds(cfg, registry));
   const snaps = readSnapshots(usageHistoryPath(env));

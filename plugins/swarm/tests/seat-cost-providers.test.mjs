@@ -83,16 +83,22 @@ test("validate seats block: Claude, Codex and Cursor seats read a cost band with
 });
 
 test("validate refuses a Claude seat dominated inside Claude's own cost domain", async () => {
-  world({ rows: [...store("claude", "claude-opus-5", 6, 40), ...store("claude", "claude-sonnet-5", 9, 40)] });
-  const { refusals } = await seatCheck(plan(["claude", "claude-opus-5"], ["claude", "claude-sonnet-5"]), CFG);
+  world({
+    rows: [...store("claude", "claude-opus-5", 6, 40), ...store("claude", "claude-sonnet-5", 9, 40)],
+    roster: { claude: ["claude-sonnet-5"] },
+  });
+  const { refusals } = await seatCheck(plan(["claude", "claude-opus-5"]), CFG);
   equal(refusals.length, 1, JSON.stringify(refusals));
   equal(refusals[0].model, "claude/claude-opus-5");
   equal(refusals[0].dominatedBy, "claude/claude-sonnet-5");
 });
 
 test("validate refuses a Codex seat dominated inside Codex's own cost domain", async () => {
-  world({ rows: [...store("codex", "gpt-6.2-sol", 6, 40), ...store("codex", "gpt-6-luna", 9, 40)] });
-  const { refusals } = await seatCheck(plan(["codex", "gpt-6.2-sol"], ["codex", "gpt-6-luna"]), CFG);
+  world({
+    rows: [...store("codex", "gpt-6.2-sol", 6, 40), ...store("codex", "gpt-6-luna", 9, 40)],
+    roster: { codex: ["gpt-6-luna"] },
+  });
+  const { refusals } = await seatCheck(plan(["codex", "gpt-6.2-sol"]), CFG);
   equal(refusals.length, 1, JSON.stringify(refusals));
   equal(refusals[0].model, "codex/gpt-6.2-sol");
   equal(refusals[0].dominatedBy, "codex/gpt-6-luna");
@@ -121,6 +127,28 @@ test("validate: when no seated model has a cost, one blind-seating line says so 
   const blind = lines.filter((l) => /blind/i.test(l));
   equal(blind.length, 1, lines.join("\n"));
   ok(/ollama/i.test(blind[0]) && /usage/i.test(blind[0]), `names the provider and the missing reading: ${blind[0]}`);
+});
+
+test("validate: a Cursor seat with no pool snapshot is blind because there is no reading", async () => {
+  world({ rows: store("cursor", "composer-2.5", 7, 3) });
+  const { lines } = await seatCheck(plan(["cursor", "composer-2.5"]), CFG);
+  const blind = lines.filter((l) => /blind/i.test(l));
+  equal(blind.length, 1, lines.join("\n"));
+  ok(/no Cursor pool reading yet/.test(blind[0]), blind[0]);
+  ok(!/too few in-cycle deltas/.test(blind[0]), blind[0]);
+});
+
+test("validate: a Cursor seat with a snapshot but no in-cycle delta is blind because the weight cannot be fit", async () => {
+  const one = {
+    provider: "cursor", fetchedAt: "2026-11-21T00:00:00Z", cycle: "2026-12-01T00:00:00.000Z",
+    totalPercentUsed: 3, tokensByModel: { "composer-2.5": M }, nonSeatable: [],
+  };
+  world({ rows: store("cursor", "composer-2.5", 7, 3), history: [one] });
+  const { lines } = await seatCheck(plan(["cursor", "composer-2.5"]), CFG);
+  const blind = lines.filter((l) => /blind/i.test(l));
+  equal(blind.length, 1, lines.join("\n"));
+  ok(/too few in-cycle deltas to fit a weight/.test(blind[0]), blind[0]);
+  ok(!/no Cursor pool reading yet/.test(blind[0]), blind[0]);
 });
 
 test("validate: one priced seat among unpriced ones is not blind seating", async () => {
@@ -214,6 +242,29 @@ test("swarm cost: a seatable Cursor model with no pool reading has an unmeasured
     ok(composer, `composer-2.5 has no row:\n${r.stdout}`);
     ok(/unmeasured/.test(composer) && !/\dx/.test(composer), `never a number for an unmeasured model: ${composer}`);
     ok(/grok-4\.7-high[^\n]*4\.0x/.test(r.stdout), "rows it already printed are unchanged");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("swarm cost: a seatable Cursor model with no snapshots still has an unmeasured row", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "seat-cost-cost-empty-"));
+  const home = join(dir, "home");
+  mkdirSync(home, { recursive: true });
+  try {
+    writeFileSync(join(home, "config.json"), JSON.stringify({ providers: { cursor: { enabled: true, allowedRoots: [dir] } } }));
+    const failedAt = new Date().toISOString();
+    writeFileSync(join(home, "rate-cards.json"), JSON.stringify({ ollama: { lastFailedAt: failedAt }, claude: { lastFailedAt: failedAt }, codex: { lastFailedAt: failedAt } }));
+    writeRosterEntry("cursor", {
+      hydratedAt: Date.now(), source: null,
+      models: ["composer-2.5", "grok-4.7-low"].map((model) => ({ provider: "cursor", model })),
+    }, { SWARM_HOME: home });
+    const r = await runCliInProcess(["cost"], { cwd: dir, env: { SWARM_HOME: home } });
+    equal(r.status, 0, r.stderr);
+    ok(/no Cursor usage history yet/.test(r.stdout), r.stdout);
+    const composer = r.stdout.split("\n").find((l) => l.includes("composer-2.5"));
+    ok(composer, `composer-2.5 has no row:\n${r.stdout}`);
+    ok(/unmeasured/.test(composer), composer);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

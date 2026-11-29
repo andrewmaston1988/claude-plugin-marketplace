@@ -63,6 +63,7 @@ export function cursorCostRows(snaps, models = []) {
     unit: CURSOR_UNIT,
     costDomain: `${CURSOR_PROVIDER}:${CURSOR_UNIT}`,
     nonSeatable: s.nonSeatable,
+    snapshots: cur.length,
     deltas: s.deltas,
     tokens: s.tokens,
     ptsPerMtok: !s.nonSeatable && s.deltas >= MIN_CURSOR_DELTAS && s.tokens > 0 ? (s.charge / s.tokens) * 1e6 : null,

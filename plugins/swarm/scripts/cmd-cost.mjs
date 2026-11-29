@@ -96,10 +96,10 @@ export function cursorSectionLines({ latest, rows = [], unitLabel } = {}) {
   const lines = [`── cursor — ${unitLabel}`];
   if (!latest) {
     lines.push("   no Cursor usage history yet — `swarm usage --provider cursor` banks one reading; if it reads unknown, re-save the Cursor cookie in the swarm home");
-    return lines;
+  } else {
+    lines.push(`   pool: ${latest.totalPercentUsed}% of the weekly allowance as of ${latest.fetchedAt}, cycle resets ${new Date(latest.cycle).toISOString()} (whole account, shared with the editor)`);
+    if (!rows.length) lines.push("   no models — no Cursor tokens recorded yet");
   }
-  lines.push(`   pool: ${latest.totalPercentUsed}% of the weekly allowance as of ${latest.fetchedAt}, cycle resets ${new Date(latest.cycle).toISOString()} (whole account, shared with the editor)`);
-  if (!rows.length) lines.push("   no models — no Cursor tokens recorded yet");
   for (const r of rows.filter((x) => !x.nonSeatable)) {
     lines.push(
       "   " + String(r.model).padEnd(26) +
