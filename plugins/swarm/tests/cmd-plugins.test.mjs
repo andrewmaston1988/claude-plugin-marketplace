@@ -182,3 +182,28 @@ test("swarm plugins set: a near-miss server name does not trip the overlap", () 
     box.done();
   }
 });
+
+test("swarm plugins set: a failed `claude mcp list` is named on stderr and the set still goes ahead", () => {
+  const box = sandbox();
+  try {
+    const sink = box.capture();
+    const errors = [];
+    const spawn = (cmd, args = []) => {
+      if (cmd === "where") return { status: 1, stdout: "", stderr: "" };
+      return { status: 1, stdout: "", stderr: "mcp-boom" };
+    };
+    const options = { ...optionsFor(box, sink, spawn), err: (line) => errors.push(String(line)) };
+    equal(cmdPlugins(["set", "--off", PIPELINE], options), 0, errors.join("\n"));
+    const warning = errors.filter((line) => line.includes("overlap check"));
+    equal(warning.length, 1, errors.join("\n"));
+    ok(warning[0].includes("config only") && warning[0].includes("mcp-boom"), warning[0]);
+    deepEqual(read(box).plugins, { off: [PIPELINE] });
+
+    // A good listing stays quiet.
+    errors.length = 0;
+    equal(cmdPlugins(["set", "--off", PIPELINE], { ...options, spawn: fakeSpawn() }), 0);
+    equal(errors.filter((line) => line.includes("overlap check")).length, 0);
+  } finally {
+    box.done();
+  }
+});

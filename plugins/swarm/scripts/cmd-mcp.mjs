@@ -103,6 +103,11 @@ export function mcpReport(cfg, home, listingText) {
   return { servers, repos };
 }
 
+// A failed `claude mcp list` leaves the overlap check with config names only; say so, and carry on.
+export function warnOverlapUnchecked(listed, writeErr) {
+  if (!listed.ok) writeErr(`swarm: overlap check ran against config only — the claude mcp list failed (${listed.reason})`);
+}
+
 // Runs `claude <argv…>` and returns its stdout; `swarm plugins` shares it.
 export function runClaudeListing(cfg, argv, { spawn, env, platform }) {
   const { cmd, args } = toSpawnable([cfg?.claudePath || "claude", ...argv], {
@@ -190,6 +195,7 @@ function cmdSet(rest, { cfg, home, env, spawn, platform, configPath, out: write,
   // Listed before the write: the roster is what lets the overlap check see a plugin's
   // server the config never names.
   const listed = runClaudeListing(cfg, ["mcp", "list"], { spawn, env, platform });
+  warnOverlapUnchecked(listed, writeErr);
   const installed = listed.ok ? parseMcpList(listed.text).map((s) => s.name) : [];
 
   let written;

@@ -2,6 +2,7 @@ import { readFileSync, existsSync, writeFileSync, renameSync, mkdirSync } from "
 import { join, dirname, isAbsolute } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { isSwarmPlugin } from "./leaf-plugins.mjs";
 
 const DEFAULTS_PATH = fileURLToPath(new URL("../config.default.json", import.meta.url));
 
@@ -91,6 +92,10 @@ function validatePluginNames(value, key, path, example, where = "") {
   }
   if (value[key] !== undefined && (!Array.isArray(value[key]) || value[key].some((s) => typeof s !== "string" || !s))) {
     throw new Error(`${path}.${key}${where} must be an array of non-empty plugin ids — e.g. ${example}`);
+  }
+  const swarmId = (value[key] || []).find(isSwarmPlugin);
+  if (swarmId) {
+    throw new Error(`${path}.${key}${where} names '${swarmId}' — swarm's own plugin carries the leaf guard hooks (they key off SWARM_LEAF), so it cannot be listed — e.g. ${example}`);
   }
 }
 

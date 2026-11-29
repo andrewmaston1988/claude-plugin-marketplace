@@ -286,3 +286,22 @@ test("swarm mcp set: refuses a server on while its plugin is off, naming both fi
     box.done();
   }
 });
+
+test("swarm mcp set: a failed `claude mcp list` is named on stderr as an overlap check against config only, and the set still goes ahead", () => {
+  const box = sandbox();
+  try {
+    const sink = box.capture();
+    const errors = [];
+    const options = {
+      cfg: {}, configPath: box.configPath, home: box.home, spawn: fakeSpawn({ status: 1, stderr: "mcp-boom" }),
+      out: sink.out, err: (line) => errors.push(String(line)),
+    };
+    equal(cmdMcp(["set", "--off", "blender"], options), 0, errors.join("\n"));
+    const warning = errors.filter((line) => line.includes("overlap check"));
+    equal(warning.length, 1, errors.join("\n"));
+    ok(warning[0].includes("config only") && warning[0].includes("mcp-boom"), warning[0]);
+    deepEqual(JSON.parse(readFileSync(box.configPath, "utf8")).mcp, { off: ["blender"] });
+  } finally {
+    box.done();
+  }
+});

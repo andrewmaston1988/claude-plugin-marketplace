@@ -5,14 +5,13 @@ import { spawnSync as nodeSpawnSync } from "node:child_process";
 import { getConfig, swarmHome, updateUserConfig } from "../src/config.mjs";
 import { namesEqual, parseMcpList } from "../src/leaf-mcp.mjs";
 import {
-  cleanPluginsConfig, leafPluginsOff, overlapMessage, parsePluginList, pluginName, pluginServerOverlaps,
+  cleanPluginsConfig, isSwarmPlugin, leafPluginsOff, overlapMessage, parsePluginList, pluginServerOverlaps,
 } from "../src/leaf-plugins.mjs";
 import { out as stdout, err as stderr } from "../src/ui.mjs";
-import { flagValues, parseRepoFlag, repoCandidates, runClaudeListing, splitNames } from "./cmd-mcp.mjs";
+import { flagValues, parseRepoFlag, repoCandidates, runClaudeListing, splitNames, warnOverlapUnchecked } from "./cmd-mcp.mjs";
 
 const projectsOf = (cfg) => (Array.isArray(cfg?.projects) ? cfg.projects : []);
 const onOf = (project) => (Array.isArray(project?.plugins?.on) ? project.plugins.on : []);
-const isSwarm = (id) => pluginName(id) === "swarm";
 
 // The plugin that hosts the engine itself: a leaf started without it has no guard hooks
 // and no `SWARM_LEAF` gate, so it is never offered and never accepted.
@@ -29,7 +28,7 @@ export function pluginsReport(cfg, home, listingText) {
     onFor: projectsOf(cfg).filter((p) => onOf(p).includes(plugin.id)).map((p) => p.name),
   });
   const plugins = parsePluginList(listingText)
-    .filter((plugin) => !isSwarm(plugin.id))
+    .filter((plugin) => !isSwarmPlugin(plugin.id))
     .map((plugin) => decorate({ ...plugin, status: plugin.enabled ? "enabled" : "disabled" }));
   for (const id of off) {
     if (!plugins.some((p) => p.id === id)) plugins.push(decorate({ id, enabled: false, status: "not installed" }));
@@ -87,7 +86,7 @@ function cmdSet(rest, { cfg, env, spawn, platform, configPath, out: write, err: 
   const lastByRepo = [...new Map(repos.map((r) => [r.name.toLowerCase(), r])).values()];
   const off = splitNames(offFlags[offFlags.length - 1]);
 
-  const refused = [...off, ...lastByRepo.flatMap((r) => r.on)].find(isSwarm);
+  const refused = [...off, ...lastByRepo.flatMap((r) => r.on)].find(isSwarmPlugin);
   if (refused) {
     writeErr(`swarm plugins set: ${swarmRefusal(refused)}`);
     return 1;
@@ -96,6 +95,7 @@ function cmdSet(rest, { cfg, env, spawn, platform, configPath, out: write, err: 
   // Listed before the write: the roster lets the overlap check see a plugin's server the
   // config never names.
   const mcpListed = runClaudeListing(cfg, ["mcp", "list"], { spawn, env, platform });
+  warnOverlapUnchecked(mcpListed, writeErr);
   const installedServers = mcpListed.ok ? parseMcpList(mcpListed.text).map((s) => s.name) : [];
 
   let written;

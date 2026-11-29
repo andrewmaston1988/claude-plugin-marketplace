@@ -15,6 +15,9 @@ export function pluginName(id) {
   return at > 0 ? text.slice(0, at) : text;
 }
 
+// swarm's own plugin: it carries the leaf guard hooks, so no leaf may start without it.
+export const isSwarmPlugin = (id) => pluginName(id) === "swarm";
+
 // `claude plugin list --json`'s body: one entry per install scope, so an id can repeat.
 // Anything that is not that array is not a listing.
 export function parsePluginList(text) {
