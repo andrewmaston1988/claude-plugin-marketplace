@@ -3,13 +3,16 @@
 // a failure says why in run.log.
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
-import { equal, ok } from "node:assert/strict";
+import { deepEqual, equal, ok } from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runPlan } from "../src/scheduler.mjs";
 import { readResult } from "../src/results.mjs";
 import { treeDirFor } from "../src/worktree.mjs";
+import { normalizeTasks } from "../src/manifest-normalize.mjs";
+import { defaultProviderRegistry } from "../src/default-providers.mjs";
 import { CFG, tmp, task, plan, fakeSpawnFactory, makeIo, sentPrompt, streamOut, usageEnv, codexReading } from "./helpers/scheduler-fixtures.mjs";
 
 const worktreeWith = (uncommitted, collects = []) => ({
@@ -142,6 +145,144 @@ test("a Codex leaf on an explicit read-only sandbox is not judged, whatever its 
     const { r, spawn } = await runCodexLeaf(dir, { allowedTools: "Read,Edit", sandbox: "read-only" }, { files: 2, commitsAhead: 0 });
     equal(r.summary.tasks[0].state, "ok");
     equal(spawn.calls.length, 1, "no commit re-ask");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// The writer-tree rows. A runner declares its own edit answer (`canEditFiles`); the
+// fixture stands in for a Cursor-style runner, which edits under every tool set, so
+// its leaves must get a tree and be judged even when their tools name no write tool.
+const WRITER = "wfix";
+const taskLabel = (t) => `task '${t.id}'`;
+
+// `canEdit` undefined models a runner that says nothing — today's Claude/Codex shape.
+function writerRegistry(canEdit) {
+  const runner = {
+    id: WRITER,
+    buildInvocation: (task, prompt) => ({ argv: ["wfix-cli", prompt], env: {}, parser: "claude" }),
+  };
+  if (canEdit !== undefined) runner.canEditFiles = () => canEdit;
+  return defaultProviderRegistry({
+    additionalProviders: [{
+      id: WRITER,
+      runnerId: WRITER,
+      runner,
+      enabled: (config = {}) => config.providers?.[WRITER]?.enabled === true,
+      validateTask: () => [],
+      capabilities: {},
+    }],
+  });
+}
+
+const writerCfg = (dir) => ({
+  providers: { claude: { enabled: true, allowedRoots: [dir] }, [WRITER]: { enabled: true, allowedRoots: [dir] } },
+  timeoutMs: 600000,
+});
+
+test("a runner that says it edits files gets a tree even though its tools name no write tool", async () => {
+  const dir = tmp();
+  const prepared = [];
+  try {
+    const spawn = fakeSpawnFactory((call, i) => ({ output: streamOut(i ? "committed" : "answer", "sess-wfix") }));
+    const wt = worktreeWith({ files: 1, commitsAhead: 0 });
+    const worktree = {
+      ...wt,
+      prepareIsolation: (t, cfg, resultsDir) => { prepared.push(t.id); return wt.prepareIsolation(t, cfg, resultsDir); },
+    };
+    const io = makeIo(spawn, { worktree });
+    const p = plan(dir, [task("impl", { provider: WRITER, cwd: dir, model: "fixture-model", allowedTools: "Read,Grep,Glob" })], { concurrency: 1 });
+    const r = await runPlan(p, writerCfg(dir), io, { providerRegistry: writerRegistry(true) });
+    deepEqual(prepared, ["impl"], "the leaf's tree is cut although it names no write tool");
+    equal(r.summary.tasks[0].state, "failed", "its uncommitted edits are judged");
+    equal(spawn.calls.length, 2, "one commit re-ask before failing");
+    equal(readResult(p.resultsDir, "impl").errorCode, "UNCOMMITTED_WORK");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a runner that says it cannot edit files keeps the tool-name rule: a read-only leaf gets no tree", async () => {
+  const dir = tmp();
+  const prepared = [];
+  try {
+    const spawn = fakeSpawnFactory(() => ({ output: streamOut("verdict", "sess-wread") }));
+    const wt = worktreeWith({ files: 1, commitsAhead: 0 });
+    const worktree = {
+      ...wt,
+      prepareIsolation: (t, cfg, resultsDir) => { prepared.push(t.id); return wt.prepareIsolation(t, cfg, resultsDir); },
+    };
+    const io = makeIo(spawn, { worktree });
+    const p = plan(dir, [task("verify", { provider: WRITER, cwd: dir, model: "fixture-model", allowedTools: "Read,Grep,Glob" })]);
+    const r = await runPlan(p, writerCfg(dir), io, { providerRegistry: writerRegistry(false) });
+    deepEqual(prepared, [], "no tree is cut for a reader");
+    equal(r.summary.tasks[0].state, "ok");
+    equal(spawn.calls.length, 1, "no commit re-ask");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a runner that answers nothing about editing is judged by its tools, as Claude is", async () => {
+  const dir = tmp();
+  const prepared = [];
+  try {
+    const spawn = fakeSpawnFactory(() => ({ output: streamOut("verdict", "sess-wsilent") }));
+    const wt = worktreeWith({ files: 1, commitsAhead: 0 });
+    const worktree = {
+      ...wt,
+      prepareIsolation: (t, cfg, resultsDir) => { prepared.push(t.id); return wt.prepareIsolation(t, cfg, resultsDir); },
+    };
+    const io = makeIo(spawn, { worktree });
+    const p = plan(dir, [task("verify", { provider: WRITER, cwd: dir, model: "fixture-model", allowedTools: "Read,Grep,Glob" })]);
+    const r = await runPlan(p, writerCfg(dir), io, { providerRegistry: writerRegistry(undefined) });
+    deepEqual(prepared, []);
+    equal(r.summary.tasks[0].state, "ok");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an editing leaf is cut a tree inside its repo, never read in the live checkout", () => {
+  const dir = tmp();
+  try {
+    spawnSync("git", ["init", "-q"], { cwd: dir, windowsHide: true });
+    const errors = [];
+    const [t] = normalizeTasks([{ id: "impl", provider: WRITER, model: "fixture-model", prompt: "edit", allowedTools: "Read,Grep,Glob" }], {
+      cwd: dir, resultsDir: dir, cfg: writerCfg(dir), defaultTimeoutMs: 1000, errors, label: taskLabel,
+      io: { stdout: () => {} }, providerRegistry: writerRegistry(true),
+    });
+    deepEqual(errors, [], errors.join("\n"));
+    equal(t.worktreeName, "impl", "the tree is the leaf's own, though its tools name no write tool");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an editing leaf with no repo to cut its tree from is refused at validate, not run in place", () => {
+  const dir = tmp();
+  try {
+    const errors = [];
+    normalizeTasks([{ id: "impl", provider: WRITER, model: "fixture-model", prompt: "edit", allowedTools: "Read,Grep,Glob" }], {
+      cwd: dir, resultsDir: dir, cfg: writerCfg(dir), defaultTimeoutMs: 1000, errors, label: taskLabel,
+      io: { stdout: () => {} }, providerRegistry: writerRegistry(true),
+    });
+    ok(errors.some((e) => e.includes("cannot get a worktree")), errors.join("\n") || "no refusal raised");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Claude's read-only leaf still gets no tree and no refusal, whatever the writer registry says", () => {
+  const dir = tmp();
+  try {
+    const errors = [];
+    const [t] = normalizeTasks([{ id: "verify", provider: "claude", model: "claude-haiku-4-5-20251001", prompt: "read", allowedTools: "Read,Grep,Glob" }], {
+      cwd: dir, resultsDir: dir, cfg: writerCfg(dir), defaultTimeoutMs: 1000, errors, label: taskLabel,
+      io: { stdout: () => {} }, providerRegistry: writerRegistry(true),
+    });
+    deepEqual(errors, [], errors.join("\n"));
+    equal(t.worktreeName, undefined, "a reader owns no tree");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
