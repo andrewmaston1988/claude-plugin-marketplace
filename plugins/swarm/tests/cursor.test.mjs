@@ -164,3 +164,66 @@ test("a missing login fails with the login fix named", () => {
   ok(problem, "missing login is an error");
   match(problem.message, /login/i);
 });
+
+// The pool reading the preflight sees: a 100% pool, at the given provenance, counting its calls.
+function poolReader(percentUsed, provenance) {
+  const reader = async () => {
+    reader.calls += 1;
+    return { pool: { percentUsed, resetAt: "2026-12-05T00:00:00.000Z", provenance }, tokensByModel: {}, nonSeatable: [] };
+  };
+  reader.calls = 0;
+  return reader;
+}
+const LEAF = [{ id: "leaf-a", model: "grok-4.7-low" }];
+
+test("a LIVE 100% pool blocks Cursor dispatch at preflight, naming the undefended leaf", async () => {
+  const readUsage = poolReader(100, "live");
+  const { preflight } = createCursorProviderAdapter({ readUsage }).capabilities;
+  const result = await preflight({ tasks: LEAF });
+  equal(readUsage.calls, 1, "the preflight reads the pool once");
+  equal(result.ok, false);
+  match(result.error, /exhausted/);
+  match(result.error, /leaf-a/);
+});
+
+test("a CACHED 100% pool does not block Cursor dispatch", async () => {
+  const readUsage = poolReader(100, "cached");
+  const result = await createCursorProviderAdapter({ readUsage }).capabilities.preflight({ tasks: LEAF });
+  equal(readUsage.calls, 1);
+  equal(result.ok, true);
+});
+
+test("a STALE 100% pool warns and still dispatches", async () => {
+  const lines = [];
+  const readUsage = poolReader(100, "stale");
+  const result = await createCursorProviderAdapter({ readUsage })
+    .capabilities.preflight({ tasks: LEAF, io: { stdout: (line) => lines.push(line) } });
+  equal(result.ok, true);
+  equal(lines.length, 1);
+  match(lines[0], /stale reading/);
+  match(lines[0], /dispatching anyway/);
+});
+
+test("a live pool under 100% does not block Cursor dispatch", async () => {
+  const result = await createCursorProviderAdapter({ readUsage: poolReader(99.9, "live") })
+    .capabilities.preflight({ tasks: LEAF });
+  equal(result.ok, true);
+});
+
+test("an unreadable pool (unknown, no percent) does not block Cursor dispatch", async () => {
+  const result = await createCursorProviderAdapter({ readUsage: poolReader(null, "unknown") })
+    .capabilities.preflight({ tasks: LEAF });
+  equal(result.ok, true);
+});
+
+test("a live 100% pool still dispatches tasks that carry a fallbackModel", async () => {
+  const fallback = [{ id: "leaf-b", model: "grok-4.7-low", fallbackModel: "claude-sonnet-5-5" }];
+  const result = await createCursorProviderAdapter({ readUsage: poolReader(100, "live") })
+    .capabilities.preflight({ tasks: fallback });
+  equal(result.ok, true);
+});
+
+test("with no reader wired, preflight dispatches and reads nothing", async () => {
+  const result = await createCursorProviderAdapter({}).capabilities.preflight({ tasks: LEAF });
+  equal(result.ok, true);
+});

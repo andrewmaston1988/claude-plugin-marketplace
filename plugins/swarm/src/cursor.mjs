@@ -186,6 +186,27 @@ function cursorRunner(options = {}) {
   };
 }
 
+// Only a LIVE 100% blocks: a cached or stale reading may describe a window that
+// has since reset (as Ollama's does). Tasks with a fallbackModel are exempt, as for Codex.
+// `readUsage` is injected by the wiring that owns the cookie file; absent, dispatch proceeds.
+export async function cursorPreflight(readUsage, context = {}) {
+  if (!readUsage) return { ok: true };
+  const usage = await readUsage(context);
+  const pool = usage?.pool;
+  if (!(pool?.percentUsed >= 100)) return { ok: true, usage };
+  const blocked = (context.tasks || []).filter((task) => !task.fallbackModel);
+  if (!blocked.length) return { ok: true, usage };
+  if (pool.provenance === "live") {
+    return {
+      ok: false,
+      usage,
+      error: `Cursor usage is exhausted — ${blocked.map((task) => task.id).join(", ")} cannot dispatch. Add fallbackModel or re-run after reset.`,
+    };
+  }
+  context.io?.stdout?.(`⚠ Cursor usage reads exhausted on a ${pool.provenance} reading — dispatching anyway`);
+  return { ok: true, usage };
+}
+
 export function createCursorProviderAdapter(options = {}) {
   return {
     id: "cursor",
@@ -201,6 +222,7 @@ export function createCursorProviderAdapter(options = {}) {
     },
     capabilities: {
       discoverModels: (context = {}) => discoverCursorModels(context.config || {}, { ...options, ...context }),
+      preflight: (context = {}) => cursorPreflight(options.readUsage, context),
     },
   };
 }
