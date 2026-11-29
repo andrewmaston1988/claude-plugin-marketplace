@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import { resolve, join, dirname, relative, isAbsolute, sep } from "node:path";
 import { treeDirFor, treeRootFor, listTreeRecords, legacyTreeDirs, runOfTree } from "./worktree.mjs";
 import { isUnderRoot } from "./roots.mjs";
+import { defaultProviderRegistry } from "./default-providers.mjs";
 
 // Default leaf toolset is read-only; write capability must be asked for.
 export const DEFAULT_TOOLS = "Read,Grep,Glob";
@@ -39,6 +40,19 @@ export function holdsEditTools(allowedTools) {
   return toolNames(allowedTools).some((t) => t === "edit" || t === "write" || t === "notebookedit");
 }
 
+// The task provider's runner answers whether it edits files, when it has an opinion
+// (optional `canEditFiles(task)`): true/false, or undefined to fall back to the tool
+// rules. Built lazily — default-providers sits in an import cycle with this file.
+let providers;
+export function runnerCanEdit(t) {
+  if (typeof t?.provider !== "string") return undefined;
+  try {
+    providers ??= defaultProviderRegistry();
+    const answer = providers.get(t.provider).runner?.canEditFiles;
+    return typeof answer === "function" ? !!answer(t) : undefined;
+  } catch { return undefined; } // unknown provider: the shape gate reports it, not this
+}
+
 // THE rule for which tree a task lives in, and the only one: a leaf that can write
 // gets a tree — the one its `workspace` names, else its own id — and a leaf that
 // cannot gets none, because it reads the live repo. Normalized tasks carry the
@@ -52,7 +66,7 @@ export function resolveWorktreeName(t) {
   // The engine's own digest node is not a repo leaf: a report digest holds Write so it would
   // otherwise derive a tree, and its cwd is a scratch dir outside every tree by design.
   if (t.isDigest) return undefined;
-  if (!hasWriteTools(t.allowedTools)) return undefined;
+  if (!(runnerCanEdit(t) ?? hasWriteTools(t.allowedTools))) return undefined;
   return t.workspace ?? t.id;
 }
 

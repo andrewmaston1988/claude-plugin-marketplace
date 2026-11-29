@@ -2,7 +2,7 @@
 // sitting in the tree are dropped without a word. This gate is the leaf contract's
 // git-state member — one corrective turn in the leaf's own session, then a failure.
 import { reaskLeaf } from "./leaf-contract.mjs";
-import { holdsEditTools } from "../manifest-task-policy.mjs";
+import { holdsEditTools, runnerCanEdit } from "../manifest-task-policy.mjs";
 import { codexSandbox } from "../codex.mjs";
 
 export const UNCOMMITTED_WORK = "UNCOMMITTED_WORK";
@@ -12,6 +12,8 @@ export const UNCOMMITTED_WORK = "UNCOMMITTED_WORK";
 // decides (a Bash-only Codex leaf under workspace-write IS an editor); a Claude leaf
 // edits through its Edit/Write/NotebookEdit tools, and Bash alone does not count.
 export function canEditFiles(task, runner, cfg) {
+  const own = runnerCanEdit(task); // a runner that states its own answer (Cursor) wins
+  if (own !== undefined) return own;
   if (runner !== "codex") return holdsEditTools(task.allowedTools);
   try {
     return codexSandbox(task, { config: cfg }) === "workspace-write";
