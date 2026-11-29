@@ -206,6 +206,7 @@ export function runTask(task, prompt, cfg, io, leafLog, { onTokens, onActivity, 
     }
     onChild?.(child);
     let raw = "";
+    let stdout = "", stderr = "";
     let timedOut = false;
     let settled = false;
     let drain = null;
@@ -237,8 +238,8 @@ export function runTask(task, prompt, cfg, io, leafLog, { onTokens, onActivity, 
     // user can tail an individual leaf mid-run (with stream-json, the tail
     // shows tool-call events live).
     const logFilter = createLogLineFilter((chunk) => leafLog?.write(chunk));
-    child.stdout?.on("data", (d) => { raw += d; logFilter.push(d); parser.feed(String(d)); });
-    child.stderr?.on("data", (d) => { raw += d; leafLog?.write(d); });
+    child.stdout?.on("data", (d) => { raw += d; stdout += d; logFilter.push(d); parser.feed(String(d)); });
+    child.stderr?.on("data", (d) => { raw += d; stderr += d; leafLog?.write(d); });
     const armDrain = () => {
       if (drain || settled) return;
       drain = setTimeout(() => {
@@ -301,7 +302,7 @@ export function runTask(task, prompt, cfg, io, leafLog, { onTokens, onActivity, 
       const parsed = parser.result();
       let classified = null;
       try {
-        classified = runnerDescriptor?.classifyExit?.(exit, parsed, { ...task, provider });
+        classified = runnerDescriptor?.classifyExit?.(exit, parsed, { ...task, provider }, { stdout, stderr });
       } catch (e) {
         streamError ||= { code: "runner_classify", message: e.message };
       }
@@ -315,11 +316,11 @@ export function runTask(task, prompt, cfg, io, leafLog, { onTokens, onActivity, 
         && !hadCanonicalData && (
         raw.trim().length > 0 || (exit === 0 && !timedOut)
       );
-      const parsedError = legacyPlain ? null : (streamError || parsed?.error || classified?.error);
+      const parsedError = legacyPlain ? null : (streamError?.code === "missing_terminal" && classified?.error ? classified.error : streamError || parsed?.error || classified?.error);
       const terminal = classified?.terminal ?? parsed?.terminal === true;
       const cleanFinish = legacyPlain || (terminal && !parsedError);
       const stopReason = parsed?.stopReason || (cleanFinish && parserName === "claude" ? "end_turn" : null);
-      const failPrefix = terminal && parsedError && parsedError.code !== "missing_terminal"
+      const failPrefix = parsedError && parsedError.code !== "missing_terminal"
         ?`leaf ended with a runner error: ${parsedError.message || parsedError.code}`
         : "leaf terminated mid-stream (no terminal event) — its session died before completing; re-dispatch a fresh manifest, do not kill or diff-hunt.";
       const output = cleanFinish

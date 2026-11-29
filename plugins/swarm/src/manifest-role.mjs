@@ -15,18 +15,18 @@ const defaultLabel = (t) => `task '${t?.id ?? "with missing id"}'`;
 // writer with no `workspace` still owns `<id>`, so a verifier naming that id names a
 // writers' tree. `excludeVerifiers` is the difference between the two callers: a
 // verifier holds Bash like a writer but its own seeded tree is not a writers' tree.
-const writerWorkspaces = (tasks, excludeVerifiers) => new Set(
+const writerWorkspaces = (tasks, excludeVerifiers, registry) => new Set(
   tasks
     .filter((t) => !(excludeVerifiers && t?.role === VERIFIER))
-    .map(resolveWorktreeName)
+    .map((t) => resolveWorktreeName(t, registry))
     .filter((n) => typeof n === "string" && n)
 );
 
 // The refusals the field carries. Each message names the field the fix touches and
 // the shape that replaces it, so one validate round-trip reaches green.
-export function roleErrors(tasks, label = defaultLabel) {
+export function roleErrors(tasks, label = defaultLabel, registry) {
   const list = tasks || [];
-  const writers = writerWorkspaces(list, true);
+  const writers = writerWorkspaces(list, true, registry);
   const reaches = makeReaches(list);
   const errors = [];
   for (const t of list) {
@@ -62,9 +62,9 @@ export function roleErrors(tasks, label = defaultLabel) {
 // The incident shape: an id that announces a verifier while the task can still
 // write, authored without the field. Bash alone is silent — a reviewer holding git
 // in its own tree is the documented phased-chain shape.
-export function roleWarnings(tasks, label = defaultLabel) {
+export function roleWarnings(tasks, label = defaultLabel, registry) {
   const list = tasks || [];
-  const writers = writerWorkspaces(list, false);
+  const writers = writerWorkspaces(list, false, registry);
   const warnings = [];
   for (const t of list) {
     // The field is the author's answer; its value is the shape gate's business.

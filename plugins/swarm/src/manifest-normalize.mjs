@@ -198,7 +198,7 @@ export function normalizeTasks(rawTasks, { cwd, resultsDir, cfg, defaultTimeoutM
       // refusals were judged on — the plan you approve is the one that ran. An
       // agentless node has no leaf to carry it; the shape gate refuses it there.
       ...(!isCompute && !isManifest && !isIntegrate && t.role !== undefined && { role: t.role }),
-      effort: isCompute || isManifest || isIntegrate ? undefined : resolvedEffort,
+      effort: isCompute || isManifest || isIntegrate ? undefined : provider === "cursor" ? t.effort : resolvedEffort,
       // An authored list wins whole. The default is filled in HERE — not appended at
       // dispatch — so the snapshot and the leaf's own result record the list it got.
       allowedTools: isCompute || isManifest || isIntegrate ? "" : t.allowedTools || defaultToolsFor(provider,

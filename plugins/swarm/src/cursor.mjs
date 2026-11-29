@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import * as nodeFs from "node:fs";
-import { join } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { runResult } from "./contracts.mjs";
 import { providerConfig } from "./providers.mjs";
 import { normalizeForCompare } from "./roots.mjs";
@@ -68,9 +68,11 @@ const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v)
 export function validateCursorTask(task) {
   const problems = [];
   if (typeof task?.model !== "string" || !task.model.trim()) problems.push("Cursor tasks require a non-empty model");
-  if (task?.mcp?.off !== undefined) problems.push("Cursor cannot switch MCP off — ambient MCP servers always load; remove mcp.off");
+  if (task?.mcp?.off !== undefined || task?.mcpOff?.length) problems.push("Cursor cannot switch MCP off — ambient MCP servers always load; remove mcp.off");
   if (task?.settings !== undefined) problems.push("Cursor has no per-leaf settings flag — remove settings");
-  if (Array.isArray(task?.writeRoots) && task.writeRoots.length) {
+  const tree = task?.cwd && task?.originalCwd && task?.checkoutToplevel
+    ? resolve(task.cwd, relative(task.originalCwd, task.checkoutToplevel)) : task?.cwd;
+  if (Array.isArray(task?.writeRoots) && task.writeRoots.some((root) => !tree || root?.kind !== "directory" || typeof root.path !== "string" || normalizeForCompare(root.path) !== normalizeForCompare(tree))) {
     problems.push("Cursor cannot confine writes to typed roots — it writes anywhere in the tree; remove writeRoots");
   }
   if (task?.effort !== undefined) problems.push("Cursor takes effort in the model id (e.g. grok-4.7-high) — remove effort");
@@ -145,10 +147,10 @@ function cursorRunner(options = {}) {
       const argv = buildCursorArgs(task, { tree: task.cwd, sessionId: task.resume || task.sessionId, prompt });
       return { argv: [exe.node, exe.script, ...argv], env: { ...(cfg.env || {}) } };
     },
-    classifyExit(exit = {}, parsed = {}, task = {}) {
+    classifyExit(exit = {}, parsed = {}, task = {}, streams = {}) {
       const code = exit?.code ?? exit?.status ?? exit;
-      const failure = classifyCursorExit({ code, stdout: exit?.stdout, stderr: exit?.stderr });
-      const answer = String(parsed?.answer ?? "");
+      const failure = classifyCursorExit({ code, stdout: streams.stdout ?? exit?.stdout, stderr: streams.stderr ?? exit?.stderr });
+      const answer = String(parsed?.output ?? "");
       const error = failure
         ? { code: failure.kind, message: failure.message }
         : parsed?.error ? { code: "runner", message: String(parsed.error.message ?? parsed.error) }
