@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { runTask } from "../src/scheduler.mjs";
 import { readLeafRecords } from "../src/leaf-records.mjs";
+import { readRun } from "../src/runlog.mjs";
 import { CFG, task } from "./helpers/scheduler-fixtures.mjs";
 
 const terminal = `${JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "done" })}\n`;
@@ -104,7 +105,7 @@ test("readLeafRecords keeps every epoch of a resumed run and pairs each settle w
     const { records, reapFailed } = readLeafRecords(dir);
     deepEqual(records, [
       { id: "a", pid: 11, startedMs: 1000, settledMs: 2000 },
-      { id: "b", pid: 12, startedMs: 1100 },
+      { id: "b", pid: 12, startedMs: 1100, endMs: Date.parse("2026-11-29T11:00:00.000Z") },
       { id: "a", pid: 21, startedMs: 5000 },
     ]);
     deepEqual(reapFailed, ["a"]);
@@ -113,4 +114,85 @@ test("readLeafRecords keeps every epoch of a resumed run and pairs each settle w
 
 test("readLeafRecords on a missing log is empty", () => {
   deepEqual(readLeafRecords(join(tmpdir(), "swarm-no-such-run-dir")), { records: [], reapFailed: [] });
+});
+
+// ── lineage events and epoch windows ─────────────────────────────────────────────
+const logFile = (events) => {
+  const dir = mkdtempSync(join(tmpdir(), "swarm-leaf-rec-"));
+  writeFileSync(join(dir, "run.log"), events.map((e) => `${JSON.stringify(e)}
+`).join(""));
+  return dir;
+};
+const T = (min) => new Date(Date.UTC(2026, 10, 29, 10, min, 0)).toISOString();
+const ms = (min) => Date.parse(T(min));
+
+test("leaf-tree events accumulate on the leaf's record, in order, ignoring torn entries", () => {
+  const dir = logFile([
+    { event: "run-start", ts: T(0), tasks: [] },
+    { event: "leaf-spawn", ts: T(1), id: "a", pid: 11, startedMs: ms(1) },
+    { event: "leaf-tree", ts: T(2), id: "a", atMs: ms(2), procs: [{ pid: 30, createdMs: 5 }, { pid: "x" }] },
+    { event: "leaf-tree", ts: T(3), id: "a", atMs: ms(3), procs: [{ pid: 31, createdMs: 6 }] },
+    { event: "leaf-tree", ts: T(3), id: "ghost", atMs: ms(3), procs: [{ pid: 99, createdMs: 1 }] },
+  ]);
+  try {
+    const { records } = readLeafRecords(dir);
+    deepEqual(records[0].tree, [{ pid: 30, createdMs: 5 }, { pid: 31, createdMs: 6 }]);
+    equal(records.length, 1, "a tree event with no spawn makes no record");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("an unsettled leaf from an earlier epoch ends two beats after that epoch's last logged line", () => {
+  const dir = logFile([
+    { event: "run-start", ts: T(0), tasks: [] },
+    { event: "leaf-spawn", ts: T(1), id: "a", pid: 11, startedMs: ms(1) },
+    { id: "a", ts: T(5), event: "activity", activity: "x" },
+    { event: "run-start", ts: T(60), tasks: [] },
+    { event: "leaf-spawn", ts: T(61), id: "b", pid: 12, startedMs: ms(61) },
+  ]);
+  try {
+    const { records } = readLeafRecords(dir, { heartbeatMs: 30_000 });
+    equal(records[0].endMs, ms(5) + 60_000, "last line plus two beats, not the next run-start an hour on");
+    equal(records[1].endMs, undefined, "the current epoch's leaf is bounded by the live engine, not here");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("an earlier epoch's window never runs past the next epoch's start", () => {
+  const dir = logFile([
+    { event: "run-start", ts: T(0), tasks: [] },
+    { event: "leaf-spawn", ts: T(1), id: "a", pid: 11, startedMs: ms(1) },
+    { event: "run-start", ts: new Date(ms(1) + 5000).toISOString(), tasks: [] },
+  ]);
+  try {
+    equal(readLeafRecords(dir, { heartbeatMs: 30_000 }).records[0].endMs, ms(1) + 5000);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a settled leaf keeps no endMs, and a reaping settle marks the record reaped", () => {
+  const dir = logFile([
+    { event: "run-start", ts: T(0), tasks: [] },
+    { event: "leaf-spawn", ts: T(1), id: "a", pid: 11, startedMs: ms(1) },
+    { event: "leaf-settle", ts: T(2), id: "a", settledMs: ms(2) },
+    { event: "leaf-spawn", ts: T(3), id: "b", pid: 12, startedMs: ms(3) },
+    { event: "leaf-settle", ts: T(4), id: "b", settledMs: ms(4), reaped: true },
+    { event: "leaf-settle", ts: T(5), id: "a", settledMs: ms(5), reaped: true },
+  ]);
+  try {
+    const { records } = readLeafRecords(dir);
+    equal(records[0].reaped, true);
+    equal(records[0].settledMs, ms(2), "a reap does not move a settle the leaf already made");
+    equal(records[1].reaped, true);
+    equal(records[1].settledMs, ms(4));
+    equal(records[0].endMs, undefined);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a leaf-tree sample is not leaf activity: it never resets the quiet clock", () => {
+  const dir = logFile([
+    { event: "run-start", ts: T(0), tasks: [{ id: "a", model: "m" }] },
+    { id: "a", ts: T(1), state: "running" },
+    { event: "leaf-tree", ts: T(9), id: "a", atMs: ms(9), procs: [{ pid: 30, createdMs: 5 }] },
+  ]);
+  try {
+    equal(readRun(dir, { now: ms(10) }).tasks[0].lastEventMs, ms(1));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
