@@ -2,7 +2,8 @@
 // One command per module is the seam every sibling subcommand uses.
 import { resolve, basename } from "node:path";
 import { getConfig, enginePath } from "../src/config.mjs";
-import { runLiveness, readRun, readLeafRecords, ALIVE_STATES } from "../src/runlog.mjs";
+import { runLiveness, readRun, ALIVE_STATES } from "../src/runlog.mjs";
+import { readLeafRecords } from "../src/leaf-records.mjs";
 import { reapLeaves, reapAndLog, fallbackWarning, REAP_BUDGET_MS } from "../src/reap.mjs";
 import { registeredForRun, makeGit, reposFromManifest } from "../src/prune.mjs";
 import { formatKeptWorktrees, stopPath, appendRunLog, writeSummary, resultPath } from "../src/results.mjs";

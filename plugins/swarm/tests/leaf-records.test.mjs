@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { runTask } from "../src/scheduler.mjs";
-import { readLeafRecords } from "../src/runlog.mjs";
+import { readLeafRecords } from "../src/leaf-records.mjs";
 import { CFG, task } from "./helpers/scheduler-fixtures.mjs";
 
 const terminal = `${JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "done" })}\n`;

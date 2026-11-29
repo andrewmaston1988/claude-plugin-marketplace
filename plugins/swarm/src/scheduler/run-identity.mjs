@@ -1,7 +1,7 @@
 // Run identity (provider/runner stamping), the cooperative stop valve and its
 // signal handlers, and the memory floor the spawn path is gated on.
 import { appendRunLog } from "../results.mjs";
-import { readLeafRecords } from "../runlog.mjs";
+import { readLeafRecords } from "../leaf-records.mjs";
 import { reapAndLog, fallbackWarning } from "../reap.mjs";
 
 export function createRunIdentity(ctx) {
