@@ -113,3 +113,31 @@ test("readLeafEnvs passes the pids in the environment, never on the command line
 test("parseEnvReads ignores noise lines", () => {
   equal(parseEnvReads("hello\n12 x\n").size, 0);
 });
+
+// A nested swarm (a run inside a leaf, a test suite under a leaf) shares one inherited
+// CORRELATION_ID with everything around it, `swarm stop` included. A marked process whose
+// live parents lead to something older than the leaf was started by a stranger.
+test("a marked process whose live parent predates the leaf is a stranger's: not read, not killed", () => {
+  const h = winHarness([[50, 1, 200], [300, 50, 1500]], { envs: { 300: mine } });
+  reapLeaves([leaf()], winOpts(h));
+  deepEqual(h.killed, []);
+  equal(h.envCalls.length, 0);
+});
+
+test("the stranger test follows live parents upward, not just the first", () => {
+  const h = winHarness([[50, 1, 200], [310, 50, 1400], [311, 310, 1500]], { envs: { 310: mine, 311: mine } });
+  reapLeaves([leaf()], winOpts(h));
+  deepEqual(h.killed, []);
+});
+
+test("a marked process under a younger live parent and then a dead one is the leaf's", () => {
+  const h = winHarness([[310, 200, 1400], [311, 310, 1500]], { envs: { 310: mine, 311: mine } });
+  reapLeaves([leaf()], winOpts(h));
+  deepEqual(h.killed, [311, 310]);
+});
+
+test("a parent pid reused by a younger process is a broken link, not a stranger", () => {
+  const h = winHarness([[50, 1, 9000], [300, 50, 1500]], { envs: { 300: mine } });
+  reapLeaves([leaf()], winOpts(h));
+  deepEqual(h.killed, [300]);
+});

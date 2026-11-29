@@ -64,6 +64,21 @@ function keptFor(record, procs, end, marked = []) {
   return depth;
 }
 
+// A nested swarm shares an inherited CORRELATION_ID with everything around it, `swarm stop`
+// included. Walking up through live parents (a parent younger than its child is a recycled
+// pid, a broken link), a process that reaches one born before the leaf was started by a
+// stranger. A leaf's orphan reaches a dead parent or the leaf's own subtree first.
+function startedBeforeLeaf(p, procs, startedMs) {
+  const seen = new Set([p.pid]);
+  for (let cur = p; ;) {
+    const parent = procs.get(cur.ppid);
+    if (!parent || parent.created > cur.created || seen.has(parent.pid)) return false;
+    if (parent.created < startedMs) return true;
+    seen.add(parent.pid);
+    cur = parent;
+  }
+}
+
 // The environment marker: every leaf is spawned with SWARM_LEAF=1 and its CORRELATION_ID, and
 // every descendant inherits both. Only a process born inside the leaf's window that the chain
 // rules did not already keep is read, in one call for all records. A process whose environment
@@ -72,7 +87,7 @@ function markedByEnvironment(records, procs, protect, win, spawnSync) {
   const plans = records.map((record) => {
     const end = windowEnd(record, win);
     const kept = keptFor(record, procs, end);
-    const candidates = record.corr ? [...procs.values()].filter((p) => p.created >= record.startedMs && p.created <= end && !kept.has(p.pid) && !protect.includes(p.pid)) : [];
+    const candidates = record.corr ? [...procs.values()].filter((p) => p.created >= record.startedMs && p.created <= end && !kept.has(p.pid) && !protect.includes(p.pid) && !startedBeforeLeaf(p, procs, record.startedMs)) : [];
     return { record, end, candidates };
   });
   const asked = [...new Set(plans.flatMap((p) => p.candidates.map((c) => c.pid)))];
