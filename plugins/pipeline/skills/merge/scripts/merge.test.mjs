@@ -1,10 +1,5 @@
-// merge.test.mjs — step 7 (commit project) contract.
-//
-// Step 7 stages the plans directory by its repo-relative path, in on-disk case.
-// A wrong-case path exits 0 from `git add` on Windows and stages nothing, so the
-// following commit throws on an empty index. These tests pin the nested in-repo
-// case, the win32 wrong-case case, and the external plans dir that must be left
-// to its own repo.
+// Step 7 (commit project). On Windows a wrong-case `git add` exits 0 and stages
+// nothing, so step 7 must stage the plans dir by its on-disk-case path.
 import "../../../tests/helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { equal, ok } from "node:assert/strict";
