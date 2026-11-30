@@ -6,11 +6,13 @@
 //   - Relative in-project paths → not external (regression guard)
 import "../../../tests/helpers/isolate-home.mjs";
 import { test } from "node:test";
-import { ok, equal } from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { ok, equal, deepEqual } from "node:assert/strict";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { step2VerifyDone, isExternalPath } from "./plan-files.mjs";
+import { join, dirname } from "node:path";
+import { step2VerifyDone, isExternalPath, branchPlanPath, step3UpdateStatus } from "./plan-files.mjs";
+import * as planFiles from "./plan-files.mjs";
+import { runGit } from "./rebase.mjs";
 
 test("step2 reads the plan in the registered project's feature worktree", async (t) => {
   const tmp = mkdtempSync(join(tmpdir(), "merge-plan-files-"));
@@ -24,6 +26,142 @@ test("step2 reads the plan in the registered project's feature worktree", async 
 
   equal(blockers.length, 1);
   ok(blockers[0].includes("plan has (needs testing) items"));
+});
+
+// ── Self-hosted plans ─────────────────────────────────────────────────────────
+// A plan that lives inside the merged repo at repos/X/plans/feat.md. The branch
+// copy is <root_parent>/.worktrees/proj/feat/repos/X/plans/feat.md, which is
+// where featureWorktreePath puts project 'proj', feature 'feat'.
+
+const PLAN_TEXT = [
+  "# Plan: feat",
+  "",
+  "## Current Status",
+  "",
+  "not started",
+  "",
+  "## Files Changed",
+  "",
+  "- `repos/X/plans/feat.md`",
+  "",
+].join("\n");
+
+function makeFixture(t, { planText = PLAN_TEXT } = {}) {
+  const tmp = mkdtempSync(join(tmpdir(), "merge-plan-files-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const projectRoot = join(tmp, "checkout");
+  const mainCopy = join(projectRoot, "repos", "X", "plans", "feat.md");
+  mkdirSync(dirname(mainCopy), { recursive: true });
+  writeFileSync(mainCopy, planText);
+  const wt = join(tmp, ".worktrees", "proj", "feat");
+  return { tmp, projectRoot, mainCopy, wt };
+}
+
+// Create the branch copy and commit it, so step 3's git add+commit has a repo.
+function initWorktreeRepo(t, wt, planText = PLAN_TEXT) {
+  const branchCopy = join(wt, "repos", "X", "plans", "feat.md");
+  mkdirSync(dirname(branchCopy), { recursive: true });
+  writeFileSync(branchCopy, planText);
+  runGit(["init", "-q"], wt);
+  runGit(["config", "user.email", "test@example.com"], wt);
+  runGit(["config", "user.name", "Test"], wt);
+  runGit(["add", "-A"], wt);
+  runGit(["commit", "-q", "-m", "fixture"], wt);
+  return branchCopy;
+}
+
+test("branchPlanPath: nested in-repo plan resolves to the branch copy", (t) => {
+  const { projectRoot, mainCopy, wt } = makeFixture(t);
+  const branchCopy = join(wt, "repos", "X", "plans", "feat.md");
+  mkdirSync(dirname(branchCopy), { recursive: true });
+  writeFileSync(branchCopy, PLAN_TEXT);
+
+  const got = branchPlanPath(projectRoot, "proj", "feat", mainCopy);
+
+  ok(got, "expected the worktree copy, got null");
+  equal(realpathSync.native(got), realpathSync.native(branchCopy));
+});
+
+test("step3 commits the in-repo plan on the branch and leaves the main copy byte-identical", async (t) => {
+  const { projectRoot, mainCopy, wt } = makeFixture(t);
+  initWorktreeRepo(t, wt);
+  const before = readFileSync(mainCopy);
+
+  await step3UpdateStatus({ "autonomous/feat": mainCopy }, projectRoot, "proj", { mergeDate: "2026-11-30" });
+
+  deepEqual(readFileSync(mainCopy), before);
+  equal(runGit(["log", "-1", "--format=%s"], wt).stdout.trim(), "[merge] update feat Current Status post-test");
+  ok(runGit(["show", "HEAD:repos/X/plans/feat.md"], wt).stdout.includes("✓ Merged 2026-11-30"));
+});
+
+test("step3 leaves an in-repo plan's main copy untouched when there is no branch copy", async (t) => {
+  const { projectRoot, mainCopy } = makeFixture(t);
+  const before = readFileSync(mainCopy);
+
+  await step3UpdateStatus({ "autonomous/feat": mainCopy }, projectRoot, "proj", { mergeDate: "2026-11-30" });
+
+  deepEqual(readFileSync(mainCopy), before);
+});
+
+test("step2 --skip-testing leaves an in-repo plan's main copy untouched when there is no branch copy", async (t) => {
+  const text = "# Plan: feat\n\n## Current Status\n\nnot started\n\n- Run it (needs testing)\n";
+  const { projectRoot, mainCopy } = makeFixture(t, { planText: text });
+  const before = readFileSync(mainCopy);
+
+  const blockers = await step2VerifyDone(null, { "autonomous/feat": mainCopy }, projectRoot, "proj", { skipTesting: true });
+
+  deepEqual(readFileSync(mainCopy), before);
+  equal(blockers.filter(b => b.includes("plan has (needs testing)")).length, 0);
+});
+
+test("step3 commits an in-repo plan when the row path spells the directory in the wrong case", { skip: process.platform !== "win32" }, async (t) => {
+  const { projectRoot, mainCopy, wt } = makeFixture(t);
+  initWorktreeRepo(t, wt);
+  const wrongCase = join(projectRoot, "repos", "x", "plans", "feat.md");
+  const before = readFileSync(mainCopy);
+
+  await step3UpdateStatus({ "autonomous/feat": wrongCase }, projectRoot, "proj", { mergeDate: "2026-11-30" });
+
+  deepEqual(readFileSync(mainCopy), before);
+  ok(runGit(["show", "HEAD:repos/X/plans/feat.md"], wt).stdout.includes("✓ Merged"));
+});
+
+test("branchPlanPath: an external plan keeps the repo-local heuristic", (t) => {
+  const { tmp, projectRoot } = makeFixture(t);
+  const externalPlan = join(tmp, "claude", "repos", "proj", "plans", "sub", "feat.md");
+  mkdirSync(dirname(externalPlan), { recursive: true });
+  writeFileSync(externalPlan, PLAN_TEXT);
+  const wt = join(tmp, ".worktrees", "proj", "feat");
+  const branchCopy = join(wt, "plans", "sub", "feat.md");
+  mkdirSync(dirname(branchCopy), { recursive: true });
+  writeFileSync(branchCopy, PLAN_TEXT);
+
+  const got = branchPlanPath(projectRoot, "proj", "feat", externalPlan);
+
+  ok(got, "expected the heuristic branch copy, got null");
+  equal(realpathSync.native(got), realpathSync.native(branchCopy));
+});
+
+test("repoRelativePath: null for a sibling sharing the root prefix, a missing file, and the root itself", (t) => {
+  const { tmp, projectRoot } = makeFixture(t);
+  const sibling = join(tmp, "checkout-other", "x.md");
+  mkdirSync(dirname(sibling), { recursive: true });
+  writeFileSync(sibling, "x");
+
+  equal(planFiles.repoRelativePath(projectRoot, sibling), null);
+  equal(planFiles.repoRelativePath(projectRoot, join(projectRoot, "missing.md")), null);
+  equal(planFiles.repoRelativePath(projectRoot, projectRoot), null);
+});
+
+test("step2 reads the nested branch copy of an in-repo plan", async (t) => {
+  const { projectRoot, mainCopy, wt } = makeFixture(t);
+  const branchCopy = join(wt, "repos", "X", "plans", "feat.md");
+  mkdirSync(dirname(branchCopy), { recursive: true });
+  writeFileSync(branchCopy, "# Plan: feat\n\n## Current Status\n\n- Run it (needs testing)\n");
+
+  const blockers = await step2VerifyDone(null, { "autonomous/feat": mainCopy }, projectRoot, "proj");
+
+  ok(blockers.some(b => b.includes("plan has (needs testing) items")));
 });
 
 test("isExternalPath: ~/path is external", () => {

@@ -1,8 +1,8 @@
 // Steps 1, 2, 3, 6 — plan file operations.
 // Mirrors merge.py: step_1_identify_plans, step_2_verify_done, step_3_update_status,
 // step_6_move_plans, step_6b_archive_orphaned_plans, and shared path helpers.
-import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync, readdirSync } from "node:fs";
-import { join, basename, relative, dirname } from "node:path";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync, readdirSync, realpathSync } from "node:fs";
+import { join, basename, relative, dirname, isAbsolute, sep } from "node:path";
 import { runGit, gitAddWithRetry, gitCommitWithRetry } from "./rebase.mjs";
 import { rowGet, rowsList, rowUpdate } from "../../../src/db/index.mjs";
 import { featureWorktreePath } from "../../../src/worktree-paths.mjs";
@@ -35,13 +35,27 @@ export function sessionsDir(projectRoot) {
   return join(projectRoot, "sessions");
 }
 
+// `file` relative to `root` when it lies inside it, else null. Both go through
+// realpathSync.native so the result carries the on-disk case: git on Windows
+// stages nothing for a wrong-case path (repos/claude vs tracked repos/CLAUDE).
+export function repoRelativePath(root, file) {
+  if (!root || !file) return null;
+  let rel;
+  try { rel = relative(realpathSync.native(root), realpathSync.native(file)); }
+  catch { return null; }
+  if (!rel || isAbsolute(rel) || rel.split(sep)[0] === "..") return null;
+  return rel;
+}
+
 // Return the plan file path inside the rebased branch's worktree, or null.
 // `plan_file` is the absolute path stored on the row; `slug` is the row key.
 export function branchPlanPath(projectRoot, project, slug, planFile) {
   const wt = planWorktree(projectRoot, project, slug);
   if (!existsSync(wt)) return null;
-  // Try the same relative location as on the operator's tree.
-  const rel = planFile ? relative(dirname(planFile).split("plans")[0] || "/", planFile) : `plans/${slug}.md`;
+  // A plan inside the repo resolves repo-relative, in true case. A plan outside
+  // it keeps the old guess at its location (repo-local plans/).
+  const inRepo = repoRelativePath(projectRoot, planFile);
+  const rel = inRepo ?? (planFile ? relative(dirname(planFile).split("plans")[0] || "/", planFile) : `plans/${slug}.md`);
   const candidate = join(wt, rel);
   if (existsSync(candidate)) return candidate;
   // Fallback: plans/<slug>.md inside the worktree.
@@ -200,15 +214,19 @@ export async function step2VerifyDone(db, planFiles, projectRoot, project, { ski
       const needsTestingRe = /^\s*[-*]\s+.*\(needs testing\)/gim;
       if (needsTestingRe.test(text)) {
         if (skipTesting) {
-          const newText = text.replace(/(\(needs testing\))/gi, "(skipped)");
-          writeFileSync(planToRead, newText, "utf8");
-          const count = (text.match(/^\s*[-*]\s+.*\(needs testing\)/gim) || []).length;
-          if (bp && planToRead === bp) {
-            const wt = planWorktree(projectRoot, project, slug);
-            await gitAddWithRetry(wt, relative(wt, planToRead));
-            await gitCommitWithRetry(wt, "-m", `[merge --skip-testing] mark (needs testing) -> (skipped) in ${slug} plan`);
+          if (!bp && repoRelativePath(projectRoot, plan)) {
+            process.stdout.write(`[2] WARN: ${branch}: plan is inside the merged repo but has no branch copy — (needs testing) items left as written; target checkout left clean\n`);
+          } else {
+            const newText = text.replace(/(\(needs testing\))/gi, "(skipped)");
+            writeFileSync(planToRead, newText, "utf8");
+            const count = (text.match(/^\s*[-*]\s+.*\(needs testing\)/gim) || []).length;
+            if (bp && planToRead === bp) {
+              const wt = planWorktree(projectRoot, project, slug);
+              await gitAddWithRetry(wt, relative(wt, planToRead));
+              await gitCommitWithRetry(wt, "-m", `[merge --skip-testing] mark (needs testing) -> (skipped) in ${slug} plan`);
+            }
+            process.stdout.write(`[2] WARNING: ${branch}: ${count} (needs testing) item(s) marked (skipped) — operator override\n`);
           }
-          process.stdout.write(`[2] WARNING: ${branch}: ${count} (needs testing) item(s) marked (skipped) — operator override\n`);
         } else {
           blockers.push(`${branch}: plan has (needs testing) items — finish or mark with explicit note`);
         }
@@ -291,6 +309,11 @@ export async function step3UpdateStatus(planFiles, projectRoot, project, { testR
     const slug = branchSlug(branch);
     const bp = branchPlanPath(projectRoot, project, slug, plan);
     const planToEdit = bp || plan;
+
+    if (!bp && repoRelativePath(projectRoot, plan)) {
+      process.stdout.write(`[3] WARN: ${branch}: plan is inside the merged repo but no branch copy was found under ${planWorktree(projectRoot, project, slug)} — status line skipped; target checkout left clean\n`);
+      continue;
+    }
 
     process.stdout.write(`[3] Updating Current Status for ${branch}\n`);
     const testRef = testRefs[branch] || "";
