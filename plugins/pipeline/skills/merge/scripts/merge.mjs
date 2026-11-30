@@ -18,7 +18,7 @@
  *                  [--target-branch <branch>] [--parent <slug>]
  */
 import { existsSync } from "node:fs";
-import { join, relative, isAbsolute, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -41,6 +41,7 @@ import {
   step3UpdateStatus,
   step6MovePlans,
   step6bArchiveOrphanedPlans,
+  repoRelativePath,
 } from "./plan-files.mjs";
 import { step0bProgress, step9Cleanup } from "./progress.mjs";
 import { readSmokeCommand, step8Smoke } from "./smoke.mjs";
@@ -93,9 +94,10 @@ export async function step7CommitProject(projectDir, branches, { plansDir = null
   if (existsSync(resolvedPlansDir)) {
     // Only stage plansDir when it lives inside projectDir. An external plansDir
     // belongs to a different git repo; staging it from here fails and is not our job.
-    const rel = relative(projectDir, resolvedPlansDir);
-    if (!rel.startsWith("..") && !isAbsolute(rel)) {
-      await gitAddWithRetry(projectDir, resolvedPlansDir);
+    // repoRelativePath returns the on-disk case: a wrong-case add stages nothing.
+    const rel = repoRelativePath(projectDir, resolvedPlansDir);
+    if (rel) {
+      await gitAddWithRetry(projectDir, rel);
     } else {
       logOut(`[7] plansDir '${resolvedPlansDir}' is outside projectDir — skipping git add in project repo`);
     }

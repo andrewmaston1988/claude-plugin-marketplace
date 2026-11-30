@@ -669,6 +669,8 @@ node plugins/pipeline/skills/merge/scripts/merge.mjs \
 
 Plan file paths are read from the pipeline DB row (stored at queue time). `--plans-dir` is used only as a fallback for rows that predate DB-stored paths. Default: `<project-dir>/plans/`.
 
+**Where steps 2 and 3 write.** Both edit the plan's copy in the branch's feature worktree and commit it there: step 2's `--skip-testing` rewrite and step 3's `✓ Merged` status line. A plan that lives inside the merged repo is located by its repo-relative path, resolved through `realpathSync.native` so the path carries the on-disk case git tracks. When such a plan has no branch copy (the worktree is gone, or the branch never carried it), the edit is skipped with a `WARN` and the target checkout is never written. A plan outside the merged repo is edited in place in its own repo. Step 2's read-only definition-of-done check reads an in-repo plan's branch copy too, so a `(needs testing)` item on the branch blocks the merge even when the main checkout's copy has none. Step 7 stages the plans directory by its repo-relative path, in on-disk case, so a plans dir spelled in the wrong case (for example `repos/claude/plans` on a checkout that tracks `repos/Claude/plans`) cannot silently stage nothing.
+
 **Config:**
 
 | Key | Default | Purpose |
