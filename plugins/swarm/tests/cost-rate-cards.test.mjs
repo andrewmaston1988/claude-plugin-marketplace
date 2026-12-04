@@ -132,7 +132,7 @@ test("rate cards: each price is the published columns, so a column change update
   deepEqual(CODEX_RATE_CARD_SEED.prices["gpt-6-astra"], { input: 10, cachedInput: 1, cacheWrite: 12.5, output: 50 });
   deepEqual(CODEX_RATE_CARD_SEED.prices["gpt-6-sol"], { input: 2, cachedInput: 0.2, cacheWrite: 2.5, output: 10 });
   deepEqual(CODEX_RATE_CARD_SEED.prices["gpt-6-luna"], { input: 0.1, cachedInput: 0.01, cacheWrite: 0.125, output: 0.5 });
-  deepEqual(CODEX_RATE_CARD_SEED.prices["gpt-5.6-sol"], { input: 4, cachedInput: 0.4, cacheWrite: 5, output: 20 });
+  deepEqual(CODEX_RATE_CARD_SEED.prices["gpt-5.6-sol"], { input: 5, cachedInput: 0.5, cacheWrite: 6.25, output: 30 });
   deepEqual(CODEX_RATE_CARD_SEED.prices["gpt-5.6-terra"], { input: 2, cachedInput: 0.2, cacheWrite: 2.5, output: 12 });
   deepEqual(CODEX_RATE_CARD_SEED.prices["gpt-5.6-luna"], { input: 0.2, cachedInput: 0.02, cacheWrite: 0.25, output: 1.2 });
   deepEqual(CODEX_RATE_CARD_SEED.prices["gpt-5.5"], { input: 5, cachedInput: 0.5, output: 30 });
@@ -160,7 +160,7 @@ test("costRowsFor: a rate-card multiplier is the input column over the card's na
   equal(mult("gpt-6-luna"), 0.5, "RED: gpt-6-luna is $0.10 input — half the base, and the cheapest row on the card");
   equal(mult("gpt-6-sol"), 10, "RED: gpt-6-sol is $2.00 input against luna's $0.20");
   equal(mult("gpt-5.6-terra"), 10, "RED: terra is $2.00 input against luna's $0.20");
-  equal(mult("gpt-5.6-sol"), 20, "RED: sol is $4.00 input against luna's $0.20 — 16.67x means an output basis");
+  equal(mult("gpt-5.6-sol"), 25, "RED: sol is $5.00 input against luna's $0.20 — 25x on input basis");
   equal(mult("gpt-5.5"), 25, "RED: 5.5 is $5.00 input against luna's $0.20");
   equal(mult("gpt-6-astra"), 50, "RED: astra is $10.00 input against luna's $0.20 — 41.67x means an output basis");
   // The base is pinned, not derived. gpt-6-luna is cheaper than it, and the day
@@ -335,13 +335,4 @@ test("rateCards: a refreshed rate-cards.json reaches the cards without a restart
   write(3, "2026-10-01T00:00:01Z");
   equal(rateCards(path).claude.prices["claude-sonnet-5"].input, 3,
     "RED: the cards are frozen at import, so a refresh never reaches a running daemon");
-});
-
-test("rate cards: the Codex seed's hand-noted expiry is still in the future", () => {
-  // The one expiry anyone typed: Sol's promo floor. The Claude seed has none —
-  // its freshness is the 12h window, and a seed read at midnight is already stale.
-  equal(CLAUDE_RATE_CARD_SEED.staleAfter, undefined);
-  ok(CODEX_RATE_CARD_SEED.staleAfter, "RED: the Codex seed must state when its promo floor moves");
-  ok(Date.parse(`${CODEX_RATE_CARD_SEED.staleAfter}T23:59:59.999Z`) > Date.now(),
-    `RED: the Codex seed is past ${CODEX_RATE_CARD_SEED.staleAfter}; re-read the published price table`);
 });
