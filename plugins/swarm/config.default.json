@@ -30,6 +30,9 @@
     },
     "cursor": {
       "enabled": false
+    },
+    "antigravity": {
+      "enabled": false
     }
   },
   "concurrency": 4,

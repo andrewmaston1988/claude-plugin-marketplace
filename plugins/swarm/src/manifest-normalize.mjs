@@ -65,6 +65,10 @@ export function normalizeTasks(rawTasks, { cwd, resultsDir, cfg, defaultTimeoutM
     const message = `config: ${overlapMessage(overlap)}`;
     if (!errors.includes(message)) errors.push(message);
   }
+  const isEffortInModelId = (p) => {
+    if (!p) return false;
+    try { return providerRegistry.get(p)?.effortInModelId === true; } catch { return false; }
+  };
   const pluginLines = new Set();
   return rawTasks.map((t) => {
     const l = label(t);
@@ -115,7 +119,7 @@ export function normalizeTasks(rawTasks, { cwd, resultsDir, cfg, defaultTimeoutM
             if (fallbackProvider) {
               // The effort pinned for the primary is sent to the fallback too, so it
               // must satisfy whatever the fallback's own provider declares.
-              if (resolvedEffort !== undefined) {
+              if (resolvedEffort !== undefined && !isEffortInModelId(fallbackProvider)) {
                 validateEffort(t.fallbackModel, fallbackProvider, resolvedEffort,
                   declaredEfforts(t.fallbackModel, fallbackProvider, cache), `${l} fallback`, errors);
               }
@@ -166,7 +170,9 @@ export function normalizeTasks(rawTasks, { cwd, resultsDir, cfg, defaultTimeoutM
     // `"isolation": "worktree"`, landing the leaf at its tree root instead of its depth.
     let checkoutToplevel;
     let branchScope;
-    if (!isCompute && !isManifest && !isIntegrate && (runnerCanEdit({ ...t, provider }, providerRegistry) ?? hasWriteTools(t.allowedTools))) {
+    const primaryCanEdit = !isCompute && !isManifest && !isIntegrate
+      && (runnerCanEdit({ ...t, provider }, providerRegistry) ?? hasWriteTools(t.allowedTools));
+    if (primaryCanEdit) {
       const top = repoTop(originalCwd);
       if (!top) {
         errors.push(
@@ -179,8 +185,14 @@ export function normalizeTasks(rawTasks, { cwd, resultsDir, cfg, defaultTimeoutM
         // that is what naming it means, so the author owns the collision.
         if (!t.branch) branchScope = runScopeKey(resultsDir);
       }
+    } else if (!isCompute && !isManifest && !isIntegrate && provider && fallbackProvider
+      && runnerCanEdit({ ...t, provider: fallbackProvider }, providerRegistry) === true) {
+      errors.push(
+        `${l}: read-only primary (${provider}) cannot fall back to always-writer provider '${fallbackProvider}' — ` +
+        `the leaf has no scheduler worktree to isolate fallback edits; seat a writer primary or pick a non-writer fallback`
+      );
     }
-    if (mcpOff.length && provider === "cursor") {
+    if (mcpOff.length && (provider === "cursor" || provider === "antigravity")) {
       const problems = providerRegistry.get(provider).validateTask({ model: t.model, mcpOff, originalCwd, checkoutToplevel });
       errors.push(...problems.map((problem) => `${l}: ${problem}`));
     }
@@ -217,7 +229,7 @@ export function normalizeTasks(rawTasks, { cwd, resultsDir, cfg, defaultTimeoutM
       // refusals were judged on — the plan you approve is the one that ran. An
       // agentless node has no leaf to carry it; the shape gate refuses it there.
       ...(!isCompute && !isManifest && !isIntegrate && t.role !== undefined && { role: t.role }),
-      effort: isCompute || isManifest || isIntegrate ? undefined : provider === "cursor" ? t.effort : resolvedEffort,
+      effort: isCompute || isManifest || isIntegrate ? undefined : isEffortInModelId(provider) ? t.effort : resolvedEffort,
       // An authored list wins whole. The default is filled in HERE — not appended at
       // dispatch — so the snapshot and the leaf's own result record the list it got.
       allowedTools: isCompute || isManifest || isIntegrate ? "" : t.allowedTools || defaultToolsFor(provider,

@@ -223,8 +223,29 @@ test("row 8: a Cursor id missing from a non-empty roster warns and still passes"
   deepEqual(listed.warnings, []);
 });
 
-test("row 8: an empty Ollama, Codex or Cursor roster is silent", () => {
-  for (const provider of ["ollama", "codex", "cursor"]) {
+test("row 8: an Antigravity id missing from a non-empty roster warns and still passes", () => {
+  const provider = "antigravity";
+  const errors = [];
+  const warnings = [];
+  checkModelIdentity({
+    model: "gemini-4-argon-low", provider, cache: [{ provider, model: "gemini-4-hydrogen-low" }],
+    label: "task 'x'", errors, warnings, now: NOW,
+  });
+  deepEqual(errors, []);
+  equal(warnings.length, 1);
+  ok(warnings[0].includes("swarm models") && warnings[0].includes("banked antigravity roster"), warnings[0]);
+
+  const listed = { errors: [], warnings: [] };
+  checkModelIdentity({
+    model: "gemini-4-hydrogen-low", provider, cache: [{ provider, model: "gemini-4-hydrogen-low" }],
+    label: "task 'x'", ...listed, now: NOW,
+  });
+  deepEqual(listed.errors, []);
+  deepEqual(listed.warnings, []);
+});
+
+test("row 8: an empty Ollama, Codex, Cursor or Antigravity roster is silent", () => {
+  for (const provider of ["ollama", "codex", "cursor", "antigravity"]) {
     const errors = [];
     const warnings = [];
     checkModelIdentity({ model: "typo-model", provider, cache: [], label: "task 'x'", errors, warnings, now: NOW });

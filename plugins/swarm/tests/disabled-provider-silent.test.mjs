@@ -315,3 +315,47 @@ test("cursor usage: disabled, usage, quota, cost and refresh-prices request no c
     ok(!/cursor/i.test(r.text), `${args.join(" ")}: cursor disabled, but output names it:\n${r.text}`);
   }
 });
+
+// ── antigravity: disabled spawns nothing and opens no socket ────────────────
+const ANTIGRAVITY_TASK = { id: "agy-off", provider: "antigravity", model: "gemini-4-hydrogen-low", prompt: "hi", cwd: tmpdir() };
+
+async function runAntigravityLeaf(cfg) {
+  const spawned = [], sockets = [], fetched = [];
+  const realConnect = net.Socket.prototype.connect;
+  const realFetch = globalThis.fetch;
+  net.Socket.prototype.connect = function (...a) { sockets.push(a); throw new Error("socket must not open"); };
+  globalThis.fetch = async (url) => { fetched.push(String(url)); throw new Error("fetch must not run"); };
+  try {
+    const io = { now: () => Date.now(), env: process.env, spawn: (...a) => { spawned.push(a); throw new Error("spawn must not run"); } };
+    const result = await runTask({ ...ANTIGRAVITY_TASK }, "hi", cfg, io, null, {}, { providerRegistry: defaultProviderRegistry() });
+    return { result, spawned, sockets, fetched };
+  } finally {
+    net.Socket.prototype.connect = realConnect;
+    globalThis.fetch = realFetch;
+  }
+}
+
+test("antigravity: registered, shipped disabled without path, and absent from the enabled list by default", () => {
+  const reg = defaultProviderRegistry();
+  equal(reg.get("antigravity").id, "antigravity");
+  const shipped = JSON.parse(readFileSync(new URL("../config.default.json", import.meta.url), "utf8"));
+  equal(shipped.providers.antigravity.enabled, false);
+  equal(Object.hasOwn(shipped.providers.antigravity, "path"), false);
+  ok(!enabledProviderIds({}, reg).includes("antigravity"));
+});
+
+test("antigravity: disabled, a leaf is refused before any process, socket or request", async () => {
+  for (const cfg of [{}, { providers: { antigravity: { enabled: false } } }]) {
+    const { result, spawned, sockets, fetched } = await runAntigravityLeaf(cfg);
+    equal(result.ok, false);
+    ok(/provider 'antigravity' is disabled/.test(result.output), `wrong refusal: ${result.output}`);
+    deepEqual(spawned, [], "a disabled antigravity spawned a process");
+    deepEqual(sockets, [], "a disabled antigravity opened a socket");
+    deepEqual(fetched, [], "a disabled antigravity made a request");
+  }
+});
+
+test("antigravity: enabled, the refusal is gone — so the disabled case above is the flag's doing", async () => {
+  const { result } = await runAntigravityLeaf({ providers: { antigravity: { enabled: true } } });
+  ok(!/is disabled/.test(result.output), `still refused as disabled: ${result.output}`);
+});

@@ -1,0 +1,5 @@
+{"event":"init","conversation_id":"00000000-0000-4000-8000-000000000001","init":{"model":"gemini-4-hydrogen-low","cwd":"/repo","tools":["read_file","write_file","run_command"],"permission_mode":"request-review"}}
+{"event":"step_update","step_update":{"conversation_id":"00000000-0000-4000-8000-000000000001","step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"step_update","step_update":{"conversation_id":"00000000-0000-4000-8000-000000000001","step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"PONG"}}
+{"event":"step_update","step_update":{"conversation_id":"00000000-0000-4000-8000-000000000001","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"\n","duration_seconds":1.86,"usage":{"input_tokens":20269,"output_tokens":18,"thinking_tokens":15,"cache_read_tokens":0,"total_tokens":20287}}}
+{"event":"result","result":{"conversation_id":"00000000-0000-4000-8000-000000000001","status":"SUCCESS","response":"PONG\n","duration_seconds":1.93,"num_turns":1,"usage":{"input_tokens":20269,"output_tokens":18,"thinking_tokens":15,"cache_read_tokens":0,"total_tokens":20287}}}
