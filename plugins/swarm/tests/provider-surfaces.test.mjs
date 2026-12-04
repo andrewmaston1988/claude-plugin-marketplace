@@ -27,6 +27,8 @@ import { costView } from "../src/cost-view.mjs";
 import { identityLabel } from "../statusline/swarm-statusline.mjs";
 import { buildCursorArgs } from "../src/cursor.mjs";
 import { parseCursorStream } from "../src/cursor-stream.mjs";
+import { buildAntigravityArgs } from "../src/antigravity.mjs";
+import { parseAntigravityStream } from "../src/antigravity-stream.mjs";
 import { createRunnerParser } from "../src/stream.mjs";
 
 function config(root) {
@@ -326,6 +328,60 @@ test("cursor crosses registry, roster, manifest, runner and parser surfaces", as
     equal(parsed.answer.trim(), "APPLE");
     ok(parsed.sessionId, "the parser carries the session id for a re-ask");
     ok(createRunnerParser("cursor"), "the cursor parser is registered by its module");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+// Antigravity is a real opt-in provider: crosses registry, roster, manifest, runner, and parser.
+test("antigravity crosses registry, roster, manifest, runner and parser surfaces", async () => {
+  const home = mkdtempSync(join(tmpdir(), "swarm-antigravity-surfaces-"));
+  const root = join(home, "repo");
+  mkdirSync(root, { recursive: true });
+  spawnSync("git", ["init", "-q"], { cwd: root, windowsHide: true });
+  const manifest = join(root, "manifest.json");
+  writeFileSync(manifest, JSON.stringify({ resultsDir: join(home, "run"), tasks: [{ id: "write", provider: "antigravity", model: "gemini-4-hydrogen-low", prompt: "write" }] }));
+  const env = { ...process.env, SWARM_HOME: home, HOME: home, USERPROFILE: home };
+  const registry = defaultProviderRegistry();
+  const cfg = { providers: { antigravity: { enabled: true, allowedRoots: [root] } }, concurrency: 1 };
+  try {
+    equal(registry.get("antigravity").enabled({}), false);
+    equal(registry.get("antigravity").enabled(cfg), true);
+
+    writeRosterEntry("antigravity", { hydratedAt: Date.now(), source: null, models: [
+      { provider: "antigravity", model: "gemini-4-hydrogen-low" },
+      { provider: "antigravity", model: "gemini-4-neon-high" },
+    ] }, env);
+    const lines = [];
+    await cmdModels([], { cfg, env, registry, fetchImpl: async () => ({ ok: true }), write: (line) => lines.push(line) });
+    ok(lines.some((line) => line.includes("gemini-4-hydrogen-low")), lines.join("\n"));
+
+    const hidden = [];
+    await cmdModels([], { cfg: { ...cfg, providers: {} }, env, registry, fetchImpl: async () => ({ ok: true }), write: (line) => hidden.push(line) });
+    ok(!hidden.some((line) => line.includes("gemini-4-hydrogen-low")), hidden.join("\n"));
+
+    const cached = rosterModels(readRosterEnvelope(env).providers);
+    const plan = loadManifest(manifest, cfg, root, { providerRegistry: registry, cache: cached });
+    equal(plan.tasks[0].provider, "antigravity");
+
+    const dispatch = createDispatchRegistry({ providerRegistry: registry });
+    const runner = dispatch.runnerRegistry.get("antigravity");
+    ok(runner, "the antigravity runner is registered from its provider");
+    equal(runner.canEditFiles({ allowedTools: [] }), true);
+
+    const task = { provider: "antigravity", model: "gemini-4-hydrogen-low", prompt: "hi" };
+    const argv = buildAntigravityArgs(task, { sessionId: null });
+    equal(argv[argv.indexOf("--model") + 1], "gemini-4-hydrogen-low");
+    ok(argv.includes("-p") && argv.includes("--sandbox") && argv.includes("--disable-slash-commands"), argv.join(" "));
+    for (const flag of ["--mode", "--dangerously-skip-permissions"]) ok(!argv.includes(flag), flag);
+    const resumed = buildAntigravityArgs(task, { sessionId: "c-1" });
+    equal(resumed[resumed.indexOf("--resume") + 1], "c-1");
+
+    const print = readFileSync(new URL("./fixtures/antigravity/print.stdout", import.meta.url), "utf8");
+    const parsed = parseAntigravityStream(print);
+    equal(parsed.answer.trim(), "PONG");
+    ok(parsed.sessionId, "the parser carries the conversation id for a re-ask");
+    ok(createRunnerParser("antigravity"), "the antigravity parser is registered by its module");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

@@ -13,7 +13,7 @@ The arguments are: $ARGUMENTS
 
 **Not configured yet** — no `~/.swarm/config.json`, or no `allowedRoots` in it: read [references/setup.md](references/setup.md) and run `/swarm:swarm setup` before anything below, because until the roots are written nothing dispatches and every command here refuses.
 
-Swarm runs work in headless provider sessions on models this session isn't using — one leaf or many. Its widest shape turns one session into a group (independent perspectives, redundant attempts, diverse-lens judging), but a single delegated leaf is a first-class use: the engine is how you spend someone else's context and budget instead of your own. Enabled providers supply capable alternative models (including Ollama `:cloud`, opt-in Codex and Cursor) alongside Claude tiers, at interactive speed. You author a JSON manifest (the same authoring act as writing a Workflow script); the engine runs the dependency graph in the background and compresses results through a digest so raw output never floods your context.
+Swarm runs work in headless provider sessions on models this session isn't using — one leaf or many. Its widest shape turns one session into a group (independent perspectives, redundant attempts, diverse-lens judging), but a single delegated leaf is a first-class use: the engine is how you spend someone else's context and budget instead of your own. Enabled providers supply capable alternative models (including Ollama `:cloud`, opt-in Codex, Cursor and Antigravity) alongside Claude tiers, at interactive speed. You author a JSON manifest (the same authoring act as writing a Workflow script); the engine runs the dependency graph in the background and compresses results through a digest so raw output never floods your context.
 
 **Core principle:** the smarts live in the plan and the leaves; the plumbing has none. A manifest you could not defend line by line is a manifest you should not dispatch.
 
@@ -220,7 +220,7 @@ The red flags above are about a *healthy* run. The other failure class (2026-07-
     "prompt": "…",
     "provider": "ollama", "model": "glm-5.2:cloud",                  // required; the full model id (claude-opus-5, never "opus")
     "effort": "medium",                        // optional; defaults to the model's declared default or medium; validated when the provider declares levels
-    "allowedTools": "Read,Grep,Glob",          // allow-list only; see manifest-fields.md for limits. Default: Claude/Ollama get Read,Grep,Glob,Skill plus the machine's MCP servers, minus `mcp.off` unless the repo's `projects[].mcp.on` or the task's own allowedTools turns one back on; Codex gets Read,Grep,Glob.
+    "allowedTools": "Read,Grep,Glob",          // allow-list only; see manifest-fields.md for limits. Default: Claude/Ollama get Read,Grep,Glob,Skill plus the machine's MCP servers, minus `mcp.off` unless the repo's `projects[].mcp.on` or the task's own allowedTools turns one back on; Codex and Antigravity get Read,Grep,Glob.
                                                // Explicit lists replace the default (name MCP servers literally, e.g. mcp__scout); returns always adds StructuredOutput.
     "cwd": "C:/code/somerepo",                 // default: the top-level cwd; relative resolves against it
     "workspace": "feat",                       // optional, writers only: the name of a tree SHARED with

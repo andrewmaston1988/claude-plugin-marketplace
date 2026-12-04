@@ -170,3 +170,17 @@ test("costView's chip fields reach the Cost screen: the elder is chipped and the
   assert.ok(html.includes("[superseded by claude-sonnet-5-5]"), html);
   assert.match(html, /needs grades — newer generation of claude-sonnet-5/);
 });
+
+test("Cost switcher flags iconsOnly on 4+ providers (hidden on phone, kept on desktop) and leaves <=3 labelled", () => {
+  const { costScreen } = loadPerfViews();
+  const captured = [];
+  const seg = (views, active, opts) => { captured.push({ views, opts }); return ""; };
+  const h = { ...H, seg };
+  costScreen({ sections: ["claude", "codex", "ollama"].map((p) => section(p, [srow("m", 1)])) }, h, "claude");
+  assert.equal(captured[0].opts?.iconsOnly, false);
+  costScreen({ sections: ["antigravity", "claude", "codex", "cursor", "ollama"].map((p) => section(p, [srow("m", 1)])) }, h, "antigravity");
+  assert.equal(captured[1].opts?.iconsOnly, true);
+  assert.deepEqual(captured[1].views.map((v) => v.label), ["antigravity", "claude", "codex", "cursor", "ollama"]);
+  assert.deepEqual(captured[1].views.map((v) => v.title), ["antigravity", "claude", "codex", "cursor", "ollama"]);
+  assert.ok(captured[1].views.every((v) => v.icon.includes('class="plogo"') && v.icon.includes('role="img"')));
+});

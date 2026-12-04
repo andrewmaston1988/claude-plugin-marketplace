@@ -226,15 +226,26 @@
       spread: s.spread.filter((r) => !r.supersededBy),
     })).filter((s) => s.points.length || s.spread.length);
   }
+  function costSwitcher(sections, activeIndex, { enc, seg }) {
+    const iconsOnly = sections.length >= 4;
+    return seg(sections.map((s) => {
+      const id = name(s);
+      return {
+        label: id,
+        ...(iconsOnly ? { title: id } : {}),
+        href: `#/cost/${enc(id)}`,
+        icon: providerLogo(id, iconsOnly ? { label: id } : {}),
+      };
+    }), activeIndex, { iconsOnly });
+  }
   function costScreen(data, h, pick) {
-    const { enc, seg } = h;
     const sections = costSections(data);
     if (!sections.length) return noCost();
     const section = sections.find((s) => name(s) === pick) || sections[0];
     // One page per provider, switched like Performance's views — multipliers never
     // compare across providers. The card names this provider's best value; without
     // one it says why, never the cheapest instead.
-    const switcher = seg(sections.map((s) => ({ label: name(s), href: `#/cost/${enc(name(s))}`, icon: providerLogo(name(s)) })), sections.indexOf(section));
+    const switcher = costSwitcher(sections, sections.indexOf(section), h);
     return switcher + costSection(section, data, h);
   }
 
@@ -242,10 +253,9 @@
   // phone's switcher can only show one. The switcher still renders (desktop.css hides
   // it) so both screens share this markup and its tests.
   function costAll(data, h) {
-    const { enc, seg } = h;
     const sections = costSections(data);
     if (!sections.length) return noCost();
-    const switcher = seg(sections.map((s) => ({ label: name(s), href: `#/cost/${enc(name(s))}`, icon: providerLogo(name(s)) })), 0);
+    const switcher = costSwitcher(sections, 0, h);
     return switcher + `<div class="costgrid">${sections.map((s) => `<div class="costcol">${costSection(s, data, h)}</div>`).join("")}</div>`;
   }
 

@@ -23,7 +23,13 @@ test("provider logo files match the pinned artwork hashes", () => {
 test("logos script runs in a VM and embeds the stored marks", () => {
   const script = logosScript();
   assert.ok(loadLogos().providerLogo);
-  assert.ok(script.includes(JSON.stringify({ claude: originals.claude, codex: originals.codex, ollama: originals.ollama, cursor: readFileSync(new URL("cursor.svg", dir), "utf8") })));
+  assert.ok(script.includes(JSON.stringify({
+    claude: originals.claude,
+    codex: originals.codex,
+    ollama: originals.ollama,
+    cursor: readFileSync(new URL("cursor.svg", dir), "utf8"),
+    antigravity: readFileSync(new URL("antigravity.svg", dir), "utf8"),
+  })));
 });
 
 test("Cursor chip preserves the scaled eight facets and disc", () => {
@@ -155,4 +161,42 @@ test("dashboard declares a dark-only colour scheme so forced dark mode leaves th
   // Brave/Chrome auto-dark repaints the black Ollama mark white on its white disc unless the page opts out.
   const page = readFileSync(new URL("../src/serve/page.html", import.meta.url), "utf8");
   assert.ok(page.includes(`<meta name="color-scheme" content="dark">`), "page.html must declare <meta name=\"color-scheme\" content=\"dark\">");
+});
+
+test("Antigravity SVG, chip, coin, 5-provider stack, and setup/manifest docs match contract", () => {
+  const svg = readFileSync(new URL("antigravity.svg", dir), "utf8");
+  assert.match(svg, /viewBox="0 0 256 256"/);
+  assert.match(svg, /<linearGradient/);
+  assert.doesNotMatch(svg, /<circle/i);
+  assert.doesNotMatch(svg, /<filter/i);
+
+  const logos = loadLogos();
+  const a1 = logos.providerLogo("antigravity");
+  const a2 = logos.providerLogo("antigravity");
+  assert.match(a1, /url\(#ag_b_\d+\)/);
+  assert.notEqual(a1.match(/id="(ag_b_\d+)"/)?.[1], a2.match(/id="(ag_b_\d+)"/)?.[1], "repeated logos must not collide on gradient ids");
+  const chip = logos.providerLogo("antigravity", { chip: true });
+  assert.match(chip, /<circle[^>]*fill="#1a2b4d"[^>]*stroke="#4285F4"/);
+  assert.match(chip, /translate\(8 8\) scale\(0\.1875\)/);
+  assert.doesNotMatch(chip, /<filter/i);
+
+  const page = readFileSync(new URL("../src/serve/page.html", import.meta.url), "utf8");
+  assert.match(page, /--p-antigravity:#4285f4/);
+  assert.match(page, /\.pchip\.antigravity\s*\{\s*--pc:var\(--p-antigravity\)/);
+  assert.match(page, /\.coins\.antigravity svg\s*\{\s*filter:hue-rotate\(195deg\) saturate\(\.9\)/);
+
+  const stack = page.match(/const stack = \(r\) =>[^\n]+/)[0];
+  const ctx = { window: { swarmLogos: logos }, done: true, esc: (s) => s };
+  const html = vm.runInNewContext(`${stack}\nstack({ providerTokens: { claude: 5, codex: 4, ollama: 3, cursor: 2, antigravity: 1 } })`, ctx);
+  assert.equal((html.match(/class="plogo pdisc"/g) || []).length, 5);
+
+  const setup = readFileSync(new URL("../skills/swarm/references/setup.md", import.meta.url), "utf8");
+  assert.match(setup, /defaultProviderRegistry\(\)/);
+  assert.match(setup, /antigravity/);
+  assert.match(setup, /providers\.antigravity\.enabled/);
+
+  const fields = readFileSync(new URL("../skills/swarm/manifest-fields.md", import.meta.url), "utf8");
+  for (const token of ["antigravity", "Codex and Antigravity get `Read,Grep,Glob`", "settings.env", "contextWindow", "writeRoots", "mcp_config.json", "--json-schema", "read_file"]) {
+    assert.ok(fields.includes(token), `manifest-fields.md missing ${token}`);
+  }
 });

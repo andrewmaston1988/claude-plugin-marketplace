@@ -21,9 +21,9 @@ export function mcpTools(_read = () => readFileSync(join(homedir(), ".claude.jso
   } catch { return []; }
 }
 
-// Per runner: off bypass permissions an unlisted tool is DENIED, so a claude-CLI leaf keeps Skill and the MCP servers; Codex gets the trio alone.
+// Per runner: off bypass permissions an unlisted tool is DENIED, so a claude-CLI leaf keeps Skill and the MCP servers; Codex and Antigravity get the trio alone.
 export function defaultToolsFor(provider, mcp = []) {
-  return provider === "codex" ? DEFAULT_TOOLS : [DEFAULT_TOOLS, "Skill", ...mcp].join(",");
+  return provider === "codex" || provider === "antigravity" ? DEFAULT_TOOLS : [DEFAULT_TOOLS, "Skill", ...mcp].join(",");
 }
 
 const toolNames = (allowedTools) => String(allowedTools || "")

@@ -381,10 +381,13 @@ export function createLaunch(ctx) {
             model: task.fallbackModel,
             ...(task.fallbackProvider !== undefined && { provider: task.fallbackProvider }),
           };
-          let next, rejected;
+          let next, nextAdapter, rejected;
           try {
             next = ctx.resolvedIdentity(target);
-            const problems = ctx.providerRegistry.get(next.provider).validateTask({ ...task, ...next }, { config: cfg, task });
+            nextAdapter = ctx.providerRegistry.get(next.provider);
+            const nextTask = { ...task, ...next };
+            if (nextAdapter?.effortInModelId) delete nextTask.effort;
+            const problems = nextAdapter.validateTask(nextTask, { config: cfg, task: nextTask });
             if (problems?.length) rejected = problems.join("; ");
           } catch (e) {
             rejected = e.message;
@@ -404,6 +407,7 @@ export function createLaunch(ctx) {
             });
             task.model = next.model;
             task.provider = next.provider;
+            if (nextAdapter?.effortInModelId) delete task.effort;
             ctx.attempts.set(task.id, 0);
             ctx.scheduleRetry(task, 10, `↯ fallback → ${task.provider}/${task.model}`);
             return task.id;

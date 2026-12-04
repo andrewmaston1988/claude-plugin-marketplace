@@ -262,12 +262,12 @@ test("costUnitLabel: each list is labelled in its own unit, naming its own base"
 });
 
 test("COST_PROVIDERS: one entry per provider with a cost source, Ollama's meter first", () => {
-  deepEqual(COST_PROVIDERS, ["ollama", "codex", "claude"]);
+  deepEqual(COST_PROVIDERS, ["ollama", "codex", "claude", "antigravity"]);
 });
 
 test("costSections: one section per provider, never a merged list", () => {
   const sections = costSections({ providers: COST_PROVIDERS, snaps: collidingSnaps(), models: { codex: ["gpt-5.6-sol"] } });
-  deepEqual(sections.map((s) => s.provider), ["ollama", "codex", "claude"], "a provider with no source still gets a section");
+  deepEqual(sections.map((s) => s.provider), ["ollama", "codex", "claude", "antigravity"], "a provider with no source still gets a section");
   ok(sections.every((s) => s.rows.every((r) => (r.provider || "ollama") === s.provider)),
     "RED: one provider's rows landed in another's section");
   ok(sections.every((s) => typeof s.unit === "string" && s.unit.length), "every section states its own unit");
@@ -335,4 +335,18 @@ test("rateCards: a refreshed rate-cards.json reaches the cards without a restart
   write(3, "2026-10-01T00:00:01Z");
   equal(rateCards(path).claude.prices["claude-sonnet-5"].input, 3,
     "RED: the cards are frozen at import, so a refresh never reaches a running daemon");
+});
+
+test("antigravity rate card: effort-suffixed ids and empty-roster defaultModels rank in isolated costDomain", () => {
+  const empty = costRowsFor("antigravity");
+  deepEqual(empty.map((r) => r.model), ["gemini-4-hydrogen-medium", "gemini-4-neon-medium", "gemini-4-carbon-medium"]);
+  equal(empty.find((r) => r.model === "gemini-4-hydrogen-medium").mult, 0.5);
+  equal(empty.find((r) => r.model === "gemini-4-neon-medium").mult, 1);
+  ok(Math.abs(empty.find((r) => r.model === "gemini-4-carbon-medium").mult - 4 / 3) < 1e-9);
+  ok(empty.every((r) => r.costDomain === "antigravity:published-price-relative"));
+
+  const populated = costRowsFor("antigravity", { models: ["gemini-4-hydrogen-low", "gemini-4-carbon-high"] });
+  equal(populated.find((r) => r.model === "gemini-4-hydrogen-low").mult, 0.5);
+  equal(populated.find((r) => r.model === "gemini-4-neon-medium").mult, 1);
+  ok(Math.abs(populated.find((r) => r.model === "gemini-4-carbon-high").mult - 4 / 3) < 1e-9);
 });

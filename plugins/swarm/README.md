@@ -1,7 +1,7 @@
 # swarm — alternative-model fan-out engine
 
 A Claude Code session authors a JSON manifest; swarm dispatches each task via the enabled
-provider registry — capable Ollama `:cloud` models, opt-in Codex app-server and Cursor Agent models, or Claude
+provider registry — capable Ollama `:cloud` models, opt-in Codex app-server, Cursor Agent and Antigravity CLI models, or Claude
 models via plain `claude -p` — runs the dependency graph in the background, and compresses
 results through a digest so the session never swallows raw output.
 
@@ -133,7 +133,7 @@ keep the full built-in set.
 
 **Requirements:** Node and `claude` on PATH for Claude leaves. Ollama `:cloud` rows need a
 recent Ollama with `/api/experimental/model-recommendations` (~v0.23+); Codex rows are opt-in
-and need the configured `codex` app-server command. Cursor is opt-in under `providers.cursor.enabled`; its Agent CLI must be installed and signed in. Writer leaves need `Shell(git)` in `permissions.allow` in `~/.cursor/cli-config.json` (swarm never passes `--force`). See [setup](skills/swarm/references/setup.md) for its catalog and usage cookie. Cursor leaves always require a worktree and reject unsupported settings, effort, context windows and narrower write roots; see [manifest fields](skills/swarm/manifest-fields.md).
+and need the configured `codex` app-server command. Cursor is opt-in under `providers.cursor.enabled`; its Agent CLI must be installed and signed in. Writer leaves need `Shell(git)` in `permissions.allow` in `~/.cursor/cli-config.json` (swarm never passes `--force`). See [setup](skills/swarm/references/setup.md) for its catalog and usage cookie. Cursor leaves always require a worktree and reject unsupported settings, effort, context windows and narrower write roots; see [manifest fields](skills/swarm/manifest-fields.md). Antigravity is opt-in under `providers.antigravity.enabled`; install the `agy` CLI and run `agy` once to sign in. Discovery seats the 11 first-party Gemini 4 ids (`gemini-4-{neon,carbon,hydrogen}-{low,medium,high,xhigh}`), every leaf runs under `--sandbox --disable-slash-commands` in a scheduler worktree, and usage reads natively via `agy usage --json` (5h + weekly Gemini pool; no cookie). Ambient Antigravity MCP servers and workspace rules still load (overlapping `mcp.off` entries are refused).
 
 ## Install
 
@@ -626,10 +626,10 @@ Transient failures recover in-run; temporal ones fail fast with the recovery nam
   reading — the last good one, past its cache TTL because a refresh failed or the endpoint's
   own `Retry-After` hold is armed — warns and proceeds too (naming the hold's end and that
   there is nothing to fix, when a hold is armed): it is the last number anyone saw, not
-  evidence the account is out; the Codex preflight treats stale exhausted readings the same
+  evidence the account is out; the Codex and Antigravity preflights treat stale exhausted readings the same
   way. Best-effort — any endpoint failure
   and the run proceeds. `"quotaPreflight": false` skips every provider's usage preflight,
-  including Codex.
+  including Codex and Antigravity.
 - **Memory pressure parks, it doesn't fail.** Below `minFreeMemMb` (2048) a pending leaf
   waits (`retrying`, unlimited); below `valveFreeMemMb` (1024) with >1 leaf running, the
   engine stops its own newest leaf (classified `memory`, not a failure). Both redrive once
@@ -787,9 +787,9 @@ dominated. Badges never appear on leaf/run rows (the terminal keeps its plain `$
 
 ### Rate cards — pulled, not typed
 
-Ollama's list is *measured* from its weekly meter. Codex's and Claude's are *published*, and
+Ollama's list is *measured* from its weekly meter. Codex's, Claude's, and Antigravity's (Gemini API) are *published*, and
 swarm reads them off the vendors' own pricing pages rather than anyone transcribing a
-number: both serve markdown at `<page URL>.md`, so a refresh is a table parse.
+number: OpenAI and Anthropic serve markdown at `<page URL>.md` and Google serves Markdoc at `ai.google.dev/gemini-api/docs/pricing.md.txt`, so a refresh is a table parse.
 
 ```bash
 swarm refresh-prices             # re-read the enabled providers' tables, bank them at ~/.swarm/rate-cards.json

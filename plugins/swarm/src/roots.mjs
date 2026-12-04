@@ -21,3 +21,9 @@ export function isUnderRoot(dir, root, { _path = nodePath } = {}) {
   // which matches no descendant.
   return d === r || d.startsWith(r.endsWith(_path.sep) ? r : r + _path.sep);
 }
+
+// win32 absolute (C:\ or C:/) or POSIX absolute (/…). resolve() would otherwise
+// glue a drive-letter path onto cwd.
+export function isAbsoluteish(p) {
+  return /^[A-Za-z]:[\\/]/.test(p) || p.startsWith("/") || p.startsWith("\\");
+}

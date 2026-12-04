@@ -222,6 +222,7 @@ export function createCursorProviderAdapter(options = {}) {
   return {
     id: "cursor",
     runnerId: "cursor",
+    effortInModelId: true,
     runner: cursorRunner(options),
     enabled: (config) => providerConfig(config, "cursor").enabled === true,
     validateTask(task, context = {}) {

@@ -373,3 +373,14 @@ test("cursor: its section is its own — never floored against Ollama's meter", 
   notEqual(costUnitLabel("cursor"), costUnitLabel("ollama"), "RED: the cursor list is read in the ollama meter unit");
   match(costUnitLabel("cursor"), /%/, "the unit names the pool percentage");
 });
+
+test("antigravity: its costSections entry stays isolated from Ollama and Claude", () => {
+  const [ollama, antigravity] = costSections({
+    providers: ["ollama", "antigravity"],
+    snaps: [snap(1, [seg("m:cloud", 400, 90)], 50)],
+    models: { antigravity: ["gemini-4-hydrogen-low", "gemini-4-carbon-high"] },
+  });
+  ok(ollama.rows.every((r) => r.provider === "ollama"));
+  ok(antigravity.rows.every((r) => r.provider === "antigravity"));
+  match(costUnitLabel("antigravity"), /gemini-4-neon-medium = 1x/);
+});

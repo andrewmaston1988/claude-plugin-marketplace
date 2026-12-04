@@ -21,6 +21,7 @@ export const USAGE = `usage: swarm.mjs <command>
   ollama-usage [--cookie '<value>']   ollama.com :cloud weekly-allowance meter (exit 1 when exhausted)
   cursor-usage [--cookie '<value>']   save a Cursor Cookie header and read its account pool
   usage --provider cursor    Cursor account pool: % of the billing cycle, shared with the editor (account-wide); reads its cookie file, and an unreadable one prints unknown with a re-save line, never 0%
+  usage --provider antigravity   Antigravity Gemini 5h/weekly quota via \`agy usage --json\` (cached; stale/unknown on error)
   grade --init <resultsDir>  write grades.json — one skeleton row per model leaf (Claude tiers included), for you to fill in
   grade --file <grades.json>   validate the filled batch and append it to ~/.swarm/model-scores.jsonl
   grade --waive <resultsDir> --reason "<text>"   excuse a run from grading — writes grade-waiver.json, never a store row

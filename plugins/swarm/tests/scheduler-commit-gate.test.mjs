@@ -5,7 +5,7 @@ import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { deepEqual, equal, ok } from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runPlan } from "../src/scheduler.mjs";
@@ -13,6 +13,8 @@ import { readResult } from "../src/results.mjs";
 import { treeDirFor } from "../src/worktree.mjs";
 import { normalizeTasks } from "../src/manifest-normalize.mjs";
 import { defaultProviderRegistry } from "../src/default-providers.mjs";
+import { createAntigravityProviderAdapter } from "../src/antigravity.mjs";
+import { createDefaultProviderRegistry } from "../src/providers.mjs";
 import { CFG, tmp, task, plan, fakeSpawnFactory, makeIo, sentPrompt, streamOut, usageEnv, codexReading } from "./helpers/scheduler-fixtures.mjs";
 
 const worktreeWith = (uncommitted, collects = []) => ({
@@ -247,6 +249,9 @@ test("an editing leaf is cut a tree inside its repo, never read in the live chec
   const dir = tmp();
   try {
     spawnSync("git", ["init", "-q"], { cwd: dir, windowsHide: true });
+    writeFileSync(join(dir, "seed.txt"), "seed\n");
+    spawnSync("git", ["add", "."], { cwd: dir, windowsHide: true });
+    spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"], { cwd: dir, windowsHide: true });
     const errors = [];
     const [t] = normalizeTasks([{ id: "impl", provider: WRITER, model: "fixture-model", prompt: "edit", allowedTools: "Read,Grep,Glob" }], {
       cwd: dir, resultsDir: dir, cfg: writerCfg(dir), defaultTimeoutMs: 1000, errors, label: taskLabel,
@@ -283,6 +288,43 @@ test("Claude's read-only leaf still gets no tree and no refusal, whatever the wr
     });
     deepEqual(errors, [], errors.join("\n"));
     equal(t.worktreeName, undefined, "a reader owns no tree");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Antigravity leaves always get a worktree and are judged by the commit gate even with Read-only tools", async () => {
+  const dir = tmp();
+  const prepared = [];
+  try {
+    spawnSync("git", ["init", "-q"], { cwd: dir, windowsHide: true });
+    writeFileSync(join(dir, "seed.txt"), "seed\n");
+    spawnSync("git", ["add", "."], { cwd: dir, windowsHide: true });
+    spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"], { cwd: dir, windowsHide: true });
+    const adapter = createAntigravityProviderAdapter({ executable: "/bin/agy" });
+    const reg = createDefaultProviderRegistry({ additionalProviders: [adapter] });
+    const cfg = { providers: { antigravity: { enabled: true, allowedRoots: [dir] } }, timeoutMs: 600000 };
+    const errors = [];
+    const [t] = normalizeTasks([{ id: "impl", provider: "antigravity", model: "gemini-4-hydrogen-low", prompt: "inspect", allowedTools: "Read,Grep,Glob" }], {
+      cwd: dir, resultsDir: dir, cfg, defaultTimeoutMs: 1000, errors, label: taskLabel,
+      io: { stdout: () => {}, checkoutToplevel: () => dir, mcpTools: () => [] }, providerRegistry: reg,
+    });
+    deepEqual(errors, [], errors.join("\n"));
+    equal(t.worktreeName, "impl");
+
+    const printOut = readFileSync(new URL("./fixtures/antigravity/print.stdout", import.meta.url), "utf8");
+    const spawn = fakeSpawnFactory(() => ({ output: printOut }));
+    const wt = worktreeWith({ files: 1, commitsAhead: 0 });
+    const worktree = {
+      ...wt,
+      prepareIsolation: (lt, lc, lr) => { prepared.push(lt.id); return wt.prepareIsolation(lt, lc, lr); },
+    };
+    const p = plan(dir, [t], { concurrency: 1 });
+    const r = await runPlan(p, cfg, makeIo(spawn, { worktree }), { providerRegistry: reg });
+    deepEqual(prepared, ["impl"]);
+    equal(r.summary.tasks[0].state, "failed");
+    equal(spawn.calls.length, 2, "one commit re-ask before failing");
+    equal(readResult(p.resultsDir, "impl").errorCode, "UNCOMMITTED_WORK");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { leafCost, runCost, formatCost, costDeps } from "../src/run-cost.mjs";
 import { snap, seg } from "./helpers/cost-snapshots.mjs";
 import { loadConfig } from "../src/config.mjs";
-import { diffPrices } from "../src/rate-card.mjs";
+import { ANTIGRAVITY_RATE_CARD_SEED, diffPrices } from "../src/rate-card.mjs";
 import { parseOpenAiPricing, parseAnthropicPricing } from "../src/rate-card-parse.mjs";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -206,4 +206,16 @@ test("formatCost output never carries a dollar sign unless money is on", () => {
   match(formatCost(all, { money: true }), /\$/);
   ok(!/\$/.test(formatCost(all, {})), "an unset option is off");
   ok(!/\$/.test(formatCost(all)), "so is a missing options bag");
+});
+
+test("leafCost: effort-suffixed Antigravity ids price via resolveCardPrice", () => {
+  const agy = {
+    provider: "antigravity",
+    model: "gemini-4-hydrogen-low",
+    tokens: tokens(1_000_000, 0, 1_000_000, 1_000_000),
+  };
+  const c = leafCost(agy, { ...deps, cards: { ...deps.cards, antigravity: ANTIGRAVITY_RATE_CARD_SEED } });
+  equal(c.usdKind, "api-equivalent");
+  // $1.50 input + $0.075 cacheRead + $7.50 output = $9.075
+  near(c.usd, 9.075);
 });

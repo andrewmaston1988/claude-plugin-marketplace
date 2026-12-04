@@ -246,3 +246,22 @@ test("U9 recordUsageError writes beside the reading, never re-stamps it, and ski
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("U10 antigravity cache path resolves to antigravity-usage.json and serves stale on failure", async () => {
+  const dir = tmpDir();
+  try {
+    const p = usageCachePath("antigravity", { SWARM_HOME: dir });
+    ok(p.endsWith("antigravity-usage.json"), p);
+    writeUsageReading("antigravity", {
+      fetchedAt: AGE(3 * USAGE_TTL_MS),
+      result: { provider: "antigravity", buckets: [{ id: "gemini-5h", kind: "session", percent: 12, remainingFraction: 0.88 }] },
+    }, { cachePath: p });
+    recordUsageError("antigravity", "agy timeout", { at: T0, cachePath: p });
+    const r = await usageReading("antigravity", { cachePath: p, now: () => T0, fetchLive: async () => null });
+    equal(r.provenance, "stale");
+    equal(r.reason, "agy timeout");
+    equal(r.buckets[0].percent, 12);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

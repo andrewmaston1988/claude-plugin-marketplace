@@ -91,10 +91,10 @@ setup-only implementation — so run it through the engine rather than by hand, 
 root that Stage 0 already located:
 
 ```
-node --input-type=module -e "const p=await import('./src/providers.mjs'),c=await import('./src/config.mjs');console.log(JSON.stringify(await p.probeProvider('<id>',{config:c.loadConfig()})))"
+node --input-type=module -e "const p=await import('./src/providers.mjs'),d=await import('./src/default-providers.mjs'),c=await import('./src/config.mjs');console.log(JSON.stringify(await p.probeProvider('<id>',{config:c.loadConfig(),registry:d.defaultProviderRegistry()})))"
 ```
 
-`<id>` is `ollama`, `codex` or `cursor`. Nothing else needs passing: `probeProvider` defaults `fetch` to
+`<id>` is `ollama`, `codex`, `cursor` or `antigravity`. Nothing else needs passing: `probeProvider` defaults `fetch` to
 the global one, which is what makes this runnable as a one-liner. The probe is bounded at ~2s,
 so a black-holed endpoint on a corporate network reports a timeout instead of hanging the
 conversation on the OS TCP timeout — a setup question that hangs is worse than one that fails.
@@ -158,30 +158,9 @@ For Ollama's meter:
 Codex is opt-in under `providers.codex.enabled` and uses its configured app-server command;
 its usage reader is explicit rather than a background preflight.
 
-For Cursor, ask whether to enable `providers.cursor.enabled` (shipped off). Install the
-Cursor Agent CLI and run `agent login` (or set `CURSOR_API_KEY`). On Windows swarm resolves
-the newest installed version under `LOCALAPPDATA/cursor-agent/versions`; it passes `--trust`
-for the workspace. Cursor print mode rejects every shell command outside its permissions, so a
-writer leaf that commits needs `Shell(git)` in `permissions.allow` in `~/.cursor/cli-config.json`;
-swarm never passes `--force`.
+For Cursor, ask whether to enable `providers.cursor.enabled` (shipped off). Install the Cursor Agent CLI and run `agent login` (or set `CURSOR_API_KEY`). On Windows swarm resolves the newest version under `LOCALAPPDATA/cursor-agent/versions` and passes `--trust`. Writer leaves that commit need `Shell(git)` in `permissions.allow` in `~/.cursor/cli-config.json` (`{"permissions":{"allow":["Shell(git)"]}}`); swarm never passes `--force`. Discovery seats `composer-2.5`, `cursor-grok-4.5-{low,medium,high}`, `cursor-grok-4.6-{low,medium,high,xhigh}` and `grok-4.7-{low,medium,high,xhigh}`. For its account-wide usage pool, have the operator copy the grok.com Cookie header containing `cursor-csrf-token` and run `swarm cursor-usage --cookie '<value>'` (saved to `~/.swarm/cursor-cookie.txt`; never paste credentials into chat).
 
-```json
-{
-  "permissions": {
-    "allow": ["Shell(git)"]
-  }
-}
-```
-
-Discovery seats the included `composer-2.5`, `cursor-grok-4.5-{low,medium,high}`,
-`cursor-grok-4.6-{low,medium,high,xhigh}` and `grok-4.7-{low,medium,high,xhigh}` ids returned
-by the CLI.
-
-For its account-wide usage pool, have the operator copy the grok.com Cookie request header
-containing `cursor-csrf-token` and run `swarm cursor-usage --cookie '<value>'` themselves;
-never ask them to paste the credential into the conversation. It saves to
-`~/.swarm/cursor-cookie.txt` and reads usage immediately. If the cookie expires, re-save a
-fresh one; a failed reading is unknown rather than zero, with cached readings labelled as such.
+For Antigravity, ask whether to enable `providers.antigravity.enabled` (shipped off). Install the Antigravity CLI (`agy`) and run `agy` once to authenticate. On Windows swarm checks `PATH` then falls back to `%LOCALAPPDATA%\agy\bin\agy.exe`. Every leaf runs with `--sandbox --disable-slash-commands` in a scheduler worktree (never live checkout). Discovery seats the 11 first-party Gemini 4 ids (`gemini-4-{neon,carbon,hydrogen}-{low,medium,high,xhigh}`, omitting orchestrators and 3P Claude rows). Usage reads natively via `agy usage --json` (5h + weekly Gemini pool; no browser cookie) and pricing refreshes from `ai.google.dev/gemini-api/docs/pricing.md.txt`.
 
 
 ### Stage 2 — where swarm may run at all (`allowedRoots`)
@@ -453,6 +432,7 @@ from the appendix. If no, close.
 | `providers.ollama.cloud.ollama.costBands` / `valueMargin` | `[2, 5]` / `0.5` | Band edges for `swarm cost`'s 1/2/3 cost band, and the "near the top" margin `perf --overall` allows a gap candidate. Malformed values fall back to the defaults. |
 | `providers.ollama.usageTimeoutMs` | `5000` | Bound on the usage fetch; a hung ollama.com times out into the cached reading (banner: `/!\ Fetch Timed Out`) instead of wedging `validate`. |
 | `providers.codex.enabled` / `path` / `sandbox` | `false` / `codex` / `workspace-write` | Opt-in Codex app-server provider; model discovery uses `model/list`, and live usage is explicit. |
+| `providers.antigravity.enabled` / `path` | `false` / *(unset)* | Opt-in Antigravity CLI (`agy`) provider; unset `path` checks `PATH` then `%LOCALAPPDATA%\agy\bin\agy.exe` on Windows. Native `agy usage --json` quota and Gemini API rate card. |
 | `concurrency` | `4` | Ceiling on leaves alive at once (each is a full headless `claude` session). A manifest may run narrower, never wider — asking for more fails `validate`. A rate-limited leaf frees its slot while it backs off. |
 | `timeoutMs` | `3600000` | Per-leaf budget, charged for live loop time only: a loop stall extends the leaf's deadline by at most one extra budget. Past it the leaf is `timeout`, slot freed. |
 | `minFreeMemMb` / `valveFreeMemMb` | `2048` / `1024` | Machine headroom, in MB free. Once a leaf is already running, a further leaf does not spawn below `minFreeMemMb` — it parks as `retrying` with `⏸ low memory` and is re-driven once memory recovers (or once nothing else runs at all); the run's first leaf is never gated, so it may spawn below the floor. Below `valveFreeMemMb` the newest running leaf is stopped rather than the whole run dying to an OOM, and never when it is the only one running. `0` disables that half; a `valveFreeMemMb` above `minFreeMemMb` fails the config load. |
@@ -465,7 +445,7 @@ from the appendix. If no, close.
 | `treeRoot` | `null` | Where isolated trees are cut — `<treeRoot>/<project>/<run>/<name>`. Unset = `~/.swarm/worktrees`. Moving it affects new trees only; an existing run's trees are still found through the records it wrote. |
 | `modelDenylist` | `[]` | Case-insensitive substrings; matching models fail `validate` and vanish from `models`. |
 | `notifyCmd` | `null` | Stage 6. |
-| `quotaPreflight` | `true` | Before dispatch, read usage for every enabled provider with its own credentials; refuse when usage is exhausted. `false` skips every provider's usage preflight, including Codex. |
+| `quotaPreflight` | `true` | Before dispatch, read usage for every enabled provider with its own credentials; refuse when usage is exhausted. `false` skips every provider's usage preflight, including Codex and Antigravity. |
 | `quotaWarnPct` | `80` | Warn once when the worst window is at or past this percent. |
 | `quotaCacheSecs` | `300` | How long one usage read is reused. |
 | `quotaPatterns` | four strings | Output substrings that classify a failed leaf as quota-hit. |

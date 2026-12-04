@@ -1,8 +1,6 @@
-// Both vendors publish their price table as markdown at `<page URL>.md`, so a
-// refresh is a fetch and a table parse — never an HTML scrape and never a
-// transcription. These two functions are the whole parse, kept pure so they can
-// be pinned against a saved page: the fixtures in tests/fixtures are what stands
-// between a silent vendor-side table change and a permanent mis-rank.
+// Rate-card vendors (OpenAI, Anthropic, Gemini) publish markdown/Markdoc price
+// tables, so a refresh is a fetch and a pure parse — never HTML scraping or
+// hand transcription. Fixtures in tests/fixtures pin each parser against drift.
 
 /** A markdown table cell → a number, or null where the vendor printed no rate. */
 function money(cell) {
@@ -154,4 +152,95 @@ export function resolveRatePrice(prices, model) {
     .filter((k) => model.startsWith(`${k}-`) && DATED_SUFFIX.test(model.slice(k.length)))
     .sort((a, b) => b.length - a.length)[0];
   return key ? { key, price: prices[key] } : null;
+}
+
+/**
+ * Resolve a model's price against a rate card. Applies `card.suffixRe` when declared
+ * (e.g. Antigravity effort suffixes) and falls back to date-only `resolveRatePrice`.
+ */
+export function resolveCardPrice(card, model) {
+  const prices = card?.prices;
+  const id = String(model || "");
+  if (!prices || !id) return null;
+  if (Object.hasOwn(prices, id)) return { key: id, price: prices[id] };
+  if (card.suffixRe instanceof RegExp) {
+    const stripped = id.replace(card.suffixRe, "");
+    if (stripped !== id && Object.hasOwn(prices, stripped)) {
+      return { key: stripped, price: prices[stripped] };
+    }
+  }
+  return resolveRatePrice(prices, id);
+}
+
+// First Paid Tier text rate in a Gemini Markdoc cell; skips (audio)/(image)/(video)-only
+// lines and hourly context-caching storage lines so TTS/image models never pollute text cards.
+function geminiTextMoney(cell) {
+  for (const raw of String(cell || "").split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || !line.includes("$")) continue;
+    if (/per (?:hour|second|minute|image|character|1k|request)|storage price/i.test(line)) continue;
+    if (/\((?:[^)]*\b(?:audio|image|video)\b[^)]*)\)/i.test(line) && !/\btext\b/i.test(line)) continue;
+    const val = money(line);
+    if (val != null) return val;
+  }
+  return null;
+}
+
+const GEMINI_NON_TEXT_ID = /(?:^|-)tts$|-image$|-native-audio|-embedding|-transcribe|-live(?:-|$)|-banana|-robotics/i;
+
+function parseMarkdocTable(tableBody) {
+  const blocks = tableBody.split(/^\s*---\s*$/m).map((b) => b.trim()).filter(Boolean);
+  const rows = [];
+  for (const block of blocks) {
+    const cells = [];
+    for (const raw of block.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line) continue;
+      if (line.startsWith("* ")) cells.push(line.slice(2).trim());
+      else if (cells.length) cells[cells.length - 1] += `\n${line}`;
+    }
+    if (cells.length) rows.push(cells);
+  }
+  return rows;
+}
+
+// ai.google.dev/gemini-api/docs/pricing.md.txt — Standard Paid Tier text rates only
+// (first short-context tier on breakpoints; skips Batch/Flex/Priority and non-text rows).
+export function parseGeminiPricing(md) {
+  const out = {};
+  const text = String(md || "");
+  const sectionRe = /^##\s+.+?\{%\s*id="([^"]+)"\s*%\}/gm;
+  const matches = [...text.matchAll(sectionRe)];
+  let standardTables = 0;
+  for (let i = 0; i < matches.length; i += 1) {
+    const id = matches[i][1].trim();
+    if (!/^gemini-/i.test(id) || GEMINI_NON_TEXT_ID.test(id)) continue;
+    const start = matches[i].index + matches[i][0].length;
+    const end = i + 1 < matches.length ? matches[i + 1].index : text.length;
+    const body = text.slice(start, end);
+    const stdTab = /\{%\s*tab\s+title="Standard"\s*%\}([\s\S]*?)\{%\s*\/tab\s*%\}/i.exec(body);
+    if (!stdTab) continue;
+    const tableMatch = /\{%\s*table\s*%\}([\s\S]*?)\{%\s*\/table\s*%\}/i.exec(stdTab[1]);
+    if (!tableMatch) continue;
+    const rows = parseMarkdocTable(tableMatch[1]);
+    if (rows.length < 2) continue;
+    const header = rows[0];
+    const paidIdx = header.findIndex((cell) => /^paid tier\b/i.test(cell));
+    if (paidIdx < 0) throw new Error("missing column 'Paid Tier' in gemini price table");
+    standardTables += 1;
+    let input = null;
+    let output = null;
+    let cachedInput = null;
+    for (const cells of rows.slice(1)) {
+      const feature = String(cells[0] || "");
+      const paid = cells[paidIdx] ?? "";
+      if (/^input price\b/i.test(feature)) input = geminiTextMoney(paid);
+      else if (/^output price\b/i.test(feature)) output = geminiTextMoney(paid);
+      else if (/^context caching price\b/i.test(feature)) cachedInput = geminiTextMoney(paid);
+    }
+    const row = price(input, cachedInput, output, null);
+    if (row && !Object.hasOwn(out, id)) out[id] = row;
+  }
+  if (!standardTables || !Object.keys(out).length) throw new Error("no gemini price table found");
+  return out;
 }
