@@ -3,7 +3,7 @@
 // subscription or `:cloud` leaf, so it is never read. Unknown is blank, never zero.
 import { statSync } from "node:fs";
 import { join } from "node:path";
-import { resolveRatePrice } from "./rate-card-parse.mjs";
+import { resolveCardPrice } from "./rate-card-parse.mjs";
 import { rateCards, rateCardStorePath } from "./rate-card.mjs";
 import { swarmHome } from "./config.mjs";
 import { cloudSuffixOf } from "./cost-settings.mjs";
@@ -17,7 +17,7 @@ export function leafCost(row, { cards, meterRows }) {
     return row.numTurns > 0 && rate > 0 ? { weekPct: row.numTurns * rate } : {};
   }
   if (row.costUsd != null) return { usd: row.costUsd, usdKind: "billed" };
-  const price = resolveRatePrice(cards[row.provider]?.prices ?? {}, row.model ?? "")?.price;
+  const price = resolveCardPrice(cards[row.provider], row.model ?? "")?.price;
   const t = row.tokens;
   if (!price || !t) return {};
   const usd = ((t.input || 0) * price.input

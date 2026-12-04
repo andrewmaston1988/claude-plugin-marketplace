@@ -4,6 +4,7 @@ import { deepEqual, equal, match, ok, rejects, throws } from "node:assert/strict
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  antigravityPreflight,
   buildAntigravityArgs,
   classifyAntigravityExit,
   createAntigravityProviderAdapter,
@@ -197,4 +198,33 @@ test("classifyAntigravityExit classifies unknown-model, login, runner error, and
 
 test("defaultToolsFor returns DEFAULT_TOOLS for antigravity", () => {
   equal(defaultToolsFor("antigravity", ["mcp__scout"]), DEFAULT_TOOLS);
+});
+
+test("antigravityPreflight blocks live/cached exhaustion and exempts stale, reset, fallbackModel, and quotaPreflight:false", async () => {
+  const NOW = Date.parse("2026-12-04T04:00:00Z");
+  const exhausted = (provenance, resetsAt = "2026-12-04T08:00:00Z") => async () => ({
+    provider: "antigravity",
+    provenance,
+    exhausted: true,
+    buckets: [{ id: "gemini-5h", kind: "session", percent: 100, remainingFraction: 0, resetsAt, scope: "gemini" }],
+  });
+  const tasks = [{ id: "leaf-1", provider: "antigravity", model: "gemini-4-hydrogen-low" }];
+
+  // Live and fresh cached exhaustion both block tasks without fallbackModel.
+  for (const prov of ["live", "cached"]) {
+    const res = await antigravityPreflight(exhausted(prov), { tasks, now: NOW });
+    equal(res.ok, false, prov);
+    match(res.error, /leaf-1/);
+  }
+  // Fallback-defended task dispatches even when exhausted.
+  equal((await antigravityPreflight(exhausted("live"), { tasks: [{ ...tasks[0], fallbackModel: "claude-sonnet-5" }], now: NOW })).ok, true);
+  // quotaPreflight: false skips preflight entirely.
+  equal((await antigravityPreflight(exhausted("live"), { config: { quotaPreflight: false }, tasks, now: NOW })).ok, true);
+  // Already-reset window dispatches.
+  equal((await antigravityPreflight(exhausted("live", "2026-12-04T03:00:00Z"), { tasks, now: NOW })).ok, true);
+  // Stale exhaustion warns and dispatches anyway.
+  const warnings = [];
+  const staleRes = await antigravityPreflight(exhausted("stale"), { tasks, now: NOW, io: { stdout: (m) => warnings.push(m) } });
+  equal(staleRes.ok, true);
+  ok(warnings.some((w) => /stale/i.test(w)));
 });

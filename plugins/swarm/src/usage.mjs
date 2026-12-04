@@ -119,6 +119,49 @@ export function normalizeCursor(reading, options = {}) {
   };
 }
 
+export function antigravityExhausted(buckets, now = Date.now()) {
+  const at = typeof now === "function" ? now() : (typeof now === "number" ? now : Date.now());
+  for (const b of buckets || []) {
+    if (!b || (b.kind !== "session" && b.kind !== "weekly")) continue;
+    const resetMs = b.resetsAt ? Date.parse(b.resetsAt) : NaN;
+    if (Number.isFinite(resetMs) && resetMs <= at) continue;
+    const exhausted = typeof b.remainingFraction === "number"
+      ? b.remainingFraction <= 0
+      : typeof b.percent === "number" && b.percent >= 100;
+    if (exhausted) return true;
+  }
+  return false;
+}
+
+export function normalizeAntigravity(reading, options = {}) {
+  const source = reading?.provider === "antigravity" && Array.isArray(reading.buckets)
+    ? reading : { provider: "antigravity", buckets: [] };
+  const limits = [];
+  for (const b of source.buckets) {
+    if (!b || (b.kind !== "session" && b.kind !== "weekly")) continue;
+    if (typeof b.percent !== "number" || !Number.isFinite(b.percent)) continue;
+    const resetMs = typeof b.resetsAt === "string" ? Date.parse(b.resetsAt) : NaN;
+    const resetsAt = Number.isFinite(resetMs) && resetMs > 0 ? new Date(resetMs).toISOString() : null;
+    limits.push(limit(b.kind, Math.round(b.percent), resetsAt, b.scope ?? "gemini"));
+  }
+  const provenance = source.provenance || options.provenance || "none";
+  const unavailable = source.buckets.find((b) => b?.kind === "unavailable");
+  const reason = source.reason || unavailable?.reason || options.reason;
+  const exhausted = antigravityExhausted(source.buckets, options.now ?? Date.now());
+  return {
+    ...snapshot("antigravity", source.buckets, {
+      source: source.source || options.source || "agy-usage",
+      provenance,
+      reason,
+      asOf: source.asOf || options.asOf,
+    }),
+    provider: "antigravity",
+    state: exhausted ? "exhausted" : limits.length ? "ok" : "unknown",
+    limits,
+    ...(typeof source.fetchedAt === "number" && { fetchedAt: source.fetchedAt }),
+  };
+}
+
 // Codex's app-server sends `resetsAt` as Unix SECONDS. `new Date()` reads a
 // bare number as milliseconds, so a same-day reset printed as 1970-01-21 —
 // "Wed 21 Jan" beside Anthropic's same-day stamps. Strings are already
@@ -220,6 +263,7 @@ const PROVIDER_NORMALIZERS = {
   ollama: (reading) => normalizeOllama(reading),
   codex: (reading) => normalizeCodex(reading),
   cursor: (reading) => normalizeCursor(reading),
+  antigravity: (reading) => normalizeAntigravity(reading),
   // Claude arrives in the canonical snapshot shape (claude-usage.mjs) and renders
   // under the `anthropic` label the quota command has always printed. Its windows
   // are already limit-shaped; the unavailable bucket carries no percent and drops.

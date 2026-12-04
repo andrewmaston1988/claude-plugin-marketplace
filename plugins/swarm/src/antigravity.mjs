@@ -4,8 +4,9 @@ import { homedir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { runResult } from "./contracts.mjs";
 import { resolveExecutable } from "./dispatch.mjs";
-import { providerConfig } from "./providers.mjs";
+import { providerConfig, readNow } from "./providers.mjs";
 import { normalizeForCompare } from "./roots.mjs";
+import { antigravityExhausted, staleNotes } from "./usage.mjs";
 import { classifyAntigravityStreamError, createAntigravityStreamParser } from "./antigravity-stream.mjs";
 
 // First-party Gemini 4 models only; orchestrators and 3P Claude rows are never seated.
@@ -233,7 +234,39 @@ function antigravityRunner(options = {}) {
   };
 }
 
+// Preflight blocks on live or fresh cached exhaustion (skipping windows whose reset
+// has passed); stale readings warn and dispatch, and tasks with fallbackModel are exempt.
+export async function antigravityPreflight(readUsage, context = {}) {
+  if (context.config?.quotaPreflight === false || !readUsage) return { ok: true };
+  const usage = await readUsage({ ...context, usageOptIn: true });
+  if (!usage) return { ok: true };
+  const nowMs = readNow(context.now);
+  const exhausted = Array.isArray(usage.buckets) && usage.buckets.length
+    ? antigravityExhausted(usage.buckets, nowMs)
+    : Boolean(usage.exhausted);
+  const blocked = (context.tasks || []).filter((task) => !task.fallbackModel);
+  if (exhausted && blocked.length) {
+    if (usage.provenance === "stale") {
+      const held = staleNotes(usage, nowMs).join(" · ");
+      context.io?.stdout?.(`⚠ Antigravity usage reads exhausted on a stale reading${held ? ` — ${held}` : ""} — dispatching anyway`);
+      return { ok: true, usage };
+    }
+    return {
+      ok: false,
+      usage,
+      error: `Antigravity usage is exhausted — ${blocked.map((task) => task.id).join(", ")} cannot dispatch. Add fallbackModel or re-run after reset.`,
+    };
+  }
+  return { ok: true, usage };
+}
+
+async function readAntigravityPool(options, context = {}) {
+  const { readAntigravityUsageThroughCache } = await import("./antigravity-usage.mjs");
+  return readAntigravityUsageThroughCache(options, context);
+}
+
 export function createAntigravityProviderAdapter(options = {}) {
+  const readUsage = options.readUsage ?? ((context = {}) => readAntigravityPool(options, context));
   return {
     id: "antigravity",
     runnerId: "antigravity",
@@ -251,6 +284,8 @@ export function createAntigravityProviderAdapter(options = {}) {
     },
     capabilities: {
       discoverModels: (context = {}) => discoverAntigravityModels(context.config || {}, { ...options, ...context }),
+      readUsage,
+      preflight: (context = {}) => antigravityPreflight(readUsage, context),
     },
   };
 }

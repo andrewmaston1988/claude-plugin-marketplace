@@ -10,7 +10,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import http from "node:http";
 import net from "node:net";
-import { enabledProviderIds } from "../src/providers.mjs";
+import { enabledProviderIds, createDefaultProviderRegistry } from "../src/providers.mjs";
+import { createAntigravityProviderAdapter } from "../src/antigravity.mjs";
+import { readProviderUsage } from "../scripts/swarm.mjs";
 import { defaultProviderRegistry } from "../src/default-providers.mjs";
 import { runTask } from "../src/scheduler/run-task.mjs";
 import { refreshRateCards, CODEX_RATE_CARD_SEED, CLAUDE_RATE_CARD_SEED, RATE_CARD_REFRESH_HOURS } from "../src/rate-card.mjs";
@@ -358,4 +360,19 @@ test("antigravity: disabled, a leaf is refused before any process, socket or req
 test("antigravity: enabled, the refusal is gone — so the disabled case above is the flag's doing", async () => {
   const { result } = await runAntigravityLeaf({ providers: { antigravity: { enabled: true } } });
   ok(!/is disabled/.test(result.output), `still refused as disabled: ${result.output}`);
+});
+
+const GEMINI_HOSTS = /ai\.google\.dev/;
+
+test("antigravity usage/cost: disabled, usage, cost and refresh-prices request no ai.google.dev URL and never spawn agy", async () => {
+  for (const args of [["usage"], ["usage", "--provider", "antigravity"], ["cost"], ["refresh-prices"], ["refresh-prices", "--dry-run"]]) {
+    const r = cli(args, ["claude", "ollama"]);
+    ok(!r.urls.some((u) => GEMINI_HOSTS.test(u)), `${args.join(" ")}: antigravity disabled, but requested ${r.urls}`);
+    ok(!/antigravity|gemini-4-/i.test(r.text), `${args.join(" ")}: antigravity disabled, but output names it:\n${r.text}`);
+  }
+  let spawned = 0;
+  const spyAdapter = createAntigravityProviderAdapter({ run: async () => { spawned += 1; throw new Error("agy must not spawn"); } });
+  const spyRegistry = createDefaultProviderRegistry({ additionalProviders: [spyAdapter] });
+  await readProviderUsage({ providers: { antigravity: { enabled: false } } }, { registry: spyRegistry, fetchImpl: async () => ({ ok: true }) });
+  equal(spawned, 0, "disabled antigravity must not spawn agy during readProviderUsage");
 });

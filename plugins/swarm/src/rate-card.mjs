@@ -15,7 +15,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSyn
 import { dirname, join } from "node:path";
 import { swarmHome } from "./config.mjs";
 import { provenanceBanner } from "./usage.mjs";
-import { parseAnthropicPricing, parseOpenAiPricing, resolveRatePrice } from "./rate-card-parse.mjs";
+import { parseAnthropicPricing, parseGeminiPricing, parseOpenAiPricing, resolveCardPrice, resolveRatePrice } from "./rate-card-parse.mjs";
 
 const HOUR_MS = 3600e3;
 
@@ -81,12 +81,30 @@ export const CLAUDE_RATE_CARD_SEED = {
   },
 };
 
+// Published Gemini API Standard-tier rates for seatable Gemini 4 families. Effort
+// suffixes (-low/-medium/-high/-xhigh) bill the same per-token rate as their family.
+export const ANTIGRAVITY_RATE_CARD_SEED = {
+  provider: "antigravity",
+  baseModel: "gemini-4-neon-medium",
+  unit: "published-price-relative",
+  source: "gemini-rate-card",
+  asOf: "2026-12-03",
+  suffixRe: /-(?:low|medium|high|xhigh)$/,
+  defaultModels: ["gemini-4-hydrogen-medium", "gemini-4-neon-medium", "gemini-4-carbon-medium"],
+  prices: {
+    "gemini-4-hydrogen": { input: 1.5, cachedInput: 0.075, output: 7.5 },
+    "gemini-4-neon": { input: 3, cachedInput: 0.15, output: 15 },
+    "gemini-4-carbon": { input: 4, cachedInput: 0.2, output: 20 },
+  },
+};
+
 // Where each card comes from. `parse` owns the table's shape; the seed owns the
 // fields the page does not publish — which model the unit is relative to, and what
 // the card is called.
 export const RATE_CARD_SOURCES = [
   { provider: "codex", url: "https://developers.openai.com/api/docs/pricing.md", parse: parseOpenAiPricing, seed: CODEX_RATE_CARD_SEED },
   { provider: "claude", url: "https://platform.claude.com/docs/en/about-claude/pricing.md", parse: parseAnthropicPricing, seed: CLAUDE_RATE_CARD_SEED },
+  { provider: "antigravity", url: "https://ai.google.dev/gemini-api/docs/pricing.md.txt", parse: parseGeminiPricing, seed: ANTIGRAVITY_RATE_CARD_SEED },
 ];
 
 // The sources for the providers the config has switched on. A vendor whose provider
@@ -173,7 +191,7 @@ export function assertPlausible(provider, prices, seed) {
   }
   // Without the base every multiplier in that section is null while the label
   // still names it — and an automatic refresh would bank that in silence.
-  if (seed && !resolveRatePrice(prices, seed.baseModel))
+  if (seed && !resolveCardPrice({ ...seed, prices }, seed.baseModel))
     throw new Error(`${provider}: the published table does not price ${seed.baseModel}, which is the unit every other row is priced against — refusing to bank it`);
 }
 
@@ -193,7 +211,7 @@ export async function refreshRateCards({ path = rateCardStorePath(), _fetch = fe
         url, asOf: now.toISOString(), prices,
         ...(rosterIds?.[provider] ? { rosterIds: rosterIds[provider] } : {}),
       };
-      summaries.push({ provider, url, rows: Object.keys(prices).length, changes: diffPrices(before, prices) });
+      summaries.push({ provider, url, rows: Object.keys(prices).length, changes: diffPrices(before, prices, seed) });
     } catch (e) {
       // Re-read before writing: another writer (the daemon against the CLI) may
       // have banked a fresh card in the read-to-write window, and writing this
@@ -224,9 +242,9 @@ export async function refreshRateCards({ path = rateCardStorePath(), _fetch = fe
  * published date — so a dated id the table lists undated reads as unchanged
  * rather than as dropped-and-added.
  */
-export function diffPrices(before, after) {
+export function diffPrices(before, after, seed) {
   const changes = [];
-  const at = (table, id) => table[id] ?? resolveRatePrice(table, id)?.price;
+  const at = (table, id) => table[id] ?? resolveCardPrice({ ...(seed || {}), prices: table }, id)?.price;
   for (const id of new Set([...Object.keys(before), ...Object.keys(after)])) {
     const was = at(before, id);
     const now = at(after, id);
@@ -344,4 +362,4 @@ export async function refreshStaleRateCards({ out, err, path = rateCardStorePath
   }
 }
 
-export { resolveRatePrice };
+export { resolveCardPrice, resolveRatePrice };

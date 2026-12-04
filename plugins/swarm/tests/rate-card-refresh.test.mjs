@@ -23,7 +23,7 @@ const storePath = () => join(mkdtempSync(join(tmpdir(), "swarm-rc-")), "rate-car
 // entirely offline: the network is the one thing a test must never need.
 const servePages = () => async (url) => ({
   ok: true,
-  text: async () => fixture(url.includes("openai") ? "openai-pricing.md" : "anthropic-pricing.md"),
+  text: async () => fixture(url.includes("openai") ? "openai-pricing.md" : url.includes("google") ? "gemini-pricing.md.txt" : "anthropic-pricing.md"),
 });
 
 // The openai page as usual, claude's behind it down — codex is read first.
@@ -34,16 +34,16 @@ const halfDown = () => {
 
 // The published page with the card's base model's row cut out — the shape a
 // vendor-side table reshuffle leaves behind.
-const baseLess = (url) => url.includes("openai")
-  ? fixture("openai-pricing.md")
+const baseLess = (url) => url.includes("openai") ? fixture("openai-pricing.md")
+  : url.includes("google") ? fixture("gemini-pricing.md.txt")
   : fixture("anthropic-pricing.md").split("\n").filter((line) => !/^\|\s*Claude Sonnet 5\s*\|/.test(line)).join("\n");
 
 test("refresh: both tables are fetched, parsed and banked", async () => {
   const path = storePath();
   const summaries = await refreshRateCards({ providers: RATE_CARD_SOURCES, path, _fetch: servePages(), now: new Date("2026-10-01T12:00:00Z") });
 
-  deepEqual(summaries.map((s) => s.provider), ["codex", "claude"]);
-  ok(summaries.every((s) => s.rows > 10), "RED: a table banked almost nothing");
+  deepEqual(summaries.map((s) => s.provider), ["codex", "claude", "antigravity"]);
+  ok(summaries.every((s) => s.rows >= 5), "RED: a table banked almost nothing");
 
   const store = readRateCardStore(path);
   equal(store.codex.prices["gpt-6-luna"].input, 0.1);
@@ -273,7 +273,7 @@ test("refresh: a foreign writer's temp at the shared name never blocks the bank"
   mkdirSync(`${path}.tmp`);
   const summaries = await refreshRateCards({ providers: RATE_CARD_SOURCES, path, _fetch: servePages(), now: new Date("2026-10-01T12:00:00Z") });
 
-  deepEqual(summaries.map((s) => s.provider), ["codex", "claude"]);
+  deepEqual(summaries.map((s) => s.provider), ["codex", "claude", "antigravity"]);
   equal(readRateCardStore(path).claude.asOf, "2026-10-01T12:00:00.000Z");
 });
 
@@ -290,7 +290,7 @@ test("refreshStaleRateCards: one vendor's back-off does not hold the other's pri
   const asked = [];
   const pages = servePages();
   const result = await refreshStaleRateCards({
-    enabled: ALL,
+    enabled: ["codex", "claude"],
     out: () => {}, err: () => {}, path, now,
     _fetch: async (url) => { asked.push(url.includes("openai") ? "codex" : "claude"); return pages(url); },
   });
@@ -312,7 +312,7 @@ test("refreshStaleRateCards: a failed attempt backs that provider off for an hou
   const errs = [];
   const io = { out: () => {}, err: (line) => errs.push(line) };
 
-  const first = await refreshStaleRateCards({ enabled: ALL, ...io, path, _fetch: offline, now: failedAt });
+  const first = await refreshStaleRateCards({ enabled: ["codex", "claude"], ...io, path, _fetch: offline, now: failedAt });
   deepEqual(first.failed, ["codex"], "RED: a failed provider must be named");
   equal(first.skipped, false);
   equal(readRateCardStore(path).codex.lastFailedAt, new Date(failedAt).toISOString(), "RED: a failed attempt must be banked");
@@ -320,18 +320,18 @@ test("refreshStaleRateCards: a failed attempt backs that provider off for an hou
 
   // 59 minutes later codex is not retried — but claude, which has never failed,
   // still is. One vendor's dead page must not hold the other's prices stale.
-  const second = await refreshStaleRateCards({ enabled: ALL, ...io, path, _fetch: offline, now: failedAt + 59 * 60e3 });
+  const second = await refreshStaleRateCards({ enabled: ["codex", "claude"], ...io, path, _fetch: offline, now: failedAt + 59 * 60e3 });
   deepEqual(second.failed, ["claude"]);
   equal(calls, 2);
 
   // Both have now failed, so a call inside the hour fetches nothing at all.
-  const third = await refreshStaleRateCards({ enabled: ALL, ...io, path, _fetch: offline, now: failedAt + 59.5 * 60e3 });
+  const third = await refreshStaleRateCards({ enabled: ["codex", "claude"], ...io, path, _fetch: offline, now: failedAt + 59.5 * 60e3 });
   deepEqual(third, { refreshed: [], failed: [], skipped: true },
     "RED: an offline machine must not re-fetch on every cost query");
   equal(calls, 2);
 
   // Past codex's hour the back-off lifts — the card is still stale and unpriced.
-  const fourth = await refreshStaleRateCards({ enabled: ALL, ...io, path, _fetch: offline, now: failedAt + 61 * 60e3 });
+  const fourth = await refreshStaleRateCards({ enabled: ["codex", "claude"], ...io, path, _fetch: offline, now: failedAt + 61 * 60e3 });
   equal(calls, 3);
   deepEqual(fourth.failed, ["codex"]);
 
@@ -372,7 +372,7 @@ test("refreshStaleRateCards: a refresh banks the card and reports what moved", a
     rosterIds: { claude: ["claude-sonnet-4-6"] },
   });
 
-  deepEqual(result, { refreshed: ["codex", "claude"], failed: [], skipped: false });
+  deepEqual(result, { refreshed: ["codex", "claude", "antigravity"], failed: [], skipped: false });
   const card = readRateCardStore(path).claude;
   equal(card.asOf, "2026-10-03T09:00:00.000Z", "RED: a stale card was reported refreshed without re-reading it");
   deepEqual(card.rosterIds, ["claude-sonnet-4-6"], "RED: the roster the card was priced for was not banked");

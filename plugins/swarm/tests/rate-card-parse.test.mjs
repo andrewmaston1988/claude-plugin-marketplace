@@ -4,8 +4,8 @@ import { deepEqual, equal, ok, throws } from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { parseOpenAiPricing, parseAnthropicPricing, resolveRatePrice } from "../src/rate-card-parse.mjs";
-import { CODEX_RATE_CARD_SEED, CLAUDE_RATE_CARD_SEED } from "../src/rate-card.mjs";
+import { parseOpenAiPricing, parseAnthropicPricing, parseGeminiPricing, resolveCardPrice, resolveRatePrice } from "../src/rate-card-parse.mjs";
+import { CODEX_RATE_CARD_SEED, CLAUDE_RATE_CARD_SEED, ANTIGRAVITY_RATE_CARD_SEED } from "../src/rate-card.mjs";
 
 const fixture = (name) =>
   readFileSync(fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url)), "utf8");
@@ -166,11 +166,39 @@ test("resolveRatePrice: a dated id prices as its undated row, and never as a lon
 // seed. It deliberately reads the SEEDS, not the live cards, so a real refresh on
 // this machine cannot turn it red.
 test("the seeded rate cards match the published tables, row for row", () => {
-  for (const [card, parsed] of [[CODEX_RATE_CARD_SEED, openai], [CLAUDE_RATE_CARD_SEED, anthropic]]) {
+  const gemini = parseGeminiPricing(fixture("gemini-pricing.md.txt"));
+  for (const [card, parsed] of [
+    [CODEX_RATE_CARD_SEED, openai],
+    [CLAUDE_RATE_CARD_SEED, anthropic],
+    [ANTIGRAVITY_RATE_CARD_SEED, gemini],
+  ]) {
     for (const [model, priced] of Object.entries(card.prices)) {
       const found = resolveRatePrice(parsed, model);
       ok(found, `RED: ${card.provider} prices ${model}, the published table does not list it`);
       deepEqual(priced, found.price, `RED: ${model} disagrees with the published table`);
     }
   }
+});
+
+test("gemini: parseGeminiPricing reads Standard Paid Tier text rates, ignores Batch/TTS, and throws on missing tables/columns", () => {
+  const gemini = parseGeminiPricing(fixture("gemini-pricing.md.txt"));
+  deepEqual(gemini["gemini-4-hydrogen"], { input: 1.5, cachedInput: 0.075, output: 7.5 });
+  deepEqual(gemini["gemini-4-neon"], { input: 3, cachedInput: 0.15, output: 15 });
+  deepEqual(gemini["gemini-4-carbon"], { input: 4, cachedInput: 0.2, output: 20 });
+  deepEqual(gemini["gemini-3.1-pro-preview"], { input: 2, cachedInput: 0.2, output: 12 });
+  equal(gemini["gemini-2.5-pro-preview-tts"], undefined, "TTS audio-only output must be skipped");
+
+  throws(() => parseGeminiPricing("# No models\n"), /no gemini price table found/);
+  throws(
+    () => parseGeminiPricing('## Gemini 4 Neon {% id="gemini-4-neon" %}\n{% tab title="Standard" %}\n{% table %}\n* Feature\n* Free Tier\n---\n* Input price\n* Free\n{% /table %}\n{% /tab %}\n'),
+    /missing column 'Paid Tier'/,
+  );
+});
+
+test("resolveCardPrice: strips effort suffixes only when card.suffixRe is set; Claude/Codex stay date-only", () => {
+  equal(resolveCardPrice(ANTIGRAVITY_RATE_CARD_SEED, "gemini-4-hydrogen-low")?.key, "gemini-4-hydrogen");
+  equal(resolveCardPrice(ANTIGRAVITY_RATE_CARD_SEED, "gemini-4-neon-xhigh")?.price.input, 3);
+  equal(resolveCardPrice(ANTIGRAVITY_RATE_CARD_SEED, "gemini-4-carbon-high")?.price.input, 4);
+  equal(resolveCardPrice(CLAUDE_RATE_CARD_SEED, "claude-sonnet-5-high"), null);
+  equal(resolveCardPrice(CLAUDE_RATE_CARD_SEED, "claude-haiku-4-5-20251001")?.price.input, 1);
 });
