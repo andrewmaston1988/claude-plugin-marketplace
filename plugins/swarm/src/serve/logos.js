@@ -7,6 +7,7 @@
     codex: { disc: "#10A37F", ring: "#087f64", mark: "#fff" },
     cursor: { disc: "#1b1a18", ring: "#393836" },
     ollama: { disc: "#fff", ring: "#d4d4d4", mark: "#000" },
+    antigravity: { disc: "#4285F4", ring: "#2b63c9", mark: "#fff" },
   };
   const escapeAttr = (value) => String(value).replace(/[&<>\"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   // The provider's logo key, also its chip class: anthropic is claude's legacy id.

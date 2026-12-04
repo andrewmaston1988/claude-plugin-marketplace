@@ -6,12 +6,16 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import http from "node:http";
 import { createServer } from "../src/serve/server.mjs";
 import * as costSettings from "../src/cost-settings.mjs";
+import { parseModels } from "../src/antigravity.mjs";
+import { costText } from "../src/run-cost.mjs";
+import { probeProvider } from "../src/providers.mjs";
+import { defaultProviderRegistry } from "../src/default-providers.mjs";
 import { refreshStubs } from "./helpers/serve-fixture.mjs";
 import { loadPerfViews, H } from "./helpers/perf-views-harness.mjs";
 
@@ -149,5 +153,67 @@ test("Cursor meter and unmeasured roster render separately from Ollama", async (
     assert.ok(cost.sections.find((s) => s.provider === "cursor").spread.every((r) => r.provider === "cursor"));
     const unmeasured = { sections: [{ provider: "cursor", points: [], spread: [{ model: "composer-2.5", mult: null }] }] };
     assert.match(loadPerfViews().costScreen(unmeasured, H, "cursor"), /composer-2\.5[\s\S]*?unmeasured/);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("Antigravity /api/cost, /api/perf, cold roster defaultModels, costText, and probeProvider", async () => {
+  const home = mkdtempSync(join(tmpdir(), "swarm-agy-cost-"));
+  mkdirSync(join(home, "runs"));
+  try {
+    const rawModels = readFileSync(new URL("./fixtures/antigravity/models.stdout", import.meta.url), "utf8");
+    const ids = parseModels(rawModels);
+    assert.equal(ids.length, 11);
+    const models = ids.map((model) => ({ provider: "antigravity", model }));
+
+    for (const path of ["/api/cost", "/api/perf"]) {
+      const { status, body } = await getPerf(home, {
+        path,
+        cfg: { providers: { antigravity: { enabled: true } } },
+        seams: { _modelRoster: () => ({ models }) },
+      });
+      assert.equal(status, 200, body.slice(0, 200));
+      const data = JSON.parse(body);
+      const cost = path === "/api/perf" ? data.views.cost : data;
+      const section = cost.sections.find((s) => s.provider === "antigravity");
+      assert.ok(section, `${path}: missing antigravity section`);
+      assert.ok(section.spread.every((r) => r.model.startsWith("gemini-4-")));
+      assert.equal(section.spread.find((r) => r.model === "gemini-4-hydrogen-low").mult, 0.5);
+      assert.equal(section.spread.find((r) => r.model === "gemini-4-neon-medium").mult, 1);
+      assert.ok(Math.abs(section.spread.find((r) => r.model === "gemini-4-carbon-high").mult - 4 / 3) < 1e-9);
+      const html = loadPerfViews().costScreen(cost, H, "antigravity");
+      assert.match(html, /0\.5×/);
+      assert.match(html, /1(?:\.0)?×/);
+      assert.match(html, /1\.3×/);
+    }
+
+    // Cold empty roster falls back to defaultModels (never "Not measured yet" or bare family ids).
+    const cold = await getPerf(home, {
+      path: "/api/cost",
+      cfg: { providers: { antigravity: { enabled: true } } },
+      seams: { _modelRoster: () => ({ models: [] }) },
+    });
+    assert.equal(cold.status, 200);
+    const coldData = JSON.parse(cold.body);
+    const coldSection = coldData.sections.find((s) => s.provider === "antigravity");
+    assert.deepEqual(
+      coldSection.spread.map((r) => r.model),
+      ["gemini-4-hydrogen-medium", "gemini-4-neon-medium", "gemini-4-carbon-medium"],
+    );
+    assert.ok(coldSection.spread.every((r) => r.mult != null));
+    assert.ok(!loadPerfViews().costScreen(coldData, H, "antigravity").includes("Not measured yet"));
+
+    // display.money: true formats an Antigravity leaf as api-equivalent USD.
+    const moneyText = costText(
+      [{ provider: "antigravity", model: "gemini-4-hydrogen-low", tokens: { input: 100_000, cacheCreation: 0, cacheRead: 100_000, output: 10_000 } }],
+      { home, money: true, cloudSuffix: ":cloud" },
+    );
+    assert.match(moneyText, /≈\$\d+\.\d+ api-eq/);
+
+    // Executable probeProvider("antigravity", { registry: defaultProviderRegistry() }) never throws unknown provider.
+    const probed = await probeProvider("antigravity", {
+      config: { providers: { antigravity: { enabled: false } } },
+      registry: defaultProviderRegistry(),
+    });
+    assert.deepEqual(probed, { id: "antigravity", ok: true, detail: null, probed: false });
   } finally { rmSync(home, { recursive: true, force: true }); }
 });

@@ -4,7 +4,7 @@ import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { loadPerfViews, H } from "./helpers/perf-views-harness.mjs";
-import { normalizeCursor } from "../src/usage.mjs";
+import { normalizeAntigravity, normalizeCursor } from "../src/usage.mjs";
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const resetNote = (date) => `resets ${DAYS[date.getDay()]} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
@@ -213,4 +213,34 @@ test("Usage cards and the hero place a provider logo before its name", () => {
   const html = loadPerfViews().usageScreen(READABLE, H, "session");
   assert.match(html, /class="uhero[\s\S]*?class="plogo"[\s\S]*?ANTHROPIC/);
   assert.match(html, /class="nm"><svg[^>]*class="plogo"[\s\S]*?anthropic/);
+});
+
+test("Antigravity renders native 5h Session and weekly Week readings, and unknown on failure", () => {
+  const sess = new Date(Date.now() + 2 * 3_600_000);
+  const week = new Date(Date.now() + 5 * 86_400_000);
+  const live = normalizeAntigravity({
+    provider: "antigravity",
+    provenance: "live",
+    buckets: [
+      { id: "gemini-5h", kind: "session", percent: 14, remainingFraction: 0.86, resetsAt: sess.toISOString(), scope: "gemini" },
+      { id: "gemini-weekly", kind: "weekly", percent: 29, remainingFraction: 0.71, resetsAt: week.toISOString(), scope: "gemini" },
+    ],
+  });
+  const { usageScreen } = loadPerfViews();
+  const sHtml = usageScreen({ usages: [live] }, H, "session");
+  assert.match(sHtml, /antigravity[\s\S]*?86%/);
+  assert.ok(sHtml.includes(resetNote(sess)));
+  const wHtml = usageScreen({ usages: [live] }, H, "week");
+  assert.match(wHtml, /antigravity[\s\S]*?71%/);
+  assert.ok(wHtml.includes(resetNote(week)));
+
+  const failed = normalizeAntigravity({
+    provider: "antigravity",
+    provenance: "none",
+    buckets: [{ kind: "unavailable", reason: "agy not authenticated" }],
+  });
+  const uHtml = usageScreen({ usages: [failed] }, H, "week");
+  assert.match(uHtml, /antigravity/);
+  assert.match(uHtml, /unknown — agy not authenticated/);
+  assert.doesNotMatch(uHtml, /\b0%/);
 });
