@@ -41,9 +41,7 @@ export const CODEX_RATE_CARD_SEED = {
   baseModel: "gpt-5.6-luna",
   unit: "published-price-relative",
   source: "codex-rate-card",
-  asOf: "2026-11-22",
-  // "GPT-5.6 Sol's promotional pricing is available until November 30, 2026."
-  staleAfter: "2026-11-30",
+  asOf: "2026-12-03",
   prices: {
     "gpt-6-luna": { input: 0.1, cachedInput: 0.01, cacheWrite: 0.125, output: 0.5 },
     "gpt-5.6-luna": { input: 0.2, cachedInput: 0.02, cacheWrite: 0.25, output: 1.2 },
@@ -52,7 +50,7 @@ export const CODEX_RATE_CARD_SEED = {
     "gpt-6.2-sol": { input: 2, cachedInput: 0.1, cacheWrite: 2.5, output: 10 },
     "gpt-6.1-sol": { input: 2, cachedInput: 0.1, cacheWrite: 2.5, output: 10 },
     "gpt-5.6-terra": { input: 2, cachedInput: 0.2, cacheWrite: 2.5, output: 12 },
-    "gpt-5.6-sol": { input: 4, cachedInput: 0.4, cacheWrite: 5, output: 20 },
+    "gpt-5.6-sol": { input: 5, cachedInput: 0.5, cacheWrite: 6.25, output: 30 },
     "gpt-5.5": { input: 5, cachedInput: 0.5, output: 30 },
     "gpt-6.2-astra": { input: 8, cachedInput: 0.4, cacheWrite: 10, output: 40 },
     "gpt-6-astra": { input: 10, cachedInput: 1, cacheWrite: 12.5, output: 50 },

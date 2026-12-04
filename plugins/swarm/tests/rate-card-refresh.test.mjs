@@ -70,13 +70,13 @@ test("refresh: the banked card supersedes the seed and keeps the full read times
   ok(Object.keys(card.prices).length > Object.keys(CLAUDE_RATE_CARD_SEED.prices).length);
 });
 
-test("overlay: a fresh read does not inherit the seed's hand-noted expiry", () => {
-  // The Codex seed's `staleAfter` marks the end of a promo window on the SEED's
+test("overlay: a fresh read does not inherit a seed's hand-noted expiry", () => {
+  // A seed's `staleAfter` marks the end of a promo window on the SEED's
   // hand-read. Riding onto a later read would mark every read after it stale for
   // ever, and an always-stale card re-fetches on every cost query.
-  const card = overlayRateCard(CODEX_RATE_CARD_SEED, { asOf: "2026-10-01T12:00:00Z", prices: { "gpt-6-luna": { input: 1, output: 2 } } });
+  const card = overlayRateCard({ ...CODEX_RATE_CARD_SEED, staleAfter: "2026-11-30" }, { asOf: "2026-10-01T12:00:00Z", prices: { "gpt-6-luna": { input: 1, output: 2 } } });
   equal(card.staleAfter, undefined, "RED: the seed's promo floor rode onto a freshly read card");
-  equal(CODEX_RATE_CARD_SEED.staleAfter, "2026-11-30", "the seed itself still carries it");
+  equal(CODEX_RATE_CARD_SEED.staleAfter, undefined, "the refreshed Codex seed has no active promo floor");
 });
 
 test("overlay: the back-off marker stays in the store, never on the card", () => {
