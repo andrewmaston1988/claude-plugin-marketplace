@@ -7,7 +7,13 @@
     codex: { disc: "#10A37F", ring: "#087f64", mark: "#fff" },
     cursor: { disc: "#1b1a18", ring: "#393836" },
     ollama: { disc: "#fff", ring: "#d4d4d4", mark: "#000" },
-    antigravity: { disc: "#4285F4", ring: "#2b63c9", mark: "#fff" },
+    antigravity: { disc: "#1a2b4d", ring: "#4285F4" },
+  };
+  let seq = 0;
+  const scopeIds = (svg) => {
+    if (!svg.includes('id="')) return svg;
+    const tag = `_${++seq}`;
+    return svg.replace(/\bid="([^"]+)"/g, (_, id) => `id="${id}${tag}"`).replace(/url\(#([^)]+)\)/g, (_, id) => `url(#${id}${tag})`);
   };
   const escapeAttr = (value) => String(value).replace(/[&<>\"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   // The provider's logo key, also its chip class: anthropic is claude's legacy id.
@@ -17,7 +23,7 @@
     const source = logos[name];
     if (!source || (chip && !discs[name])) return "";
     const attrs = label === undefined ? 'aria-hidden="true"' : `role="img" aria-label="${escapeAttr(label)}"`;
-    const bare = source.trim().replace(/<title>[\s\S]*?<\/title>\s*/i, "");
+    const bare = scopeIds(source.trim().replace(/<title>[\s\S]*?<\/title>\s*/i, ""));
     if (chip) {
       // Shadow and pulse are CSS on .pdisc — a <filter> def per chip would duplicate
       // ids across every chip in the page. 48/64 is 75% of the disc, per the reference.

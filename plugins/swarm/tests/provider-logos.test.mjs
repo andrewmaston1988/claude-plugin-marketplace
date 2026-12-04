@@ -127,7 +127,6 @@ const DISCS = {
   ollama: { disc: "#fff", ring: "#d4d4d4", mark: "#000" },
   codex: { disc: "#10A37F", ring: "#087f64", mark: "#fff" },
   claude: { disc: "#D97757", ring: "#b75e42", mark: "#fff" },
-  antigravity: { disc: "#4285F4", ring: "#2b63c9", mark: "#fff" },
 };
 
 test("a chip draws the provider's disc and ring, and recolours the mark to the chip's colour", () => {
@@ -167,11 +166,19 @@ test("dashboard declares a dark-only colour scheme so forced dark mode leaves th
 test("Antigravity SVG, chip, coin, 5-provider stack, and setup/manifest docs match contract", () => {
   const svg = readFileSync(new URL("antigravity.svg", dir), "utf8");
   assert.match(svg, /viewBox="0 0 256 256"/);
-  assert.match(svg, /fill="#000"/);
+  assert.match(svg, /<linearGradient/);
   assert.doesNotMatch(svg, /<circle/i);
+  assert.doesNotMatch(svg, /<filter/i);
 
   const logos = loadLogos();
-  assert.match(logos.providerLogo("antigravity"), /fill="currentColor"/);
+  const a1 = logos.providerLogo("antigravity");
+  const a2 = logos.providerLogo("antigravity");
+  assert.match(a1, /url\(#ag_b_\d+\)/);
+  assert.notEqual(a1.match(/id="(ag_b_\d+)"/)?.[1], a2.match(/id="(ag_b_\d+)"/)?.[1], "repeated logos must not collide on gradient ids");
+  const chip = logos.providerLogo("antigravity", { chip: true });
+  assert.match(chip, /<circle[^>]*fill="#1a2b4d"[^>]*stroke="#4285F4"/);
+  assert.match(chip, /translate\(8 8\) scale\(0\.1875\)/);
+  assert.doesNotMatch(chip, /<filter/i);
 
   const page = readFileSync(new URL("../src/serve/page.html", import.meta.url), "utf8");
   assert.match(page, /--p-antigravity:#4285f4/);

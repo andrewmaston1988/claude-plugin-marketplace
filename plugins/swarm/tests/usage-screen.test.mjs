@@ -242,5 +242,5 @@ test("Antigravity renders native 5h Session and weekly Week readings, and unknow
   const uHtml = usageScreen({ usages: [failed] }, H, "week");
   assert.match(uHtml, /antigravity/);
   assert.match(uHtml, /unknown — agy not authenticated/);
-  assert.doesNotMatch(uHtml, /\b0%/);
+  assert.doesNotMatch(uHtml.replace(/<svg[\s\S]*?<\/svg>/g, ""), /\b0%/);
 });
