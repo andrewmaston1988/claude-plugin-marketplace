@@ -21,6 +21,8 @@ import { listProcessesAsync } from "../process-listing.mjs";
 
 const RATE_LIMIT_RE = /rate.?limit|429|too many requests/i;
 const EXIT_DRAIN_MS = 2000;
+const TRANSIENT_STARTUP_RETRIES = 3;
+const TRANSIENT_STARTUP_BASE_MS = 250;
 
 // Default io: real spawn (with Windows .cmd resolution), real fetch/clock,
 // roster snapshots + closing lines to stdout. Every part is injectable so
@@ -188,6 +190,14 @@ export function runTask(task, prompt, cfg, io, leafLog, { onTokens, onActivity, 
       SWARM_LEAF: "1",
       ...(task.leafGuard && { SWARM_LEAF_GUARD: task.leafGuard.command, SWARM_LEAF_GUARD_PROJECT: task.leafGuard.name }),
     };
+    const flushLog = () => new Promise((res) => {
+      if (!leafLog || leafLog.writableFinished) return res();
+      leafLog.end(res);
+    });
+    const maxTransientRetries = io.transientStartupRetries ?? TRANSIENT_STARTUP_RETRIES;
+    const baseBackoffMs = io.transientStartupBackoffMs ?? TRANSIENT_STARTUP_BASE_MS;
+
+    const runAttempt = (attempt) => {
     let child;
     try {
       child = io.spawn(argv[0], argv.slice(1), {
@@ -293,16 +303,6 @@ export function runTask(task, prompt, cfg, io, leafLog, { onTokens, onActivity, 
       if (timer.unref) timer.unref();
     };
     armTimeout(task.timeoutMs);
-    // The leaf log must be FLUSHED before the task resolves. end() is
-    // fire-and-forget, so resolving straight after it let runPlan finish with
-    // writes still in flight: the run reported done while results/<id>.log was
-    // still being written, and anything that touched the results dir on that
-    // signal (a cleanup, an archive, a reader) raced the flush.
-    const flushLog = () => new Promise((res) => {
-      if (!leafLog || leafLog.writableFinished) return res();
-      leafLog.end(res);
-    });
-
     const settle = (exit, errMsg, errorCode) => {
       if (settled) return;
       settled = true;
@@ -318,6 +318,15 @@ export function runTask(task, prompt, cfg, io, leafLog, { onTokens, onActivity, 
         classified = runnerDescriptor?.classifyExit?.(exit, parsed, { ...task, provider }, { stdout, stderr });
       } catch (e) {
         streamError ||= { code: "runner_classify", message: e.message };
+      }
+      // Generic transient-startup retry (e.g. Windows file-lock rename races in a CLI).
+      // Keeps leafLog open and retries the exact same invocation (preserving --resume).
+      if (!timedOut && classified?.error?.code === "transient-startup" && attempt < maxTransientRetries) {
+        const delayMs = baseBackoffMs === 0 ? 0 : Math.round(baseBackoffMs * Math.pow(2, attempt) + Math.random() * baseBackoffMs);
+        leafLog?.write(`[swarm] transient startup failure (${classified.error.message}), retrying (${attempt + 1}/${maxTransientRetries}) in ${delayMs}ms\n`);
+        const retryTimer = setTimeout(() => runAttempt(attempt + 1), delayMs);
+        if (retryTimer.unref) retryTimer.unref();
+        return;
       }
       // The Claude CLI has a supported legacy/plain-text mode in the wild. It
       // produces no canonical data at all, so retain the old raw-output escape
@@ -360,5 +369,7 @@ export function runTask(task, prompt, cfg, io, leafLog, { onTokens, onActivity, 
     };
     child.on("error", (e) => settle(null, `spawn error: ${e.message}`, e.code));
     child.on("close", (code) => settle(code));
+    };
+    runAttempt(0);
   });
 }
