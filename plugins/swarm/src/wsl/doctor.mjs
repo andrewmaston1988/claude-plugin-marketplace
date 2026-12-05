@@ -7,13 +7,13 @@ import { fileURLToPath } from "node:url";
 import { swarmHome, wslSettings } from "../config.mjs";
 import { enabledProviderIds } from "../providers.mjs";
 import { defaultProviderRegistry } from "../default-providers.mjs";
-import { winToWsl } from "./paths.mjs";
+import { NODE22_SH, winToWsl } from "./paths.mjs";
 import { AGY_PLUGIN_DIR, MARKER as COPY_MARKER, pluginIdentity } from "./plugin-copy.mjs";
 import { PROTOCOL } from "./service.mjs";
 
 const UNIT = "swarm-service";
 const PLUGIN_ROOT = "~/.swarm/plugin";
-const NODE22 = "$(. ~/.nvm/nvm.sh >/dev/null 2>&1 && nvm which 22)";
+const NODE22 = `$(${NODE22_SH})`;
 const PLUGIN_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 export function runInDistro(distro, script) {
@@ -151,10 +151,10 @@ export function defaultProbes(cfg, { wsl = runInDistro, fetchImpl = globalThis.f
     portFromWindows,
     token: tokenProbe,
     node22: () => {
-      const r = sh(`. ~/.nvm/nvm.sh >/dev/null 2>&1 && nvm which 22`);
+      const r = sh(NODE22_SH);
       const path = r.stdout.trim();
       const ok = r.status === 0 && path.includes("/");
-      return { ok, detail: ok ? path : "Node 22 is not installed under nvm — run nvm install 22 in the distro" };
+      return { ok, detail: ok ? path : "no Node 22 or later in the distro, through nvm or on the login PATH — install one there (nvm install 22)" };
     },
     git: () => {
       const r = sh("git --version");

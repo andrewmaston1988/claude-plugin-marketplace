@@ -1,7 +1,11 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { equal } from "node:assert/strict";
-import { hostId, isWindowsPath, winToWsl, wslToWin } from "../src/wsl/paths.mjs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { NODE22_SH, hostId, isWindowsPath, winToWsl, wslToWin } from "../src/wsl/paths.mjs";
 
 test("isWindowsPath accepts a drive letter on either separator only", () => {
   equal(isWindowsPath("C:\\a"), true);
@@ -24,4 +28,27 @@ test("hostId names the distro inside WSL", () => {
 });
 test("hostId falls back to platform and hostname outside WSL", () => {
   equal(hostId({}, "box"), `${process.platform}:box`);
+});
+
+// A fake node whose -e exits as a v<major> node would on the version check.
+function distroHome({ major, nvm = false }) {
+  const home = mkdtempSync(join(tmpdir(), "swarm-node22-"));
+  const bin = join(home, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "node"), `#!/bin/sh\n[ ${major} -ge 22 ]\n`, { mode: 0o755 });
+  if (nvm) {
+    mkdirSync(join(home, ".nvm"));
+    writeFileSync(join(home, ".nvm", "nvm.sh"), "nvm() { echo /nvm/v22/bin/node; }\n");
+  }
+  const r = spawnSync("sh", ["-c", NODE22_SH], { encoding: "utf8", env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` } });
+  return { bin, status: r.status, out: r.stdout.trim() };
+}
+
+test("the distro Node resolves through nvm first, else a v22+ node on the PATH", { skip: process.platform === "win32" && "needs a POSIX sh" }, () => {
+  equal(distroHome({ major: 18, nvm: true }).out, "/nvm/v22/bin/node");
+  const system = distroHome({ major: 22 });
+  equal(system.out, join(system.bin, "node"));
+  const old = distroHome({ major: 20 });
+  equal(old.out, "");
+  equal(old.status === 0, false);
 });

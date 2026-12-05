@@ -202,7 +202,7 @@ All keys beyond `distro` are optional. `port` defaults to 7332, `cloneRoot` to `
 
 `allowedRoots` is never overridable, so governance stays one list.
 
-**Prerequisites in the distro:** systemd, Node 22 through nvm, git, and Claude Code signed in. A swarm
+**Prerequisites in the distro:** systemd, Node 22 or later (nvm's, or `node` on the login PATH), git, and Claude Code signed in. A swarm
 plugin installed in the distro's own Claude is fine: service leaves load the service's copy by the
 same name, which shadows it. Ollama and Codex leaves need their own install there; `validate` refuses a
 manifest that seats a provider the distro cannot run.

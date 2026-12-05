@@ -8,7 +8,7 @@ import { homedir, userInfo } from "node:os";
 import { basename, dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getConfig, swarmHome as defaultSwarmHome, wslSettings } from "../config.mjs";
-import { SERVICE_SHIM, winToWsl } from "./paths.mjs";
+import { NODE22_SH, SERVICE_SHIM, winToWsl } from "./paths.mjs";
 import { enabledProviderIds } from "../providers.mjs";
 import { defaultProviderRegistry } from "../default-providers.mjs";
 import { AGY_PLUGIN_DIR, MARKER, pluginIdentity } from "./plugin-copy.mjs";
@@ -178,7 +178,7 @@ export async function install({
   const { distro, port } = settingsOf(cfg);
   ensureToken(home, { platform, user, io });
 
-  const node = lastLine(inDistro(io, distro, ". ~/.nvm/nvm.sh && nvm which 22", "resolve Node 22"));
+  const node = lastLine(inDistro(io, distro, NODE22_SH, "resolve Node 22"));
   const loginPath = lastLine(inDistro(io, distro, 'printf %s "$PATH"', "read the login PATH"));
   if (!loginPath) throw new Error(`swarm: the login PATH in ${distro} is empty — check the distro's shell profile`);
   const wslPlugin = winToWsl(pluginRoot);

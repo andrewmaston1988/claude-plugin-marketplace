@@ -415,7 +415,7 @@ Run `wsl.exe -l -q`. No distro listed → skip this stage and say nothing about 
 
 A distro listed → explain: **"WSL mode runs swarm's engine inside `<distro>`. Leaves run there,
 and their clones and trees go on its ext4. Windows keeps the dashboard, status and config. The
-distro needs systemd, Node 22 through nvm, git, and Claude Code signed in; Ollama and Codex leaves need their own
+distro needs systemd, Node 22 or later, git, and Claude Code signed in; Ollama and Codex leaves need their own
 install there."** Then one `AskUserQuestion`:
 **"Run swarm's engine in `<distro>`?"** — "Yes, set up WSL mode" (steps 1–3) or "No, stay on
 Windows" (nothing written).

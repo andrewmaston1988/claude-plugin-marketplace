@@ -4,6 +4,10 @@ import os from "node:os";
 // plugin installed in the distro's own Claude keeps `~/.local/bin/swarm` for itself.
 export const SERVICE_SHIM = ".local/bin/swarm-service";
 
+// Prints the distro's Node 22+ binary: nvm's Node 22 when nvm has one, else `node` on the login
+// PATH when it is v22 or later. Exits non-zero with no output when neither exists.
+export const NODE22_SH = `{ [ -s ~/.nvm/nvm.sh ] && . ~/.nvm/nvm.sh >/dev/null 2>&1 && nvm which 22 2>/dev/null; } || { n=$(command -v node) && "$n" -e 'process.exit(+process.versions.node.split(".")[0] < 22)' && echo "$n"; }`;
+
 export const isWindowsPath = (p) => /^[A-Za-z]:[\\/]/.test(p);
 
 export function winToWsl(p, mountRoot = "/mnt") {
