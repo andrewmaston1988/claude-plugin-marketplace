@@ -140,7 +140,7 @@ test("a code-review --mode swarm shape still validates — verifiers and the gat
 // Docs are the teaching surface, so a documented manifest must survive `validate`
 // as written — an example the rule rejects teaches the wrong shape.
 const SKILL = fileURLToPath(new URL("../skills/executing-swarms/SKILL.md", import.meta.url));
-const README = fileURLToPath(new URL("../README.md", import.meta.url));
+const README = fileURLToPath(new URL("../docs/manifests.md", import.meta.url));
 
 function docExample(heading, file = SKILL) {
   const md = readFileSync(file, "utf8");
@@ -157,7 +157,7 @@ function docExample(heading, file = SKILL) {
 for (const [name, heading, file] of [
   ["the judge-panel example in executing-swarms", "### Judge panel", SKILL],
   ["the mixed-topology example in executing-swarms", "### Mixed topology", SKILL],
-  ["the README example", "## Example manifest", README],
+  ["the docs/manifests.md example", "## Example manifest", README],
 ]) {
   test(`${name} validates as written`, () => {
     const dir = tmp();

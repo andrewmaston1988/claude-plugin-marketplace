@@ -249,7 +249,7 @@ Entry forms: a bare string (whole file — the engine reads it to count lines, a
 
 A top-level key, `"windows"` or `"wsl"`. Absent, the config decides: WSL mode on sends the run to the distro's service, off runs it on Windows. A child manifest may not set it — the parent owns the run.
 
-`"windows"` runs the engine on Windows even with WSL mode on. Use it when any leaf needs Windows-only tools: MSBuild, PowerShell 5.1, a Windows-only MCP server. A distro session refuses it with `dispatch this manifest from a Windows session`. `"wsl"` on a machine with no `wsl.distro` is refused, naming the fix. A resume whose `host` contradicts where the run started is refused. `validate` prints `host: <value> (manifest)` when the key is set. The README's "WSL mode" section covers the service.
+`"windows"` runs the engine on Windows even with WSL mode on. Use it when any leaf needs Windows-only tools: MSBuild, PowerShell 5.1, a Windows-only MCP server. A distro session refuses it with `dispatch this manifest from a Windows session`. `"wsl"` on a machine with no `wsl.distro` is refused, naming the fix. A resume whose `host` contradicts where the run started is refused. `validate` prints `host: <value> (manifest)` when the key is set. docs/platforms.md, "WSL service mode", covers the service.
 
 ### Child manifests — a reusable sub-pipeline as one node
 
@@ -277,7 +277,7 @@ and its paths in `conflict` (`conflicts` is the older alias carrying the same pa
 still to merge in `pending`. A capped or empty
 `forEach` source leaves nothing to merge; a failed clone is handled exactly as a failed
 hand-listed source is today. `validate`'s preview line reuses the `forEach`'s own cap:
-`join ≤ 30 branches (fix forEach)`. See the README's "Folding a forEach fan-out back" for the
+`join ≤ 30 branches (fix forEach)`. See docs/manifests.md, "Merging a `forEach` fan-out back", for the
 worked example.
 
 ### Named manifests + args — recurring runs, saved once

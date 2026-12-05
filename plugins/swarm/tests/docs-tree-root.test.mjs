@@ -12,7 +12,8 @@ import { fileURLToPath } from "node:url";
 const swarm = join(fileURLToPath(import.meta.url), "..", "..");
 const read = (rel) => readFileSync(join(swarm, rel), "utf8");
 
-const README = "README.md";
+// The results layout moved from the README to the results-and-recovery page.
+const README = "docs/results-and-recovery.md";
 const TOPOLOGY = "skills/executing-swarms/references/topology.md";
 const SKILL = "skills/swarm/SKILL.md";
 

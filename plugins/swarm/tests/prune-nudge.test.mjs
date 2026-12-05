@@ -268,11 +268,11 @@ function sectionFrom(text, marker) {
 test("nothing calls pruning a finished run the operator's call", () => {
   const skill = read("skills/swarm/SKILL.md");
   const roster = read("skills/swarm/references/reading-the-roster.md");
-  const readmePrune = read("README.md").split(/\r?\n\r?\n/).filter((b) => b.includes("`swarm prune"))[0] || "";
+  const readmePrune = read("docs/results-and-recovery.md").split(/\r?\n\r?\n/).filter((b) => b.includes("`swarm prune"))[0] || "";
   const step9 = skill.split(/\r?\n/).filter((l) => l.includes("`prune <resultsDir>`")).join("\n");
 
   ok(step9.length > 0, "SKILL.md still documents `prune <resultsDir>`");
-  ok(readmePrune.length > 0, "README still documents `swarm prune`");
+  ok(readmePrune.length > 0, "docs/results-and-recovery.md still documents `swarm prune`");
 
   const regions = [
     ["src/prune-nudge.mjs", read("src/prune-nudge.mjs")],
@@ -282,7 +282,7 @@ test("nothing calls pruning a finished run the operator's call", () => {
     ["SKILL.md step 9", step9],
     ["SKILL.md's red-flag table", sectionFrom(skill, "Rationalisations that preceded the real incident")],
     ["reading-the-roster.md", roster],
-    ["the README prune paragraph", readmePrune],
+    ["the docs prune paragraph", readmePrune],
   ];
   for (const [label, text] of regions) {
     deepEqual(linesClaimingItIsNotYours(text), [], `${label} names pruning and an operator decision on one line`);

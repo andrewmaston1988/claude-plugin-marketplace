@@ -8,7 +8,7 @@ import { UNIVERSAL, CAPABILITY, ASPECTS, OUTCOMES, INFRA_OUTCOMES, GRADED_OUTCOM
 
 const SRC = fileURLToPath(new URL("../src/", import.meta.url));
 
-// The exact names, asserted literally: the skill doc, the README and the row
+// The exact names, asserted literally: the skill doc, docs/grading-and-cost.md and the row
 // schema all key off these strings, so a rename must break a test rather than
 // silently split the store into two vocabularies.
 test("aspects: the four universal and seven capability names, exactly", () => {
