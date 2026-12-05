@@ -2,7 +2,7 @@ import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { equal, ok, throws } from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { captureRepo } from "../src/wsl/capture.mjs";
@@ -76,6 +76,38 @@ test("a missing clone is created on the requester's branch with the marker and r
   equal(branchOf(physical), "other");
   equal(git(physical, ["config", "swarm.logicalRepo"]), logical);
   equal(git(physical, ["remote", "get-url", "swarm-logical"]), logical);
+});
+
+test("worktrees in the requester's spelling map onto the one clone of their main repo", () => {
+  const base = root();
+  const main = canon(makeRepo(join(base, "main"), { "a.txt": "a\n" }));
+  const cloneRoot = join(base, "clones");
+  // The service cannot read the requester's spelling; only toSource translates it.
+  const toSource = (p) => (p.startsWith("REQ:") ? p.slice(4) : p);
+  const worktree = (name, branch) => {
+    const dir = join(base, name).replace(/\\/g, "/");
+    git(main, ["worktree", "add", "-q", "-b", branch, dir]);
+    writeFileSync(join(dir, "a.txt"), `${branch}\n`);
+    git(dir, ["commit", "-qam", branch]);
+    const gitFile = join(dir, ".git");
+    const text = readFileSync(gitFile, "utf8");
+    // git hides .git on Windows, and a hidden file cannot be opened for overwrite.
+    rmSync(gitFile);
+    writeFileSync(gitFile, text.replace("gitdir: ", "gitdir: REQ:"));
+    return dir;
+  };
+  const first = worktree("wt-one", "one");
+  const second = worktree("wt-two", "two");
+  const physical = ensureClone(first, { cloneRoot, branch: "one", toSource });
+  equal(physical, join(cloneRoot, "main"));
+  equal(branchOf(physical), "one");
+  equal(readFileSync(join(physical, "a.txt"), "utf8"), "one\n");
+  equal(git(physical, ["config", "swarm.logicalRepo"]), `REQ:${main}`);
+  equal(ensureClone(second, { cloneRoot, branch: "two", toSource }), physical);
+  // The rewritten .git leaves the worktree unreadable here; its branch lives in the main repo.
+  const head = git(main, ["rev-parse", "two"]);
+  syncClone(physical, head);
+  ok(hasCommit(physical, head));
 });
 
 test("an existing clone of the same repo keeps its checked-out branch", () => {

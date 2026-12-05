@@ -428,9 +428,10 @@ Windows" (nothing written).
    running any remote install script (Ollama's, Cursor's), naming its URL. Hand the operator only
    the `sudo` lines and the sign-ins, and copy them to the clipboard:
    - **Claude Code** — `claude`, then `/login` (always; leaves and the digest need it).
-   - **Ollama** — install with no sudo into `~/.local`, then run `ollama serve` as a systemd
-     *user* unit (`~/.config/systemd/user/ollama.service`, `Restart=always`, then
-     `systemctl --user enable --now ollama`); sign-in `ollama signin` for `:cloud` models.
+   - **Ollama** — `sudo apt-get install -y zstd` first (the installer refuses without it),
+     then the official installer, `curl -fsSL https://ollama.com/install.sh | sh` (a
+     `sudo` line: it sets up the system `ollama.service`, which starts with the distro);
+     sign-in `ollama signin` for `:cloud` models.
    - **Codex** — `npm i -g @openai/codex` under a user npm prefix; sign-in `codex login`.
    - **Cursor** — its install script puts the CLI under `~/.local/share/cursor-agent`; add the
      `Shell(git)` allow to the distro's `~/.cursor/cli-config.json`; sign-in `cursor-agent login`.

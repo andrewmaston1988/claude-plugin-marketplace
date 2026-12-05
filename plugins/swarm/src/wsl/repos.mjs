@@ -1,6 +1,6 @@
 // Service-side clones of the requester's repos, and the detached snapshot trees built on them.
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { winToWsl } from "./paths.mjs";
 
@@ -50,9 +50,26 @@ function sharesRootCommit(git, physical, source) {
   return r.stdout.split(/\s+/).some((sha) => sha && sourceRoots.includes(sha));
 }
 
-export function ensureClone(logical, { cloneRoot, branch, toSource = winToWsl, git = runGit }) {
+// The repo a requester's path belongs to. A linked worktree's .git is a file naming its gitdir in the
+// requester's spelling (`gitdir: C:/...`), which git on this side cannot follow — so a worktree maps
+// onto the one clone of its main repo, cloned from the common dir that holds every branch it can name.
+export function cloneOrigin(logical, toSource) {
   const source = toSource(logical);
-  const physical = join(cloneRoot, basename(logical.replace(/\\/g, "/")));
+  const dotGit = join(source, ".git");
+  const m = lstatSync(dotGit, { throwIfNoEntry: false })?.isFile() ? /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dotGit, "utf8")) : null;
+  if (!m) return { source, repo: logical, name: basename(logical.replace(/\\/g, "/")) };
+  const gitdir = resolve(source, toSource(m[1]));
+  const commondir = join(gitdir, "commondir");
+  const common = existsSync(commondir) ? resolve(gitdir, toSource(readFileSync(commondir, "utf8").trim())) : gitdir;
+  const name = basename(common) === ".git" ? basename(dirname(common)) : basename(common).replace(/\.git$/, "");
+  // git's own layout: <repo>/.git/worktrees/<name>; anything else keeps the worktree's path as its identity.
+  const parts = m[1].split(/[\\/]\.git[\\/]worktrees[\\/]/);
+  return { source: common, repo: parts.length === 2 ? parts[0] : logical, name };
+}
+
+export function ensureClone(logical, { cloneRoot, branch, toSource = winToWsl, git = runGit }) {
+  const { source, repo, name } = cloneOrigin(logical, toSource);
+  const physical = join(cloneRoot, name);
   mkdirSync(cloneRoot, { recursive: true });
   if (!existsSync(physical)) {
     trustSource(git, source, cloneRoot);
@@ -65,7 +82,7 @@ export function ensureClone(logical, { cloneRoot, branch, toSource = winToWsl, g
   }
   const remotes = gitOrThrow(git, physical, ["remote"]).split(/\r?\n/);
   gitOrThrow(git, physical, ["remote", remotes.includes(REMOTE) ? "set-url" : "add", REMOTE, source]);
-  gitOrThrow(git, physical, ["config", "swarm.logicalRepo", logical]);
+  gitOrThrow(git, physical, ["config", "swarm.logicalRepo", repo]);
   return physical;
 }
 
