@@ -23,8 +23,20 @@ export function parseCursorReadCalls(text) {
     if (!ok || ok.isEmpty || typeof ok.content !== "string") continue;
     const file = ok.path || call.args?.path;
     if (!file) continue;
-    const limit = countLines(ok.content);
-    if (limit > 0) reads.push({ file, offset: Math.max(1, ok.readRange?.startLine ?? call.args?.offset ?? 1), limit });
+    const start = Math.max(1, ok.readRange?.startLine ?? call.args?.offset ?? 1);
+    // Ranged reads join lines with "\n" without a trailing newline, so a slice ending on
+    // a blank line (or a 1-line blank read where content === "") loses that line under
+    // countLines(). When !exceededLimit on a ranged read, readRange gives the exact span;
+    // whole-file reads keep countLines() so a trailing-newline ghost line is not counted.
+    const ranged = call.args?.offset !== undefined || call.args?.limit !== undefined;
+    const rangeLen = ranged && !ok.exceededLimit
+      && Number.isInteger(ok.readRange?.startLine)
+      && Number.isInteger(ok.readRange?.endLine)
+      && ok.readRange.endLine >= ok.readRange.startLine
+      ? ok.readRange.endLine - ok.readRange.startLine + 1
+      : 0;
+    const limit = Math.max(countLines(ok.content), rangeLen);
+    if (limit > 0) reads.push({ file, offset: start, limit });
   }
   return sawStart ? reads : null;
 }

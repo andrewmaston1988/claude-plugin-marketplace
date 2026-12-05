@@ -58,6 +58,28 @@ test("cursor: a ranged read credits its readRange only, so the rest of the file 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("cursor: a read ending on a blank line or reading a single blank line credits its full readRange", () => {
+  const dir = tmp();
+  try {
+    const F = join(dir, "blanks.txt");
+    writeFileSync(F, "a\nb\n\nc\n"); // 4 lines; line 3 is blank
+    // Chunk 1..3 ends on blank line 3 -> Cursor content is "a\nb\n" (countLines=2, readRange 1..3)
+    const body1 = okBody("a\nb\n", { totalLines: 5, startLine: 1, endLine: 3 });
+    // Single-line read of blank line 3 -> Cursor content is "" (countLines=0, readRange 3..3)
+    const body2 = okBody("", { totalLines: 5, startLine: 3, endLine: 3 });
+    const body3 = okBody("c", { totalLines: 5, startLine: 4, endLine: 4 });
+    const r1 = parseReadCalls(transcript(readEvent("completed", F, { offset: 1, limit: 3 }, body1)), "cursor", { cwd: dir });
+    deepEqual(r1, [{ file: F, offset: 1, limit: 3 }]);
+    const r2 = parseReadCalls(transcript(readEvent("completed", F, { offset: 3, limit: 1 }, body2)), "cursor", { cwd: dir });
+    deepEqual(r2, [{ file: F, offset: 3, limit: 1 }]);
+    const all = parseReadCalls(transcript(
+      readEvent("completed", F, { offset: 1, limit: 3 }, body1),
+      readEvent("completed", F, { offset: 4, limit: 1 }, body3),
+    ), "cursor", { cwd: dir });
+    equal(computeCoverage([F], all, { cwd: dir }).status, "complete");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("cursor: exceededLimit makes content the prefix the model saw; the uncovered tail is a shortfall", () => {
   // totalLines is the whole file (2500); only the 2000 lines inside content were seen.
   const dir = tmp();
