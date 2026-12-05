@@ -417,15 +417,28 @@ A distro listed → explain: **"WSL mode runs swarm's engine inside `<distro>`. 
 and their clones and trees go on its ext4. Windows keeps the dashboard, status and config. The
 distro needs systemd, Node 22 or later, git, and Claude Code signed in; Ollama and Codex leaves need their own
 install there."** Then one `AskUserQuestion`:
-**"Run swarm's engine in `<distro>`?"** — "Yes, set up WSL mode" (steps 1–3) or "No, stay on
+**"Run swarm's engine in `<distro>`?"** — "Yes, set up WSL mode" (steps 1–4) or "No, stay on
 Windows" (nothing written).
 
 1. `Edit` `~/.swarm/config.json` to add `"wsl": { "distro": "<name>" }`, keeping every other key.
    Do not set `overrides`; `port`, `cloneRoot` and `treeRoot` take their defaults.
-2. `swarm service install`. It prints the linger command if it needs a password — show that
+2. Install the tooling in the distro, for every provider enabled in Stage 1 — leaves run there, so
+   a Windows install does not count. Check each first (`wsl.exe -d <distro> -- bash -lc '<tool> --version'`)
+   and install only what is missing. Do every install that needs no sudo yourself; ask before
+   running any remote install script (Ollama's, Cursor's), naming its URL. Hand the operator only
+   the `sudo` lines and the sign-ins, and copy them to the clipboard:
+   - **Claude Code** — `claude`, then `/login` (always; leaves and the digest need it).
+   - **Ollama** — install with no sudo into `~/.local`, then run `ollama serve` as a systemd
+     *user* unit (`~/.config/systemd/user/ollama.service`, `Restart=always`, then
+     `systemctl --user enable --now ollama`); sign-in `ollama signin` for `:cloud` models.
+   - **Codex** — `npm i -g @openai/codex` under a user npm prefix; sign-in `codex login`.
+   - **Cursor** — its install script puts the CLI under `~/.local/share/cursor-agent`; add the
+     `Shell(git)` allow to the distro's `~/.cursor/cli-config.json`; sign-in `cursor-agent login`.
+   - **gh** — only when leaves open PRs; sign-in `gh auth login`.
+3. `swarm service install`. It prints the linger command if it needs a password — show that
    command to the operator and wait for them to run it. Never print or echo the token in
    `~/.swarm/wsl-token`.
-3. `swarm service doctor`. Every check must print `ok`. For each `FAIL`, quote its detail line — if it
+4. `swarm service doctor`. Every check must print `ok`. For each `FAIL`, quote its detail line — if it
    names a fix, show that fix; either way, stop there and do not run anything unasked.
 
 ### Stage 8 — advanced, only on request
