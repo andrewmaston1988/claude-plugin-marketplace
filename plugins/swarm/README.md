@@ -228,7 +228,7 @@ live engine; re-run the same manifest once the service is back.
 
 **`doctor` checks**, by the names it prints: `unit-active`, `linger`, `port-from-windows`, `token`,
 `node-22`, `git`, `claude-signed-in`, `no-swarm-plugin-in-distro`, `provider-<id>` (each enabled
-non-Claude provider), `plugin-copy-version`, `clone-root-ext4`, `tree-root-ext4`, `mount-root`,
+non-Claude provider), `plugin-copy-version`, `agy-plugin-in-distro` (when Antigravity is enabled), `clone-root-ext4`, `tree-root-ext4`, `mount-root`,
 `overrides-resolve`.
 
 **Per-run host.** A top-level manifest key, `"host": "windows"` or `"wsl"`. Absent, the config

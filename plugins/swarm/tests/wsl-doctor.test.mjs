@@ -5,6 +5,10 @@ import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { defaultProbes, runDoctor, swarmPluginIds } from "../src/wsl/doctor.mjs";
 import { loadConfig } from "../src/config.mjs";
+import { pluginIdentity } from "../src/wsl/plugin-copy.mjs";
+import { fileURLToPath } from "node:url";
+
+const PLUGIN_DIR = fileURLToPath(new URL("..", import.meta.url));
 
 const pass = async () => ({ ok: true, detail: "fine" });
 const fail = async () => ({ ok: false, detail: "broken" });
@@ -22,6 +26,7 @@ function rig(overrides = {}) {
     providers: ["codex", "ollama"],
     provider: pass,
     pluginCopyVersion: pass,
+    agyPluginInDistro: pass,
     cloneRootExt4: pass,
     treeRootExt4: pass,
     mountRoot: pass,
@@ -55,6 +60,7 @@ test("a passing rig reports every check ok", async () => {
     "provider-codex",
     "provider-ollama",
     "plugin-copy-version",
+    "agy-plugin-in-distro",
     "clone-root-ext4",
     "tree-root-ext4",
     "mount-root",
@@ -155,4 +161,22 @@ test("an enabled Cursor is among the providers doctor checks", () => {
   const base = loadConfig();
   const cfg = { ...base, wsl: { distro: "my-distro" }, providers: { ...base.providers, cursor: { ...base.providers?.cursor, enabled: true } } };
   ok(defaultProbes(cfg, { wsl: distroWith([]) }).providers.includes("cursor"));
+});
+
+test("agy-plugin-in-distro compares agy's vendored copy with this plugin's version", () => {
+  const base = loadConfig();
+  const on = { ...base, wsl: { distro: "my-distro" }, providers: { ...base.providers, antigravity: { ...base.providers?.antigravity, enabled: true } } };
+  const vendored = (marker) => (_distro, script) =>
+    ({ status: 0, stdout: script.includes(".gemini/config/plugins/swarm") ? marker : "", stderr: "" });
+  const current = pluginIdentity(PLUGIN_DIR);
+
+  equal(defaultProbes(on, { wsl: vendored(`${current}\n`) }).agyPluginInDistro().ok, true);
+  const missing = defaultProbes(on, { wsl: vendored("") }).agyPluginInDistro();
+  equal(missing.ok, false);
+  ok(missing.detail.includes("without leaf-guard"), missing.detail);
+  const stale = defaultProbes(on, { wsl: vendored("0.0.1+old\n") }).agyPluginInDistro();
+  equal(stale.ok, false);
+  ok(stale.detail.includes("0.0.1+old"), stale.detail);
+  const off = { ...base, wsl: { distro: "my-distro" }, providers: { ...base.providers, antigravity: { ...base.providers?.antigravity, enabled: false } } };
+  equal(defaultProbes(off, { wsl: vendored("") }).agyPluginInDistro().ok, true);
 });

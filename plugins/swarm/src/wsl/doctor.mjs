@@ -9,12 +9,11 @@ import { enabledProviderIds } from "../providers.mjs";
 import { defaultProviderRegistry } from "../default-providers.mjs";
 import { isSwarmPlugin } from "../leaf-plugins.mjs";
 import { winToWsl } from "./paths.mjs";
-import { pluginIdentity } from "./plugin-copy.mjs";
+import { AGY_PLUGIN_DIR, MARKER as COPY_MARKER, pluginIdentity } from "./plugin-copy.mjs";
 import { PROTOCOL } from "./service.mjs";
 
 const UNIT = "swarm-service";
 const PLUGIN_ROOT = "~/.swarm/plugin";
-const COPY_MARKER = ".swarm-copy-complete";
 const NODE22 = "$(. ~/.nvm/nvm.sh >/dev/null 2>&1 && nvm which 22)";
 const PLUGIN_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -47,6 +46,7 @@ export async function runDoctor(probes) {
     ["no-swarm-plugin-in-distro", probes.noSwarmPluginInDistro],
     ...probes.providers.map((id) => [`provider-${id}`, () => probes.provider(id)]),
     ["plugin-copy-version", probes.pluginCopyVersion],
+    ["agy-plugin-in-distro", probes.agyPluginInDistro],
     ["clone-root-ext4", probes.cloneRootExt4],
     ["tree-root-ext4", probes.treeRootExt4],
     ["mount-root", probes.mountRoot],
@@ -204,6 +204,17 @@ export function defaultProbes(cfg, { wsl = runInDistro, fetchImpl = globalThis.f
     pluginCopyVersion: () => {
       const ok = sh(`test -f ${inHome(`${copyDir}/${COPY_MARKER}`)} && echo yes`).stdout.trim() === "yes";
       return { ok, detail: ok ? `plugin copy ${version} present` : `no plugin copy ${version} in the distro — run swarm service install` };
+    },
+    agyPluginInDistro: () => {
+      if (!providers.includes("antigravity")) return { ok: true, detail: "antigravity is not enabled" };
+      const installed = sh(`cat ${inHome(`${AGY_PLUGIN_DIR}/${COPY_MARKER}`)} 2>/dev/null`).stdout.trim();
+      if (installed === version) return { ok: true, detail: `the distro's agy runs swarm ${version} hooks` };
+      return {
+        ok: false,
+        detail: installed
+          ? `the distro's agy has swarm ${installed}, not ${version} — run swarm service install`
+          : "no swarm plugin in the distro's agy, so its leaves run without leaf-guard — run swarm service install",
+      };
     },
     cloneRootExt4: () => fsCheck("cloneRoot", settings.cloneRoot),
     treeRootExt4: () => fsCheck("treeRoot", settings.treeRoot),

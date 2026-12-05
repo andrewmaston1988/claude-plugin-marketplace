@@ -1,9 +1,11 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { deepEqual, equal, match, ok } from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { loadConfig } from "../src/config.mjs";
 import { hold, install, shimText, unitText } from "../src/wsl/lifecycle.mjs";
 import { winToWsl } from "../src/wsl/paths.mjs";
 import { setSink } from "../src/ui.mjs";
@@ -298,4 +300,75 @@ test("swarm service with no subcommand prints usage and exits 1", async () => {
   equal(code, 1);
   deepEqual(stdout, []);
   equal(stderr.join(""), `${USAGE}\n`);
+});
+
+// The agy step runs for real under a POSIX shell, against a fake agy that vendors the copy the
+// way the real one does, so the version check is exercised, not just its text.
+function agyDistro({ copy, home, calls, agyOnPath = true }) {
+  const bin = join(home, "fake-bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "agy"), [
+    "#!/bin/sh",
+    `echo "$*" >> ${JSON.stringify(calls)}`,
+    'mkdir -p "$HOME/.gemini/config/plugins/swarm" && cp "$3/.swarm-copy-complete" "$HOME/.gemini/config/plugins/swarm/"',
+    "",
+  ].join("\n"), { mode: 0o755 });
+  const inner = fakeDistro([]);
+  return (distro, script) => {
+    if (script.includes("--input-type=module")) return { status: 0, stdout: `${copy}\n`, stderr: "" };
+    if (!script.includes("command -v agy")) return inner(distro, script);
+    const path = agyOnPath ? `${bin}:/usr/bin:/bin` : "/usr/bin:/bin";
+    return spawnSync("sh", ["-c", script], { encoding: "utf8", env: { HOME: home, PATH: path } });
+  };
+}
+
+const ANTIGRAVITY_ON = (() => {
+  const base = loadConfig();
+  return { ...base, wsl: { distro: "my-distro" }, providers: { ...base.providers, antigravity: { ...base.providers?.antigravity, enabled: true } } };
+})();
+const POSIX_ONLY = { skip: process.platform === "win32" && "the distro script needs a POSIX sh" };
+
+async function installWith({ cfg = ANTIGRAVITY_ON, version, wsl, logs = [] }) {
+  const home = mkdtempSync(join(tmpdir(), "swarm-lifecycle-"));
+  writeFileSync(join(home, "wsl-token"), "agy-test-token");
+  await install({ cfg, home, platform: "linux", version, wsl, health: async () => { throw new Error("not running"); }, clipboard: () => {}, log: (l) => logs.push(l) });
+  return logs;
+}
+
+function agyFixture(version) {
+  const root = mkdtempSync(join(tmpdir(), "swarm-agy-"));
+  const copy = join(root, "copy");
+  mkdirSync(copy);
+  writeFileSync(join(copy, ".swarm-copy-complete"), `${version}\n`);
+  return { root, copy, calls: join(root, "agy-calls") };
+}
+
+const agyCalls = (calls) => (existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : []);
+
+test("install vendors the plugin into the distro agy once per version", POSIX_ONLY, async () => {
+  const { root, copy, calls } = agyFixture("0.2.0");
+  const wsl = agyDistro({ copy, home: root, calls });
+  const logs = await installWith({ version: "0.2.0", wsl });
+  deepEqual(agyCalls(calls), [`plugin install ${copy}`]);
+  ok(logs.some((l) => l.includes("swarm plugin 0.2.0 installed into the my-distro agy")), logs.join("\n"));
+
+  await installWith({ version: "0.2.0", wsl });
+  equal(agyCalls(calls).length, 1, "a current vendored copy must not be reinstalled");
+
+  writeFileSync(join(copy, ".swarm-copy-complete"), "0.3.0\n");
+  await installWith({ version: "0.3.0", wsl });
+  equal(agyCalls(calls).length, 2, "a new version must replace the stale vendored copy");
+});
+
+test("install names a missing agy when antigravity is enabled", POSIX_ONLY, async () => {
+  const { root, copy, calls } = agyFixture("0.2.0");
+  const logs = await installWith({ version: "0.2.0", wsl: agyDistro({ copy, home: root, calls, agyOnPath: false }) });
+  deepEqual(agyCalls(calls), []);
+  ok(logs.some((l) => l.includes("agy is not on the my-distro login PATH")), logs.join("\n"));
+});
+
+test("install leaves agy alone when antigravity is not enabled", async () => {
+  const scripts = [];
+  await installWith({ cfg: CFG, version: "0.2.0", wsl: fakeDistro(scripts) });
+  ok(!scripts.some((s) => s.includes("agy")), "no agy step without the antigravity provider");
 });

@@ -9,7 +9,9 @@ import { basename, dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getConfig, swarmHome as defaultSwarmHome, wslSettings } from "../config.mjs";
 import { winToWsl } from "./paths.mjs";
-import { pluginIdentity } from "./plugin-copy.mjs";
+import { enabledProviderIds } from "../providers.mjs";
+import { defaultProviderRegistry } from "../default-providers.mjs";
+import { AGY_PLUGIN_DIR, MARKER, pluginIdentity } from "./plugin-copy.mjs";
 import { PROTOCOL, startService } from "./service.mjs";
 
 export const UNIT = "swarm-service";
@@ -129,6 +131,19 @@ function ensureToken(home, { platform, user, io }) {
   }
 }
 
+// Antigravity loads hooks only from a plugin installed into agy, and agy vendors a copy, so a
+// leaf in the distro runs unguarded until the current copy is installed there.
+function registerAgyPlugin(io, distro, copy, version) {
+  const marker = `$HOME/${AGY_PLUGIN_DIR.slice(2)}/${MARKER}`;
+  const out = inDistro(io, distro, [
+    "command -v agy >/dev/null 2>&1 || { echo agy-absent; exit 0; }",
+    `[ "$(cat ${marker} 2>/dev/null)" = ${shq(version)} ] && { echo agy-current; exit 0; }`,
+    `agy plugin install ${shq(copy)} >/dev/null && echo agy-registered`,
+  ].join("; "), "register the plugin with agy");
+  if (out.includes("agy-absent")) io.log(`antigravity is enabled but agy is not on the ${distro} login PATH — install agy there, then rerun swarm service install`);
+  if (out.includes("agy-registered")) io.log(`swarm plugin ${version} installed into the ${distro} agy`);
+}
+
 function enableLinger(io, distro) {
   const out = inDistro(io, distro, "if [ \"$(loginctl show-user $(id -un) -p Linger --value)\" = yes ] || sudo -n loginctl enable-linger $USER; then echo linger-ok; else echo linger-needed:$USER; fi", "enable linger");
   const needed = /linger-needed:(\S+)/.exec(out);
@@ -172,6 +187,8 @@ export async function install({
     `process.stdout.write(ensurePluginCopy(${JSON.stringify(wslPlugin)}, ${JSON.stringify(version)}, ${JSON.stringify(PLUGIN_COPY_ROOT)}));`,
   ].join("\n");
   const copy = lastLine(inDistro(io, distro, `printf %s ${base64(copyJs)} | base64 -d | ${node} --input-type=module -`, "copy the plugin"));
+
+  if (enabledProviderIds(cfg, defaultProviderRegistry()).includes("antigravity")) registerAgyPlugin(io, distro, copy, version);
 
   const entry = posix.join(copy, "scripts", "swarm.mjs");
   const unit = unitText({ nodePath: node, entry, swarmHome: winToWsl(home), distro, loginPath });

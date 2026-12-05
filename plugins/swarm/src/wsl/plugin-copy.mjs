@@ -4,7 +4,10 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, r
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 
-const MARKER = ".swarm-copy-complete";
+export const MARKER = ".swarm-copy-complete";
+// Where `agy plugin install` vendors the copy. It copies the directory, marker included, so the
+// marker there names the version agy's hooks run from.
+export const AGY_PLUGIN_DIR = "~/.gemini/config/plugins/swarm";
 const PLAIN_VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
 const SKIPPED = new Set([".git", "node_modules"]);
 
