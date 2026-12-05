@@ -11,7 +11,7 @@ import { loadPathMap, toLogical } from "../path-map.mjs";
 import { resolveRef } from "../registry.mjs";
 import { out as defaultOut, err as defaultErr } from "../ui.mjs";
 import { captureRepo, collectLogicalRepos } from "./capture.mjs";
-import { winToWsl, wslToWin } from "./paths.mjs";
+import { SERVICE_SHIM, winToWsl, wslToWin } from "./paths.mjs";
 import { pluginIdentity } from "./plugin-copy.mjs";
 import { PROTOCOL } from "./service.mjs";
 import { FORWARDED, affinityFor, readManifestHost, shouldForward } from "./route.mjs";
@@ -26,7 +26,7 @@ const MANIFEST_CMDS = new Set(["run", "validate"]);
 
 const delay = (ms) => new Promise((done) => setTimeout(done, ms));
 const startArgs = (distro) => ["-d", distro, "--", "systemctl", "--user", "start", "swarm-service"];
-const holdArgs = (distro) => ["-d", distro, "--exec", "/bin/sh", "-c", 'exec "$HOME/.local/bin/swarm" service hold'];
+const holdArgs = (distro) => ["-d", distro, "--exec", "/bin/sh", "-c", `exec "$HOME/${SERVICE_SHIM}" service hold`];
 
 function readToken(path) {
   try {

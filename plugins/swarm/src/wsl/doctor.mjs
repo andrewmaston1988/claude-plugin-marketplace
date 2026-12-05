@@ -7,7 +7,6 @@ import { fileURLToPath } from "node:url";
 import { swarmHome, wslSettings } from "../config.mjs";
 import { enabledProviderIds } from "../providers.mjs";
 import { defaultProviderRegistry } from "../default-providers.mjs";
-import { isSwarmPlugin } from "../leaf-plugins.mjs";
 import { winToWsl } from "./paths.mjs";
 import { AGY_PLUGIN_DIR, MARKER as COPY_MARKER, pluginIdentity } from "./plugin-copy.mjs";
 import { PROTOCOL } from "./service.mjs";
@@ -43,7 +42,6 @@ export async function runDoctor(probes) {
     ["node-22", probes.node22],
     ["git", probes.git],
     ["claude-signed-in", probes.claudeSignedIn],
-    ["no-swarm-plugin-in-distro", probes.noSwarmPluginInDistro],
     ...probes.providers.map((id) => [`provider-${id}`, () => probes.provider(id)]),
     ["plugin-copy-version", probes.pluginCopyVersion],
     ["agy-plugin-in-distro", probes.agyPluginInDistro],
@@ -63,19 +61,6 @@ export async function runDoctor(probes) {
     results.push({ name, ok: verdict.ok === true, detail: verdict.detail });
   }
   return results;
-}
-
-// Every swarm install in a Claude plugin registry, whatever marketplace it came from. null when the
-// registry holds text that does not parse, so a corrupt file is never read as none installed.
-export function swarmPluginIds(registryText) {
-  if (!registryText?.trim()) return [];
-  let plugins;
-  try {
-    plugins = JSON.parse(registryText)?.plugins;
-  } catch {
-    return null;
-  }
-  return plugins && typeof plugins === "object" ? Object.keys(plugins).filter(isSwarmPlugin) : [];
 }
 
 const providerJs = [
@@ -190,14 +175,6 @@ export function defaultProbes(cfg, { wsl = runInDistro, fetchImpl = globalThis.f
       }
       if (!account) return { ok: false, detail: "not signed in to Claude in the distro — run claude in the distro and sign in" };
       return { ok: true, detail: `signed in as ${account.emailAddress ?? "an account with no recorded email"}` };
-    },
-    noSwarmPluginInDistro: () => {
-      const installed = swarmPluginIds(sh("cat ~/.claude/plugins/installed_plugins.json 2>/dev/null").stdout);
-      if (installed === null) return { ok: false, detail: "could not read installed_plugins.json in the distro — it does not parse; check the distro's Claude plugins" };
-      return {
-        ok: !installed.length,
-        detail: installed.length ? `${installed.join(", ")} is installed in the distro's Claude — uninstall it there` : "no swarm plugin in the distro's Claude",
-      };
     },
     providers,
     provider: providerProbe,

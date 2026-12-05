@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { deepEqual, equal, ok } from "node:assert/strict";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { defaultProbes, runDoctor, swarmPluginIds } from "../src/wsl/doctor.mjs";
+import { defaultProbes, runDoctor } from "../src/wsl/doctor.mjs";
 import { loadConfig } from "../src/config.mjs";
 import { pluginIdentity } from "../src/wsl/plugin-copy.mjs";
 import { fileURLToPath } from "node:url";
@@ -22,7 +22,6 @@ function rig(overrides = {}) {
     node22: pass,
     git: pass,
     claudeSignedIn: pass,
-    noSwarmPluginInDistro: pass,
     providers: ["codex", "ollama"],
     provider: pass,
     pluginCopyVersion: pass,
@@ -38,11 +37,11 @@ function rig(overrides = {}) {
 test("doctor names every failing check", async () => {
   const results = await runDoctor(rig({
     linger: fail,
-    noSwarmPluginInDistro: fail,
+    git: fail,
     provider: async (id) => (id === "ollama" ? { ok: false, detail: "ollama is not running" } : { ok: true, detail: "fine" }),
   }));
 
-  deepEqual(results.filter((r) => !r.ok).map((r) => r.name), ["linger", "no-swarm-plugin-in-distro", "provider-ollama"]);
+  deepEqual(results.filter((r) => !r.ok).map((r) => r.name), ["linger", "git", "provider-ollama"]);
 });
 
 test("a passing rig reports every check ok", async () => {
@@ -56,7 +55,6 @@ test("a passing rig reports every check ok", async () => {
     "node-22",
     "git",
     "claude-signed-in",
-    "no-swarm-plugin-in-distro",
     "provider-codex",
     "provider-ollama",
     "plugin-copy-version",
@@ -141,20 +139,6 @@ test("a refused token names install as the remedy, since a restart reads the sam
   } finally {
     rmSync(tokenPath, { force: true });
   }
-});
-
-test("swarm is found in the distro's plugin registry under any marketplace name", () => {
-  const registry = JSON.stringify({ version: 2, plugins: { "swarm@a-fork": [{}], "other@m": [{}] } });
-  deepEqual(swarmPluginIds(registry), ["swarm@a-fork"]);
-  equal(swarmPluginIds("not json"), null);
-  deepEqual(swarmPluginIds(""), []);
-});
-
-test("a distro plugin registry that does not parse fails the check rather than passing it", () => {
-  const corrupt = (_distro, script) => ({ status: 0, stdout: script.includes("installed_plugins.json") ? "{\"plugins\": {\"swarm@m" : "", stderr: "" });
-  const result = defaultProbes({ ...loadConfig(), wsl: { distro: "my-distro" } }, { wsl: corrupt }).noSwarmPluginInDistro();
-  equal(result.ok, false);
-  ok(result.detail.includes("could not read installed_plugins.json"), result.detail);
 });
 
 test("an enabled Cursor is among the providers doctor checks", () => {

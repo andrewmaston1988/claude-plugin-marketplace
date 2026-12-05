@@ -401,7 +401,7 @@ test("the run keepalive starts through the distro shim that service install writ
       parseArgsFlag: () => undefined,
     });
     equal(calls.length, 1);
-    deepEqual(calls[0].args, ["-d", "my-distro", "--exec", "/bin/sh", "-c", 'exec "$HOME/.local/bin/swarm" service hold']);
+    deepEqual(calls[0].args, ["-d", "my-distro", "--exec", "/bin/sh", "-c", 'exec "$HOME/.local/bin/swarm-service" service hold']);
   } finally {
     await close(server);
   }

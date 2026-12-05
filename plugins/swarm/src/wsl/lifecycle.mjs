@@ -8,7 +8,7 @@ import { homedir, userInfo } from "node:os";
 import { basename, dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getConfig, swarmHome as defaultSwarmHome, wslSettings } from "../config.mjs";
-import { winToWsl } from "./paths.mjs";
+import { SERVICE_SHIM, winToWsl } from "./paths.mjs";
 import { enabledProviderIds } from "../providers.mjs";
 import { defaultProviderRegistry } from "../default-providers.mjs";
 import { AGY_PLUGIN_DIR, MARKER, pluginIdentity } from "./plugin-copy.mjs";
@@ -197,12 +197,14 @@ export async function install({
   inDistro(io, distro, `systemctl --user daemon-reload && systemctl --user enable --now ${UNIT}`, "enable the unit");
 
   const shim = shimText({ node, entry: posix.join(copy, "bin", "swarm.mjs"), home });
-  const shimChanged = readInDistro(io, distro, "~/.local/bin/swarm") !== shim;
+  const shimChanged = readInDistro(io, distro, `~/${SERVICE_SHIM}`) !== shim;
   await restartIfIdle(io, { distro, port, home, version, changed: unitChanged || shimChanged });
 
   enableLinger(io, distro);
 
-  inDistro(io, distro, writeScript("~/.local/bin/swarm", shim, 755), "write the shim");
+  inDistro(io, distro, writeScript(`~/${SERVICE_SHIM}`, shim, 755), "write the shim");
+  // Earlier installs wrote the shim as ~/.local/bin/swarm; remove only that one, never a native swarm's.
+  inDistro(io, distro, `f=~/.local/bin/swarm; if sed -n 2p "$f" 2>/dev/null | grep -q '^SWARM_HOME='; then rm -f "$f"; fi`, "remove the old shim");
   io.log(`swarm service installed in ${distro} from ${copy}`);
 }
 

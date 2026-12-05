@@ -155,7 +155,7 @@ function diskDistro(files, scripts) {
 }
 
 const UNIT_FILE = "~/.config/systemd/user/swarm-service.service";
-const SHIM_FILE = "~/.local/bin/swarm";
+const SHIM_FILE = "~/.local/bin/swarm-service";
 
 test("install restarts an idle current service when the unit text on disk differs", async () => {
   const home = mkdtempSync(join(tmpdir(), "swarm-lifecycle-"));
@@ -371,4 +371,25 @@ test("install leaves agy alone when antigravity is not enabled", async () => {
   const scripts = [];
   await installWith({ cfg: CFG, version: "0.2.0", wsl: fakeDistro(scripts) });
   ok(!scripts.some((s) => s.includes("agy")), "no agy step without the antigravity provider");
+});
+
+function oldShimDistro(home) {
+  const inner = fakeDistro([]);
+  return (distro, script) => {
+    if (!script.includes("~/.local/bin/swarm;")) return inner(distro, script);
+    return spawnSync("sh", ["-c", script], { encoding: "utf8", env: { HOME: home, PATH: "/usr/bin:/bin" } });
+  };
+}
+
+test("install removes the old service shim at ~/.local/bin/swarm but keeps a native swarm's", POSIX_ONLY, async () => {
+  for (const [text, kept] of [
+    [shimText({ node: "/n/node", entry: "/c/bin/swarm.mjs", home: "C:/Users/me/.swarm" }), false],
+    ['#!/usr/bin/env bash\nexec "/n/node" "/h/.local/bin/swarm-resolver.mjs" bin/swarm.mjs "$@"\n', true],
+  ]) {
+    const home = mkdtempSync(join(tmpdir(), "swarm-oldshim-"));
+    mkdirSync(join(home, ".local", "bin"), { recursive: true });
+    writeFileSync(join(home, ".local", "bin", "swarm"), text);
+    await installWith({ cfg: CFG, version: "0.2.0", wsl: oldShimDistro(home) });
+    equal(existsSync(join(home, ".local", "bin", "swarm")), kept);
+  }
 });

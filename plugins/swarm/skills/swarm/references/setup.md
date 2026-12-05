@@ -407,12 +407,16 @@ both fixes — give the plugin back to that repo, or turn the server off (`swarm
 
 ### Stage 7g — WSL mode (`wsl`), when a distro exists
 
+This stage is for Claude Code running on Windows. Inside a distro (`WSL_DISTRO_NAME` is set),
+or on any other non-Windows host, skip it and say nothing about it: swarm already runs natively
+there, and the setup above is all it needs.
+
 Run `wsl.exe -l -q`. No distro listed → skip this stage and say nothing about it.
 
 A distro listed → explain: **"WSL mode runs swarm's engine inside `<distro>`. Leaves run there,
 and their clones and trees go on its ext4. Windows keeps the dashboard, status and config. The
-distro needs systemd, Node 22 through nvm, git, Claude Code signed in, and no swarm plugin
-installed; Ollama and Codex leaves need their own install there."** Then one `AskUserQuestion`:
+distro needs systemd, Node 22 through nvm, git, and Claude Code signed in; Ollama and Codex leaves need their own
+install there."** Then one `AskUserQuestion`:
 **"Run swarm's engine in `<distro>`?"** — "Yes, set up WSL mode" (steps 1–3) or "No, stay on
 Windows" (nothing written).
 

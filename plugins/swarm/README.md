@@ -202,8 +202,9 @@ All keys beyond `distro` are optional. `port` defaults to 7332, `cloneRoot` to `
 
 `allowedRoots` is never overridable, so governance stays one list.
 
-**Prerequisites in the distro:** systemd, Node 22 through nvm, git, Claude Code signed in, and no
-swarm plugin installed. Ollama and Codex leaves need their own install there; `validate` refuses a
+**Prerequisites in the distro:** systemd, Node 22 through nvm, git, and Claude Code signed in. A swarm
+plugin installed in the distro's own Claude is fine: service leaves load the service's copy by the
+same name, which shadows it. Ollama and Codex leaves need their own install there; `validate` refuses a
 manifest that seats a provider the distro cannot run.
 
 ```bash
@@ -214,7 +215,7 @@ swarm service doctor     # exits 1 when any check fails
 
 `install` writes the token to `~/.swarm/wsl-token` (Windows home, user-only, never printed), copies
 the plugin into the distro, then writes the systemd user unit `swarm-service` and the distro shim
-`~/.local/bin/swarm`, and enables linger. When that needs a password, it prints the
+`~/.local/bin/swarm-service` (not `swarm`, which a natively installed swarm keeps), and enables linger. When that needs a password, it prints the
 `sudo loginctl enable-linger <user>` command to run in the distro and copies it to the clipboard.
 
 **What forwards.** `validate`, `run`, `ask`, `prune`, `models`, `quota`, `usage`, `mcp` and `plugins` go to the
@@ -227,7 +228,7 @@ WSL-started run stays in WSL. A `host` that contradicts the run is refused. The 
 live engine; re-run the same manifest once the service is back.
 
 **`doctor` checks**, by the names it prints: `unit-active`, `linger`, `port-from-windows`, `token`,
-`node-22`, `git`, `claude-signed-in`, `no-swarm-plugin-in-distro`, `provider-<id>` (each enabled
+`node-22`, `git`, `claude-signed-in`, `provider-<id>` (each enabled
 non-Claude provider), `plugin-copy-version`, `agy-plugin-in-distro` (when Antigravity is enabled), `clone-root-ext4`, `tree-root-ext4`, `mount-root`,
 `overrides-resolve`.
 

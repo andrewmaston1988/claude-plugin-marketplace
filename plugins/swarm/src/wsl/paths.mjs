@@ -1,5 +1,9 @@
 import os from "node:os";
 
+// The service's own entry point in the distro, home-relative. It is not `swarm`, so a swarm
+// plugin installed in the distro's own Claude keeps `~/.local/bin/swarm` for itself.
+export const SERVICE_SHIM = ".local/bin/swarm-service";
+
 export const isWindowsPath = (p) => /^[A-Za-z]:[\\/]/.test(p);
 
 export function winToWsl(p, mountRoot = "/mnt") {
