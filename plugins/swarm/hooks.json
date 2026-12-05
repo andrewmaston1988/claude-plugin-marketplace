@@ -1,0 +1,67 @@
+{
+  "swarm": {
+    "PostToolUse": [
+      {
+        "matcher": "read_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"./hooks/agy-hook.mjs\" ./hooks/skill-ack.mjs",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"./hooks/agy-hook.mjs\" ./hooks/leaf-guard.mjs",
+            "timeout": 30
+          }
+        ]
+      },
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"./hooks/agy-hook.mjs\" ./hooks/dispatch-gate.mjs",
+            "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "node \"./hooks/agy-hook.mjs\" ./hooks/foreground-guard.mjs",
+            "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "node \"./hooks/agy-hook.mjs\" ./hooks/output-guard.mjs",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node \"./hooks/agy-hook.mjs\" ./hooks/ultraswarm.mjs",
+        "timeout": 30
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node \"./hooks/agy-hook.mjs\" ./hooks/grade-nudge.mjs",
+        "timeout": 30
+      },
+      {
+        "type": "command",
+        "command": "node \"./hooks/agy-hook.mjs\" ./hooks/prune-nudge.mjs",
+        "timeout": 30
+      }
+    ]
+  }
+}
