@@ -42,20 +42,18 @@ test("in a distro the refusal sends the operator to a Windows session, which alo
   match(errs[0], /\(wsl:my-distro\): .* — install it in this distro, or dispatch from a Windows session with "host": "windows" on the manifest/);
 });
 
-test("a Cursor seat or fallback is refused without a probe: its runner is Windows-only", async () => {
-  let probed = 0;
-  const probe = async () => { probed++; return { ok: true }; };
+test("a Cursor seat or fallback dispatches when its probe passes and its install resolves", async () => {
   const plan = { tasks: [{ id: "t", provider: "claude", fallbackProvider: "cursor" }] };
-  const errs = await providerProblems(plan, cfg, { probe, onPath: () => true });
-  equal(errs.length, 1);
-  match(errs[0], /provider 'cursor' cannot dispatch on this machine .*its runner is Windows-only/);
-  equal(probed, 0);
+  const errs = await providerProblems(plan, cfg, { probe: async () => ({ ok: true }), onPath: () => true, resolveCursor: () => ({}) });
+  deepEqual(errs, []);
 });
 
-test("in a distro a Cursor refusal names only a Windows session, since no install in the distro clears it", async () => {
+test("in a distro a missing Cursor install is refused with the distro install named", async () => {
   const plan = { tasks: [{ id: "t", provider: "cursor" }] };
-  const errs = await withEnv({ WSL_DISTRO_NAME: "my-distro" }, () => providerProblems(plan, cfg, { onPath: () => true }));
-  match(errs[0], /its runner is Windows-only — dispatch from a Windows session with "host": "windows" on the manifest$/);
+  const resolveCursor = () => { throw new Error("Cursor agent not found under /x — install the Cursor Agent CLI"); };
+  const errs = await withEnv({ WSL_DISTRO_NAME: "my-distro" }, () => providerProblems(plan, cfg, { probe: async () => ({ ok: true }), onPath: () => true, resolveCursor }));
+  equal(errs.length, 1);
+  match(errs[0], /provider 'cursor' cannot dispatch on this machine \(wsl:my-distro\): Cursor agent not found .* — install it in this distro, or dispatch from a Windows session/);
 });
 
 test("a composed child's seats are checked with the parent's", async () => {

@@ -185,8 +185,8 @@ gate lets a Codex host dispatch in the foreground.
 
 With a `wsl` block in `~/.swarm/config.json`, Windows callers send the run-side commands to a
 service inside a WSL distro. Leaves run in the distro, and their clones and trees go on its
-ext4. Cursor seats are refused under WSL mode, because its runner works only on Windows; dispatch them
-with `"host": "windows"` on the manifest. No `wsl` block and swarm behaves exactly as before.
+ext4. Each provider a manifest seats must be installed and signed in inside the distro, Cursor's Agent
+CLI included. No `wsl` block and swarm behaves exactly as before.
 
 ```json
 "wsl": { "distro": "my-distro" }

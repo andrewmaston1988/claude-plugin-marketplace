@@ -4,7 +4,7 @@ import { equal } from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { NODE22_SH, hostId, isWindowsPath, winToWsl, wslToWin } from "../src/wsl/paths.mjs";
 
 test("isWindowsPath accepts a drive letter on either separator only", () => {
@@ -51,4 +51,10 @@ test("the distro Node resolves through nvm first, else a v22+ node on the PATH",
   const old = distroHome({ major: 20 });
   equal(old.out, "");
   equal(old.status === 0, false);
+});
+
+test("the distro Node check runs under a real node", { skip: (process.platform === "win32" || +process.versions.node.split(".")[0] < 22) && "needs a POSIX sh and node 22+" }, () => {
+  const bin = dirname(process.execPath);
+  const r = spawnSync("sh", ["-c", NODE22_SH], { encoding: "utf8", env: { HOME: mkdtempSync(join(tmpdir(), "swarm-node22-")), PATH: `${bin}:/usr/bin:/bin` } });
+  equal(r.stdout.trim(), join(bin, "node"));
 });
