@@ -124,6 +124,10 @@ export function classifyCursorExit({ code, stdout = "", stderr = "" } = {}) {
   if (/Authentication required|not logged in/i.test(err)) {
     return { kind: "login", message: "Cursor is not logged in — run `agent login` (or set CURSOR_API_KEY)" };
   }
+  if (code !== 0 && /EPERM:.*rename.*cli-config\.json/i.test(err)) {
+    const tail = err.trim().split(/\r?\n/)[0] || "";
+    return { kind: "transient-startup", message: `Cursor agent exited with code ${code}: ${tail}` };
+  }
   if (code === 0 && !streamErrored(stdout)) return null;
   const tail = err.trim().split(/\r?\n/)[0] || "";
   return {

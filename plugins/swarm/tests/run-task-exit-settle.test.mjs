@@ -119,3 +119,85 @@ test("Windows default tree kill uses taskkill recursively and forcibly", () => {
   deepEqual(call[1], ["/PID", "73", "/T", "/F"]);
   deepEqual(call[2], { stdio: "ignore", windowsHide: true, timeout: 5000 });
 });
+
+test("transient-startup retries the same invocation and succeeds without closing leafLog early", { timeout: 2000 }, async () => {
+  let attempts = 0;
+  const writes = [];
+  let ended = 0;
+  const leafLog = { write: (s) => writes.push(String(s)), end: (cb) => { ended++; cb?.(); }, get writableFinished() { return ended > 0; } };
+  const transientRunner = {
+    id: "claude",
+    buildInvocation: (_task, prompt) => ({ argv: ["fake-cli", prompt], env: {} }),
+    classifyExit: (code, parsed) => code === 0
+      ? { terminal: true, output: parsed?.output }
+      : { terminal: false, error: { code: "transient-startup", message: "EPERM rename cli-config.json" } },
+  };
+  const io = {
+    spawn() {
+      attempts++;
+      const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), pid: 100 + attempts });
+      queueMicrotask(() => {
+        if (attempts < 3) {
+          child.stderr.emit("data", "Error: EPERM: rename cli-config.json\n");
+          child.emit("close", 1);
+        } else {
+          child.stdout.emit("data", terminal);
+          child.emit("close", 0);
+        }
+      });
+      return child;
+    },
+    killTree() {},
+    now: () => Date.now(),
+    env: {},
+    transientStartupBackoffMs: 0,
+  };
+  const result = await held(runTask(
+    task("transient-ok", { timeoutMs: 2000 }),
+    "hi",
+    CFG,
+    io,
+    leafLog,
+    {},
+    { runnerRegistry: { resolve: () => transientRunner, get: () => transientRunner } },
+  ));
+  equal(result.ok, true);
+  equal(attempts, 3);
+  equal(ended, 1);
+  ok(writes.some((w) => w.includes("retrying (1/3)")));
+  ok(writes.some((w) => w.includes("retrying (2/3)")));
+});
+
+test("transient-startup stops after exhausting max retries", { timeout: 2000 }, async () => {
+  let attempts = 0;
+  const transientRunner = {
+    id: "claude",
+    buildInvocation: (_task, prompt) => ({ argv: ["fake-cli", prompt], env: {} }),
+    classifyExit: () => ({ terminal: false, error: { code: "transient-startup", message: "EPERM rename cli-config.json" } }),
+  };
+  const io = {
+    spawn() {
+      attempts++;
+      const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), pid: 200 + attempts });
+      queueMicrotask(() => child.emit("close", 1));
+      return child;
+    },
+    killTree() {},
+    now: () => Date.now(),
+    env: {},
+    transientStartupBackoffMs: 0,
+    transientStartupRetries: 2,
+  };
+  const result = await held(runTask(
+    task("transient-fail", { timeoutMs: 2000 }),
+    "hi",
+    CFG,
+    io,
+    null,
+    {},
+    { runnerRegistry: { resolve: () => transientRunner, get: () => transientRunner } },
+  ));
+  equal(result.ok, false);
+  equal(result.errorCode, "transient-startup");
+  equal(attempts, 3);
+});

@@ -159,6 +159,13 @@ test("exit 1 with no terminal result is a runner error", () => {
   ok(classifyCursorExit({ code: 1, stdout: "", stderr: "" }));
 });
 
+test("cli-config.json EPERM rename race classifies as transient-startup", () => {
+  const err = "Error: EPERM: operation not permitted, rename 'C:\\Users\\Andrew\\.cursor\\cli-config.json.43640.uuid.tmp' -> 'C:\\Users\\Andrew\\.cursor\\cli-config.json'";
+  const res = classifyCursorExit({ code: 1, stdout: "", stderr: err });
+  equal(res.kind, "transient-startup");
+  match(res.message, /EPERM/);
+});
+
 test("a missing login fails with the login fix named", () => {
   const problem = classifyCursorExit({ code: 1, stdout: "", stderr: "Authentication required" });
   ok(problem, "missing login is an error");
