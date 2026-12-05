@@ -8,12 +8,22 @@ review, a sweep of a codebase, a batch of mechanical edits or a second opinion. 
 in parallel in the background. Your session gets back one short digest, not their raw output.
 
 <p>
-  <img src="src/serve/logos/claude.svg" alt="Claude" height="28">&nbsp;&nbsp;
-  <img src="src/serve/logos/ollama.svg" alt="Ollama" height="28">&nbsp;&nbsp;
-  <img src="src/serve/logos/codex.svg" alt="Codex" height="28">&nbsp;&nbsp;
-  <img src="src/serve/logos/cursor.svg" alt="Cursor" height="28">&nbsp;&nbsp;
-  <img src="src/serve/logos/antigravity.svg" alt="Antigravity" height="28">
+  <img src="docs/assets/claude.svg" alt="Claude" height="36">&nbsp;
+  <img src="docs/assets/ollama.svg" alt="Ollama" height="36">&nbsp;
+  <img src="docs/assets/codex.svg" alt="Codex" height="36">&nbsp;
+  <img src="docs/assets/cursor.svg" alt="Cursor" height="36">&nbsp;
+  <img src="docs/assets/antigravity.svg" alt="Antigravity" height="36">
 </p>
+
+```mermaid
+flowchart LR
+  you["Your Claude Code session"] -->|approve a plan| swarm(("swarm"))
+  swarm --> a["review on Codex"]
+  swarm --> b["sweep on Ollama"]
+  swarm --> c["edits on Cursor"]
+  a & b & c --> digest["one digest"]
+  digest --> you
+```
 
 ## What it looks like
 
@@ -49,11 +59,11 @@ where the reviewers disagreed.
 
 | Provider | Models | Needs |
 |---|---|---|
-| Claude | any Claude model, through `claude -p` | Claude Code, signed in |
-| Ollama | the `:cloud` models your account can launch | a recent Ollama (~v0.23+), signed in |
-| Codex | the models your Codex account can see | the Codex CLI; opt-in |
-| Cursor | Composer and Cursor's Grok models | the Cursor Agent CLI, signed in; opt-in |
-| Antigravity | Google's Gemini models | the `agy` CLI, signed in; opt-in |
+| <img src="docs/assets/claude.svg" alt="" height="20"> Claude | any Claude model, through `claude -p` | Claude Code, signed in |
+| <img src="docs/assets/ollama.svg" alt="" height="20"> Ollama | the `:cloud` models your account can launch | a recent Ollama (~v0.23+), signed in |
+| <img src="docs/assets/codex.svg" alt="" height="20"> Codex | the models your Codex account can see | the Codex CLI; opt-in |
+| <img src="docs/assets/cursor.svg" alt="" height="20"> Cursor | Composer and Cursor's Grok models | the Cursor Agent CLI, signed in; opt-in |
+| <img src="docs/assets/antigravity.svg" alt="" height="20"> Antigravity | Google's Gemini models | the `agy` CLI, signed in; opt-in |
 
 - **Windows.** Runs natively, including the dashboard, the status bar and autostart. It can
   optionally run its engine inside WSL instead, so the jobs and their checkouts sit on Linux's
@@ -79,7 +89,7 @@ and puts the `swarm` command on your PATH. To do that step by hand, run `swarm i
 Codex can drive swarm too, from the same marketplace:
 
 ```bash
-codex plugin marketplace add <path to this repo>
+codex plugin marketplace add andrewmaston1988/claude-plugin-marketplace
 codex plugin add swarm@andrewmaston1988-claude-plugins
 ```
 

@@ -172,7 +172,7 @@ Codex can host swarm as well as being a provider. Swarm installs into Codex from
 plugin tree.
 
 ```bash
-codex plugin marketplace add <path to this repo>
+codex plugin marketplace add andrewmaston1988/claude-plugin-marketplace
 codex plugin add swarm@andrewmaston1988-claude-plugins
 ```
 

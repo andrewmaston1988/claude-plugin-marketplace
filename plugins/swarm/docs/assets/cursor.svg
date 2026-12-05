@@ -1,0 +1,12 @@
+<svg class="plogo pdisc" role="img" aria-label="Cursor" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="31" fill="#1b1a18" stroke="#393836" stroke-width="2"/><g transform="translate(8 8) scale(0.1875)">
+  <g transform="translate(128 128) scale(1.15) translate(-128 -128)">
+    <path d="M128 38 50 83 128 83Z" fill="#454545"/>
+    <path d="M128 38 206 83 128 83Z" fill="#606060"/>
+    <path d="M50 83 50 173 128 128Z" fill="#575757"/>
+    <path d="M50 173 128 218 128 128Z" fill="#999999"/>
+    <path d="M206 83 206 173 167 150Z" fill="#4c4c4c"/>
+    <path d="M206 173 128 218 167 150Z" fill="#777777"/>
+    <path d="M50 83 206 83 128 128Z" fill="#eeeeee"/>
+    <path d="M128 128 206 83 128 218Z" fill="#c6c6c6"/>
+  </g>
+</g></svg>
