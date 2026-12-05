@@ -38,19 +38,24 @@ effective `cwd` isn't under a listed root fails validation. With no list configu
 dispatches until `swarm setup` writes one; list only roots cleared to leave for your provider.
 Swarm's own leaf worktrees live under `treeRoot` (`~/.swarm/worktrees` by default), outside every
 root — a task there is judged by the repo its tree was cut from, so each provider's roots still
-bind.
+bind. Under WSL mode, a cwd inside a service clone or snapshot named by the run's path map is
+judged the same way, by its repo's Windows (logical) root.
 
 The shipped keys (`providers.<name>.*`, `concurrency`, `timeoutMs`, `minFreeMemMb`,
 `valveFreeMemMb`, `disable1mContext`, `mcp`, `projects`, `heartbeatSecs`, `quietWarnSecs`,
 `retry.*`, `quotaPreflight`, `quotaWarnPct`, `quotaCacheSecs`, `quotaPatterns`,
-`modelDenylist`, `resultInlineCap`, `treeRoot`, `worktreeBranchPrefix`, `notifyCmd`,
+`modelDenylist`, `resultInlineCap`, `treeRoot`, `wsl.*`, `worktreeBranchPrefix`, `notifyCmd`,
 `grading.enabled`, `dashboard.*`, `swarm.*`) are documented in `config.default.json` with
 their defaults — `setup` walks the ones worth touching. `allowedRoots`,
 `providers.<name>.allowedRoots`, `display.money`, `claudePath`, `models`/`modelCache`,
 `quotaUsageUrl`, `costWarn`/`costWarnUsd`/`costWarnTokens`, `providers.codex.additionalDirs`
 and `providers.codex.appServerArgs` are optional keys with no shipped default; without roots
 configured, dispatch is denied, and money is off unless enabled.
-Provider CLI auth uses the provider app's sign-in; usage cookies are stored separately.
+Provider CLI auth uses the provider app's sign-in; usage cookies are stored separately. Swarm's
+own secret is the WSL service token: `swarm service install` writes it to
+`~/.swarm/wsl-token` (Windows home, user-only), and the client and service authenticate with it.
+Install keeps an existing token; to rotate it, delete the file and re-run `swarm service install`.
+The service re-reads the file on every request, so rotation takes effect on the next request, with no restart.
 
 **Provenance:** every fetched figure (`validate`, `run`, `models`, `ollama-usage`) says
 where it came from. A failed live fetch (expired cookie, network, timeout) still shows the
@@ -176,27 +181,84 @@ unguarded on both hosts. Codex has no `Skill` tool: reading a swarm `SKILL.md` t
 shell is the invocation the dispatch gate counts. It has no `run_in_background` either, so the
 gate lets a Codex host dispatch in the foreground.
 
+## WSL mode
+
+With a `wsl` block in `~/.swarm/config.json`, Windows callers send the run-side commands to a
+service inside a WSL distro. Leaves run in the distro, and their clones and trees go on its
+ext4. Cursor seats are refused under WSL mode, because its runner works only on Windows; dispatch them
+with `"host": "windows"` on the manifest. No `wsl` block and swarm behaves exactly as before.
+
+```json
+"wsl": { "distro": "my-distro" }
+```
+
+All keys beyond `distro` are optional. `port` defaults to 7332, `cloneRoot` to `~/code` and
+`treeRoot` to `~/.swarm/worktrees` — Linux paths inside the distro. `overrides` may set only
+`projects`, `notifyCmd`, `claudePath` and `mcp`, for the distro's own commands and paths:
+
+```json
+"wsl": { "distro": "my-distro", "overrides": { "notifyCmd": null } }
+```
+
+`allowedRoots` is never overridable, so governance stays one list.
+
+**Prerequisites in the distro:** systemd, Node 22 through nvm, git, Claude Code signed in, and no
+swarm plugin installed. Ollama and Codex leaves need their own install there; `validate` refuses a
+manifest that seats a provider the distro cannot run.
+
+```bash
+swarm service install    # token, systemd user unit, linger, plugin copy, distro shim
+swarm service start | stop | restart | status
+swarm service doctor     # exits 1 when any check fails
+```
+
+`install` writes the token to `~/.swarm/wsl-token` (Windows home, user-only, never printed), copies
+the plugin into the distro, then writes the systemd user unit `swarm-service` and the distro shim
+`~/.local/bin/swarm`, and enables linger. When that needs a password, it prints the
+`sudo loginctl enable-linger <user>` command to run in the distro and copies it to the clipboard.
+
+**What forwards.** `validate`, `run`, `ask`, `prune`, `models`, `quota`, `usage`, `mcp` and `plugins` go to the
+service, except `mcp set` and `plugins set`, which edit the Windows config. `status`, `wait`, `stop`, the dashboard and everything else stay on Windows. An
+unreachable service is an error that names the fix. Swarm never falls back to Windows silently.
+
+**Where a run lives.** A run resumes where it started: a Windows-started run stays on Windows, a
+WSL-started run stays in WSL. A `host` that contradicts the run is refused. The way out is a new
+`resultsDir`. `wsl --shutdown` stops the service and every
+live engine; re-run the same manifest once the service is back.
+
+**`doctor` checks**, by the names it prints: `unit-active`, `linger`, `port-from-windows`, `token`,
+`node-22`, `git`, `claude-signed-in`, `no-swarm-plugin-in-distro`, `provider-<id>` (each enabled
+non-Claude provider), `plugin-copy-version`, `clone-root-ext4`, `tree-root-ext4`, `mount-root`,
+`overrides-resolve`.
+
+**Per-run host.** A top-level manifest key, `"host": "windows"` or `"wsl"`. Absent, the config
+decides. `"windows"` runs the engine on Windows even with WSL mode on, for a run with leaves that
+need Windows-only tools (MSBuild, PowerShell 5.1, a Windows-only MCP server). A distro session refuses it with `dispatch this manifest from a Windows session`.
+`"wsl"` on a machine with no `wsl.distro` is refused, naming the fix. Child manifests may not set
+`host`. `validate` prints `host: <value> (manifest)` when it is set.
+
 ## Usage
 
 ```bash
-swarm models [--all]       # discover launchable rows from enabled providers — run first
+swarm service install | start | stop | restart | status | doctor  # WSL service; see WSL mode. [wsl] below = forwarded to it when `wsl` is set
+swarm models [--all]       # discover launchable rows from enabled providers — run first [wsl]
 swarm list                # saved manifests (<cwd>/.swarm/manifests + ~/.swarm/manifests)
-swarm validate <plan.json | name> [--args '<json>'] [--resolved]  # lint ids, deps, template refs, governance roots, effort pairs, context fit, forEach/when/compute shapes + expressions
-swarm run <plan.json | name> [--args '<json>'] [--force]    # execute; designed for Bash run_in_background. Refuses unless `validate` passed on the same bytes + args (markers in ~/.swarm/validated/)
+swarm validate <plan.json | name> [--args '<json>'] [--resolved]  # lint ids, deps, template refs, governance roots, effort pairs, context fit, forEach/when/compute shapes + expressions [wsl]
+swarm run <plan.json | name> [--args '<json>'] [--force]    # execute; designed for Bash run_in_background. Refuses unless `validate` passed on the same bytes + args (markers in ~/.swarm/validated/) [wsl]
 swarm status <resultsDir> [--watch [--interval <secs>]]  # progress view; --mine lists this session's kept runs
 swarm status --mine       # list this session's finished runs still holding kept worktrees
 swarm wait <resultsDir> [--timeout <secs>]  # wait for settlement (exit 0 clean, 1 leaf not ok, 2 engine died, 3 timed out)
 swarm stop <resultsDir>    # cooperatively stop a live engine; reaps every process its leaves started
-swarm prune <resultsDir> [--dry-run] [--discard-unlanded]  # destroy kept trees and branches
+swarm prune <resultsDir> [--dry-run] [--discard-unlanded]  # destroy kept trees and branches [wsl]
 swarm compact <path> [--dry-run]  # strip inline image bytes from leaf transcripts
-swarm mcp list [--json]    # list leaf MCP servers and off/on state
+swarm mcp list [--json]    # list leaf MCP servers and off/on state [wsl]
 swarm mcp set --off <a,b> [--repo <repo>=<servers>]…  # set leaf MCP configuration
-swarm plugins list [--json]  # list installed plugins and off/on state for leaves
+swarm plugins list [--json]  # list installed plugins and off/on state for leaves [wsl]
 swarm plugins set --off <a@m,b@m> [--repo <repo>=<plugins>]…  # set leaf plugin configuration
-swarm ask <resultsDir> <leaf-id> "follow-up?" [--model <m>]   # interrogate a finished leaf
+swarm ask <resultsDir> <leaf-id> "follow-up?" [--model <m>]   # interrogate a finished leaf [wsl]
 swarm report <resultsDir>   # render the run's digest.md/report.md → digest.html/report.html (backfill for old runs)
-swarm quota                # Anthropic plus cached cloud-provider utilization
-swarm usage [--provider X] # live usage from enabled provider capabilities
+swarm quota                # Anthropic plus cached cloud-provider utilization [wsl]
+swarm usage [--provider X] # live usage from enabled provider capabilities [wsl]
 swarm ollama-usage [--cookie '<value>']  # ollama.com session/weekly usage — see below
 swarm grade --init <resultsDir>   # write grades.json — one skeleton row per model leaf, no model names on it
 swarm grade --file <grades.json>  # validate the filled batch and append it to the score store
@@ -440,6 +502,8 @@ source array, or a failed clone, behave exactly as they do for a hand-listed `fr
   trees/<name>.json          # { name, path, branch, repo, state } — the run's own record of where it
                               # put that tree; written before `worktree add` ("creating"), rewritten
                               # after ("ready")
+  wsl.json                   # WSL-mode runs only — { pathMap, pushed, failures, host }: the run's path map,
+                              # the branches it pushed back, push failures, and the host
 ```
 
 The append-only taken-port log lives outside the run dir at
@@ -449,14 +513,16 @@ into a branch and later landed on the default branch.
 
 **Trees are scratch and live outside the run dir.** A writer's tree goes to
 `<treeRoot>/<encoded-repo-toplevel>/<run>/<name>` — `treeRoot` from config, default
-`~/.swarm/worktrees` — so a run dir holds results and these records alone, and deleting the
+`~/.swarm/worktrees` — so a run dir holds results and these records alone (plus `wsl.json` in WSL-mode runs), and deleting the
 scratch root can never lose history. `trees/<name>.json` is what resolves that tree: the
 resolver reads the record first, then a legacy `<run>/wt-<name>` git still has registered, then
 that formula. Pre-upgrade runs keep their trees in the run dir until pruned.
 
 **A leaf's tree follows from its tools.** `Edit`/`Write`/`Bash` ⇒ a private worktree cut from
 the run's pinned dispatch commit, on the run-scoped branch `swarm/<run>/<id>`; read-only ⇒ the
-live repo at the leaf's own `cwd`. Two optional keys refine it, both writer-only:
+live repo at the leaf's own `cwd` (under WSL mode, a repo the service cloned into the distro is
+read through a snapshot cut at its head that carries the requester's uncommitted edits). Two
+optional keys refine it, both writer-only:
 
 | Key | Effect |
 |---|---|
@@ -556,6 +622,11 @@ end, else the last heartbeat plus two; a run end records `leaf-settle` for each 
 the process listing fails the reap falls back to killing the leaf process only and says which
 leaves' descendants may remain. A claim whose recorded pid reads alive but is not a swarm engine — a recycled
 pid — is never cleared automatically; delete `<resultsDir>/engine.lock` with no engine running.
+
+The lock line is `<iso> <pid> <host>`, where host is `win32:<hostname>` or `wsl:<distro>`. An owner
+on this host is judged by its pid and heartbeat as above. An owner on another host is never
+pid-probed, since a pid means nothing across the Windows/WSL boundary: it is stale only when both
+its heartbeat (when one exists) and its lock are older than the liveness bound, 3 × `heartbeatSecs`.
 
 `status <resultsDir>` renders the same roster read-only (`--watch` for live repaint). Past
 that same staleness window it relabels every `running`/`retrying` row `interrupted` and

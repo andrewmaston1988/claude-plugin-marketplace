@@ -1,0 +1,158 @@
+import "./helpers/isolate-home.mjs";
+import { test } from "node:test";
+import { deepEqual, equal, ok } from "node:assert/strict";
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { defaultProbes, runDoctor, swarmPluginIds } from "../src/wsl/doctor.mjs";
+import { loadConfig } from "../src/config.mjs";
+
+const pass = async () => ({ ok: true, detail: "fine" });
+const fail = async () => ({ ok: false, detail: "broken" });
+
+function rig(overrides = {}) {
+  return {
+    unitActive: pass,
+    linger: pass,
+    portFromWindows: pass,
+    token: pass,
+    node22: pass,
+    git: pass,
+    claudeSignedIn: pass,
+    noSwarmPluginInDistro: pass,
+    providers: ["codex", "ollama"],
+    provider: pass,
+    pluginCopyVersion: pass,
+    cloneRootExt4: pass,
+    treeRootExt4: pass,
+    mountRoot: pass,
+    overridesResolve: pass,
+    ...overrides,
+  };
+}
+
+test("doctor names every failing check", async () => {
+  const results = await runDoctor(rig({
+    linger: fail,
+    noSwarmPluginInDistro: fail,
+    provider: async (id) => (id === "ollama" ? { ok: false, detail: "ollama is not running" } : { ok: true, detail: "fine" }),
+  }));
+
+  deepEqual(results.filter((r) => !r.ok).map((r) => r.name), ["linger", "no-swarm-plugin-in-distro", "provider-ollama"]);
+});
+
+test("a passing rig reports every check ok", async () => {
+  const results = await runDoctor(rig());
+
+  deepEqual(results.map((r) => r.name), [
+    "unit-active",
+    "linger",
+    "port-from-windows",
+    "token",
+    "node-22",
+    "git",
+    "claude-signed-in",
+    "no-swarm-plugin-in-distro",
+    "provider-codex",
+    "provider-ollama",
+    "plugin-copy-version",
+    "clone-root-ext4",
+    "tree-root-ext4",
+    "mount-root",
+    "overrides-resolve",
+  ]);
+  ok(results.every((r) => r.ok));
+});
+
+test("mount-root checks that the distro mounts /mnt/c", async () => {
+  const cfg = { ...loadConfig(), wsl: { distro: "my-distro" } };
+  const scripts = [];
+  const wsl = (_distro, script) => {
+    scripts.push(script);
+    return { status: 0, stdout: "yes\n", stderr: "" };
+  };
+
+  const mounted = await defaultProbes(cfg, { wsl }).mountRoot();
+
+  ok(mounted.ok);
+  deepEqual(scripts, ["test -d /mnt/c && echo yes"]);
+});
+
+const UNIT_TEXT = 'Environment="PATH=/home/ubuntu/.local/bin:/usr/bin"\n';
+
+function distroWith(scripts, { claudeRuns = true } = {}) {
+  return (_distro, script) => {
+    scripts.push(script);
+    if (script.includes("swarm-service.service")) return { status: 0, stdout: UNIT_TEXT, stderr: "" };
+    if (script.includes("claude --version")) return { status: claudeRuns ? 0 : 127, stdout: "2.1.142\n", stderr: "" };
+    if (script.includes("SWARM_PROVIDER")) return { status: 0, stdout: "[]\n", stderr: "" };
+    return { status: 0, stdout: JSON.stringify({ oauthAccount: { emailAddress: "dev@example.test" } }), stderr: "" };
+  };
+}
+
+test("claude-signed-in's detail names the account", async () => {
+  const cfg = { ...loadConfig(), wsl: { distro: "my-distro" } };
+
+  const signedIn = await defaultProbes(cfg, { wsl: distroWith([]) }).claudeSignedIn();
+
+  ok(signedIn.ok);
+  ok(signedIn.detail.includes("dev@example.test"), signedIn.detail);
+});
+
+test("the claude probe runs on the unit's PATH, not a login shell's", async () => {
+  const cfg = { ...loadConfig(), wsl: { distro: "my-distro" } };
+  const scripts = [];
+
+  const signedIn = await defaultProbes(cfg, { wsl: distroWith(scripts) }).claudeSignedIn();
+
+  ok(signedIn.ok, signedIn.detail);
+  ok(scripts.includes("env PATH='/home/ubuntu/.local/bin:/usr/bin' claude --version"), scripts.join("\n"));
+
+  const missing = await defaultProbes(cfg, { wsl: distroWith([], { claudeRuns: false }) }).claudeSignedIn();
+  equal(missing.ok, false);
+});
+
+test("the provider check runs on the unit's PATH", async () => {
+  const cfg = { ...loadConfig(), wsl: { distro: "my-distro" } };
+  const scripts = [];
+
+  const provider = await defaultProbes(cfg, { wsl: distroWith(scripts) }).provider("ollama");
+
+  ok(provider.ok, provider.detail);
+  ok(scripts.some((script) => script.includes("| env PATH='/home/ubuntu/.local/bin:/usr/bin' SWARM_COPY=")), scripts.join("\n"));
+});
+
+test("a refused token names install as the remedy, since a restart reads the same token file", async () => {
+  const cfg = { ...loadConfig(), wsl: { distro: "my-distro" } };
+  const tokenPath = join(process.env.SWARM_HOME, "wsl-token");
+  writeFileSync(tokenPath, "stale");
+  try {
+    const fetchImpl = async () => ({ status: 401, json: async () => ({}) });
+
+    const result = await defaultProbes(cfg, { fetchImpl }).portFromWindows();
+
+    equal(result.ok, false);
+    ok(result.detail.endsWith("run swarm service install"), result.detail);
+  } finally {
+    rmSync(tokenPath, { force: true });
+  }
+});
+
+test("swarm is found in the distro's plugin registry under any marketplace name", () => {
+  const registry = JSON.stringify({ version: 2, plugins: { "swarm@a-fork": [{}], "other@m": [{}] } });
+  deepEqual(swarmPluginIds(registry), ["swarm@a-fork"]);
+  equal(swarmPluginIds("not json"), null);
+  deepEqual(swarmPluginIds(""), []);
+});
+
+test("a distro plugin registry that does not parse fails the check rather than passing it", () => {
+  const corrupt = (_distro, script) => ({ status: 0, stdout: script.includes("installed_plugins.json") ? "{\"plugins\": {\"swarm@m" : "", stderr: "" });
+  const result = defaultProbes({ ...loadConfig(), wsl: { distro: "my-distro" } }, { wsl: corrupt }).noSwarmPluginInDistro();
+  equal(result.ok, false);
+  ok(result.detail.includes("could not read installed_plugins.json"), result.detail);
+});
+
+test("an enabled Cursor is among the providers doctor checks", () => {
+  const base = loadConfig();
+  const cfg = { ...base, wsl: { distro: "my-distro" }, providers: { ...base.providers, cursor: { ...base.providers?.cursor, enabled: true } } };
+  ok(defaultProbes(cfg, { wsl: distroWith([]) }).providers.includes("cursor"));
+});

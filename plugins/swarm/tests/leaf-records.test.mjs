@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { runTask } from "../src/scheduler.mjs";
 import { readLeafRecords } from "../src/leaf-records.mjs";
+import { hostId } from "../src/wsl/paths.mjs";
 import { readRun } from "../src/runlog.mjs";
 import { CFG, task } from "./helpers/scheduler-fixtures.mjs";
 
@@ -259,4 +260,13 @@ test("readLeafRecords reads a leaf's corr back, and leaves it off a record that 
     equal(records[0].corr, "swarm:r:a");
     ok(!("corr" in records[1]));
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("leaf-spawn records the host the leaf ran on, and readLeafRecords reads it back", { timeout: 2000 }, async () => {
+  const h = harness({ emit: (c) => { c.stdout.emit("data", terminal); c.emit("exit", 0); c.emit("close", 0); } });
+  try {
+    await held(h.run());
+    equal(h.log().find((e) => e.event === "leaf-spawn").host, hostId());
+    equal(readLeafRecords(h.dir).records[0].host, hostId());
+  } finally { rmSync(h.dir, { recursive: true, force: true }); }
 });

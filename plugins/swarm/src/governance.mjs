@@ -1,5 +1,8 @@
+import * as nodePath from "node:path";
 import { allowedRootsFor } from "./providers.mjs";
 import { isUnderRoot } from "./roots.mjs";
+import { loadPathMap, toLogical } from "./path-map.mjs";
+import { isWindowsPath } from "./wsl/paths.mjs";
 import { realRepoToplevel, repoLookup } from "./manifest-leaf-guard.mjs";
 import { swarmHome } from "./config.mjs";
 import { treeRootFor } from "./worktree.mjs";
@@ -17,14 +20,20 @@ function unconfigured(provider, rootLabel) {
     `configured roots — so every task is refused. Run /swarm:swarm setup to choose the directory roots ` +
     `swarm may work in, or add ${rootLabel} to ~/.swarm/config.json by hand.`;
 }
+// A `..` in a Linux path must collapse before the map's prefix match, or it reads as under
+// the mapped repo while the directory it names is not.
+const judgedSpelling = (p) => (isWindowsPath(p) ? p : nodePath.posix.normalize(p));
 // The one root test for all three gates (manifest, dispatch, ask). A swarm-made worktree
 // sits outside every root: judge it by the repo it was cut from, so each provider's roots
 // still bind. That covers the tree wherever it lives — a `treeRoot` outside the swarm home
 // is still swarm's own tree, so the repo test still applies there rather than a bare refusal.
 export function cwdAllowed(cwd, roots, io) {
-  const inRoots = (p) => roots.some((root) => isUnderRoot(p, root));
+  const map = io.pathMap ?? null;
+  const inRoots = (p) => roots.some((root) => isUnderRoot(p, root) || isUnderRoot(toLogical(map, judgedSpelling(p)), root));
   if (inRoots(cwd)) return { reason: "allowed" };
-  const mine = isUnderRoot(cwd, io.home) || (io.treeRoot && isUnderRoot(cwd, io.treeRoot));
+  const at = judgedSpelling(cwd);
+  const mapped = (map ?? []).some((e) => isUnderRoot(at, e.physical) || (e.snapshot && isUnderRoot(at, e.snapshot)));
+  const mine = isUnderRoot(at, io.home) || (io.treeRoot && isUnderRoot(at, io.treeRoot)) || mapped;
   if (!mine) return { reason: "outside-roots" };
   const lookup = io.repoLookup(cwd);
   if (lookup.failed) return { reason: "lookup-failed", error: lookup.failed };
@@ -39,6 +48,7 @@ export function cwdAllowed(cwd, roots, io) {
 // point of allowing `treeRoot` to point elsewhere.
 export const defaultGovernanceIo = (cfg, { env = process.env } = {}) => ({
   home: swarmHome(env), treeRoot: treeRootFor(cfg, { env }), repoToplevel: realRepoToplevel, repoLookup,
+  pathMap: loadPathMap(env),
 });
 
 function waitForLookupRetry() {

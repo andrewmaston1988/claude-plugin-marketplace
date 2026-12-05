@@ -27,9 +27,9 @@ ${standingBlock(MODE_UNARMED, E)}`);
 test("modeFor: cloud under an allowed root (either slash style, any case), Anthropic otherwise", async () => {
   const cfg = { provider: { allowedRoots: ["C:/code"] } };
   equal(await modeFor({ cwd: "C:/code/claude-plugin-marketplace", config: cfg }), MODE_ARMED);
-  // Windows paths are case-insensitive and either slash; POSIX paths are case-sensitive,
-  // and a governance gate must never widen them.
-  equal(await modeFor({ cwd: "c:\\CODE\\primordial", config: cfg }), process.platform === "win32" ? MODE_ARMED : MODE_UNARMED);
+  // Windows spellings are case-insensitive on every platform, and Linux spellings stay
+  // case-sensitive; a governance gate must never widen them.
+  equal(await modeFor({ cwd: "c:\\CODE\\primordial", config: cfg }), MODE_ARMED);
   equal(await modeFor({ cwd: "C:/code", config: cfg }), MODE_ARMED);
   equal(await modeFor({ cwd: "C:/codex/other", config: cfg }), MODE_UNARMED);
   equal(await modeFor({ cwd: "D:/work", config: cfg }), MODE_UNARMED);

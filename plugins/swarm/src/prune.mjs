@@ -1,9 +1,20 @@
+import { existsSync } from "node:fs";
 import { join, resolve, dirname, basename } from "node:path";
 import { unlandedCount, isSwarmRef, defaultCommits } from "./landed.mjs";
 import { takenKey, takenVerdict } from "./taken.mjs";
 import { listTreeRecords, treeRecordPath, treeRootFor } from "./worktree.mjs";
 import { isUnderRoot, normalizeForCompare } from "./roots.mjs";
 import { canonicalPath, discoveredLanes, isWorktreeRoot, repoFromRecords, runScratchDir, treeCfg, worktreeList } from "./prune-discover.mjs";
+import { runLiveness } from "./runlog.mjs";
+
+// runLiveness reads "no run.log, no summary, no heartbeat" as a live run with nothing written
+// yet — for prune that is a typo'd path, not something to refuse as live.
+export function pruneRefusal(dir, cfg) {
+  if (!existsSync(join(dir, "run.log"))) return `swarm: no run at ${dir} (no run.log)`;
+  const live = runLiveness(dir, { heartbeatMs: Math.max(50, (cfg.heartbeatSecs ?? 15) * 1000) });
+  if (live.finishedMs == null && live.stoppedMs == null && live.abortedMs == null) return `swarm: ${dir} live — swarm stop it first`;
+  return null;
+}
 
 // Discovery moved to prune-discover.mjs; re-exported so every existing import of these
 // names from prune.mjs keeps working.

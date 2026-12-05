@@ -1,0 +1,106 @@
+import "./isolate-home.mjs";
+import { equal } from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { handleExec } from "../../src/wsl/exec.mjs";
+import { hostId } from "../../src/wsl/paths.mjs";
+import { writeWslRecord } from "../../src/wsl/push-back.mjs";
+import { runScopeKey } from "../../src/worktree.mjs";
+
+export const git = (cwd, args) => {
+  const r = spawnSync("git", args, { cwd, encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+  return r.stdout.trim();
+};
+
+export const refOf = (dir, branch) => {
+  const r = spawnSync("git", ["rev-parse", "--verify", "-q", `refs/heads/${branch}`], { cwd: dir, encoding: "utf8" });
+  return r.status === 0 ? r.stdout.trim() : null;
+};
+
+export const same = (a, b) => realpathSync.native(a) === realpathSync.native(b);
+
+// A Windows-spelled path needs no mapping in these tests: the temp dirs are already readable here.
+export const toLocal = (p) => p;
+
+export function fixture({ allowedRoots } = {}) {
+  const base = mkdtempSync(join(tmpdir(), "swarm-wsl-exec-"));
+  const logical = join(base, "repos", `app-${randomUUID().slice(0, 8)}`);
+  mkdirSync(logical, { recursive: true });
+  git(logical, ["init", "-q"]);
+  git(logical, ["commit", "-q", "--allow-empty", "-m", "init"]);
+  const head = git(logical, ["rev-parse", "HEAD"]);
+  const branch = git(logical, ["symbolic-ref", "--short", "HEAD"]);
+
+  const pluginRoot = join(base, ".claude", "plugins", "swarm");
+  mkdirSync(join(pluginRoot, "scripts"), { recursive: true });
+  writeFileSync(join(pluginRoot, "package.json"), JSON.stringify({ version: randomUUID() }));
+  const configPath = join(base, "swarm-home", "config.json");
+  mkdirSync(dirname(configPath), { recursive: true });
+  process.env.SWARM_HOME = dirname(configPath);
+  writeFileSync(configPath, JSON.stringify({
+    allowedRoots: allowedRoots ?? [base],
+    wsl: { distro: "test", cloneRoot: "~/clones" },
+  }));
+
+  const logicalPath = logical.replace(/\\/g, "/");
+  return {
+    base, logical: logicalPath, head, branch, pluginRoot, configPath,
+    clonePath: join(homedir(), "clones", basename(logical)),
+    resultsDir: join(base, "run", "results"),
+    repos: [{ logical: logicalPath, head, branch, snapshot: null }],
+  };
+}
+
+// A run dir whose run has finished: the state prune needs before the service touches a clone.
+export function finishedRun(resultsDir) {
+  mkdirSync(resultsDir, { recursive: true });
+  writeFileSync(join(resultsDir, "run.log"), JSON.stringify({ ts: new Date().toISOString(), event: "run-start", tasks: [] }) + "\n");
+  writeFileSync(join(resultsDir, "summary.json"), JSON.stringify({ finished: new Date().toISOString(), tasks: [] }));
+}
+
+// A fresh plugin version per call, so the plugin copy is never reused from an earlier stub. Every repo is
+// cloned, since the inPlace seam answers false unless a test's seams override it.
+// A prune of a dir that holds no run yet is given a finished one, unless the test says `live`.
+export async function call(f, { cmd, argv = [], cwd = f.logical, sessionId = null, stub, seams = {}, version = randomUUID(), configPath = f.configPath, live = false }) {
+  if (cmd === "prune" && !live && argv[0] && !existsSync(join(argv[0], "run.log"))) finishedRun(argv[0]);
+  writeFileSync(join(f.pluginRoot, "scripts", "swarm.mjs"), stub);
+  writeFileSync(join(f.pluginRoot, "package.json"), JSON.stringify({ version: randomUUID() }));
+  const lines = [];
+  const code = await handleExec(
+    { cmd, argv, cwd, version, pluginRoot: f.pluginRoot, configPath, sessionId, repos: f.repos },
+    { emit: (l) => lines.push(l), toLocal, inPlace: () => false, ...seams }
+  );
+  return { code, lines };
+}
+
+export const text = (lines, s) => lines.filter((l) => l.s === s).map((l) => l.line);
+
+// An ask against a run directory whose recorded clone holds an unpushed leaf commit.
+export async function askFixture(stubTail) {
+  const f = fixture();
+  const first = await call(f, { cmd: "validate", stub: 'console.log("ok");' });
+  equal(first.code, 0, JSON.stringify(first.lines));
+  const leaf = `swarm/${runScopeKey(f.resultsDir)}/leaf`;
+  writeWslRecord(f.resultsDir, {
+    host: hostId(),
+    pathMap: [{ logical: f.logical, physical: f.clonePath, head: f.head, snapshot: null }],
+    pushed: {},
+    failures: [],
+  });
+  const stub = `
+    import { spawnSync } from "node:child_process";
+    import { mkdirSync, writeFileSync } from "node:fs";
+    const run = (...args) => { const r = spawnSync("git", args, { encoding: "utf8" }); if (r.status !== 0) throw new Error(r.stderr); };
+    const physical = JSON.parse(process.env.SWARM_PATH_MAP).entries[0].physical;
+    run("checkout", "-q", "-B", ${JSON.stringify(leaf)});
+    run("commit", "-q", "--allow-empty", "-m", "leaf work");
+    mkdirSync(${JSON.stringify(join(f.resultsDir, "trees"))}, { recursive: true });
+    writeFileSync(${JSON.stringify(join(f.resultsDir, "trees", "leaf.json"))}, JSON.stringify({ name: "leaf", path: physical, branch: ${JSON.stringify(leaf)}, repo: physical, state: "ready" }));
+    ${stubTail}
+  `;
+  return { f, leaf, stub };
+}

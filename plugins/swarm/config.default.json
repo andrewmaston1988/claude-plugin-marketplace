@@ -64,6 +64,7 @@
   "modelDenylist": [],
   "resultInlineCap": 4000,
   "treeRoot": null,
+  "wsl": null,
   "worktreeBranchPrefix": "swarm/",
   "notifyCmd": null,
   "dashboard": {

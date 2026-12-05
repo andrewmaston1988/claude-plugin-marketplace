@@ -6,6 +6,7 @@ import { spawnSync as nodeSpawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { checkoutToplevel, treeRootFor } from "./worktree.mjs";
+import { loadPathMap } from "./path-map.mjs";
 import { swarmHome } from "./config.mjs";
 import { mcpTools } from "./manifest-task-policy.mjs";
 import { namesEqual } from "./leaf-mcp.mjs";
@@ -73,6 +74,7 @@ export function defaultManifestIo(cfg) {
     home: swarmHome(),
     treeRoot: treeRootFor(cfg),
     platform: process.platform,
+    pathMap: loadPathMap(),
   };
 }
 

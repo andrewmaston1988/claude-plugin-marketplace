@@ -167,12 +167,12 @@ test("setup walks leaf plugins through swarm plugins set", () => {
   ok(/^### Stage 7f —/m.test(setup), "Stage 7f must be a stage the walk reaches");
 });
 
-test("setup's projects row describes the optional hooks, mcp and plugins keys", () => {
-  const setup = read("setup.md");
-  ok(setup.includes("{ name, hooks?, mcp?, plugins? }"), "the projects appendix row must describe all four fields");
-  ok(setup.includes("| `mcp` |"), "the appendix must carry its own `mcp` row");
-  ok(setup.includes("| `plugins` |"), "the appendix must carry its own `plugins` row");
-  ok(setup.includes("Stage 7e") && setup.includes("Stage 7f"), "the projects row must point at the MCP and plugin stages");
+test("config-keys.md's projects row describes the optional hooks, mcp and plugins keys", () => {
+  const keys = read("config-keys.md");
+  ok(keys.includes("{ name, hooks?, mcp?, plugins? }"), "the projects row must describe all four fields");
+  ok(keys.includes("| `mcp` |"), "config-keys.md must carry its own `mcp` row");
+  ok(keys.includes("| `plugins` |"), "config-keys.md must carry its own `plugins` row");
+  ok(keys.includes("Stage 7e") && keys.includes("Stage 7f"), "the projects row must point at the MCP and plugin stages");
 });
 
 test("row 13: README names the port nudge and that pruneNudge silences both", () => {

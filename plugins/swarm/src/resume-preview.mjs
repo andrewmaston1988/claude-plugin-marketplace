@@ -46,12 +46,12 @@ function engineState(dir, state) {
   return "live engine";
 }
 
-export function resumePreview(plan, { readResult: read = readPreviewResult, liveness = runLiveness } = {}) {
+// id -> why it re-executes on a resume, or null when reused. A reused task is invalidated by a re-executing
+// dependency, transitively — the scheduler's own fixed point.
+function rerunReasons(plan, read) {
   const dir = plan.resultsDir;
-  if (!dir || !holdsResults(dir)) return [];
+  if (!dir || !holdsResults(dir)) return null;
   const tasks = plan.tasks || [];
-  // id -> why it re-executes, or null when reused. A reused task is invalidated
-  // by a re-executing dependency, transitively — the scheduler's own fixed point.
   const reason = new Map(tasks.map((t) => [t.id, rerunReason(read(dir, t.id), t)]));
   for (let changed = true; changed;) {
     changed = false;
@@ -63,7 +63,20 @@ export function resumePreview(plan, { readResult: read = readPreviewResult, live
       changed = true;
     }
   }
-  const rerun = tasks.filter((t) => reason.get(t.id));
+  return reason;
+}
+
+// The ids a resume re-executes, or null when every task executes (no earlier run).
+export function rerunIds(plan, { readResult: read = readPreviewResult } = {}) {
+  const reason = rerunReasons(plan, read);
+  return reason && new Set([...reason].filter(([, why]) => why).map(([id]) => id));
+}
+
+export function resumePreview(plan, { readResult: read = readPreviewResult, liveness = runLiveness } = {}) {
+  const reason = rerunReasons(plan, read);
+  if (!reason) return [];
+  const dir = plan.resultsDir;
+  const rerun = (plan.tasks || []).filter((t) => reason.get(t.id));
   if (!rerun.length) return [];
   const state = engineState(dir, liveness(dir));
   const listed = rerun.map((t) => `${t.id} (${reason.get(t.id)})`).join(", ");

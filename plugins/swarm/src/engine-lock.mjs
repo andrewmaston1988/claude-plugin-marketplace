@@ -6,6 +6,7 @@
 import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { readHeartbeat } from "./results.mjs";
+import { hostId } from "./wsl/paths.mjs";
 
 const REAL_FS = { mkdirSync, openSync, writeSync, closeSync, readFileSync, statSync, renameSync, unlinkSync };
 
@@ -13,7 +14,7 @@ export function engineLockPath(dir) {
   return join(dir, "engine.lock");
 }
 
-// The same `<iso> <pid>` line the heartbeat carries, so the two files read alike. `pid` is
+// The lock line is `<iso> <pid> <host>`; a legacy two-token line reads as `host: null`. `pid` is
 // null for a lock that exists but carries no pid — the owner's create-to-write window — and
 // then `mtimeMs` is the only age evidence the lock offers. `line`, `ino` and `mtimeMs`
 // together identify the very file that was read, which is what lets a takeover prove it
@@ -23,8 +24,8 @@ function readLockAt(p, _fs) {
   try { line = _fs.readFileSync(p, "utf8").trim(); } catch { return null; }
   let mtimeMs = Date.now(), ino = null;
   try { const st = _fs.statSync(p); mtimeMs = st.mtimeMs; ino = st.ino ?? null; } catch { /* unreadable age reads as fresh: refusing is the safe direction */ }
-  const [iso, pidStr] = line.split(" ");
-  return { iso, pid: Number.parseInt(pidStr, 10) || null, mtimeMs, ino, line };
+  const [iso, pidStr, ...hostParts] = line.split(" ");
+  return { iso, pid: Number.parseInt(pidStr, 10) || null, host: hostParts.join(" ").trim() || null, mtimeMs, ino, line };
 }
 
 export function readEngineLock(dir, _fs = REAL_FS) {
@@ -45,23 +46,31 @@ export function engineAlive(pid, _kill = (p, sig) => process.kill(p, sig)) {
 // unrelated process holding the old pid reads alive, and refusing is the safe
 // direction. The heartbeat alone is wrong during startup, where a fresh claim has no
 // heartbeat yet. Requiring both refuses whenever in doubt.
-function stale(dir, owner, heartbeatMs, isAlive) {
+function stale(dir, owner, heartbeatMs, isAlive, self) {
   const bound = heartbeatMs * 3;
   // No pid to probe: the owner is between `wx` and its write, or crashed there. The lock's
   // own age is the only evidence, and a live owner's lock is seconds old.
   if (owner.pid === null) return Date.now() - owner.mtimeMs >= bound;
-  if (isAlive(owner.pid)) return false;
+  // A pid means nothing on another host: probing it would judge a process that is not the
+  // owner's. A legacy lock has no host; it was written by a Windows engine, so on a WSL engine
+  // it is foreign too. A foreign owner is stale only when its heartbeat and its lock are both
+  // past the bound: a dir reused from an earlier run can hold an old heartbeat beside a fresh lock.
+  const foreign = owner.host ? owner.host !== self : self.startsWith("wsl:");
+  if (!foreign && isAlive(owner.pid)) return false;
+  const hb = readHeartbeat(dir);
+  if (foreign) return Date.now() - owner.mtimeMs >= bound && (!hb || Date.now() - hb.mtimeMs >= bound);
+  if (!hb) return true;
+  if (Date.now() - hb.mtimeMs >= bound) return true;
   // Only the owner's own tick counts as evidence — the heartbeat on disk otherwise belongs
   // to a previous run that used this resultsDir.
-  const hb = readHeartbeat(dir);
-  return !(hb && hb.pid === owner.pid && Date.now() - hb.mtimeMs < bound);
+  return hb.pid !== owner.pid;
 }
 
 // { ok: true } when this process owns the dir; { ok: false, pid } when it does not —
 // `pid` is the owner to name in the refusal (null if the lock was unreadable).
-export function claimEngine(dir, { heartbeatMs = 15_000, _fs = REAL_FS, _isAlive = engineAlive } = {}) {
+export function claimEngine(dir, { heartbeatMs = 15_000, _fs = REAL_FS, _isAlive = engineAlive, _hostId = hostId } = {}) {
   _fs.mkdirSync(dir, { recursive: true });
-  const line = `${new Date().toISOString()} ${process.pid}\n`;
+  const line = `${new Date().toISOString()} ${process.pid} ${_hostId()}\n`;
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
       const fd = _fs.openSync(engineLockPath(dir), "wx");
@@ -71,7 +80,7 @@ export function claimEngine(dir, { heartbeatMs = 15_000, _fs = REAL_FS, _isAlive
       if (e?.code !== "EEXIST") throw e;
     }
     const owner = readEngineLock(dir, _fs);
-    if (!owner || !stale(dir, owner, heartbeatMs, _isAlive)) {
+    if (!owner || !stale(dir, owner, heartbeatMs, _isAlive, _hostId())) {
       return { ok: false, pid: owner?.pid ?? null };
     }
     // The clear is a rename to a path only this process names, never a blind unlink: a racer
@@ -103,5 +112,7 @@ export function releaseEngine(dir, pid, { _fs = REAL_FS } = {}) {
 // into telling the operator two different things about the same lock. Carries no
 // `swarm: ` prefix of its own — the CLI adds that, once, to whatever it prints.
 export function lockRefusal(dir, pid, verb) {
-  return `${dir} already has a live engine${pid ? ` (pid ${pid})` : ""} — swarm status ${dir} to watch it, swarm stop ${dir} to end it before ${verb}.`;
+  const host = readEngineLock(dir)?.host;
+  const on = host && host !== hostId() ? ` on ${host}` : "";
+  return `${dir} already has a live engine${pid ? ` (pid ${pid}${on})` : ""} — swarm status ${dir} to watch it, swarm stop ${dir} to end it before ${verb}.`;
 }

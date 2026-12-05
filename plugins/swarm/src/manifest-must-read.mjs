@@ -3,10 +3,47 @@
 
 import { TEMPLATE_RE, TRANSCRIPT_RUNNERS } from "./coverage.mjs";
 import { transcriptRunner } from "./dispatch.mjs";
+import { toPhysical } from "./path-map.mjs";
+import { isWindowsPath } from "./wsl/paths.mjs";
 
 // More `mustRead` entries than this is an authoring mistake — use an index entry.
 export const MUST_READ_MAX_ENTRIES = 500;
 const KNOWN_MUST_READ_KEYS = new Set(["path", "lines", "index", "lane"]);
+
+// The same path inside the snapshot of the repo it is under (the longest physical prefix), or unchanged.
+function intoSnapshot(map, physical) {
+  let best = null;
+  for (const entry of map) {
+    if (!entry.snapshot || !(physical === entry.physical || physical.startsWith(`${entry.physical}/`))) continue;
+    if (!best || entry.physical.length > best.physical.length) best = entry;
+  }
+  return best ? best.snapshot + physical.slice(best.physical.length) : physical;
+}
+
+// Under a map, a Windows path in a mustRead entry names the physical file the leaf reads. A leaf with
+// no tree reads its repo's snapshot, so a path under a snapshotted repo names the file there instead.
+const mapperFor = (map, hasTree) => (s) => (hasTree ? toPhysical(map, s) : intoSnapshot(map, toPhysical(map, s)));
+
+// Off-map the list is returned as authored.
+export function mapMustReadPaths(mustRead, map, { hasTree = true } = {}) {
+  if (map === null) return mustRead;
+  const mapPath = mapperFor(map, hasTree);
+  return mustRead.map((entry) => {
+    if (typeof entry === "string") return mapPath(entry);
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry;
+    if (typeof entry.path === "string") return { ...entry, path: mapPath(entry.path) };
+    if (typeof entry.index === "string") return { ...entry, index: mapPath(entry.index) };
+    return entry;
+  });
+}
+
+// Under a map, a check element that is a whole Windows path names the file where the engine runs the
+// check, by the mustRead rule. Any other element is left as written.
+export function mapCheckArgv(check, map, { hasTree = true } = {}) {
+  if (map === null) return [...check];
+  const mapPath = mapperFor(map, hasTree);
+  return check.map((arg) => (typeof arg === "string" && isWindowsPath(arg) ? mapPath(arg) : arg));
+}
 
 // mustRead shape validation only — the runner check is a
 // separate platform-independent pass. Entries are string paths, {path,lines?}

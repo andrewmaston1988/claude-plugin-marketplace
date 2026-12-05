@@ -1,0 +1,259 @@
+// The Windows side of the WSL swarm service: sends an engine subcommand to the service in the
+// distro, streams its output back with paths translated, and keeps the distro up for a run.
+import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { enginePath, getConfig, swarmHome, userConfigPath, wslSettings } from "../config.mjs";
+import { argsFingerprint, defaultResultsDir, readManifestJson, realRepoToplevel } from "../manifest.mjs";
+import { manifestCwd, resolvePhysical } from "../manifest-top.mjs";
+import { loadPathMap, toLogical } from "../path-map.mjs";
+import { resolveRef } from "../registry.mjs";
+import { out as defaultOut, err as defaultErr } from "../ui.mjs";
+import { captureRepo, collectLogicalRepos } from "./capture.mjs";
+import { winToWsl, wslToWin } from "./paths.mjs";
+import { pluginIdentity } from "./plugin-copy.mjs";
+import { PROTOCOL } from "./service.mjs";
+import { FORWARDED, affinityFor, readManifestHost, shouldForward } from "./route.mjs";
+
+const PLUGIN_ROOT = resolve(fileURLToPath(new URL("../../", import.meta.url)));
+const HEALTH_POLL_MS = 500;
+const HEALTH_WAIT_MS = 15_000;
+const MNT_PATH = /\/mnt\/[A-Za-z]\/[^\s"'`]*/g;
+const RESULTS_LINE = /^(resultsDir:\s+)(.+)$/;
+const WATCH_LINE = /^(watch:\s+)node \S+ status (.+) --watch$/;
+const MANIFEST_CMDS = new Set(["run", "validate"]);
+
+const delay = (ms) => new Promise((done) => setTimeout(done, ms));
+const startArgs = (distro) => ["-d", distro, "--", "systemctl", "--user", "start", "swarm-service"];
+const holdArgs = (distro) => ["-d", distro, "--exec", "/bin/sh", "-c", 'exec "$HOME/.local/bin/swarm" service hold'];
+
+function readToken(path) {
+  try {
+    return readFileSync(path, "utf8").trim();
+  } catch (e) {
+    if (e.code === "ENOENT") return null;
+    throw e;
+  }
+}
+
+async function probe(base, token, fetchImpl) {
+  try {
+    return await fetchImpl(`${base}/health`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(2_000) });
+  } catch {
+    return null;
+  }
+}
+
+async function refusalOf(res) {
+  const body = await res.json().catch(() => null);
+  return body?.error ?? `HTTP ${res.status}`;
+}
+
+// A wsl.exe child we never wait on: its spawn errors go to onError, else to the health poll.
+function launch(spawnImpl, args, options, onError = () => {}) {
+  const child = spawnImpl("wsl.exe", args, { windowsHide: true, ...options });
+  child.on("error", onError);
+  child.unref();
+  return child;
+}
+
+function captureRepos(cmd, ref, args, cwd) {
+  const dirs = collectLogicalRepos(ref.path, args, cwd, { fromRegistry: ref.source !== "path" });
+  return dirs.map((dir) => (cmd === "run"
+    ? captureRepo(dir)
+    : { ...captureRepo(dir, { capBytes: Infinity }), snapshot: null }));
+}
+
+async function* lines(body) {
+  const decoder = new TextDecoder();
+  let pending = "";
+  for await (const chunk of body) {
+    pending += decoder.decode(chunk, { stream: true });
+    const parts = pending.split("\n");
+    pending = parts.pop();
+    yield* parts;
+  }
+  pending += decoder.decode();
+  if (pending) yield pending;
+}
+
+// The resultsDir and watch lines carry one path, which may hold spaces, so all of it is translated.
+function translate(line) {
+  const results = RESULTS_LINE.exec(line);
+  if (results) return `${results[1]}${wslToWin(results[2]) ?? results[2]}`;
+  const watch = WATCH_LINE.exec(line);
+  if (watch) return `${watch[1]}node ${enginePath()} status ${wslToWin(watch[2]) ?? watch[2]} --watch`;
+  return line.replace(MNT_PATH, (p) => wslToWin(p) ?? p);
+}
+
+export async function forward(cmd, rest, {
+  cfg,
+  env = process.env,
+  fetchImpl = fetch,
+  spawnImpl = spawn,
+  out = defaultOut,
+  err = defaultErr,
+  resolveManifestRef,
+  parseArgsFlag,
+  sleep = delay,
+  healthWaitMs = HEALTH_WAIT_MS,
+} = {}) {
+  const settings = wslSettings(cfg);
+  const tokenPath = join(swarmHome(env), "wsl-token");
+  const token = readToken(tokenPath);
+  if (token === null) {
+    err(`swarm: no WSL service token at ${tokenPath} — run swarm service install`);
+    return 1;
+  }
+  if (token === "") {
+    err(`swarm: ${tokenPath} is empty — run swarm service install`);
+    return 1;
+  }
+
+  const base = `http://127.0.0.1:${settings.port}/${PROTOCOL}`;
+  let res = await probe(base, token, fetchImpl);
+  if (res === null) {
+    launch(spawnImpl, startArgs(settings.distro), { stdio: "ignore" });
+    for (let waited = 0; res === null && waited < healthWaitMs; waited += HEALTH_POLL_MS) {
+      await sleep(HEALTH_POLL_MS);
+      res = await probe(base, token, fetchImpl);
+    }
+    if (res === null) {
+      err(`swarm: the WSL service is not answering on 127.0.0.1:${settings.port} — start it with: wsl.exe -d ${settings.distro} -- systemctl --user start swarm-service`);
+      return 1;
+    }
+  }
+  if (!res.ok) {
+    err(`swarm: the WSL service refused the health check — ${await refusalOf(res)}`);
+    return 1;
+  }
+  await res.text();
+
+  const ref = MANIFEST_CMDS.has(cmd) && rest[0] !== undefined ? resolveManifestRef(rest[0]) : null;
+  const at = runDirArgIndex(cmd, rest);
+  const named = rest.map((a, i) => (i === at ? resolve(process.cwd(), a) : a));
+  const argv = (ref ? [ref.path, ...named.slice(1)] : named).map((a, i) => ((ref && i === 0) || i === at ? winToWsl(a) : a));
+  const repos = ref ? captureRepos(cmd, ref, parseArgsFlag(rest), process.cwd()) : [];
+  const body = {
+    cmd,
+    argv,
+    cwd: process.cwd(),
+    version: pluginIdentity(PLUGIN_ROOT),
+    pluginRoot: PLUGIN_ROOT,
+    configPath: resolve(userConfigPath(env.SWARM_CONFIG, env)),
+    sessionId: env.CLAUDE_CODE_SESSION_ID || null,
+    repos,
+  };
+
+  let reply;
+  try {
+    reply = await fetchImpl(`${base}/exec`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch (e) {
+    err(`swarm: lost the WSL service while sending the request — ${e.message}`);
+    return 1;
+  }
+  if (!reply.ok) {
+    err(`swarm: the WSL service refused the request — ${await refusalOf(reply)}`);
+    return 1;
+  }
+  if (cmd === "run") {
+    launch(spawnImpl, holdArgs(settings.distro), { detached: true, stdio: "ignore" }, (e) => err(`swarm: the WSL keepalive could not start (${e.message}) — run swarm service install`));
+  }
+
+  let exit = null;
+  for await (const line of lines(reply.body)) {
+    if (!line.trim()) continue;
+    const msg = JSON.parse(line);
+    if (msg.exit !== undefined) {
+      exit = msg.exit;
+      break;
+    }
+    (msg.s === "err" ? err : out)(translate(msg.line));
+  }
+  if (exit === null) {
+    err("swarm: the WSL service ended the stream without an exit code");
+    return 1;
+  }
+  return exit;
+}
+
+// The run dir loadManifest would use: the manifest's own resultsDir, else the default filed
+// under its repo, resolved the way loadManifest resolves it. Null when the manifest cannot be
+// read or parsed (the engine reports that); any other error propagates.
+function runDirOf(rest, cwd, env, parseArgsFlag) {
+  let ref;
+  let raw;
+  try {
+    ref = resolveRef(rest[0], cwd, env);
+    raw = readManifestJson(ref.path);
+  } catch {
+    return null;
+  }
+  const map = loadPathMap(env);
+  const effective = manifestCwd(raw, cwd, [], map);
+  if (raw.resultsDir) return resolvePhysical(map, effective, raw.resultsDir);
+  const physical = realRepoToplevel(effective);
+  const toplevel = physical && toLogical(map, physical);
+  if (!toplevel) return null;
+  return defaultResultsDir(resolvePhysical(map, cwd, ref.path), toplevel, argsFingerprint(parseArgsFlag(rest)));
+}
+
+// The position of the run dir that `ask` and `prune` name in their arguments, or -1.
+function runDirArgIndex(cmd, rest) {
+  if (cmd === "prune") return rest.findIndex((a) => !a.startsWith("--"));
+  if (cmd === "ask") {
+    for (let i = 0; i < rest.length; i++) {
+      if (rest[i] === "--model") i += 1;
+      else return i;
+    }
+  }
+  return -1;
+}
+
+// The run dir a command names: `run` names a manifest whose run dir is worked out from it; `ask`
+// and `prune` name the dir itself, read the way their commands read it. Undefined when none is named.
+function namedRunDir(cmd, rest, cwd, env, parseArgsFlag) {
+  if (cmd === "run") return rest[0] === undefined ? undefined : runDirOf(rest, cwd, env, parseArgsFlag);
+  const at = runDirArgIndex(cmd, rest);
+  return at === -1 ? undefined : resolve(cwd, rest[at]);
+}
+
+// The dispatch hook: the exit code of a forwarded request, or null to run it locally.
+export async function routeRequest(cmd, rest, deps = {}) {
+  // `mcp set` and `plugins set` edit the operator's own config; the service's derived copy would throw that edit away.
+  if (!FORWARDED.has(cmd) || ((cmd === "mcp" || cmd === "plugins") && rest[0] === "set")) return null;
+  const cfg = deps.cfg ?? getConfig();
+  const settings = wslSettings(cfg);
+  if (settings === null) return null;
+  const env = deps.env ?? process.env;
+  const say = deps.out ?? defaultOut;
+  const complain = deps.err ?? defaultErr;
+  const host = readManifestHost(cmd, rest, process.cwd());
+  const dir = namedRunDir(cmd, rest, process.cwd(), env, deps.parseArgsFlag);
+  if (dir !== undefined) {
+    const affinity = dir === null ? { route: null, notice: null, refusal: null } : affinityFor(dir, host);
+    if (affinity.refusal) {
+      complain(`swarm: ${affinity.refusal}`);
+      return 1;
+    }
+    if (affinity.route === "local" && process.platform !== "win32") {
+      complain("swarm: this run started on windows; resume it from a Windows session — its trees and leaf sessions stay where they were made");
+      return 1;
+    }
+    if (affinity.notice) say(`swarm: ${affinity.notice}`);
+    if (affinity.route === "local") return null;
+    if (affinity.route === "forward") {
+      if (!shouldForward(cmd, cfg, { env, host: null })) {
+        complain(`swarm: this run started in WSL; resume it from Windows or from ${settings.distro}`);
+        return 1;
+      }
+      return forward(cmd, rest, { ...deps, cfg, env });
+    }
+  }
+  return shouldForward(cmd, cfg, { env, host }) ? forward(cmd, rest, { ...deps, cfg, env }) : null;
+}

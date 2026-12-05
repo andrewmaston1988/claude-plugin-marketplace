@@ -1,0 +1,56 @@
+// Decides where a request runs: on this machine, or forwarded to the WSL service. Forwarding
+// itself lives in client.mjs.
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { wslSettings } from "../config.mjs";
+import { readEngineLock } from "../engine-lock.mjs";
+import { readManifestJson } from "../manifest.mjs";
+import { resolveRef } from "../registry.mjs";
+import { readWslRecord } from "./push-back.mjs";
+
+export const FORWARDED = new Set(["validate", "run", "ask", "prune", "models", "quota", "usage", "mcp", "plugins"]);
+
+// Read silently: the `resolved:` line is printed once, by the command that runs.
+// A missing or unparseable manifest gives null, and the engine reports it; any other
+// read error propagates, so a host:"windows" manifest never fails open.
+export function readManifestHost(cmd, rest, cwd) {
+  if (cmd !== "run" && cmd !== "validate") return null;
+  if (!rest[0]) return null;
+  let raw;
+  try {
+    raw = readManifestJson(resolveRef(rest[0], cwd, process.env).path);
+  } catch (err) {
+    if (err instanceof SyntaxError || err.code === "ENOENT") return null;
+    throw err;
+  }
+  return raw?.host === "windows" || raw?.host === "wsl" ? raw.host : null;
+}
+
+export function shouldForward(cmd, cfg, { platform = process.platform, env = process.env, host = null } = {}) {
+  if (host === "windows") return false;
+  const wsl = wslSettings(cfg);
+  if (wsl === null || !FORWARDED.has(cmd)) return false;
+  if (platform === "win32") return true;
+  if (platform !== "linux" || !env.WSL_DISTRO_NAME) return false;
+  if (env.WSL_DISTRO_NAME === wsl.distro) return true;
+  throw new Error(`wsl.distro is "${wsl.distro}", but this session runs in "${env.WSL_DISTRO_NAME}" — requests must come from Windows or that distro`);
+}
+
+// A run dir is started once it exists as a directory with anything in it.
+const isStarted = (dir) => existsSync(dir) && statSync(dir).isDirectory() && readdirSync(dir).length > 0;
+
+const refusalFor = (where, host) =>
+  `this run started on ${where}; host "${host}" cannot resume it — its trees and leaf sessions stay where they were made. Set a new resultsDir`;
+
+// A run started in WSL leaves a wsl.json record behind once the engine exits, and its engine.lock
+// names the host from the claim on, so a crashed run still shows where it started.
+export function affinityFor(resultsDir, host) {
+  if (!isStarted(resultsDir)) return { route: null, notice: null, refusal: null };
+  const record = readWslRecord(resultsDir);
+  const lockHost = readEngineLock(resultsDir)?.host ?? null;
+  if (record === null && !lockHost?.startsWith("wsl:")) {
+    if (host === "wsl") return { route: null, notice: null, refusal: refusalFor("windows", host) };
+    return { route: "local", notice: "resuming on Windows, where this run started", refusal: null };
+  }
+  if (host === "windows") return { route: null, notice: null, refusal: refusalFor(record ? (record.host ?? "wsl") : lockHost, host) };
+  return { route: "forward", notice: null, refusal: null };
+}

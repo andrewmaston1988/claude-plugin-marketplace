@@ -1,0 +1,301 @@
+import "./helpers/isolate-home.mjs";
+import { test } from "node:test";
+import { deepEqual, equal, match, ok } from "node:assert/strict";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { hold, install, shimText, unitText } from "../src/wsl/lifecycle.mjs";
+import { winToWsl } from "../src/wsl/paths.mjs";
+import { setSink } from "../src/ui.mjs";
+import { cmdService } from "../scripts/cmd-service.mjs";
+import { USAGE } from "../scripts/usage.mjs";
+
+const CFG = { wsl: { distro: "my-distro" } };
+
+function fakeDistro(scripts) {
+  return (distro, script) => {
+    scripts.push(script);
+    const stdout = script.includes("nvm which 22") ? "/home/ubuntu/.nvm/versions/node/v22.14.0/bin/node\n"
+      : script.includes("--input-type=module") ? "/home/ubuntu/.swarm/plugin/0.1.0\n"
+      : script.includes("enable-linger") ? "linger-ok\n"
+      : script.includes('"$PATH"') ? "/home/ubuntu/.local/bin:/usr/bin:/bin\n"
+      : "";
+    return { status: 0, stdout, stderr: "" };
+  };
+}
+
+test("unitText runs the absolute node with SWARM_HOME, the login PATH and restart", () => {
+  const u = unitText({ nodePath: "/n/v22/bin/node", entry: "/p/scripts/swarm.mjs", swarmHome: "/mnt/c/Users/a/.swarm", distro: "my-distro", loginPath: "/home/u/.local/bin:/usr/bin" });
+  match(u, /^ExecStart="\/n\/v22\/bin\/node" "\/p\/scripts\/swarm\.mjs" service run$/m);
+  match(u, /^Environment="SWARM_HOME=\/mnt\/c\/Users\/a\/\.swarm"$/m);
+  match(u, /^Environment="WSL_DISTRO_NAME=my-distro"$/m);
+  match(u, /^Environment="PATH=\/home\/u\/\.local\/bin:\/usr\/bin"$/m);
+  match(u, /^Restart=on-failure$/m);
+  match(u, /^WantedBy=default\.target$/m);
+});
+
+test("unitText quotes a home with a space, and escapes % in a node path", () => {
+  const u = unitText({ nodePath: "/x/100%/node", entry: "/p/scripts/swarm.mjs", swarmHome: winToWsl("C:\\Users\\First Last\\.swarm"), distro: "my-distro", loginPath: "/usr/bin" });
+  match(u, /^Environment="SWARM_HOME=\/mnt\/c\/Users\/First Last\/\.swarm"$/m);
+  match(u, /^ExecStart="\/x\/100%%\/node" "\/p\/scripts\/swarm\.mjs" service run$/m);
+});
+
+test("install writes the captured login PATH into the unit", async () => {
+  const home = mkdtempSync(join(tmpdir(), "swarm-lifecycle-"));
+  writeFileSync(join(home, "wsl-token"), "install-test-token");
+  const scripts = [];
+  await install({
+    cfg: CFG,
+    home,
+    platform: "linux",
+    version: "0.2.0",
+    wsl: fakeDistro(scripts),
+    health: async () => {
+      throw new Error("not running");
+    },
+    clipboard: () => {},
+    log: () => {},
+  });
+  const write = scripts.find((script) => script.includes("base64 -d > ~/.config/systemd/user/swarm-service.service "));
+  const unit = Buffer.from(/printf %s (\S+) \| base64 -d > /.exec(write)[1], "base64").toString();
+  match(unit, /^Environment="PATH=\/home\/ubuntu\/\.local\/bin:\/usr\/bin:\/bin"$/m);
+});
+
+test("hold exits after two idle polls and not before", async () => {
+  const home = mkdtempSync(join(tmpdir(), "swarm-lifecycle-"));
+  writeFileSync(join(home, "wsl-token"), "hold-test-token");
+  const live = [0, 3, 0, 0, 9];
+  const sleeps = [];
+  const polls = await hold({
+    cfg: CFG,
+    home,
+    health: async () => ({ live: live.shift() }),
+    sleep: async (ms) => sleeps.push(ms),
+    log: () => {},
+  });
+  equal(polls, 4);
+  deepEqual(sleeps, [30_000, 30_000, 30_000]);
+  deepEqual(live, [9]);
+});
+
+test("hold does not count a failed poll as idle", async () => {
+  const home = mkdtempSync(join(tmpdir(), "swarm-lifecycle-"));
+  writeFileSync(join(home, "wsl-token"), "hold-test-token");
+  const replies = [new Error("refused"), { live: 0 }, new Error("refused"), { live: 0 }, { live: 0 }];
+  const polls = await hold({
+    cfg: CFG,
+    home,
+    health: async () => {
+      const next = replies.shift();
+      if (next instanceof Error) throw next;
+      return next;
+    },
+    sleep: async () => {},
+    log: () => {},
+  });
+  equal(polls, 5);
+  deepEqual(replies, []);
+});
+
+test("hold gives up after ten failed polls in a row", async () => {
+  const home = mkdtempSync(join(tmpdir(), "swarm-lifecycle-"));
+  writeFileSync(join(home, "wsl-token"), "hold-test-token");
+  let calls = 0;
+  const polls = await hold({
+    cfg: CFG,
+    home,
+    health: async () => {
+      calls += 1;
+      throw new Error("refused");
+    },
+    sleep: async () => {},
+    log: () => {},
+  });
+  equal(polls, 10);
+  equal(calls, 10);
+});
+
+test("the distro shim single-quotes paths with spaces", () => {
+  const text = shimText({
+    node: "/home/ubuntu/.nvm/versions/node/v22.14.0/bin/node",
+    entry: "/home/ubuntu/.swarm/plugin/0.1.0/bin/swarm.mjs",
+    home: "C:\\Users\\First Last\\.swarm",
+  });
+  match(text, /^SWARM_HOME='\/mnt\/c\/Users\/First Last\/\.swarm' exec '\/home\/ubuntu\/\.nvm\/versions\/node\/v22\.14\.0\/bin\/node' '\/home\/ubuntu\/\.swarm\/plugin\/0\.1\.0\/bin\/swarm\.mjs' "\$@"$/m);
+});
+
+test("install restarts an old idle service onto the new copy", async () => {
+  const home = mkdtempSync(join(tmpdir(), "swarm-lifecycle-"));
+  writeFileSync(join(home, "wsl-token"), "restart-test-token");
+  const scripts = [];
+  await install({
+    cfg: CFG,
+    home,
+    platform: "linux",
+    version: "0.2.0",
+    wsl: fakeDistro(scripts),
+    health: async () => ({ version: "0.1.0", live: 0 }),
+    clipboard: () => {},
+    log: () => {},
+  });
+  ok(scripts.includes("systemctl --user restart swarm-service"));
+});
+
+function diskDistro(files, scripts) {
+  const inner = fakeDistro(scripts);
+  return (distro, script) => {
+    const write = /printf %s (\S+) \| base64 -d > (\S+) /.exec(script);
+    if (write) files.set(write[2], Buffer.from(write[1], "base64").toString());
+    const read = /^cat (\S+) 2>/.exec(script);
+    if (read) return { status: 0, stdout: files.get(read[1]) ?? "", stderr: "" };
+    return inner(distro, script);
+  };
+}
+
+const UNIT_FILE = "~/.config/systemd/user/swarm-service.service";
+const SHIM_FILE = "~/.local/bin/swarm";
+
+test("install restarts an idle current service when the unit text on disk differs", async () => {
+  const home = mkdtempSync(join(tmpdir(), "swarm-lifecycle-"));
+  writeFileSync(join(home, "wsl-token"), "restart-test-token");
+  const files = new Map([[UNIT_FILE, "[Unit]\nold\n"]]);
+  const scripts = [];
+  await install({
+    cfg: CFG,
+    home,
+    platform: "linux",
+    version: "0.2.0",
+    wsl: diskDistro(files, scripts),
+    health: async () => ({ version: "0.2.0", live: 0 }),
+    clipboard: () => {},
+    log: () => {},
+  });
+  ok(scripts.includes("systemctl --user restart swarm-service"));
+});
+
+test("install restarts an idle current service when the shim on disk differs", async () => {
+  const home = mkdtempSync(join(tmpdir(), "swarm-lifecycle-"));
+  writeFileSync(join(home, "wsl-token"), "restart-test-token");
+  const files = new Map([[SHIM_FILE, "#!/bin/sh\nold\n"]]);
+  const scripts = [];
+  await install({
+    cfg: CFG,
+    home,
+    platform: "linux",
+    version: "0.2.0",
+    wsl: diskDistro(files, scripts),
+    health: async () => ({ version: "0.2.0", live: 0 }),
+    clipboard: () => {},
+    log: () => {},
+  });
+  ok(scripts.includes("systemctl --user restart swarm-service"));
+});
+
+test("install leaves an idle current service running when the unit and shim are unchanged", async () => {
+  const home = mkdtempSync(join(tmpdir(), "swarm-lifecycle-"));
+  writeFileSync(join(home, "wsl-token"), "restart-test-token");
+  const files = new Map();
+  const scripts = [];
+  const opts = {
+    cfg: CFG,
+    home,
+    platform: "linux",
+    version: "0.2.0",
+    wsl: diskDistro(files, scripts),
+    clipboard: () => {},
+    log: () => {},
+  };
+  await install({ ...opts, health: async () => { throw new Error("not running"); } });
+  scripts.length = 0;
+  await install({ ...opts, health: async () => ({ version: "0.2.0", live: 0 }) });
+  ok(!scripts.some((script) => script.includes("systemctl --user restart")));
+});
+
+test("install leaves a busy old service running and names swarm service restart", async () => {
+  const home = mkdtempSync(join(tmpdir(), "swarm-lifecycle-"));
+  writeFileSync(join(home, "wsl-token"), "restart-test-token");
+  const scripts = [];
+  const printed = [];
+  await install({
+    cfg: CFG,
+    home,
+    platform: "linux",
+    version: "0.2.0",
+    wsl: fakeDistro(scripts),
+    health: async () => ({ version: "0.1.0", live: 2 }),
+    clipboard: () => {},
+    log: (line) => printed.push(line),
+  });
+  ok(!scripts.some((script) => script.includes("systemctl --user restart")));
+  match(printed.join("\n"), /the service is busy \(2 live\) — run swarm service restart when it is idle/);
+});
+
+test("install generates a token once and never prints it", async () => {
+  const home = mkdtempSync(join(tmpdir(), "swarm-lifecycle-"));
+  const scripts = [];
+  const printed = [];
+  const icacls = [];
+  const opts = {
+    cfg: CFG,
+    home,
+    platform: "win32",
+    user: "andrew",
+    wsl: fakeDistro(scripts),
+    icacls: (args) => {
+      icacls.push(args);
+      return { status: 0 };
+    },
+    health: async () => {
+      throw new Error("not running");
+    },
+    clipboard: () => {},
+    log: (line) => printed.push(line),
+  };
+
+  await install(opts);
+  const token = readFileSync(join(home, "wsl-token"), "utf8");
+  match(token, /^[0-9a-f]{64}$/);
+
+  await install(opts);
+  equal(readFileSync(join(home, "wsl-token"), "utf8"), token);
+
+  const output = [...printed, ...scripts, ...icacls.flat()].join("\n");
+  equal(output.includes(token), false);
+  deepEqual(icacls.at(-1), [join(home, "wsl-token"), "/inheritance:r", "/grant:r", "andrew:F"]);
+});
+
+test("install replaces a blank token file with a new token", async () => {
+  const home = mkdtempSync(join(tmpdir(), "swarm-lifecycle-"));
+  writeFileSync(join(home, "wsl-token"), " \n");
+  const printed = [];
+  await install({
+    cfg: CFG,
+    home,
+    platform: "linux",
+    version: "0.2.0",
+    wsl: fakeDistro([]),
+    health: async () => {
+      throw new Error("not running");
+    },
+    clipboard: () => {},
+    log: (line) => printed.push(line),
+  });
+  match(readFileSync(join(home, "wsl-token"), "utf8"), /^[0-9a-f]{64}$/);
+  match(printed.join("\n"), /wsl token generated at /);
+});
+
+test("swarm service with no subcommand prints usage and exits 1", async () => {
+  const stdout = [];
+  const stderr = [];
+  const capture = (lines) => ({ write: (text) => lines.push(text) });
+  const restore = setSink({ stdout: capture(stdout), stderr: capture(stderr) });
+  let code;
+  try {
+    code = await cmdService([]);
+  } finally {
+    restore();
+  }
+  equal(code, 1);
+  deepEqual(stdout, []);
+  equal(stderr.join(""), `${USAGE}\n`);
+});

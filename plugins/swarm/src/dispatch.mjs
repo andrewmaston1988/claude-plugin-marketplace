@@ -61,8 +61,10 @@ function validateDispatchPolicy(task, identity, adapter, cfg, governanceIo) {
 }
 
 // Build the provider-aware invocation + runner/parser identity for one task.
-// Pure — no process interaction. The scheduler still consumes only argv/env; a
-// caller may drive its stream loop from the returned runner/parser directly.
+// Reads the environment (path map, and the leaf plugin dir from options.env or
+// process.env) and, when the cwd gate applies, asks git for the repo root; it
+// spawns no leaf. The scheduler still consumes only argv/env; a caller may drive
+// its stream loop from the returned runner/parser directly.
 export function buildDispatch(task, prompt, cfg = {}, options = {}) {
   const { providerRegistry, runnerRegistry } = createDispatchRegistry(options);
   const identity = providerRegistry.resolve(task, {
@@ -79,7 +81,7 @@ export function buildDispatch(task, prompt, cfg = {}, options = {}) {
   const invocation = runner.buildInvocation(
     { ...task, ...identity }, prompt,
     // schemaPath is the scheduler's strict-copy file — the one flag a runner cannot build itself.
-    { config: cfg, provider: identity.provider, schemaPath: options.schemaPath }
+    { config: cfg, provider: identity.provider, schemaPath: options.schemaPath, env: options.env ?? process.env }
   );
   const parser = runner.parser || runner.parserId || invocation.parser || runner.id;
   if (!runnerParserFactories.has(String(parser).toLowerCase())) {
