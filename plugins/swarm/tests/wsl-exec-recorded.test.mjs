@@ -13,7 +13,7 @@ async function refusedRecorded(f, entry, refusal, seams = {}) {
   writeWslRecord(f.resultsDir, { host: hostId(), pathMap: [entry], pushed: {}, failures: [] });
 
   for (const cmd of ["prune", "ask"]) {
-    const argv = cmd === "ask" ? [f.resultsDir, "leaf", "why?"] : [f.resultsDir];
+    const argv = cmd === "ask" ? [f.requesterDir, "leaf", "why?"] : [f.requesterDir];
     const { code, lines } = await call(f, { cmd, argv, stub: 'console.log("must not run");', seams });
 
     equal(code, 1, `${cmd} ${refusal}`);
@@ -22,14 +22,14 @@ async function refusedRecorded(f, entry, refusal, seams = {}) {
   }
 }
 
-test("prune deletes from the logical repo the branches the engine pruned", async () => {
+test("prune drops service snapshots and leaves requester branches for core prune", async () => {
   const f = fixture();
   const leaf = `swarm/${runScopeKey(f.resultsDir)}/leaf`;
   const runStub = `
     import { spawnSync } from "node:child_process";
     import { mkdirSync, writeFileSync } from "node:fs";
     const run = (...args) => { const r = spawnSync("git", args, { encoding: "utf8" }); if (r.status !== 0) throw new Error(r.stderr); };
-    const physical = JSON.parse(process.env.SWARM_PATH_MAP).entries[0].physical;
+    const physical = process.cwd();
     run("checkout", "-q", "-B", ${JSON.stringify(leaf)});
     run("commit", "-q", "--allow-empty", "-m", "leaf work");
     mkdirSync(${JSON.stringify(join(f.resultsDir, "trees"))}, { recursive: true });
@@ -38,14 +38,24 @@ test("prune deletes from the logical repo the branches the engine pruned", async
   `;
   const first = await call(f, { cmd: "run", argv: ["m.json"], stub: runStub });
   equal(first.code, 0, JSON.stringify(first.lines));
-  ok(refOf(f.logical, leaf));
+  const tip = refOf(f.clonePath, leaf);
+  ok(tip);
+  git(f.logical, ["fetch", f.clonePath, "refs/heads/" + leaf + ":refs/heads/" + leaf]);
+  const earlier = readWslRecord(f.resultsDir).pathMap[0].snapshot;
+  const resumed = await call(f, {
+    cmd: "run", argv: ["m.json"], stub: `console.log("resultsDir: " + ${JSON.stringify(f.resultsDir)});`,
+  });
+  equal(resumed.code, 0, JSON.stringify(resumed.lines));
+  ok(existsSync(earlier), "the recorded leaf still uses the earlier snapshot");
+  equal(text(resumed.lines, "err").length, 0, JSON.stringify(resumed.lines));
 
   const pruneStub = `console.log("  /somewhere/tree  0.00 GB  ${leaf}"); console.log("freed 0.00 GB across 1 worktree");`;
-  const { code, lines } = await call(f, { cmd: "prune", argv: [f.resultsDir], stub: pruneStub });
+  const { code, lines } = await call(f, { cmd: "prune", argv: [f.requesterDir], stub: pruneStub });
 
   equal(code, 0, JSON.stringify(lines));
-  equal(refOf(f.logical, leaf), null);
-  deepEqual(readWslRecord(f.resultsDir).pushed, {});
+  equal(refOf(f.logical, leaf), tip);
+  equal(lines.some((message) => message.git), false);
+  equal(existsSync(earlier), false);
 });
 
 test("a recorded path map entry outside allowedRoots or with a bad head is refused before any sync", async () => {
@@ -60,7 +70,7 @@ test("a recorded path map entry outside allowedRoots or with a bad head is refus
     writeWslRecord(f.resultsDir, { host: hostId(), pathMap: [entry], pushed: {}, failures: [] });
 
     for (const cmd of ["prune", "ask"]) {
-      const argv = cmd === "ask" ? [f.resultsDir, "leaf", "why?"] : [f.resultsDir];
+      const argv = cmd === "ask" ? [f.requesterDir, "leaf", "why?"] : [f.requesterDir];
       const { code, lines } = await call(f, { cmd, argv, stub: 'console.log("must not run");' });
 
       equal(code, 1, `${cmd} ${refusal}`);
@@ -118,7 +128,7 @@ test("a run into a results dir whose earlier record names a snapshot outside the
   const first = await call(f, { cmd: "validate", stub: 'console.log("ok");' });
   equal(first.code, 0, JSON.stringify(first.lines));
   const elsewhere = join(mkdtempSync(join(tmpdir(), "swarm-wsl-exec-previous-")), "tree");
-  git(f.clonePath, ["worktree", "add", "-q", "--detach", elsewhere]);
+  git(f.clonePath, ["worktree", "add", "-q", "--detach", elsewhere, f.head]);
   writeWslRecord(f.resultsDir, { host: hostId(), pathMap: [{ logical: f.logical, physical: f.clonePath, head: f.head, snapshot: elsewhere }], pushed: {}, failures: [] });
 
   const { code, lines } = await call(f, { cmd: "run", argv: ["m.json"], stub: `console.log("resultsDir: " + ${JSON.stringify(f.resultsDir)});` });
@@ -135,7 +145,7 @@ test("a prune of a live run is refused before any clone is synced, and leaves it
   writeFileSync(join(f.resultsDir, "run.log"), JSON.stringify({ ts: new Date().toISOString(), event: "run-start", tasks: [] }) + "\n");
   writeFileSync(join(f.resultsDir, "heartbeat"), `${new Date().toISOString()} ${process.pid}\n`);
   let spawned = 0;
-  const { code, lines } = await call(f, { cmd: "prune", argv: [f.resultsDir], live: true, stub: 'console.log("must not run");', seams: { spawnEngine: async () => { spawned++; return 0; } } });
+  const { code, lines } = await call(f, { cmd: "prune", argv: [f.requesterDir], live: true, stub: 'console.log("must not run");', seams: { spawnEngine: async () => { spawned++; return 0; } } });
 
   equal(code, 1, JSON.stringify(lines));
   match(text(lines, "err").join("\n"), /live — swarm stop it first/);
@@ -147,15 +157,14 @@ test("a prune of a live run is refused before any clone is synced, and leaves it
 test("a prune the engine fails leaves the run's snapshots in place", async () => {
   const f = fixture();
   const runStub = `
-    console.log("snapshot: " + JSON.parse(process.env.SWARM_PATH_MAP).entries[0].snapshot);
     console.log("resultsDir: " + ${JSON.stringify(f.resultsDir)});
   `;
   const run = await call(f, { cmd: "run", argv: ["m.json"], stub: runStub });
   equal(run.code, 0, JSON.stringify(run.lines));
-  const snapshot = text(run.lines, "out").find((l) => l.startsWith("snapshot: ")).slice("snapshot: ".length);
+  const snapshot = readWslRecord(f.resultsDir).pathMap[0].snapshot;
   ok(existsSync(snapshot));
 
-  const pruned = await call(f, { cmd: "prune", argv: [f.resultsDir], stub: "process.exit(1);" });
+  const pruned = await call(f, { cmd: "prune", argv: [f.requesterDir], stub: "process.exit(1);" });
 
   equal(pruned.code, 1, JSON.stringify(pruned.lines));
   ok(existsSync(snapshot), "a failed prune removed the snapshot");

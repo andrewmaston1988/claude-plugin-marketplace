@@ -2,12 +2,15 @@ import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { deepEqual, equal, ok, throws } from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PROTOCOL, execInChild, readBody, startService } from "../src/wsl/service.mjs";
+import { handleExec } from "../src/wsl/exec.mjs";
+import { MARKER, pluginIdentity } from "../src/wsl/plugin-copy.mjs";
+import { fixture, toLocal } from "./helpers/wsl-exec-fixture.mjs";
 
 const TOKEN = "service-test-token";
 
@@ -270,6 +273,43 @@ test("a worker that dies without an exit line is reported as exit 1 with its std
     const lines = parseLines(res.body);
     equal(lines.at(-1).exit, 1);
     ok(/exec worker exited with code 9: boom/.test(lines[0].line), res.body);
+  } finally {
+    await close(server);
+  }
+});
+
+test("a forward with a new plugin hash re-syncs the copy before the engine spawns; a matching hash reuses it", async () => {
+  const f = fixture();
+  const engine = join(f.pluginRoot, "scripts", "swarm.mjs");
+  writeFileSync(engine, "// first");
+  const spawned = [];
+  const spawnEngine = async ({ args }) => {
+    const copy = dirname(dirname(args[0]));
+    spawned.push({ copy: basename(copy), complete: existsSync(join(copy, MARKER)), engine: readFileSync(args[0], "utf8") });
+    return 0;
+  };
+  const server = await startService({
+    port: 0, readToken: () => TOKEN, version: "9.9.9",
+    execImpl: (req, io) => handleExec(req, { ...io, toLocal, inPlace: () => false, spawnEngine }),
+  });
+  const forward = async (version) => {
+    const body = JSON.stringify({ cmd: "models", argv: [], cwd: f.logical, version, pluginRoot: f.pluginRoot, configPath: f.configPath, sessionId: null, repos: [] });
+    const res = await call(server, { method: "POST", path: "/v1/exec", body, headers: { "content-type": "application/json" } });
+    equal(res.status, 200);
+    deepEqual(parseLines(res.body).pop(), { exit: 0 }, res.body);
+  };
+  try {
+    const first = pluginIdentity(f.pluginRoot);
+    await forward(first);
+    writeFileSync(engine, "// second, edited");
+    await forward(first);
+    const second = pluginIdentity(f.pluginRoot);
+    await forward(second);
+    deepEqual(spawned, [
+      { copy: first, complete: true, engine: "// first" },
+      { copy: first, complete: true, engine: "// first" },
+      { copy: second, complete: true, engine: "// second, edited" },
+    ]);
   } finally {
     await close(server);
   }

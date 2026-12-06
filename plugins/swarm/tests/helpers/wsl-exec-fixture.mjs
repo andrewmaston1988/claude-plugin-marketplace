@@ -6,8 +6,12 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { handleExec } from "../../src/wsl/exec.mjs";
+import { captureRepo } from "../../src/wsl/capture.mjs";
+import { ensureClone } from "../../src/wsl/repos.mjs";
 import { hostId } from "../../src/wsl/paths.mjs";
 import { writeWslRecord } from "../../src/wsl/push-back.mjs";
+import { serviceRunDir, serviceRunsRoot } from "../../src/wsl/run-dirs.mjs";
+import { markValidated } from "../../src/validated.mjs";
 import { runScopeKey } from "../../src/worktree.mjs";
 
 export const git = (cwd, args) => {
@@ -46,12 +50,16 @@ export function fixture({ allowedRoots } = {}) {
     wsl: { distro: "test", cloneRoot: "~/clones" },
   }));
 
+  for (const name of ["m.json", "manifest.json"]) {
+    writeFileSync(join(logical, name), JSON.stringify({ tasks: [{ id: "one", prompt: "Test" }] }));
+  }
   const logicalPath = logical.replace(/\\/g, "/");
   return {
     base, logical: logicalPath, head, branch, pluginRoot, configPath,
     clonePath: join(homedir(), "clones", basename(logical)),
-    resultsDir: join(base, "run", "results"),
-    repos: [{ logical: logicalPath, head, branch, snapshot: null }],
+    requesterDir: join(base, "run", "results"),
+    resultsDir: serviceRunDir(join(base, "run", "results"), serviceRunsRoot()),
+    repos: [{ logical: logicalPath, head, branch, snapshot: null, remote: { logical: logicalPath, name: basename(logical) } }],
   };
 }
 
@@ -62,13 +70,25 @@ export function finishedRun(resultsDir) {
   writeFileSync(join(resultsDir, "summary.json"), JSON.stringify({ finished: new Date().toISOString(), tasks: [] }));
 }
 
+// Seed a real clone by push. The HTTP wire is covered separately with the same refspec.
+export function pushFixture(f, cloneRoot = join(homedir(), "clones")) {
+  const repo = f.repos[0];
+  const { snapshot } = captureRepo(f.logical, randomUUID());
+  const physical = ensureClone(repo.remote, { cloneRoot, create: true });
+  git(f.logical, ["push", "--quiet", physical, snapshot + ":" + snapshot]);
+  f.repos = [{ ...repo, snapshot }];
+}
+
 // A fresh plugin version per call, so the plugin copy is never reused from an earlier stub. Every repo is
 // cloned, since the inPlace seam answers false unless a test's seams override it.
 // A prune of a dir that holds no run yet is given a finished one, unless the test says `live`.
-export async function call(f, { cmd, argv = [], cwd = f.logical, sessionId = null, stub, seams = {}, version = randomUUID(), configPath = f.configPath, live = false }) {
-  if (cmd === "prune" && !live && argv[0] && !existsSync(join(argv[0], "run.log"))) finishedRun(argv[0]);
+export async function call(f, { cmd, argv = [], cwd = f.logical, sessionId = null, stub, seams = {}, version = randomUUID(), configPath = f.configPath, live = false, pushed = true, cloneRoot }) {
+  if (pushed && (cmd === "run" || cmd === "validate") && !seams.inPlace) pushFixture(f, cloneRoot);
+  const runDir = cmd === "prune" && argv[0] ? serviceRunDir(argv[0], serviceRunsRoot()) : null;
+  if (runDir && !live && !existsSync(join(runDir, "run.log"))) finishedRun(runDir);
   writeFileSync(join(f.pluginRoot, "scripts", "swarm.mjs"), stub);
   writeFileSync(join(f.pluginRoot, "package.json"), JSON.stringify({ version: randomUUID() }));
+  if (cmd === "run" && argv[0] === "m.json") markValidated({ manifestFiles: [join(f.logical, "m.json")] });
   const lines = [];
   const code = await handleExec(
     { cmd, argv, cwd, version, pluginRoot: f.pluginRoot, configPath, sessionId, repos: f.repos },
@@ -95,8 +115,8 @@ export async function askFixture(stubTail) {
     import { spawnSync } from "node:child_process";
     import { mkdirSync, writeFileSync } from "node:fs";
     const run = (...args) => { const r = spawnSync("git", args, { encoding: "utf8" }); if (r.status !== 0) throw new Error(r.stderr); };
-    const physical = JSON.parse(process.env.SWARM_PATH_MAP).entries[0].physical;
-    run("checkout", "-q", "-B", ${JSON.stringify(leaf)});
+    const physical = process.cwd();
+    run("checkout", "-q", "-B", ${JSON.stringify(leaf)}, ${JSON.stringify(f.head)});
     run("commit", "-q", "--allow-empty", "-m", "leaf work");
     mkdirSync(${JSON.stringify(join(f.resultsDir, "trees"))}, { recursive: true });
     writeFileSync(${JSON.stringify(join(f.resultsDir, "trees", "leaf.json"))}, JSON.stringify({ name: "leaf", path: physical, branch: ${JSON.stringify(leaf)}, repo: physical, state: "ready" }));

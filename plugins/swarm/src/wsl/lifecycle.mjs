@@ -13,6 +13,7 @@ import { enabledProviderIds } from "../providers.mjs";
 import { defaultProviderRegistry } from "../default-providers.mjs";
 import { AGY_PLUGIN_DIR, MARKER, pluginIdentity } from "./plugin-copy.mjs";
 import { PROTOCOL, startService } from "./service.mjs";
+import { serviceRunsRoot } from "./run-dirs.mjs";
 
 export const UNIT = "swarm-service";
 const PLUGIN_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -237,8 +238,8 @@ export async function status({ cfg = getConfig(), home = defaultSwarmHome(), ...
 }
 
 export function run({ cfg = getConfig(), home = defaultSwarmHome(), version = runningVersion() } = {}) {
-  const { port } = settingsOf(cfg);
-  return startService({ port, readToken: () => readToken(home), version });
+  const { port, cloneRoot } = settingsOf(cfg);
+  return startService({ port, cloneRoot, runsRoot: serviceRunsRoot(), readToken: () => readToken(home), version });
 }
 
 export async function hold({ cfg = getConfig(), home = defaultSwarmHome(), ...seams } = {}) {

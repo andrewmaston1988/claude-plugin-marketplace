@@ -2,7 +2,7 @@ import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { deepEqual, equal, match, ok } from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { handleExec } from "../src/wsl/exec.mjs";
@@ -14,7 +14,7 @@ test("a repo outside allowedRoots is refused before any clone", async () => {
   const elsewhere = mkdtempSync(join(tmpdir(), "swarm-wsl-exec-roots-"));
   writeFileSync(f.configPath, JSON.stringify({ allowedRoots: [elsewhere], wsl: { distro: "test", cloneRoot: "~/clones" } }));
 
-  const { code, lines } = await call(f, { cmd: "run", argv: ["m.json"], stub: 'console.log("must not run");' });
+  const { code, lines } = await call(f, { cmd: "run", argv: ["m.json"], stub: 'console.log("must not run");', pushed: false });
 
   equal(code, 1);
   match(text(lines, "err").join("\n"), new RegExp(f.logical.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
@@ -43,7 +43,7 @@ test("a plugin root outside the plugin cache and allowedRoots is refused before 
   f.pluginRoot = join(elsewhere, "plugin");
   mkdirSync(join(f.pluginRoot, "scripts"), { recursive: true });
 
-  const { code, lines } = await call(f, { cmd: "validate", stub: 'console.log("must not run");' });
+  const { code, lines } = await call(f, { cmd: "validate", stub: 'console.log("must not run");', pushed: false });
 
   equal(code, 1);
   match(text(lines, "err").join("\n"), new RegExp(`plugin root .*${basename(elsewhere)}.* is not under`));
@@ -94,7 +94,7 @@ test("a disabled provider's allowedRoots do not admit a repo", async () => {
     wsl: { distro: "test", cloneRoot: "~/clones" },
   }));
 
-  const { code, lines } = await call(f, { cmd: "validate", stub: 'console.log("must not run");' });
+  const { code, lines } = await call(f, { cmd: "validate", stub: 'console.log("must not run");', pushed: false });
 
   equal(code, 1);
   match(text(lines, "err").join("\n"), /not under any allowedRoots entry/);
@@ -115,8 +115,10 @@ test("different Windows configs derive to different files, each holding its own 
   const [a, b] = [configPathOf(first), configPathOf(second)];
   ok(a !== b, "two configs share one derived file");
   match(basename(a), /^config-[0-9a-f]{16}\.json$/);
-  deepEqual(JSON.parse(readFileSync(a, "utf8")).allowedRoots, [f.base]);
-  deepEqual(JSON.parse(readFileSync(b, "utf8")).allowedRoots, [f.base, "/another/root"]);
+  const snapshotRoot = join(homedir(), ".swarm-service", "snapshots");
+  const stableRoots = (file) => JSON.parse(readFileSync(file, "utf8")).allowedRoots.filter((path) => !path.startsWith(snapshotRoot));
+  deepEqual(stableRoots(a), [f.base, realpathSync(f.clonePath)]);
+  deepEqual(stableRoots(b), [f.base, realpathSync(f.clonePath), "/another/root"]);
 });
 
 test("a command the service does not forward is refused without spawning an engine", async () => {
@@ -156,7 +158,7 @@ test("a repo branch that starts with a dash or is not a ref name is refused befo
     const f = fixture();
     f.repos = [{ ...f.repos[0], branch }];
 
-    const { code, lines } = await call(f, { cmd: "run", argv: ["m.json"], stub: 'console.log("must not run");' });
+    const { code, lines } = await call(f, { cmd: "run", argv: ["m.json"], stub: 'console.log("must not run");', pushed: false });
 
     equal(code, 1, branch);
     match(text(lines, "err").join("\n"), /refusing/);

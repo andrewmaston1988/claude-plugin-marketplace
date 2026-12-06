@@ -4,6 +4,7 @@ import { deepEqual, equal, match, ok } from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { lockRefusal } from "../src/engine-lock.mjs";
+import { spawnEngine } from "../src/wsl/exec.mjs";
 import { readWslRecord } from "../src/wsl/push-back.mjs";
 import { runScopeKey } from "../src/worktree.mjs";
 import { askFixture, call, fixture, refOf, text } from "./helpers/wsl-exec-fixture.mjs";
@@ -29,7 +30,7 @@ test("an ask refused for a live engine pushes nothing and leaves wsl.json unchan
   const refusing = stub + `console.error(${JSON.stringify(`swarm: ${refusal}`)}); process.exit(1);`;
   const before = readFileSync(join(f.resultsDir, "wsl.json"), "utf8");
 
-  const { code, lines } = await call(f, { cmd: "ask", argv: [f.resultsDir, "leaf", "why?"], stub: refusing });
+  const { code, lines } = await call(f, { cmd: "ask", argv: [f.requesterDir, "leaf", "why?"], stub: refusing });
 
   equal(code, 1);
   match(text(lines, "err").join("\n"), /already has a live engine/);
@@ -44,7 +45,7 @@ test("an ask refused for a live engine on another host pushes nothing and leaves
   const refusing = stub + `console.error(${JSON.stringify(`swarm: ${refusal}`)}); process.exit(1);`;
   const before = readFileSync(join(f.resultsDir, "wsl.json"), "utf8");
 
-  const { code, lines } = await call(f, { cmd: "ask", argv: [f.resultsDir, "leaf", "why?"], stub: refusing });
+  const { code, lines } = await call(f, { cmd: "ask", argv: [f.requesterDir, "leaf", "why?"], stub: refusing });
 
   equal(code, 1);
   match(text(lines, "err").join("\n"), /already has a live engine \(pid 4242 on win32:HOST\)/);
@@ -55,35 +56,37 @@ test("an ask refused for a live engine on another host pushes nothing and leaves
 
 test("a run refused for a live engine leaves wsl.json and the earlier snapshots untouched", async () => {
   const f = fixture();
-  f.repos = [{ ...f.repos[0], snapshot: { diff: "", untracked: [] } }];
   const first = await call(f, { cmd: "run", argv: ["m.json"], stub: `console.log("resultsDir: " + ${JSON.stringify(f.resultsDir)});` });
   equal(first.code, 0, JSON.stringify(first.lines));
   const before = readFileSync(join(f.resultsDir, "wsl.json"), "utf8");
   const earlier = JSON.parse(before).pathMap[0].snapshot;
   const refusal = lockRefusal(f.resultsDir, 4242, "re-running");
   const refusing = `
-    console.log("snapshot: " + JSON.parse(process.env.SWARM_PATH_MAP).entries[0].snapshot);
     console.error(${JSON.stringify(`swarm: ${refusal}`)});
     process.exit(1);
   `;
 
-  const { code, lines } = await call(f, { cmd: "run", argv: ["m.json"], stub: refusing });
+  let created;
+  const { code, lines } = await call(f, {
+    cmd: "run", argv: ["m.json"], stub: refusing,
+    seams: { spawnEngine: (spec, onLine) => { created = spec.cwd; return spawnEngine(spec, onLine); } },
+  });
 
   equal(code, 1);
   match(text(lines, "err").join("\n"), /already has a live engine/);
   equal(readFileSync(join(f.resultsDir, "wsl.json"), "utf8"), before);
   ok(existsSync(earlier), "the earlier snapshot was removed");
-  const created = text(lines, "out").find((l) => l.startsWith("snapshot: ")).slice("snapshot: ".length);
   ok(created !== earlier && !existsSync(created), "the refused run's snapshot was left behind");
 });
 
-test("an ask that fails for another reason still pushes its commits back", async () => {
+test("an ask that fails for another reason still announces its Git branches", async () => {
   const { f, leaf, stub } = await askFixture("");
   const failing = stub + 'console.error("swarm: ask failed: model unavailable"); process.exit(1);';
 
-  const { code, lines } = await call(f, { cmd: "ask", argv: [f.resultsDir, "leaf", "why?"], stub: failing });
+  const { code, lines } = await call(f, { cmd: "ask", argv: [f.requesterDir, "leaf", "why?"], stub: failing });
 
   equal(code, 1);
-  ok(refOf(f.logical, leaf), JSON.stringify(lines));
-  ok(text(lines, "out").some((l) => l.includes(`pushed ${leaf}`)));
+  ok(refOf(f.clonePath, leaf), JSON.stringify(lines));
+  equal(refOf(f.logical, leaf), null);
+  ok(lines.some((message) => message.git));
 });

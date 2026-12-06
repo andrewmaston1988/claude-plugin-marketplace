@@ -6,6 +6,7 @@ import { costOfFor } from "../src/run-cost.mjs";
 import { renderStatus } from "../src/results.mjs";
 import { launcherSession } from "../src/scheduler.mjs";
 import { dim, out, err } from "../src/ui.mjs";
+import { refreshForReader } from "../src/wsl/client.mjs";
 
 // This session's finished runs whose kept worktrees are still on disk, each with the
 // command that prunes it. Read-only — it prunes nothing — and it lists every run this
@@ -34,6 +35,7 @@ async function mine() {
 
 export async function cmdStatus(rest) {
   // Parsed before the positional dir: `--mine` is a flag, and rest[0] is a path.
+  await refreshForReader(rest.includes("--mine") ? null : rest[0], err);
   if (rest.includes("--mine")) return await mine();
   const quietWarnMs = (getConfig().quietWarnSecs ?? 60) * 1000;
   if (rest.includes("--watch")) {
@@ -42,6 +44,7 @@ export async function cmdStatus(rest) {
     // Repaint until Ctrl-C. Env override lets tests bound the loop.
     const maxTicks = Number(process.env.SWARM_WATCH_TICKS) || Infinity;
     for (let i = 0; i < maxTicks; i++) {
+      if (i > 0) await refreshForReader(rest[0], err);
       process.stdout.write("\x1b[2J\x1b[H");
       out(renderStatus(rest[0], Date.now(), quietWarnMs, costOfFor(getConfig())));
       out(dim(`(watch: refreshing every ${secs}s — Ctrl-C to exit)`));

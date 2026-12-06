@@ -92,8 +92,12 @@ export function argsFingerprint(args) {
 // stem carries the args fingerprint — a differently-parameterized run must
 // never resume into another parameterization's dir.
 export function defaultResultsDir(manifestPath, toplevel, argsFp) {
+  return latestRunDir(join(swarmHome(), "runs", runsKeyFor(toplevel)), manifestPath, argsFp);
+}
+
+// The highest-numbered `<stem>-<n>` dir under `base`, or `<stem>-1` when there is none.
+export function latestRunDir(base, manifestPath, argsFp) {
   const stem = basename(manifestPath).replace(/\.json$/i, "") + (argsFp ? `.${argsFp}` : "");
-  const base = join(swarmHome(), "runs", runsKeyFor(toplevel));
   let n = 0;
   if (existsSync(base)) {
     const re = new RegExp(`^${stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-(\\d+)$`);

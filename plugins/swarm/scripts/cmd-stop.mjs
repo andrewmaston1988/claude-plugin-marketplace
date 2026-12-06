@@ -10,6 +10,7 @@ import { formatKeptWorktrees, stopPath, appendRunLog, writeSummary, resultPath }
 import { addTokens, emptyTokens } from "../src/stream.mjs";
 import { out, err } from "../src/ui.mjs";
 import { hostId } from "../src/wsl/paths.mjs";
+import { refreshForReader, stopWslRun } from "../src/wsl/client.mjs";
 
 // A distro name resolves without regard to case, so two spellings of one distro are one host.
 const sameHost = (a, b) => a === b || (a.startsWith("wsl:") && b.startsWith("wsl:") && a.toLowerCase() === b.toLowerCase());
@@ -77,19 +78,30 @@ export async function cmdStop(rest, { reap = reapLeaves } = {}) {
   const dir = resolve(rest[0]);
   const cfg = getConfig();
   const heartbeatMs = Math.max(50, (cfg.heartbeatSecs ?? 15) * 1000);
+  await refreshForReader(dir, err, { cfg });
   const live = runLiveness(dir, { heartbeatMs });
   if (live.finishedMs != null) { err(`swarm: ${dir} already finished — nothing to stop.`); return 1; }
   if (live.stoppedMs != null) { err(`swarm: ${dir} already stopped — nothing to stop.`); return 1; }
   if (live.abortedMs != null) return await recordDeadEngineStop(dir, cfg, { reap, abortedMs: live.abortedMs, heartbeatMs });
 
-  const { writeFileSync } = await import("node:fs");
-  writeFileSync(stopPath(dir), "");
+  let wsl;
+  try {
+    wsl = await stopWslRun(dir, { cfg });
+  } catch (e) {
+    err(`swarm: could not stop ${dir} — ${e.message}`);
+    return 1;
+  }
+  if (!wsl) {
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(stopPath(dir), "");
+  }
   const pollMs = heartbeatMs / 2;
   // Two beats to notice the stop file, plus the longest the engine can spend reaping.
   const waitMs = heartbeatMs * 2 + REAP_BUDGET_MS;
   const deadline = Date.now() + waitMs;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, pollMs));
+    if (wsl) await refreshForReader(dir, err, { cfg });
     const l = runLiveness(dir, { heartbeatMs });
     if (l.finishedMs != null || l.stoppedMs != null) {
       out(`swarm: ${dir} stopped.`);

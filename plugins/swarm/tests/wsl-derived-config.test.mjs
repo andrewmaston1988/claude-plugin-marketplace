@@ -65,13 +65,13 @@ test("deriveConfig refuses a config with no wsl block", () => {
 test("writeDerivedConfig creates the directory, writes the derived config and returns its path", () => {
   const path = join(mkdtempSync(join(tmpdir(), "swarm-derived-")), "nested", "config.json");
   const input = winCfg({ distro: "my-distro" });
-  equal(writeDerivedConfig(input, path), path);
+  equal(writeDerivedConfig(deriveConfig(input), path), path);
   deepEqual(JSON.parse(readFileSync(path, "utf8")), deriveConfig(input));
 });
 
 test("writeDerivedConfig writes a file only its owner can read, as the token file is", { skip: process.platform === "win32" && "POSIX modes only" }, () => {
   const path = join(mkdtempSync(join(tmpdir(), "swarm-derived-")), "nested", "config.json");
-  writeDerivedConfig(winCfg({ distro: "my-distro" }), path);
+  writeDerivedConfig(deriveConfig(winCfg({ distro: "my-distro" })), path);
   equal(statSync(path).mode & 0o777, 0o600);
   equal(statSync(join(path, "..")).mode & 0o777, 0o700);
 });
@@ -79,6 +79,6 @@ test("writeDerivedConfig writes a file only its owner can read, as the token fil
 test("writeDerivedConfig narrows a directory that already exists to its owner", { skip: process.platform === "win32" && "POSIX modes only" }, () => {
   const dir = join(mkdtempSync(join(tmpdir(), "swarm-derived-")), "nested");
   mkdirSync(dir, { mode: 0o755 });
-  writeDerivedConfig(winCfg({ distro: "my-distro" }), join(dir, "config.json"));
+  writeDerivedConfig(deriveConfig(winCfg({ distro: "my-distro" })), join(dir, "config.json"));
   equal(statSync(dir).mode & 0o777, 0o700);
 });
