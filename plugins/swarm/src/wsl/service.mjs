@@ -5,9 +5,9 @@ import http from "node:http";
 import { spawn } from "node:child_process";
 import { timingSafeEqual } from "node:crypto";
 import { createInterface } from "node:readline";
-import { hostId } from "./paths.mjs";
+import { expandHome, hostId } from "./paths.mjs";
 import { serveGit } from "./git-http.mjs";
-import { cloneIdentity, clonePath, ensureClone, expandHome, ForeignClone } from "./repos.mjs";
+import { cloneIdentity, clonePath, ensureClone, ForeignClone } from "./repos.mjs";
 import { listServiceRuns, runDirById, runFile, stopServiceRun } from "./run-dirs.mjs";
 
 export const PROTOCOL = "v1";
@@ -80,8 +80,15 @@ function sendJson(res, status, body) {
   res.end(JSON.stringify(body) + "\n");
 }
 
+// The one refusal shape: the service sends `{ error }`, and refusalOf reads it back on the requester's side.
 function refuse(res, status, error) {
   sendJson(res, status, { error });
+}
+
+/** The reason a service reply was refused: its `error`, else its HTTP status. */
+export async function refusalOf(res) {
+  const body = await res.json().catch(() => null);
+  return body?.error ?? `HTTP ${res.status}`;
 }
 
 // timingSafeEqual throws on unequal lengths, so the length is compared first.

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { SNAPSHOT_REF_PREFIX } from "./capture.mjs";
+import { SNAPSHOT_REF_PREFIX } from "./repos.mjs";
 
 const CGI_HEADER_LIMIT = 64 * 1024;
 

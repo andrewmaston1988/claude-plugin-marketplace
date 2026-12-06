@@ -5,19 +5,17 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { homedir, userInfo } from "node:os";
-import { basename, dirname, join, posix, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { basename, dirname, posix, resolve } from "node:path";
 import { getConfig, swarmHome as defaultSwarmHome, wslSettings } from "../config.mjs";
+import { lastLine, readToken, runInDistro, shq, tokenPath } from "./distro.mjs";
 import { NODE22_SH, SERVICE_SHIM, winToWsl } from "./paths.mjs";
 import { enabledProviderIds } from "../providers.mjs";
 import { defaultProviderRegistry } from "../default-providers.mjs";
-import { AGY_PLUGIN_DIR, MARKER, pluginIdentity } from "./plugin-copy.mjs";
+import { AGY_PLUGIN_DIR, MARKER, PLUGIN_COPY_ROOT, PLUGIN_DIR, pluginIdentity } from "./plugin-copy.mjs";
 import { PROTOCOL, startService } from "./service.mjs";
 import { serviceRunsRoot } from "./run-dirs.mjs";
 
 export const UNIT = "swarm-service";
-const PLUGIN_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const PLUGIN_COPY_ROOT = "~/.swarm/plugin";
 const HOLD_INTERVAL_MS = 30_000;
 const HOLD_IDLE_POLLS = 2;
 const HOLD_FAILED_POLLS = 10;
@@ -44,7 +42,7 @@ function fetchHealth({ port, token }) {
 }
 
 const DEFAULT_IO = {
-  wsl: (distro, script) => spawnSync("wsl.exe", ["-d", distro, "--exec", "bash", "-lc", script], { encoding: "utf8", windowsHide: true }),
+  wsl: runInDistro,
   icacls: (args) => spawnSync("icacls", args, { encoding: "utf8", windowsHide: true }),
   clipboard: (text) => spawnSync("clip", { input: text, windowsHide: true }),
   health: fetchHealth,
@@ -83,14 +81,6 @@ function runningVersion(root = PLUGIN_DIR) {
   return resolve(dirname(root)) === copyRoot ? basename(root) : pluginIdentity(root);
 }
 
-export const tokenPath = (home) => join(home, "wsl-token");
-
-export function readToken(home = defaultSwarmHome()) {
-  const file = tokenPath(home);
-  if (!existsSync(file)) throw new Error(`swarm: no WSL token at ${file} — run swarm service install`);
-  return readFileSync(file, "utf8").trim();
-}
-
 function settingsOf(cfg) {
   const settings = wslSettings(cfg);
   if (!settings) throw new Error('swarm service needs a wsl block — e.g. "wsl": {"distro": "my-distro"} in ~/.swarm/config.json');
@@ -98,8 +88,6 @@ function settingsOf(cfg) {
 }
 
 const base64 = (text) => Buffer.from(text).toString("base64");
-
-const shq = (text) => `'${String(text).replace(/'/g, "'\\''")}'`;
 
 export function shimText({ node, entry, home }) {
   return `#!/bin/sh\nSWARM_HOME=${shq(winToWsl(home))} exec ${shq(node)} ${shq(entry)} "$@"\n`;
@@ -113,8 +101,6 @@ function inDistro(io, distro, script, what) {
   if (r.status !== 0) throw new Error(`swarm: ${what} failed in ${distro}: ${(r.stderr || r.error?.message || "no output").trim()}`);
   return (r.stdout ?? "").trim();
 }
-
-const lastLine = (out) => out.split(/\r?\n/).pop().trim();
 
 function ensureToken(home, { platform, user, io }) {
   const file = tokenPath(home);

@@ -2,9 +2,13 @@
 import { createHash, randomBytes } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export const MARKER = ".swarm-copy-complete";
+// This plugin's own root, and where the distro keeps its copies of it, home-relative.
+export const PLUGIN_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+export const PLUGIN_COPY_ROOT = "~/.swarm/plugin";
 // Where `agy plugin install` vendors the copy. It copies the directory, marker included, so the
 // marker there names the version agy's hooks run from.
 export const AGY_PLUGIN_DIR = "~/.gemini/config/plugins/swarm";

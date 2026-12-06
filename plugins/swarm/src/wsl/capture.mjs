@@ -1,32 +1,18 @@
 // Client-side capture: which repos a manifest touches, and each one's snapshot ref.
-import { spawnSync } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { applyArgsToRawTasks, readManifestJson } from "../manifest.mjs";
 import { manifestCwd } from "../manifest-top.mjs";
 import { swarmTempDir } from "../temp-dir.mjs";
 import { wslToWin } from "./paths.mjs";
-
-export const SNAPSHOT_REF_PREFIX = "refs/swarm/snapshot/";
-
-function git(cwd, args, opts = {}) {
-  return spawnSync("git", args, { cwd, windowsHide: true, ...opts });
-}
-
-function gitOrThrow(cwd, args, opts) {
-  const r = git(cwd, args, opts);
-  if (r.error || r.status !== 0) {
-    throw new Error(`git ${args.join(" ")} failed in ${cwd}: ${r.error?.message ?? String(r.stderr).trim()}`);
-  }
-  return r.stdout;
-}
+import { SNAPSHOT_REF_PREFIX, gitOrThrow, runGit } from "./repos.mjs";
 
 // Null when the directory is missing or not inside a repo; the caller skips it.
 function toplevelOf(dir) {
   if (!existsSync(dir)) return null;
-  const r = git(dir, ["rev-parse", "--show-toplevel"]);
+  const r = runGit(["rev-parse", "--show-toplevel"], { cwd: dir });
   if (r.error) throw r.error;
-  return r.status === 0 ? r.stdout.toString().trim() : null;
+  return r.status === 0 ? r.stdout : null;
 }
 
 export function collectLogicalRepos(manifestPath, args, cwd, { fromRegistry = false } = {}) {
@@ -65,25 +51,25 @@ export function logicalOf(toplevel) {
 
 export function captureRepo(toplevel, runId) {
   const logical = logicalOf(toplevel);
-  const head = gitOrThrow(toplevel, ["rev-parse", "HEAD"]).toString().trim();
-  const ref = git(toplevel, ["symbolic-ref", "--short", "-q", "HEAD"]);
-  const branch = ref.status === 0 ? ref.stdout.toString().trim() : null;
+  const head = gitOrThrow(runGit, toplevel, ["rev-parse", "HEAD"]);
+  const ref = runGit(["symbolic-ref", "--short", "-q", "HEAD"], { cwd: toplevel });
+  const branch = ref.status === 0 ? ref.stdout : null;
   if (runId === null) return { logical, head, branch, snapshot: null };
   if (typeof runId !== "string") throw new TypeError("snapshot run ID must be a string or null");
 
   const snapshot = SNAPSHOT_REF_PREFIX + runId;
-  gitOrThrow(toplevel, ["check-ref-format", snapshot]);
+  gitOrThrow(runGit, toplevel, ["check-ref-format", snapshot]);
   const tmp = swarmTempDir("snapshot-index-");
   const opts = { env: { ...process.env, GIT_INDEX_FILE: join(tmp, "index") } };
   try {
-    gitOrThrow(toplevel, ["read-tree", head], opts);
-    gitOrThrow(toplevel, ["add", "-A"], opts);
-    const tree = gitOrThrow(toplevel, ["write-tree"], opts).toString().trim();
-    const commit = gitOrThrow(toplevel, [
+    gitOrThrow(runGit, toplevel, ["read-tree", head], opts);
+    gitOrThrow(runGit, toplevel, ["add", "-A"], opts);
+    const tree = gitOrThrow(runGit, toplevel, ["write-tree"], opts);
+    const commit = gitOrThrow(runGit, toplevel, [
       "-c", "user.name=Swarm", "-c", "user.email=swarm@localhost",
       "commit-tree", tree, "-p", head, "--no-gpg-sign", "-m", "Swarm snapshot",
-    ], opts).toString().trim();
-    gitOrThrow(toplevel, ["update-ref", snapshot, commit], opts);
+    ], opts);
+    gitOrThrow(runGit, toplevel, ["update-ref", snapshot, commit], opts);
     return { logical, head, branch, snapshot };
   } finally {
     rmSync(tmp, { recursive: true, force: true });

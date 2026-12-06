@@ -1,10 +1,7 @@
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, posix } from "node:path";
+import { dirname } from "node:path";
 import { wslSettings } from "../config.mjs";
-import { rewritePathText, winToWsl } from "./paths.mjs";
-
-const expandHome = (path) => (path.startsWith("~/") ? posix.join(homedir(), path.slice(2)) : path);
+import { expandHome, rewritePathText, winToWsl } from "./paths.mjs";
 
 export function deriveConfig(winCfg, translate = winToWsl) {
   const settings = wslSettings(winCfg);

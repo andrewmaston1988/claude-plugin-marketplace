@@ -1,29 +1,19 @@
 // The checks `swarm service doctor` runs against the WSL service. Each check is an injected probe
 // resolving to { ok, detail }; defaultProbes(cfg) builds the real ones over wsl.exe and HTTP.
-import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { existsSync, statSync } from "node:fs";
 import { swarmHome, wslSettings } from "../config.mjs";
 import { enabledProviderIds } from "../providers.mjs";
 import { defaultProviderRegistry } from "../default-providers.mjs";
+import { lastLine, readToken, runInDistro, shq, tokenPath as tokenPathOf } from "./distro.mjs";
+import { UNIT } from "./lifecycle.mjs";
 import { NODE22_SH, winToWsl } from "./paths.mjs";
-import { AGY_PLUGIN_DIR, MARKER as COPY_MARKER, pluginIdentity } from "./plugin-copy.mjs";
+import { AGY_PLUGIN_DIR, MARKER as COPY_MARKER, PLUGIN_COPY_ROOT, PLUGIN_DIR, pluginIdentity } from "./plugin-copy.mjs";
 import { PROTOCOL } from "./service.mjs";
 
-const UNIT = "swarm-service";
-const PLUGIN_ROOT = "~/.swarm/plugin";
 const NODE22 = `$(${NODE22_SH})`;
-const PLUGIN_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const PROBE_TIMEOUT_MS = 60_000;
 
-export function runInDistro(distro, script) {
-  const r = spawnSync("wsl.exe", ["-d", distro, "--exec", "bash", "-lc", script], { encoding: "utf8", windowsHide: true, timeout: 60_000 });
-  return { status: r.status, stdout: r.stdout ?? "", stderr: r.error ? r.error.message : (r.stderr ?? "") };
-}
-
-const shq = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
 const inHome = (p) => (p.startsWith("~/") ? `$HOME/${shq(p.slice(2))}` : shq(p));
-const lastLine = (text) => text.trim().split("\n").pop() ?? "";
 const UNIT_FILE = `~/.config/systemd/user/${UNIT}.service`;
 const UNIT_PATH_MISSING = `the ${UNIT} unit has no PATH — run swarm service install`;
 
@@ -92,7 +82,7 @@ const providerJs = [
   "process.stdout.write(JSON.stringify(problems));",
 ].join("\n");
 
-export function defaultProbes(cfg, { wsl = runInDistro, fetchImpl = globalThis.fetch } = {}) {
+export function defaultProbes(cfg, { wsl = (distro, script) => runInDistro(distro, script, { timeout: PROBE_TIMEOUT_MS }), fetchImpl = globalThis.fetch } = {}) {
   const settings = wslSettings(cfg);
   if (!settings) {
     throw new Error('swarm: service doctor needs a wsl block — add "wsl": {"distro": "<name>"} to ~/.swarm/config.json');
@@ -100,8 +90,8 @@ export function defaultProbes(cfg, { wsl = runInDistro, fetchImpl = globalThis.f
   const sh = (script) => wsl(settings.distro, script);
   const version = pluginIdentity(PLUGIN_DIR);
   const providers = enabledProviderIds(cfg, defaultProviderRegistry()).filter((id) => id !== "claude");
-  const tokenPath = join(swarmHome(), "wsl-token");
-  const copyDir = `${PLUGIN_ROOT}/${version}`;
+  const tokenPath = tokenPathOf(swarmHome());
+  const copyDir = `${PLUGIN_COPY_ROOT}/${version}`;
 
   const fsCheck = (key, path) => {
     const r = sh(`p=${inHome(path)}; while [ ! -e $p ] && [ $p != / ]; do p=$(dirname $p); done; stat -f -c %T $p`);
@@ -117,8 +107,8 @@ export function defaultProbes(cfg, { wsl = runInDistro, fetchImpl = globalThis.f
   };
 
   async function portFromWindows() {
-    if (!existsSync(tokenPath)) return { ok: false, detail: "no token to call the service with — run swarm service install" };
-    const token = readFileSync(tokenPath, "utf8").trim();
+    const token = readToken(swarmHome(), { missingOk: true });
+    if (token === null) return { ok: false, detail: "no token to call the service with — run swarm service install" };
     const port = settings.port;
     let res;
     try {

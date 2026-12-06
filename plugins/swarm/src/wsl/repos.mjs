@@ -1,20 +1,19 @@
 // Service-side clones and detached worktrees built from refs the requester pushed.
-import { spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { SNAPSHOT_REF_PREFIX } from "./capture.mjs";
+import { dirname, join } from "node:path";
+import { samePath } from "../coverage.mjs";
+import { git as coreGit } from "../worktree.mjs";
 import { isWindowsPath } from "./paths.mjs";
+
+export const SNAPSHOT_REF_PREFIX = "refs/swarm/snapshot/";
 
 export class ForeignClone extends Error {}
 
-export function runGit(args, { cwd, env, input } = {}) {
-  return spawnSync("git", args, { cwd, env, input, encoding: "utf8", windowsHide: true, maxBuffer: Infinity });
-}
+/** Core's git runner in the `(args, { cwd, env, input })` shape the WSL seams inject. No timeout. */
+export const runGit = (args, { cwd, env, input } = {}) => coreGit(args, cwd, { env, input });
 
-export const expandHome = (path) => path.startsWith("~/") ? join(homedir(), path.slice(2)) : path;
-
-function gitOrThrow(git, cwd, args, opts = {}) {
+/** `git`'s trimmed stdout, or a throw naming the command, the directory and git's stderr. */
+export function gitOrThrow(git, cwd, args, opts = {}) {
   const r = git(args, { cwd, ...opts });
   if (r.error || r.status !== 0) {
     throw new Error("git " + args.join(" ") + " failed in " + cwd + ": " + (r.error?.message ?? r.stderr.trim()));
@@ -81,18 +80,13 @@ export function buildSnapshot(physical, head, snapshot, dir, { git = runGit } = 
   return dir;
 }
 
-const samePath = (p) => {
-  const normal = resolve(p).replace(/\\/g, "/");
-  return process.platform === "win32" ? normal.toLowerCase() : normal;
-};
-
 export function removeSnapshot(physical, dir) {
   const listed = gitOrThrow(runGit, physical, ["worktree", "list", "--porcelain"])
     .split(/\r?\n/)
     .filter((line) => line.startsWith("worktree "))
-    .map((line) => samePath(line.slice("worktree ".length)));
+    .map((line) => line.slice("worktree ".length));
   // The main worktree is listed first; removing it would delete the clone itself.
-  if (listed[0] === samePath(dir)) throw new Error("refusing to remove " + dir + ": it is the main worktree of " + physical + "; left in place");
-  if (!listed.includes(samePath(dir))) throw new Error("refusing to remove " + dir + ": it is not a worktree of " + physical + "; left in place");
+  if (listed.length && samePath(listed[0], dir)) throw new Error("refusing to remove " + dir + ": it is the main worktree of " + physical + "; left in place");
+  if (!listed.some((tree) => samePath(tree, dir))) throw new Error("refusing to remove " + dir + ": it is not a worktree of " + physical + "; left in place");
   gitOrThrow(runGit, physical, ["worktree", "remove", "--force", dir]);
 }

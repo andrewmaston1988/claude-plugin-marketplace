@@ -2,24 +2,22 @@
 // distro, streams its output back with paths translated, and keeps the distro up for a run.
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 import { enginePath, getConfig, swarmHome, userConfigPath, wslSettings } from "../config.mjs";
 import { argsFingerprint, defaultResultsDir, readManifestJson, realRepoToplevel } from "../manifest.mjs";
 import { manifestCwd } from "../manifest-top.mjs";
 import { resolveRef } from "../registry.mjs";
 import { out as defaultOut, err as defaultErr } from "../ui.mjs";
 import { captureRepo, collectLogicalRepos } from "./capture.mjs";
+import { readToken, tokenPath as tokenPathOf } from "./distro.mjs";
 import { SERVICE_SHIM, winToWsl, wslToWin } from "./paths.mjs";
-import { pluginIdentity } from "./plugin-copy.mjs";
-import { PROTOCOL } from "./service.mjs";
+import { PLUGIN_DIR as PLUGIN_ROOT, pluginIdentity } from "./plugin-copy.mjs";
+import { PROTOCOL, refusalOf } from "./service.mjs";
 import { cloneOrigin, gitRemoteUrl, runRemoteGit } from "./remote.mjs";
 import { fetchRunBranches } from "./push-back.mjs";
 import { mirrorRuns, readMirrorMark, stopMirroredRun } from "./run-mirror.mjs";
-import { FORWARDED, affinityFor, readManifestHost, shouldForward } from "./route.mjs";
+import { FORWARDED, STAYS_PUT, affinityFor, readManifestHost, shouldForward, startedRefusal } from "./route.mjs";
 
-const PLUGIN_ROOT = resolve(fileURLToPath(new URL("../../", import.meta.url)));
 const HEALTH_POLL_MS = 500;
 const HEALTH_WAIT_MS = 15_000;
 const MNT_PATH = /\/mnt\/[A-Za-z]\/[^\s"'`]*/g;
@@ -33,26 +31,12 @@ const serviceBase = (settings) => `http://127.0.0.1:${settings.port}/${PROTOCOL}
 const startArgs = (distro) => ["-d", distro, "--", "systemctl", "--user", "start", "swarm-service"];
 const holdArgs = (distro) => ["-d", distro, "--exec", "/bin/sh", "-c", `exec "$HOME/${SERVICE_SHIM}" service hold`];
 
-function readToken(path) {
-  try {
-    return readFileSync(path, "utf8").trim();
-  } catch (e) {
-    if (e.code === "ENOENT") return null;
-    throw e;
-  }
-}
-
 async function probe(base, token, fetchImpl) {
   try {
     return await fetchImpl(`${base}/health`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(2_000) });
   } catch {
     return null;
   }
-}
-
-async function refusalOf(res) {
-  const body = await res.json().catch(() => null);
-  return body?.error ?? `HTTP ${res.status}`;
 }
 
 // A wsl.exe child we never wait on: its spawn errors go to onError, else to the health poll.
@@ -120,8 +104,8 @@ export async function forward(cmd, rest, {
   healthWaitMs = HEALTH_WAIT_MS,
 } = {}) {
   const settings = wslSettings(cfg);
-  const tokenPath = join(swarmHome(env), "wsl-token");
-  const token = readToken(tokenPath);
+  const tokenPath = tokenPathOf(swarmHome(env));
+  const token = readToken(swarmHome(env), { missingOk: true });
   if (token === null) {
     err(`swarm: no WSL service token at ${tokenPath} — run swarm service install`);
     return 1;
@@ -237,7 +221,7 @@ async function mirrorFrom(access) {
 // The service's address and token, or null when no WSL service is set up on this machine.
 function serviceAccess(cfg, env, fetchImpl) {
   const settings = wslSettings(cfg);
-  const token = settings && readToken(join(swarmHome(env), "wsl-token"));
+  const token = settings && readToken(swarmHome(env), { missingOk: true });
   return token ? { base: serviceBase(settings), token, fetchImpl } : null;
 }
 
@@ -329,14 +313,14 @@ export async function routeRequest(cmd, rest, deps = {}) {
       return 1;
     }
     if (affinity.route === "local" && process.platform !== "win32") {
-      complain("swarm: this run started on windows; resume it from a Windows session — its trees and leaf sessions stay where they were made");
+      complain(`swarm: ${startedRefusal("on windows", `resume it from a Windows session — ${STAYS_PUT}`)}`);
       return 1;
     }
     if (affinity.notice) say(`swarm: ${affinity.notice}`);
     if (affinity.route === "local") return null;
     if (affinity.route === "forward") {
       if (!shouldForward(cmd, cfg, { env, host: null })) {
-        complain(`swarm: this run started in WSL; resume it from Windows or from ${settings.distro}`);
+        complain(`swarm: ${startedRefusal("in WSL", `resume it from Windows or from ${settings.distro}`)}`);
         return 1;
       }
       return forward(cmd, rest, { ...deps, cfg, env });

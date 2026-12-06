@@ -38,8 +38,12 @@ export function shouldForward(cmd, cfg, { platform = process.platform, env = pro
 // A run dir is started once it exists as a directory with anything in it.
 const isStarted = (dir) => existsSync(dir) && statSync(dir).isDirectory() && readdirSync(dir).length > 0;
 
-const refusalFor = (where, host) =>
-  `this run started on ${where}; host "${host}" cannot resume it — its trees and leaf sessions stay where they were made. Set a new resultsDir`;
+export const STAYS_PUT = "its trees and leaf sessions stay where they were made";
+
+/** The one wording for a run resumed away from where it started: where it started, then the remedy. */
+export const startedRefusal = (started, remedy) => `this run started ${started}; ${remedy}`;
+
+const refusalFor = (where, host) => startedRefusal(`on ${where}`, `host "${host}" cannot resume it — ${STAYS_PUT}. Set a new resultsDir`);
 
 // A run started in WSL leaves a wsl.json record behind once the engine exits, and its engine.lock
 // names the host from the claim on, so a crashed run still shows where it started.

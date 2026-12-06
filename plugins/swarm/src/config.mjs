@@ -259,7 +259,7 @@ function readDefaults() {
   return JSON.parse(readFileSync(DEFAULTS_PATH, "utf8"));
 }
 
-function writeAtomic(path, obj) {
+export function writeAtomic(path, obj) {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path + ".tmp", JSON.stringify(obj, null, 2) + "\n");
   renameSync(path + ".tmp", path);

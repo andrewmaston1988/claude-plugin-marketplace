@@ -8,9 +8,9 @@ import { allowedRootsFor, enabledProviderIds } from "../providers.mjs";
 import { defaultProviderRegistry } from "../default-providers.mjs";
 import { isUnderRoot } from "../roots.mjs";
 import { listTreeRecords } from "../worktree.mjs";
-import { isWindowsPath } from "./paths.mjs";
+import { expandHome, isWindowsPath } from "./paths.mjs";
 import { readWslRecord } from "./push-back.mjs";
-import { buildSnapshot, ensureClone, expandHome, removeSnapshot } from "./repos.mjs";
+import { buildSnapshot, ensureClone, removeSnapshot } from "./repos.mjs";
 
 export const SERVICE_DIR = ".swarm-service";
 

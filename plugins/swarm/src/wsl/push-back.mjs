@@ -1,7 +1,8 @@
 // Fetches completed run branches into the requester's repo.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { writeAtomic } from "../config.mjs";
 import { winToWsl, wslToWin } from "./paths.mjs";
 import { gitRemoteUrl, runRemoteGit } from "./remote.mjs";
 import { runGit } from "./repos.mjs";
@@ -23,10 +24,7 @@ export function readWslRecord(resultsDir) {
 }
 
 export function writeWslRecord(resultsDir, rec) {
-  const path = join(resolve(resultsDir), WSL_RECORD);
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path + ".tmp", JSON.stringify(rec, null, 2) + "\n");
-  renameSync(path + ".tmp", path);
+  writeAtomic(join(resolve(resultsDir), WSL_RECORD), rec);
 }
 
 function refSha(cwd, ref) {
@@ -78,7 +76,7 @@ export async function fetchRunBranches({ logical, name, prefix }, { base, token,
     }
   } finally {
     const refs = runGit(["for-each-ref", "--format=delete %(refname)", staging], { cwd });
-    if (refs.status === 0 && refs.stdout.trim()) runGit(["update-ref", "--stdin"], { cwd, input: refs.stdout });
+    if (refs.status === 0 && refs.stdout) runGit(["update-ref", "--stdin"], { cwd, input: refs.stdout + "\n" });
   }
   return { fetched, failed };
 }
