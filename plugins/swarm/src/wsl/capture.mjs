@@ -17,7 +17,10 @@ function toplevelOf(dir) {
 
 export function collectLogicalRepos(manifestPath, args, cwd, { fromRegistry = false } = {}) {
   const repos = new Map();
+  const seen = new Set();
   const add = (dir) => {
+    if (seen.has(dir)) return;
+    seen.add(dir);
     const top = toplevelOf(dir);
     if (top === null) return;
     const key = top.toLowerCase();

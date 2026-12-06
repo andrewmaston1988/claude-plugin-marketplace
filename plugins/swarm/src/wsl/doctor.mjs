@@ -127,9 +127,13 @@ export function defaultProbes(cfg, { wsl = (distro, script) => runInDistro(distr
     return { ok: true, detail: `serves ${PROTOCOL} on 127.0.0.1:${port} (version ${body.version}, ${body.live} live)` };
   }
 
+  // Read once: every provider probe needs it, and each read is a wsl.exe round trip.
+  let unitPath;
   const servicePath = () => {
+    if (unitPath !== undefined) return unitPath;
     const r = sh(`cat ${inHome(UNIT_FILE)}`);
-    return r.status === 0 ? unitPathOf(r.stdout) : null;
+    unitPath = r.status === 0 ? unitPathOf(r.stdout) : null;
+    return unitPath;
   };
 
   const providerProbe = (id) => {

@@ -27,13 +27,14 @@ const MAX_BODY_BYTES = 128 * 1024 * 1024;
 
 /**
  * Serves each exec request in a child process, so the git and copy work of preparing a request never
- * stalls this process's event loop (and so `/health`). The request goes in on stdin as JSON; the child
+ * stalls this process's event loop (and so `/health`). The request goes in on stdin as JSON (`raw`, the
+ * body as received, when the caller has it); the child
  * answers with `{ s, line }` output, `{ git }` branch locations and a final `{ exit }`. `args` is the
  * child's command line and `spawnImpl` the spawn, both seams for tests. An aborted `signal` (the client left
  * before the reply ended) sends the child SIGTERM once.
  */
 export function execInChild({ args = WORKER_ARGS, spawnImpl = spawn } = {}) {
-  return (req, { emit, signal }) => new Promise((resolve) => {
+  return (req, { emit, signal, raw = JSON.stringify(req) }) => new Promise((resolve) => {
     const child = spawnImpl(process.execPath, args, { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     let exit = null;
     let stderr = "";
@@ -69,7 +70,7 @@ export function execInChild({ args = WORKER_ARGS, spawnImpl = spawn } = {}) {
       emit({ s: "err", line: `swarm: the exec worker exited with code ${code}${stderr.trim() ? `: ${stderr.trim()}` : ""}` });
       finish(1);
     });
-    child.stdin.end(JSON.stringify(req));
+    child.stdin.end(raw);
   });
 }
 
@@ -151,7 +152,7 @@ export function startService({ port, readToken, version, cloneRoot, runsRoot, ex
       res.once("close", () => {
         if (!res.writableFinished) controller.abort();
       });
-      code = await execImpl(execReq, { emit, signal: controller.signal });
+      code = await execImpl(execReq, { emit, signal: controller.signal, raw });
     } catch (err) {
       emit({ s: "err", line: err.message });
       code = 1;

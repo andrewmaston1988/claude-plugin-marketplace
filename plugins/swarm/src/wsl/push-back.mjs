@@ -32,13 +32,13 @@ function refSha(cwd, ref) {
   return result.status === 0 ? result.stdout.trim() : null;
 }
 
-function installBranch(cwd, branch, sha) {
+// `checkedOut` is the `git worktree list` lines, or the reason that listing failed.
+function installBranch(cwd, branch, sha, checkedOut) {
   const ref = "refs/heads/" + branch;
   const tip = refSha(cwd, ref);
   if (tip === sha) return null;
-  const trees = runGit(["worktree", "list", "--porcelain"], { cwd });
-  if (trees.status !== 0) return trees.error?.message ?? trees.stderr.trim();
-  if (trees.stdout.split(/\r?\n/).includes("branch " + ref)) return "branch is checked out in a requester worktree";
+  if (typeof checkedOut === "string") return checkedOut;
+  if (checkedOut.includes("branch " + ref)) return "branch is checked out in a requester worktree";
 
   if (tip !== null) {
     // Keep delivery ownership in the branch's reflog so core prune can release its commits.
@@ -67,10 +67,12 @@ export async function fetchRunBranches({ logical, name, prefix }, { base, token,
     await remoteGit(["fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", url, refspec + ":" + staging + "*"], { cwd, token, url });
     const refs = runGit(["for-each-ref", "--format=%(refname) %(objectname)", staging], { cwd });
     if (refs.status !== 0) throw new Error(refs.error?.message ?? refs.stderr.trim());
+    const trees = runGit(["worktree", "list", "--porcelain"], { cwd });
+    const checkedOut = trees.status === 0 ? trees.stdout.split(/\r?\n/) : trees.error?.message ?? trees.stderr.trim();
     for (const line of refs.stdout.trim().split(/\r?\n/).filter(Boolean)) {
       const [ref, sha] = line.split(" ");
       const branch = prefix + ref.slice(staging.length);
-      const reason = installBranch(cwd, branch, sha);
+      const reason = installBranch(cwd, branch, sha, checkedOut);
       if (reason === null) fetched.push({ branch, sha });
       else failed.push({ branch, reason });
     }

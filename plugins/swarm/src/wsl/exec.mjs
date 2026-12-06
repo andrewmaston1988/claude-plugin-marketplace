@@ -19,13 +19,12 @@ import { outboundRunPayload } from "./service.mjs";
 import { createPathTranslator, resolveRequester, stageManifest } from "./translate.mjs";
 import { syncPluginCopy } from "./plugin-copy.mjs";
 import { readWslRecord, writeWslRecord } from "./push-back.mjs";
+import { FORWARDED } from "./route.mjs";
 import { cloneIdentity, runGit } from "./repos.mjs";
 import { serviceRunDir, serviceRunsRoot } from "./run-dirs.mjs";
 import { SERVICE_DIR, allowedRoots, checkRecordedPaths, dropSnapshots, isExt4Path, isInPlace, preparePathMap, recordedPathMap, retireSnapshots } from "./request-repos.mjs";
 
 const PLUGIN_ROOT = "~/.swarm/plugin";
-
-const SERVED_COMMANDS = new Set(["validate", "run", "ask", "prune", "models", "quota", "usage", "mcp", "plugins"]);
 
 const RESULTS_DIR_LINE = /^resultsDir: (.+)$/;
 const WATCH_LINE = /^(watch:\s+node )(.+?) status (.+) --watch$/;
@@ -42,14 +41,16 @@ function writeDerivedConfigByContent(cfg) {
   return path;
 }
 
-// Whether the engine's output says the claim on the run dir is held by a live engine: matches the
+// Whether an engine stderr line says the claim on the run dir is held by a live engine: matches the
 // engine's own refusal wording for each verb it claims under, built from `lockRefusal` so the two cannot drift.
-function refusedForLiveEngine(lines) {
+const LIVE_ENGINE_REFUSAL = (() => {
   const [DIR, PID] = ["\u0001dir\u0001", "\u0001pid\u0001"];
   const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const shape = (verb, pid) => escape(lockRefusal(DIR, pid, verb)).replaceAll(escape(DIR), ".+").replaceAll(escape(PID), "\\d+(?: on [^)]+)?");
-  const refusal = new RegExp(["asking", "re-running"].flatMap((verb) => [shape(verb, PID), shape(verb, null)]).join("|"));
-  return lines.some((line) => refusal.test(line));
+  return new RegExp(["asking", "re-running"].flatMap((verb) => [shape(verb, PID), shape(verb, null)]).join("|"));
+})();
+function refusedForLiveEngine(line) {
+  return LIVE_ENGINE_REFUSAL.test(line);
 }
 
 // Splits a child's output stream into lines, delivering a trailing partial line on close.
@@ -138,11 +139,8 @@ function recordRunStart(resultsDir, entries, paths, say) {
 }
 
 /**
- * Serves one exec request: returns the engine's exit code. `emit({ s, line })` streams each output line.
- * Seams default to production: `spawnEngine` runs the child, `git` is the clone/snapshot runner, `toLocal`
- * maps a Windows-spelled path to where this process can read it, `inPlace` says whether a repo is used where it
- * stands rather than cloned, `stopped` says whether the client has left (a run that is stopped before the engine
- * spawns is dropped).
+ * Serves one exec request and returns the engine's exit code; `emit({ s, line })` streams each output line.
+ * The other options are test seams; `stopped()` true before the engine spawns drops the run.
  */
 export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine, git = runGit, toLocal = winToWsl, inPlace = isExt4Path, stopped = () => false, onEngineLine = () => {} } = {}) {
   let paths;
@@ -155,7 +153,7 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
     emit({ s, line });
   };
   const { cmd, argv, sessionId } = req;
-  if (!SERVED_COMMANDS.has(cmd)) {
+  if (!FORWARDED.has(cmd)) {
     say("err", `swarm: the service does not run '${cmd}'`);
     return 1;
   }
@@ -285,8 +283,9 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
       markValidated(manifests.staged, translatedArgs);
     }
 
-    const stdout = [];
-    const stderr = [];
+    // Only these two facts about the engine's output are read once it exits, so no line is kept.
+    let engineResultsDir = null;
+    let liveEngineRefused = false;
     const resolved = [];
     let collectingResolved = false;
     let started = null;
@@ -295,9 +294,10 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
       (s, line) => {
         onEngineLine(s, line);
         if (s === "out") {
-          stdout.push(line);
-          if (cmd === "run" && started === null) started = recordRunStart(RESULTS_DIR_LINE.exec(line)?.[1], entries, paths, say);
-        } else stderr.push(line);
+          const dir = RESULTS_DIR_LINE.exec(line)?.[1];
+          engineResultsDir ??= dir ?? null;
+          if (cmd === "run" && started === null) started = recordRunStart(dir, entries, paths, say);
+        } else if (refusedForLiveEngine(line)) liveEngineRefused = true;
         if (s === "out" && cmd === "validate" && argv.includes("--resolved")) {
           if (collectingResolved) { resolved.push(line); return; }
           if (line === "resolved manifest:") collectingResolved = true;
@@ -314,13 +314,13 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
       else clearValidated(manifests.original, args);
     }
 
-    if ((cmd === "ask" || cmd === "run") && code !== 0 && refusedForLiveEngine(stderr)) {
+    if ((cmd === "ask" || cmd === "run") && code !== 0 && liveEngineRefused) {
       dropSnapshots(created, () => {});
       return code;
     }
 
     if (cmd === "run") {
-      resultsDir = stdout.map((l) => RESULTS_DIR_LINE.exec(l)?.[1]).find(Boolean) ?? null;
+      resultsDir = engineResultsDir;
       if (resultsDir === null) {
         dropSnapshots(created, () => {});
         return code;
@@ -372,12 +372,9 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
 }
 
 /**
- * Writes the run's stop file when `proc` gets SIGTERM, for the results directory the engine names on its
- * `resultsDir:` line; a SIGTERM that comes first waits for that line. The engine clears a stop file once as it
- * starts, so the file is rewritten every `STOP_REWRITE_MS` (on `timer`) until the engine has exited. The
- * engine is never killed: it stops cooperatively. Returns the function to hand each of the engine's stdout lines to;
- * its `end()`, called once the engine has exited, stops every later write, so a run resumed into the same results
- * directory is never stopped by this one.
+ * On SIGTERM, writes the stop file for the engine's `resultsDir:` and rewrites it every `STOP_REWRITE_MS`, since
+ * the engine clears it once at start; the engine is never killed. Returns the stdout-line handler; its `end()`
+ * stops all later writes, so a resume into the same directory is not stopped by this one.
  */
 export function stopRunOnSigterm(proc = process, onError = () => {}, timer = setInterval) {
   let resultsDir = null;
@@ -420,11 +417,8 @@ export function stopRunOnSigterm(proc = process, onError = () => {}, timer = set
 }
 
 /**
- * The entry point of an exec worker process: reads one request as JSON from stdin, serves it with
- * `handleExec`, and writes each output line as `{ s, line }` and the exit code as `{ exit }` to stdout,
- * which the service relays. A run's worker that gets SIGTERM stops its run through the stop file; an ask or prune
- * worker carries on to the end so its record write still happens.
- * `seams` are handleExec's, for tests.
+ * Exec worker entry: one JSON request on stdin, served by `handleExec`, `{ s, line }` and `{ exit }` on stdout.
+ * On SIGTERM a run stops through its stop file; ask and prune finish so their record write happens.
  */
 export async function workerMain(seams = {}) {
   const chunks = [];
