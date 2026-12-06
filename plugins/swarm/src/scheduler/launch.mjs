@@ -18,6 +18,7 @@ import * as defaultWorktree from "../worktree.mjs";
 import { runTask, classifyFailure, substituteTemplates } from "./run-task.mjs";
 import { tryParseJson, enforceLeafContract } from "./leaf-contract.mjs";
 import { enforceCommitted, uncommittedNote, UNCOMMITTED_WORK } from "./commit-gate.mjs";
+import { priorOk, keepPriorOnQuota } from "./finished-leaf.mjs";
 
 // A codex leaf's first command is usually a batch, and past the model-visible cap codex
 // shows the model only its first and last halves — the files it was told to read are
@@ -333,6 +334,12 @@ export function createLaunch(ctx) {
         result.worktree = { kept: true, branch: wt.branch, path: wt.path, name: wt.name, pending: true };
       }
 
+      // A finished leaf that ran out of usage keeps its ok result, with no fallback spent redoing it.
+      if (keepPriorOnQuota({ prior, st, force: ctx.force })) {
+        appendRunLog(plan.resultsDir, { ts: new Date().toISOString(), event: "kept-ok-on-quota", id: task.id, state: st });
+        ctx.record(task, "ok", r.durationMs, r.tokens);
+        return task.id;
+      }
       writeTaskResult(plan.resultsDir, task, result);
 
       // Every attempt's turns are requests the meter charged, a retried or parked one included.
@@ -429,7 +436,7 @@ export function createLaunch(ctx) {
               current.provider !== "claude" || !quotaFamily || quotaFamily === familyOf(t.model)
             );
             if (sameScope) {
-              ctx.record(t, "quota");
+              ctx.record(t, !ctx.force && priorOk(plan.resultsDir, t.id) ? "ok" : "quota");
             }
           }
         }

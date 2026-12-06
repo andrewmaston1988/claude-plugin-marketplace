@@ -121,16 +121,15 @@ test("5: a fresh run preflights every provider seated by any leaf", async () => 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("7: a reusable dependent of a re-running upstream is still preflighted", async () => {
+test("7: a finished dependent of an unfinished upstream is left out; the upstream is preflighted", async () => {
   const dir = tmp();
   try {
     const { io, calls, providerRegistry } = setUp(dir);
     const b = leaf("b", dir, { after: ["a"] });
-    const plan = planOf(dir, [leaf("a", dir, { prompt: "edited" }), b]);
-    saved(plan, leaf("a", dir));
+    const plan = planOf(dir, [leaf("a", dir), b]);
     saved(plan, b);
     await runPlan(plan, cfgFor(dir), io, { providerRegistry });
-    equal(calls[0].join(","), "a,b", "b re-runs because a does, so its provider is checked");
+    equal(calls[0].join(","), "a", "b finished, so only a feeds the preflight");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
