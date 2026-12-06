@@ -119,25 +119,6 @@ test("a run started on Windows is refused from WSL, and the local engine never r
   equal(calls.length, 0);
 });
 
-test("a malformed SWARM_PATH_MAP makes routeRequest throw for run, not forward", async () => {
-  const repo = makeRepo(join(root(), "repo"));
-  const manifest = join(repo, "sweep.json");
-  writeFileSync(manifest, JSON.stringify({ tasks: [] }));
-  let sent = 0;
-  await rejects(routeRequest("run", [manifest], {
-    cfg: cfgFor(7332),
-    env: { SWARM_PATH_MAP: "{not json" },
-    fetchImpl: async () => {
-      sent += 1;
-      throw new Error("nothing is sent");
-    },
-    out: () => {},
-    err: () => {},
-    parseArgsFlag: () => undefined,
-  }), /SWARM_PATH_MAP is not valid JSON/);
-  equal(sent, 0);
-});
-
 test("mcp set is never forwarded, and mcp list still is", async () => {
   const home = writeToken();
   let seen;

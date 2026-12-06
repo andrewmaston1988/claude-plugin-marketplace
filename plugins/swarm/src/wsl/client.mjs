@@ -7,8 +7,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { enginePath, getConfig, swarmHome, userConfigPath, wslSettings } from "../config.mjs";
 import { argsFingerprint, defaultResultsDir, readManifestJson, realRepoToplevel } from "../manifest.mjs";
-import { manifestCwd, resolvePhysical } from "../manifest-top.mjs";
-import { loadPathMap, toLogical } from "../path-map.mjs";
+import { manifestCwd } from "../manifest-top.mjs";
 import { resolveRef } from "../registry.mjs";
 import { out as defaultOut, err as defaultErr } from "../ui.mjs";
 import { captureRepo, collectLogicalRepos } from "./capture.mjs";
@@ -284,13 +283,11 @@ function runDirOf(rest, cwd, env, parseArgsFlag) {
   } catch {
     return null;
   }
-  const map = loadPathMap(env);
-  const effective = manifestCwd(raw, cwd, [], map);
-  if (raw.resultsDir) return resolvePhysical(map, effective, raw.resultsDir);
-  const physical = realRepoToplevel(effective);
-  const toplevel = physical && toLogical(map, physical);
+  const effective = manifestCwd(raw, cwd, []);
+  if (raw.resultsDir) return resolve(effective, raw.resultsDir);
+  const toplevel = realRepoToplevel(effective);
   if (!toplevel) return null;
-  return defaultResultsDir(resolvePhysical(map, cwd, ref.path), toplevel, argsFingerprint(parseArgsFlag(rest)));
+  return defaultResultsDir(resolve(cwd, ref.path), toplevel, argsFingerprint(parseArgsFlag(rest)));
 }
 
 // The position of the run dir that `ask` and `prune` name in their arguments, or -1.
