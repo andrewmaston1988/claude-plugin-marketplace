@@ -407,6 +407,33 @@ test("the run keepalive starts through the distro shim that service install writ
   }
 });
 
+test("every forwarded command holds the distro before its request is sent, not only a run", async () => {
+  const home = writeToken();
+  const dir = join(root(), "repo");
+  const repo = makeRepo(dir, { "sweep.json": JSON.stringify({ cwd: dir, tasks: [] }) + "\n" });
+  const { spawnImpl, calls } = fakeSpawn();
+  let heldAtExec = null;
+  const server = await serve(async () => {
+    heldAtExec = calls.length;
+    return 0;
+  });
+  try {
+    await forward("validate", [join(repo, "sweep.json")], {
+      cfg: cfgFor(server.address().port),
+      env: { ...process.env, SWARM_HOME: home },
+      spawnImpl,
+      out: () => {},
+      err: () => {},
+      resolveManifestRef: (ref) => ({ path: ref, source: "path" }),
+      parseArgsFlag: () => undefined,
+    });
+    equal(heldAtExec, 1);
+    deepEqual(calls[0].args, ["-d", "my-distro", "--exec", "/bin/sh", "-c", 'exec "$HOME/.local/bin/swarm-service" service hold']);
+  } finally {
+    await close(server);
+  }
+});
+
 test("a keepalive that cannot start prints the reinstall hint and keeps the run's exit code", async () => {
   const home = writeToken();
   const dir = join(root(), "repo");

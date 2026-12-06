@@ -1,5 +1,5 @@
 // The Windows side of the WSL swarm service: sends an engine subcommand to the service in the
-// distro, streams its output back with paths translated, and keeps the distro up for a run.
+// distro, streams its output back with paths translated, and keeps the distro up while it runs.
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
@@ -133,6 +133,9 @@ export async function forward(cmd, rest, {
     return 1;
   }
   await res.text();
+  // WSL stops an idle distro ~15s after its last wsl.exe client exits, so every forwarded command
+  // holds it, not only a run: a validate's model discovery alone outlasts that window.
+  launch(spawnImpl, holdArgs(settings.distro), { detached: true, stdio: "ignore" }, (e) => err(`swarm: the WSL keepalive could not start (${e.message}) — run swarm service install`));
 
   const ref = MANIFEST_CMDS.has(cmd) && rest[0] !== undefined ? resolveManifestRef(rest[0]) : null;
   const at = runDirArgIndex(cmd, rest);
@@ -171,10 +174,6 @@ export async function forward(cmd, rest, {
     err(`swarm: the WSL service refused the request — ${await refusalOf(reply)}`);
     return 1;
   }
-  if (cmd === "run") {
-    launch(spawnImpl, holdArgs(settings.distro), { detached: true, stdio: "ignore" }, (e) => err(`swarm: the WSL keepalive could not start (${e.message}) — run swarm service install`));
-  }
-
   let exit = null;
   const transfers = [];
   for await (const line of lines(reply.body)) {
