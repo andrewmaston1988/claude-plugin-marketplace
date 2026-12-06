@@ -220,8 +220,10 @@ test("an ordinary leaf with no writeRoots gets no guard in its --settings", () =
   deepEqual(JSON.parse(d.argv[d.argv.indexOf("--settings") + 1]), { outputStyle: "default" });
 });
 
-test("Codex dispatch: provider registry selects exact fresh argv, runner, and parser", () => {
-  const root = process.cwd();
+test("Codex dispatch: provider registry selects exact fresh argv, runner, and parser", (t) => {
+  // Outside any repo: a writer inside one also gets the git common dir as --add-dir.
+  const root = mkdtempSync(join(tmpdir(), "swarm-codex-dispatch-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
   const cfg = {
     providers: {
       claude: { enabled: true },
