@@ -30,6 +30,10 @@ const delay = (ms) => new Promise((done) => setTimeout(done, ms));
 const serviceBase = (settings) => `http://127.0.0.1:${settings.port}/${PROTOCOL}`;
 const startArgs = (distro) => ["-d", distro, "--", "systemctl", "--user", "start", "swarm-service"];
 const holdArgs = (distro) => ["-d", distro, "--exec", "/bin/sh", "-c", `exec "$HOME/${SERVICE_SHIM}" service hold`];
+// The keepalive must outlive this process and show no window. A detached wsl.exe opens its own
+// visible console (windowsHide is inert beside it); an attached one dies with us. `start /b`
+// does both, and passes the sh -c string through intact.
+const hiddenLaunchArgs = (args) => ["/c", "start", "", "/b", "wsl.exe", ...args];
 
 async function probe(base, token, fetchImpl) {
   try {
@@ -40,8 +44,8 @@ async function probe(base, token, fetchImpl) {
 }
 
 // A wsl.exe child we never wait on: its spawn errors go to onError, else to the health poll.
-function launch(spawnImpl, args, options, onError = () => {}) {
-  const child = spawnImpl("wsl.exe", args, { windowsHide: true, ...options });
+function launch(spawnImpl, file, args, options, onError = () => {}) {
+  const child = spawnImpl(file, args, { windowsHide: true, ...options });
   child.on("error", onError);
   child.unref();
   return child;
@@ -118,7 +122,7 @@ export async function forward(cmd, rest, {
   const base = serviceBase(settings);
   let res = await probe(base, token, fetchImpl);
   if (res === null) {
-    launch(spawnImpl, startArgs(settings.distro), { stdio: "ignore" });
+    launch(spawnImpl, "wsl.exe", startArgs(settings.distro), { stdio: "ignore" });
     for (let waited = 0; res === null && waited < healthWaitMs; waited += HEALTH_POLL_MS) {
       await sleep(HEALTH_POLL_MS);
       res = await probe(base, token, fetchImpl);
@@ -135,7 +139,7 @@ export async function forward(cmd, rest, {
   await res.text();
   // WSL stops an idle distro ~15s after its last wsl.exe client exits, so every forwarded command
   // holds it, not only a run: a validate's model discovery alone outlasts that window.
-  launch(spawnImpl, holdArgs(settings.distro), { detached: true, stdio: "ignore" }, (e) => err(`swarm: the WSL keepalive could not start (${e.message}) — run swarm service install`));
+  launch(spawnImpl, "cmd.exe", hiddenLaunchArgs(holdArgs(settings.distro)), { stdio: "ignore" }, (e) => err(`swarm: the WSL keepalive could not start (${e.message}) — run swarm service install`));
 
   const ref = MANIFEST_CMDS.has(cmd) && rest[0] !== undefined ? resolveManifestRef(rest[0]) : null;
   const at = runDirArgIndex(cmd, rest);

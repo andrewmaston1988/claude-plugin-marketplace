@@ -52,6 +52,9 @@ function cfgFor(port) {
   return { wsl: { distro: "my-distro", port } };
 }
 
+const HIDDEN_START = ["/c", "start", "", "/b", "wsl.exe"];
+const HOLD_ARGS = ["-d", "my-distro", "--exec", "/bin/sh", "-c", 'exec "$HOME/.local/bin/swarm-service" service hold'];
+
 function fakeSpawn() {
   const calls = [];
   const spawnImpl = (file, args, options) => {
@@ -401,7 +404,34 @@ test("the run keepalive starts through the distro shim that service install writ
       parseArgsFlag: () => undefined,
     });
     equal(calls.length, 1);
-    deepEqual(calls[0].args, ["-d", "my-distro", "--exec", "/bin/sh", "-c", 'exec "$HOME/.local/bin/swarm-service" service hold']);
+    deepEqual(calls[0].args, [...HIDDEN_START, ...HOLD_ARGS]);
+  } finally {
+    await close(server);
+  }
+});
+
+// A detached wsl.exe opens a visible console window on every forwarded command; an attached one
+// dies with the client. Measured: only `cmd /c start /b` both survives and stays hidden.
+test("the keepalive launches hidden through start /b, never as a detached wsl.exe", async () => {
+  const home = writeToken();
+  const dir = join(root(), "repo");
+  const repo = makeRepo(dir, { "sweep.json": JSON.stringify({ cwd: dir, tasks: [] }) + "\n" });
+  const server = await serve(async () => 0);
+  try {
+    const { spawnImpl, calls } = fakeSpawn();
+    await forward("validate", [join(repo, "sweep.json")], {
+      cfg: cfgFor(server.address().port),
+      env: { ...process.env, SWARM_HOME: home },
+      spawnImpl,
+      out: () => {},
+      err: () => {},
+      resolveManifestRef: (ref) => ({ path: ref, source: "path" }),
+      parseArgsFlag: () => undefined,
+    });
+    equal(calls[0].file, "cmd.exe");
+    deepEqual(calls[0].args, [...HIDDEN_START, ...HOLD_ARGS]);
+    equal(calls[0].options.detached, undefined);
+    equal(calls[0].options.windowsHide, true);
   } finally {
     await close(server);
   }
@@ -428,7 +458,7 @@ test("every forwarded command holds the distro before its request is sent, not o
       parseArgsFlag: () => undefined,
     });
     equal(heldAtExec, 1);
-    deepEqual(calls[0].args, ["-d", "my-distro", "--exec", "/bin/sh", "-c", 'exec "$HOME/.local/bin/swarm-service" service hold']);
+    deepEqual(calls[0].args, [...HIDDEN_START, ...HOLD_ARGS]);
   } finally {
     await close(server);
   }
