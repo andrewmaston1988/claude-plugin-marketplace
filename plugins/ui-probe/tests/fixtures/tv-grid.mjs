@@ -126,12 +126,12 @@ export const TV_GRID_HTML = `<!doctype html>
       showFocus();
 
       // Probe fixtures. Digit1 arms a 100ms scale past the safe edge; Digit2 changes the text at
-      // 250ms, both timed from a key so a journey can assert around the change.
+      // 1000ms, both timed from a key so a journey can assert around the change.
       const scaler = document.getElementById("scaler");
       const timedText = document.getElementById("timed-text");
       window.addEventListener("keydown", (event) => {
         if (event.keyCode === 49) setTimeout(() => scaler.classList.add("grow"), 100);
-        if (event.keyCode === 50) setTimeout(() => { timedText.textContent = "after"; }, 250);
+        if (event.keyCode === 50) setTimeout(() => { timedText.textContent = "after"; }, 1000);
       });
 
       // A generated clip: nothing to ship, and a muted stream may autoplay.
