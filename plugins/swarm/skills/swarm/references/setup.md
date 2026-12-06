@@ -414,7 +414,7 @@ there, and the setup above is all it needs.
 Run `wsl.exe -l -q`. No distro listed → skip this stage and say nothing about it.
 
 A distro listed → explain: **"WSL mode runs swarm's engine inside `<distro>`. Leaves run there,
-and their clones and trees go on its ext4. Windows keeps the dashboard, status and config. The
+and their clones, trees and run dirs go on its ext4. Code and results move over git through the service, and Windows reads run dirs through it. Windows keeps the dashboard, status and config. The
 distro needs systemd, Node 22 or later, git, and Claude Code signed in; Ollama and Codex leaves need their own
 install there."** Then one `AskUserQuestion`:
 **"Run swarm's engine in `<distro>`?"** — "Yes, set up WSL mode" (steps 1–4) or "No, stay on
@@ -441,6 +441,10 @@ Windows" (nothing written).
    `~/.swarm/wsl-token`.
 4. `swarm service doctor`. Every check must print `ok`. For each `FAIL`, quote its detail line — if it
    names a fix, show that fix; either way, stop there and do not run anything unasked.
+5. Optional sandbox, only when the operator asks for it (not part of the one question above): turn
+   automount off. Hand the operator the `sudo` edit that sets `enabled = false` under `[automount]`
+   in `/etc/wsl.conf`, and copy it to the clipboard; then `wsl --shutdown` from Windows, and re-run
+   `swarm service doctor`. It reports `automount-off` as informational, never as a `FAIL`.
 
 ### Stage 8 — advanced, only on request
 

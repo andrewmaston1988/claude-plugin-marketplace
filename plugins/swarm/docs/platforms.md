@@ -27,7 +27,8 @@ you turn on WSL service mode.
 
 This is for Claude Code running on Windows. With a `wsl` block in `~/.swarm/config.json`,
 Windows callers send the run-side commands to a service inside a WSL distro. Leaves run in
-the distro, and their clones and trees go on its ext4 file system. Every provider a manifest
+the distro, and their clones, trees and run dirs go on its ext4 file system. Code and results
+move over git through the service, and Windows reads run dirs through the service. Every provider a manifest
 uses must be installed and signed in inside the distro, Cursor's Agent CLI included. With no
 `wsl` block, swarm behaves exactly as it does without WSL mode.
 
@@ -93,7 +94,9 @@ swarm service doctor     # exits 1 when any check fails
 
 1. Writes the token to `~/.swarm/wsl-token` in your Windows home. Only you can read it, and
    it is never printed.
-2. Copies the plugin into the distro.
+2. Copies the plugin into the distro. Later forwards keep that copy current on their own: each
+   forward carries the plugin's identity hash, and a changed hash re-syncs the copy before the
+   engine spawns, so a plugin edit needs no new `install`.
 3. Writes the systemd user unit `swarm-service`.
 4. Writes the distro shim `~/.local/bin/swarm-service`. It is not named `swarm`, so a swarm
    installed natively in the distro keeps that name.
@@ -104,6 +107,28 @@ swarm service doctor     # exits 1 when any check fails
 With Antigravity enabled, install also registers the plugin with the distro's `agy`. If
 `agy` isn't on the distro's login PATH, it says so: install `agy` there, then re-run
 `swarm service install`.
+
+### How code and results move
+
+Git carries the code in both directions, and the service is the only remote. Before a forward,
+the client commits your working tree (tracked edits, untracked files and the rest) as a snapshot
+commit under `refs/swarm/snapshot/<run>` in your repo, and pushes that ref to the service. The
+service cuts the leaves' detached worktree from it. Swarm's own branches come back the same way:
+the client fetches `swarm/<run>/…` from the service. Both directions use the service's git
+endpoint, which needs the bearer token in `~/.swarm/wsl-token`; an unauthenticated request is
+refused. The distro never opens a Windows drive, so there is no `/mnt` copy of your repo.
+
+Run dirs stay on the distro's ext4, under `~/.swarm-service/runs`. `status`, `wait`, `report`,
+stop and the dashboard read a WSL run through the service's `/runs` endpoints. The requester
+mirrors it at its own spelling of the results dir, so the run reads as a local one.
+
+### Sandboxing the distro (optional)
+
+Turning automount off is the sandbox step. Set `enabled = false` under `[automount]` in the
+distro's `/etc/wsl.conf` (a `sudo` edit, which the operator makes), then run `wsl --shutdown`
+from Windows. With automount off the distro cannot see any Windows drive, which the transport
+above already allows. `swarm service doctor` reports the setting as `automount-off`. That report
+is informational: automount on is not refused.
 
 ### What is forwarded to the distro
 
@@ -158,6 +183,7 @@ For each `FAIL`, read the detail line, which names the fix when there is one. Th
 | `clone-root-ext4` | `cloneRoot` is on ext4 |
 | `tree-root-ext4` | `treeRoot` is on ext4 |
 | `mount-root` | Windows drives are mounted in the distro (`/mnt/c` exists) |
+| `automount-off` | (informational, never a `FAIL`) whether `/etc/wsl.conf` turns automount off, the sandbox step above |
 | `overrides-resolve` | the `claudePath` and `notifyCmd` commands in `wsl.overrides` exist in the distro |
 
 ## Linux
