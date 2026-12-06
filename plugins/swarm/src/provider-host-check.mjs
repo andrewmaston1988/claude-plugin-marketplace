@@ -1,5 +1,5 @@
 // Validate-time check that every non-Claude provider a manifest seats can dispatch on
-// this machine. Only a path-mapped (WSL) engine runs it; the Windows run keeps its
+// this machine. Only an engine in a WSL distro runs it; the Windows run keeps its
 // start-of-run preflight.
 import { existsSync } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -7,7 +7,6 @@ import { probeProvider, providerConfig } from "./providers.mjs";
 import { resolveCursorExecutable } from "./cursor.mjs";
 import { defaultProviderRegistry } from "./default-providers.mjs";
 import { rerunIds } from "./resume-preview.mjs";
-import { loadPathMap } from "./path-map.mjs";
 import { clearValidated } from "./validated.mjs";
 import { hostId } from "./wsl/paths.mjs";
 
@@ -52,8 +51,8 @@ export async function providerProblems(plan, cfg, { probe = probeProvider, onPat
 }
 
 export async function refuseUnplaceableProviders(plan, cfg, err, args) {
-  // Under a path map this engine is a WSL one: a provider seated here must answer on this machine.
-  if (!loadPathMap()) return false;
+  // In a distro a provider seated here must answer on this machine.
+  if (!hostId().startsWith("wsl:")) return false;
   const problems = await providerProblems(plan, cfg, { dispatching: rerunIds(plan) });
   if (!problems.length) return false;
   clearValidated(plan, args);

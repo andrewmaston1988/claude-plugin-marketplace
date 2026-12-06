@@ -6,7 +6,6 @@ import { normalizeForCompare } from "./roots.mjs";
 import { hasWriteTools } from "./manifest-task-policy.mjs";
 import { staleNotes } from "./usage.mjs";
 import { discoverCodexModels } from "./codex-app-server.mjs";
-import { loadPathMap, pathPreamble } from "./path-map.mjs";
 
 export { normalizeCodexModel, createCodexAppServerClient, discoverCodexModels } from "./codex-app-server.mjs";
 
@@ -96,9 +95,7 @@ export function buildCodexInvocation(task, prompt, context = {}) {
     args.push("--skip-git-repo-check");
   }
   if (sessionId) args.push("resume", sessionId);
-  // A resumed session already holds the preamble from its first turn.
-  const preamble = task.resume ? "" : pathPreamble(loadPathMap());
-  args.push(preamble ? preamble + prompt : prompt);
+  args.push(prompt);
   // settings.env is the one settings key with a Codex route: the spawn env. The guard
   // roots are spread LAST so a task cannot forge or clear the list that confines it.
   return {

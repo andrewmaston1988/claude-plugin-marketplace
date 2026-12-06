@@ -11,28 +11,7 @@ import { seatCheck } from "../src/seat-check.mjs";
 import { loadCorpus, estimateRun, formatEstimate, leafCounts, integrateCaps } from "../src/estimate.mjs";
 import { contractSummaryLines } from "../src/validate-summary.mjs";
 import { markValidated, clearValidated } from "../src/validated.mjs";
-import { loadPathMap, toLogical } from "../src/path-map.mjs";
 import { out, err } from "../src/ui.mjs";
-
-// The preview shows the operator's own spellings; the run manifest on disk stays physical.
-export function logicalPreview(doc, map) {
-  if (!map) return doc;
-  const back = (p) => toLogical(map, p);
-  const mustRead = (list) => list.map((e) => {
-    if (typeof e === "string") return back(e);
-    if (!e || typeof e !== "object" || Array.isArray(e)) return e;
-    return { ...e, ...(typeof e.path === "string" && { path: back(e.path) }), ...(typeof e.index === "string" && { index: back(e.index) }) };
-  });
-  const node = (d) => {
-    const o = { ...d };
-    for (const k of ["cwd", "resultsDir", "outputDir"]) if (typeof o[k] === "string") o[k] = back(o[k]);
-    if (Array.isArray(o.mustRead)) o.mustRead = mustRead(o.mustRead);
-    if (Array.isArray(o.tasks)) o.tasks = o.tasks.map(node);
-    if (Array.isArray(o.child)) o.child = o.child.map(node);
-    return o;
-  };
-  return node(doc);
-}
 
 const seatRefusalText = (r) =>
   `task '${r.leaf}': seats ${r.model} (overall ${r.wtd.toFixed(2)} n=${r.n}), dominated by ${r.dominatedBy} — `
@@ -92,7 +71,7 @@ export async function cmdValidate(rest, { parseArgsFlag, resolveManifestRef, usa
   // must be visible here.
   if (rest.includes("--resolved")) {
     out("resolved manifest:");
-    out(JSON.stringify(logicalPreview(effectivePlanDoc(plan), loadPathMap()), null, 2));
+    out(JSON.stringify(effectivePlanDoc(plan), null, 2));
   }
   return markValidated(plan, args);
 }

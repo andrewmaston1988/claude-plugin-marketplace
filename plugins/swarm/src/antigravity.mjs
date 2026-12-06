@@ -4,7 +4,6 @@ import { homedir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { runResult } from "./contracts.mjs";
 import { resolveExecutable } from "./dispatch.mjs";
-import { loadPathMap, pathPreamble } from "./path-map.mjs";
 import { providerConfig, readNow } from "./providers.mjs";
 import { normalizeForCompare } from "./roots.mjs";
 import { antigravityExhausted, staleNotes } from "./usage.mjs";
@@ -201,10 +200,8 @@ function antigravityRunner(options = {}) {
         fs: options.fs,
         _spawnSync: options._spawnSync,
       });
-      // A resumed session already holds the preamble from its first turn.
-      const preamble = task.resume ? "" : pathPreamble(loadPathMap());
       const argv = buildAntigravityArgs(task, {
-        prompt: preamble + prompt,
+        prompt,
         sessionId: task.resume || task.sessionId,
         schemaPath: context.schemaPath,
         additionalDirs: context.additionalDirs || cfg.additionalDirs,

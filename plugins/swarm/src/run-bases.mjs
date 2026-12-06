@@ -5,7 +5,6 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolveWorktreeName } from "./manifest-task-policy.mjs";
 import { checkoutToplevel, repoHead } from "./worktree.mjs";
-import { headFor, loadPathMap } from "./path-map.mjs";
 
 export const BASES_FILE = "bases.json";
 
@@ -57,15 +56,13 @@ function holdsTree(t) {
 export function captureBases(tasks, { resultsDir, cwd }, io = {}, { force = false } = {}) {
   const file = join(resultsDir, BASES_FILE);
   const bases = force ? new Map() : readPersisted(file) || new Map();
-  const map = loadPathMap();
+  const readHead = io.repoHead || repoHead;
   // One `git rev-parse --show-toplevel` per distinct repo, not per task.
   const tops = new Map();
   const topOf = (repo) => {
     if (!tops.has(repo)) tops.set(repo, checkoutToplevel(repo));
     return tops.get(repo);
   };
-  // A mapped clone's HEAD is the one the operator's Windows checkout pinned, not the physical clone's.
-  const readHead = io.repoHead || ((repo) => headFor(map, topOf(repo)) ?? repoHead(repo));
   // A manifest node's children splice in at run time and carry their own trees,
   // so they must be pinned here or they have no base when they launch.
   for (const t of tasks.flatMap((t) => (t.childPlan ? t.childPlan.tasks : [t]))) {

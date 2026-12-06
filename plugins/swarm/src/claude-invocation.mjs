@@ -1,6 +1,5 @@
 import { CONTEXT_WINDOW_1M } from "./contracts.mjs";
 import { deepMerge } from "./config.mjs";
-import { loadPathMap, pathPreamble } from "./path-map.mjs";
 import { applyWriteGuard } from "../hooks/leaf-write-guard.mjs";
 
 // A verifier only reads and judges, so it loads just the built-in tools it was given:
@@ -21,7 +20,7 @@ function verifierProfile(task, allowed) {
 // `--max-budget-usd` is NEVER added: proxied dispatch costs $0 but Claude Code
 // would meter Anthropic pricing on tokens and trip the ceiling mid-task.
 // `oneMillionEnv` is the provider's call, not an id test: only `claude` sets it.
-// Reads the path map from process.env and the leaf plugin dir from `env`.
+// Reads the leaf plugin dir from `env`.
 export function claudeCliArgs(task, prompt, cfg, { oneMillionEnv = false, env = {} } = {}) {
   // The engine's typed write targets reach this runner as a flat root list: the
   // injected PreToolUse guard treats an exact path as inside its own root, so a
@@ -56,14 +55,11 @@ export function claudeCliArgs(task, prompt, cfg, { oneMillionEnv = false, env = 
   // `[1m]` is matched by the CLI on the model name; provider endpoints still need
   // the bare id, so this suffix must never reach ANTHROPIC_MODEL.
   const cliModel = task.contextWindow === CONTEXT_WINDOW_1M ? `${task.model}[1m]` : task.model;
-  // A resumed session already holds the preamble from its first turn.
-  const preamble = task.resume ? "" : pathPreamble(loadPathMap());
-  const leafPrompt = preamble ? preamble + prompt : prompt;
   // stream-json lets the engine extract the final result text and per-turn
   // token usage from stdout; --verbose is mandatory with -p for this format.
   const allowed = [...new Set([...String(task.allowedTools || "").split(",").map((t) => t.trim()), ...(task.returns ? ["StructuredOutput"] : [])].filter(Boolean))];
   const args = [
-    "-p", leafPrompt,
+    "-p", prompt,
     "--model", cliModel,
     "--effort", task.effort ?? "medium",
     // The only name dispatch adds: `--json-schema` creates a StructuredOutput tool the

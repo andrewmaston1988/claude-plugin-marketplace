@@ -18,7 +18,7 @@ const tree = { name: "write-a", branch: "swarm/r/write-a", path: "/home/u/.swarm
 test("a WSL run's kept trees are listed with their host though this machine cannot see them", () => {
   const dir = finishedRun([tree]);
   try {
-    writeFileSync(join(dir, "wsl.json"), JSON.stringify({ host: "wsl:my-distro", pathMap: [], pushed: {}, failures: [] }));
+    writeFileSync(join(dir, "wsl.json"), JSON.stringify({ host: "wsl:my-distro", pushed: {}, failures: [] }));
     const kept = keptWorktreesOnDisk(dir);
     deepEqual(kept, [{ ...tree, host: "wsl:my-distro" }]);
     ok(formatKeptWorktrees(kept).includes(`at ${tree.path} on wsl:my-distro`));

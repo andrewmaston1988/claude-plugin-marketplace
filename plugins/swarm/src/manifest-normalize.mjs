@@ -3,6 +3,7 @@
 // run only under the allow-listed roots, checked against its ORIGINAL effective cwd
 // (before any scratch redirect).
 
+import { resolve } from "node:path";
 import { CONTEXT_WINDOW_1M } from "./contracts.mjs";
 import { declaredEfforts, effortFor } from "./models.mjs";
 import { providerConfig } from "./providers.mjs";
@@ -14,8 +15,6 @@ import { leafMcpOff, toolUsesServer } from "./leaf-mcp.mjs";
 import { leafPluginsOff, overlapMessage, pluginServerOverlaps, pluginsReportLine } from "./leaf-plugins.mjs";
 import { PROVIDERS, checkDenylist, checkHeadroom, resolveProvider, validateEffort } from "./manifest-model-gates.mjs";
 import { checkModelIdentity } from "./model-identity.mjs";
-import { resolvePhysical } from "./manifest-top.mjs";
-import { mapCheckArgv, mapMustReadPaths } from "./manifest-must-read.mjs";
 import { hostId } from "./wsl/paths.mjs";
 
 // A Windows path in a prompt is a file a WSL leaf cannot read as written.
@@ -32,7 +31,9 @@ function explicitMcpServers(allowedTools) {
   return [...servers];
 }
 
-export function normalizeTasks(rawTasks, { cwd, resultsDir, cfg, defaultTimeoutMs, errors, label, childPlans, headroom, warnings = [], cache = [], catalogFetchedAt, io = defaultManifestIo(), probedGuards = new Set(), providerRegistry = PROVIDERS, pathMap = null }) {
+export function normalizeTasks(rawTasks, { cwd, resultsDir, cfg, defaultTimeoutMs, errors, label, childPlans, headroom, warnings = [], cache = [], catalogFetchedAt, io = defaultManifestIo(), probedGuards = new Set(), providerRegistry = PROVIDERS }) {
+  // An engine in a WSL distro checks what the manifest names against this machine.
+  const inDistro = hostId().startsWith("wsl:");
   // Many tasks share a cwd; ask git once per directory.
   const tops = new Map();
   const repoTop = (dir) => {
@@ -91,8 +92,8 @@ export function normalizeTasks(rawTasks, { cwd, resultsDir, cfg, defaultTimeoutM
     const isCompute = t.compute !== undefined;
     const isIntegrate = t.integrate !== undefined;
     const isManifest = t.manifest !== undefined;
-    const originalCwd = t.cwd ? resolvePhysical(pathMap, cwd, t.cwd) : cwd;
-    if (pathMap !== null && !isCompute && !isManifest && !isIntegrate) {
+    const originalCwd = t.cwd ? resolve(cwd, t.cwd) : cwd;
+    if (inDistro && !isCompute && !isManifest && !isIntegrate) {
       for (const server of explicitMcpServers(t.allowedTools || "")) {
         const name = `mcp__${server}`;
         if (name.startsWith("mcp__claude_ai_") || mcpNames().includes(name)) continue;
@@ -103,9 +104,9 @@ export function normalizeTasks(rawTasks, { cwd, resultsDir, cfg, defaultTimeoutM
         }
       }
     }
-    if (pathMap !== null && typeof t.prompt === "string") {
+    if (inDistro && typeof t.prompt === "string") {
       for (const p of new Set(t.prompt.match(WINDOWS_PATH_RE) ?? [])) {
-        warnings.push(`task '${t.id}': prompt names Windows path '${p}' — a WSL leaf reads it as the same relative path in its checkout; set "host": "windows" on the manifest if it needs the Windows file`);
+        warnings.push(`task '${t.id}': prompt names Windows path '${p}' — a WSL leaf cannot read it as written; set "host": "windows" on the manifest if it needs the Windows file`);
       }
     }
     // compute/manifest nodes spawn nothing themselves and no code leaves the
@@ -240,12 +241,11 @@ export function normalizeTasks(rawTasks, { cwd, resultsDir, cfg, defaultTimeoutM
       ? { when: { from: t.when.from, expr: t.when.expr } } : {};
     const forEachBlock = !isCompute && t.forEach && typeof t.forEach === "object" && !Array.isArray(t.forEach)
       ? { forEach: { from: t.forEach.from, path: t.forEach.path ?? "", maxItems: t.forEach.maxItems } } : {};
-    const outputDir = t.outputDir ? resolvePhysical(pathMap, cwd, t.outputDir) : undefined;
-    const check = !isCompute && !isManifest && !isIntegrate && Array.isArray(t.check)
-      ? mapCheckArgv(t.check, pathMap, { hasTree: checkoutToplevel !== undefined }) : undefined;
-    if (pathMap !== null && check) {
+    const outputDir = t.outputDir ? resolve(cwd, t.outputDir) : undefined;
+    const check = !isCompute && !isManifest && !isIntegrate && Array.isArray(t.check) ? [...t.check] : undefined;
+    if (inDistro && check) {
       for (const p of new Set(check.flatMap((arg) => (typeof arg === "string" ? arg.match(WINDOWS_PATH_RE) ?? [] : [])))) {
-        warnings.push(`task '${t.id}': check names Windows path '${p}' inside an argument — the check runs in the distro, where it is not mapped; pass the path as an argument of its own, or set "host": "windows" on the manifest`);
+        warnings.push(`task '${t.id}': check names Windows path '${p}' — the check runs in the distro, which cannot read it as written; set "host": "windows" on the manifest`);
       }
     }
     // The write guard's roots are NOT computed here. A forEach clone is renamed after
@@ -288,7 +288,7 @@ export function normalizeTasks(rawTasks, { cwd, resultsDir, cfg, defaultTimeoutM
       ...whenBlock,
       ...forEachBlock,
       ...(!isCompute && !isManifest && t.returns && typeof t.returns === "object" && !Array.isArray(t.returns) && { returns: t.returns }),
-      ...(!isCompute && !isManifest && !isIntegrate && Array.isArray(t.mustRead) && { mustRead: mapMustReadPaths(t.mustRead, pathMap, { hasTree: checkoutToplevel !== undefined }) }),
+      ...(!isCompute && !isManifest && !isIntegrate && Array.isArray(t.mustRead) && { mustRead: t.mustRead }),
       ...(check && { check }),
       ...(!isCompute && !isManifest && !isIntegrate && t.contextWindow !== undefined && { contextWindow: t.contextWindow }),
       ...(typeof t.verifyCitations === "boolean" && { verifyCitations: t.verifyCitations }),

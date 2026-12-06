@@ -14,7 +14,6 @@ import { removeCachedModel, ENTITLEMENT_RE } from "../discovery.mjs";
 import { ALIVE_STATES } from "../runlog.mjs";
 import { projectRun } from "../estimate.mjs";
 import { isAgentless } from "../manifest.mjs";
-import { loadPathMap, snapshotCwd } from "../path-map.mjs";
 import * as defaultWorktree from "../worktree.mjs";
 import { runTask, classifyFailure, substituteTemplates } from "./run-task.mjs";
 import { tryParseJson, enforceLeafContract } from "./leaf-contract.mjs";
@@ -50,7 +49,6 @@ function writeReadPlan(task, taskCwd, resultsDir, cfg, runner, writeFile = write
 
 export function createLaunch(ctx) {
   const { cfg, io, plan, tasks } = ctx;
-  const map = loadPathMap();
 
   const launch = (task) => {
     ctx.record(task, "running");
@@ -132,9 +130,6 @@ export function createLaunch(ctx) {
           ctx.record(task, stopped ? "failed:stopped" : "failed", 0);
           return task.id;
         }
-      } else {
-        // A reader reads the snapshot the run cut for its repo, so it sees what the run pinned.
-        taskCwd = snapshotCwd(map, task.cwd) ?? task.cwd;
       }
 
       // A stop that landed while the add was awaited must not reach the provider: the

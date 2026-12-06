@@ -1,14 +1,12 @@
 import { readFileSync, existsSync, readdirSync } from "node:fs";
-import { join, basename, dirname } from "node:path";
+import { resolve, join, basename, dirname } from "node:path";
 import { createHash } from "node:crypto";
 import { swarmHome, DEFAULT_TIMEOUT_MS, runsKeyFor } from "./config.mjs";
 import { buildDispatch, createDispatchRegistry } from "./dispatch.mjs";
 import { buildDigestTask } from "./digest.mjs";
 import { usageFromCache } from "./ollama-usage.mjs";
 import { checkGovernance, checkRunRoots } from "./governance.mjs";
-import { manifestCwd, manifestHost, checkHostMatch, checkChildTopKeys, resolvePhysical } from "./manifest-top.mjs";
-import { loadPathMap, toLogical } from "./path-map.mjs";
-import { winToWsl } from "./wsl/paths.mjs";
+import { manifestCwd, manifestHost, checkHostMatch, checkChildTopKeys } from "./manifest-top.mjs";
 import { defaultManifestIo, projectFor } from "./manifest-leaf-guard.mjs";
 import { leafMcpOff } from "./leaf-mcp.mjs";
 import { leafPluginsOff } from "./leaf-plugins.mjs";
@@ -116,33 +114,21 @@ export function readManifestJson(path) {
   return JSON.parse(fenced ? fenced[1] : text);
 }
 
-// A clone's working tree is only fetched, never checked out to the requester's head, so
-// a mapped manifest's bytes come from the requester's own file. Only the bytes move:
-// every path decision keeps the physical spelling. Off the map the file is read in place.
-function manifestReadPath(pathMap, physical, readable) {
-  const logical = toLogical(pathMap, physical);
-  return logical === physical ? physical : readable(logical);
-}
-
-function readSourceJson(pathMap, physical, readable) {
-  return readManifestJson(manifestReadPath(pathMap, physical, readable));
-}
-
 // ── child manifests (bounded one-level composition) ───────────────────────────
 // A "manifest" task runs a child manifest as one node: statically loaded and
 // validated here (errors surface in the parent's validate, prefixed), spliced
 // into the run by the scheduler. The child inherits the parent run's cwd and
 // resultsDir; it may not steer the run itself.
 
-function loadChild(node, parentPath, cwd, cfg, resultsDir, errors, warnings, { args, usedArgs, fromRegistry, cache = [], headroom, catalogFetchedAt, io, probedGuards, providerRegistry = PROVIDERS, pathMap = null, readable = winToWsl } = {}) {
+function loadChild(node, parentPath, cwd, cfg, resultsDir, errors, warnings, { args, usedArgs, fromRegistry, cache = [], headroom, catalogFetchedAt, io, probedGuards, providerRegistry = PROVIDERS } = {}) {
   const nodeLabel = `task '${node.id}'`;
   // A registry-resolved parent references its children relative to itself — a
   // saved manifest must work from any cwd. Plain-path parents keep cwd
   // resolution (today's behaviour, unchanged).
-  const childPath = resolvePhysical(pathMap, fromRegistry ? dirname(parentPath) : cwd, node.manifest);
+  const childPath = resolve(fromRegistry ? dirname(parentPath) : cwd, node.manifest);
   let raw;
   try {
-    raw = readSourceJson(pathMap, childPath, readable);
+    raw = readManifestJson(childPath);
   } catch (e) {
     errors.push(`${nodeLabel}: cannot read child manifest ${childPath}: ${e.message}`);
     return undefined;
@@ -176,7 +162,7 @@ function loadChild(node, parentPath, cwd, cfg, resultsDir, errors, warnings, { a
   if (cycle) errors.push(`${nodeLabel}: dependency cycle in child manifest: ${cycle.join(" -> ")}`);
   const tasks = normalizeTasks(raw.tasks, {
     cwd, resultsDir, cfg, errors, warnings, label, cache, headroom, catalogFetchedAt, io, probedGuards,
-    providerRegistry, pathMap,
+    providerRegistry,
     defaultTimeoutMs: node.timeoutMs ?? raw.timeoutMs ?? cfg.timeoutMs ?? DEFAULT_TIMEOUT_MS,
   });
   checkCommandLineLengths(tasks, cfg, io, errors, label);
@@ -184,7 +170,7 @@ function loadChild(node, parentPath, cwd, cfg, resultsDir, errors, warnings, { a
   validateContextFit(tasks, { cache, errors, warnings, label });
   // `path` is the file that was actually read — the gate keys on its bytes, and
   // only loadChild knows where resolution landed.
-  return { tasks, path: manifestReadPath(pathMap, childPath, readable) };
+  return { tasks, path: childPath };
 }
 
 // Load + validate a manifest into a normalized plan. Throws ValidationError
@@ -198,7 +184,7 @@ function loadChild(node, parentPath, cwd, cfg, resultsDir, errors, warnings, { a
 // `await getUsage(cfg)` — so callers that can fetch inject it and tests can
 // inject a fake; the default is the cache-only usageFromCache, which never
 // touches the network, so validation stays offline unless the caller fetches).
-export function loadManifest(path, cfg, cwd = process.cwd(), { args, fromRegistry = false, ref, cache = [], io, headroom = usageFromCache(cfg), providerRegistry = PROVIDERS, runnerRegistry, previewResume = false, readable = winToWsl } = {}) {
+export function loadManifest(path, cfg, cwd = process.cwd(), { args, fromRegistry = false, ref, cache = [], io, headroom = usageFromCache(cfg), providerRegistry = PROVIDERS, runnerRegistry, previewResume = false } = {}) {
   const errors = [];
   const warnings = [];
   const resolvedIo = { ...defaultManifestIo(cfg), ...io };
@@ -209,11 +195,10 @@ export function loadManifest(path, cfg, cwd = process.cwd(), { args, fromRegistr
   if (args !== undefined && (args === null || typeof args !== "object" || Array.isArray(args))) {
     throw new ValidationError([`args must be a JSON object — e.g. {"base":"master"} (got ${JSON.stringify(args)})`]);
   }
-  const pathMap = loadPathMap();
-  const manifestPath = resolvePhysical(pathMap, cwd, path);
+  const manifestPath = resolve(cwd, path);
   let raw;
   try {
-    raw = readSourceJson(pathMap, manifestPath, readable);
+    raw = readManifestJson(manifestPath);
   } catch (e) {
     throw new ValidationError([`cannot read manifest ${manifestPath}: ${e.message}`]);
   }
@@ -221,7 +206,7 @@ export function loadManifest(path, cfg, cwd = process.cwd(), { args, fromRegistr
   if (!Array.isArray(raw.tasks) || raw.tasks.length === 0) {
     throw new ValidationError(["manifest must contain a non-empty 'tasks' array"]);
   }
-  cwd = manifestCwd(raw, cwd, errors, pathMap);
+  cwd = manifestCwd(raw, cwd, errors);
   const host = manifestHost(raw, errors);
   checkHostMatch(host, errors);
 
@@ -247,15 +232,14 @@ export function loadManifest(path, cfg, cwd = process.cwd(), { args, fromRegistr
   }
 
   // Runs are filed under the dispatching repo, so a cwd outside any repo has no home.
-  const physicalToplevel = resolvedIo.repoToplevel(cwd);
-  const toplevel = physicalToplevel && toLogical(pathMap, physicalToplevel);
+  const toplevel = resolvedIo.repoToplevel(cwd);
   if (!toplevel) {
     throw new ValidationError([
       `swarm: '${cwd}' is not inside a git repository, so this run has no project to be filed under. Run from the repo the work belongs to and pass the manifest by absolute path: cd <repo>; swarm run "<abs manifest path>"`,
     ]);
   }
   const resultsDir = raw.resultsDir
-    ? resolvePhysical(pathMap, cwd, raw.resultsDir)
+    ? resolve(cwd, raw.resultsDir)
     : defaultResultsDir(manifestPath, toplevel, argsFingerprint(args));
 
   // config.concurrency is a ceiling: the machine paying for the sessions sets
@@ -297,10 +281,10 @@ export function loadManifest(path, cfg, cwd = process.cwd(), { args, fromRegistr
   // Every file this load read, root first, then each child in load order — what
   // the dispatch gate hashes. A child that failed to load throws below, so the
   // list never has to describe a partial read.
-  const manifestFiles = [manifestReadPath(pathMap, manifestPath, readable)];
+  const manifestFiles = [manifestPath];
   for (const t of raw.tasks) {
     if (t && typeof t === "object" && typeof t.manifest === "string" && t.manifest) {
-      const child = loadChild(t, manifestPath, cwd, cfg, resultsDir, errors, warnings, { args, usedArgs, fromRegistry, cache, headroom, catalogFetchedAt, io: resolvedIo, probedGuards, providerRegistry, pathMap, readable });
+      const child = loadChild(t, manifestPath, cwd, cfg, resultsDir, errors, warnings, { args, usedArgs, fromRegistry, cache, headroom, catalogFetchedAt, io: resolvedIo, probedGuards, providerRegistry });
       if (child) {
         childPlans.set(t.id, { tasks: child.tasks });
         manifestFiles.push(child.path);
@@ -317,7 +301,7 @@ export function loadManifest(path, cfg, cwd = process.cwd(), { args, fromRegistr
   }
 
   const tasks = normalizeTasks(raw.tasks, {
-    cwd, resultsDir, cfg, errors, label, childPlans, cache, headroom, warnings, catalogFetchedAt, io: resolvedIo, probedGuards, providerRegistry, pathMap,
+    cwd, resultsDir, cfg, errors, label, childPlans, cache, headroom, warnings, catalogFetchedAt, io: resolvedIo, probedGuards, providerRegistry,
     defaultTimeoutMs: raw.timeoutMs ?? cfg.timeoutMs ?? DEFAULT_TIMEOUT_MS,
   });
   checkCommandLineLengths(tasks, cfg, resolvedIo, errors, label);

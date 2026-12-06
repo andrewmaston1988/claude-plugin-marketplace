@@ -99,7 +99,7 @@ test("isOnPath finds a file in a directory on PATH", () => {
   }
 });
 
-test("without a path map the refusal is skipped and an existing validated marker stays", async () => {
+test("outside a distro the refusal is skipped and an existing validated marker stays", async () => {
   const dir = mkdtempSync(join(tmpdir(), "swarm-refuse-"));
   try {
     const manifest = join(dir, "manifest.json");
@@ -107,7 +107,7 @@ test("without a path map the refusal is skipped and an existing validated marker
     const plan = { manifestFiles: [manifest], tasks: [{ id: "t", provider: "codex" }] };
     markValidated(plan, null);
     const errs = [];
-    const refused = await withEnv({ SWARM_PATH_MAP: undefined, PATH: dir }, () =>
+    const refused = await withEnv({ WSL_DISTRO_NAME: undefined, PATH: dir }, () =>
       refuseUnplaceableProviders(plan, cfg, (msg) => errs.push(msg), null));
     equal(refused, false);
     deepEqual(errs, []);
@@ -117,16 +117,15 @@ test("without a path map the refusal is skipped and an existing validated marker
   }
 });
 
-test("under a path map a seated provider off PATH is reported and clears the validated marker", async () => {
+test("in a distro a seated provider off PATH is reported and clears the validated marker", async () => {
   const dir = mkdtempSync(join(tmpdir(), "swarm-refuse-"));
   try {
     const manifest = join(dir, "manifest.json");
     writeFileSync(manifest, "{}");
     const plan = { manifestFiles: [manifest], tasks: [{ id: "t", provider: "codex" }] };
-    const map = JSON.stringify({ entries: [{ logical: "C:/code/repo", physical: "/home/ubuntu/code/repo" }] });
     markValidated(plan, null);
     const errs = [];
-    const refused = await withEnv({ SWARM_PATH_MAP: map, PATH: dir }, () =>
+    const refused = await withEnv({ WSL_DISTRO_NAME: "my-distro", PATH: dir }, () =>
       refuseUnplaceableProviders(plan, cfg, (msg) => errs.push(msg), null));
     equal(refused, true);
     match(errs.join("\n"), /provider 'codex' cannot dispatch on this machine .*'codex' is not on PATH/);
@@ -145,9 +144,8 @@ async function refusalOnResume(prior) {
     writeFileSync(plan.manifestFiles[0], "{}");
     mkdirSync(join(dir, "results"));
     writeFileSync(resultPath(dir, "t"), JSON.stringify({ id: "t", provider: "codex", key: taskKey(task), ...prior }));
-    const map = JSON.stringify({ entries: [{ logical: "C:/code/repo", physical: "/home/ubuntu/code/repo" }] });
     const errs = [];
-    const refused = await withEnv({ SWARM_PATH_MAP: map, PATH: dir }, () =>
+    const refused = await withEnv({ WSL_DISTRO_NAME: "my-distro", PATH: dir }, () =>
       refuseUnplaceableProviders(plan, cfg, (msg) => errs.push(msg), null));
     return { refused, errs };
   } finally {
@@ -155,32 +153,31 @@ async function refusalOnResume(prior) {
   }
 }
 
-test("under a path map a resume that reuses the unplaceable leaf's result is not refused", async () => {
+test("in a distro a resume that reuses the unplaceable leaf's result is not refused", async () => {
   const { refused, errs } = await refusalOnResume({ ok: true });
   equal(refused, false);
   deepEqual(errs, []);
 });
 
-test("under a path map a resume that re-runs the unplaceable leaf is refused", async () => {
+test("in a distro a resume that re-runs the unplaceable leaf is refused", async () => {
   const { refused, errs } = await refusalOnResume({ ok: false });
   equal(refused, true);
   match(errs.join("\n"), /provider 'codex' cannot dispatch on this machine/);
 });
 
-test("validate under a path map refuses an unplaceable provider, exits 1, and revokes the earlier pass", async () => {
+test("validate in a distro refuses an unplaceable provider, exits 1, and revokes the earlier pass", async () => {
   const dir = tmp();
   try {
     const manifest = join(dir, "plan.json");
     writeFileSync(manifest, JSON.stringify({ resultsDir: "out", tasks: [{ id: "a", prompt: "x", provider: "codex", model: "gpt-6-luna" }] }));
     const env = { SWARM_HOME: join(dir, "home") };
     const config = { providers: { codex: { enabled: true, path: join(dir, "no-such-codex"), allowedRoots: [dir] } } };
-    const passed = await runCliInProcess(["validate", manifest], { cwd: dir, env: { ...env, SWARM_PATH_MAP: undefined }, config });
+    const passed = await runCliInProcess(["validate", manifest], { cwd: dir, env: { ...env, WSL_DISTRO_NAME: undefined }, config });
     equal(passed.status, 0, passed.stdout + passed.stderr);
-    const map = JSON.stringify({ entries: [{ logical: dir, physical: dir }] });
-    const refused = await runCliInProcess(["validate", manifest], { cwd: dir, env: { ...env, SWARM_PATH_MAP: map }, config });
+    const refused = await runCliInProcess(["validate", manifest], { cwd: dir, env: { ...env, WSL_DISTRO_NAME: "my-distro" }, config });
     equal(refused.status, 1, refused.stdout + refused.stderr);
     match(refused.stderr, /manifest validation failed:\r?\n {2}- provider 'codex' cannot dispatch/);
-    const run = await runCliInProcess(["run", manifest], { cwd: dir, env: { ...env, SWARM_PATH_MAP: undefined }, config });
+    const run = await runCliInProcess(["run", manifest], { cwd: dir, env: { ...env, WSL_DISTRO_NAME: undefined }, config });
     equal(run.status, 1, run.stdout + run.stderr);
     match(run.stderr, /validate/);
   } finally {

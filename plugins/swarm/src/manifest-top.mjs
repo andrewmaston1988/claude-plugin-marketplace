@@ -1,7 +1,6 @@
-import { resolve, posix } from "node:path";
+import { resolve } from "node:path";
 import { hostname } from "node:os";
 import { hostId } from "./wsl/paths.mjs";
-import { toPhysical } from "./path-map.mjs";
 
 // Keys only a top-level manifest may set; a child manifest runs inside its parent's run.
 const RUN_KEYS = ["resultsDir", "concurrency", "digest", "cwd", "host"];
@@ -17,19 +16,12 @@ function checkUnknownKeys(raw, where, errors) {
   }
 }
 
-// A path as the physical file it names. Under a map that is POSIX, so it resolves as
-// POSIX on any host; off-map this is plain resolve.
-export function resolvePhysical(map, base, p) {
-  const physical = toPhysical(map, p);
-  return map !== null && physical.startsWith("/") ? posix.normalize(physical) : resolve(base, physical);
-}
-
 // Validates the top-level keys and returns the manifest's effective cwd: its `cwd`,
 // resolved against the dispatch cwd, runs the manifest as if swarm were launched there.
-export function manifestCwd(raw, cwd, errors, map = null) {
+export function manifestCwd(raw, cwd, errors) {
   checkUnknownKeys(raw, "", errors);
   if (raw.cwd === undefined) return cwd;
-  if (typeof raw.cwd === "string" && raw.cwd) return resolvePhysical(map, cwd, raw.cwd);
+  if (typeof raw.cwd === "string" && raw.cwd) return resolve(cwd, raw.cwd);
   errors.push(`cwd must be a non-empty path string — e.g. "cwd": "C:/code/repo" (got ${JSON.stringify(raw.cwd)})`);
   return cwd;
 }
