@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { runPlan } from "../src/scheduler.mjs";
 import { readResult, initResultsDir } from "../src/results.mjs";
 import { writeTaskResult } from "../src/task-key.mjs";
+import { keepPriorOnQuota } from "../src/scheduler/finished-leaf.mjs";
 import { CFG, tmp, task, plan, fakeSpawnFactory, makeIo } from "./helpers/scheduler-fixtures.mjs";
 import { CODEX_QUOTA_JSONL } from "./helpers/codex-quota.mjs";
 
@@ -71,6 +72,25 @@ test("quota: a re-dispatched finished leaf keeps its ok result and never takes i
     equal(spawn.calls.length, 1, "no fallback dispatch for a finished leaf");
     equal(runLog(p).filter((l) => l.event === "kept-ok-on-quota").length, 1);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("quota: a kept digest leaf still writes digest.md from its prior output", async () => {
+  const dir = tmp();
+  try {
+    const spawn = fakeSpawnFactory(() => ({ exit: 1, output: CODEX_QUOTA_JSONL }));
+    const done = onCodex("done", dir, { isDigest: true });
+    const p = plan(dir, [done]);
+    finished(p, done);
+    await runPlan(p, codexCfg(dir), makeIo(spawn));
+    equal(readFileSync(join(p.resultsDir, "digest.md"), "utf8"), "done before\n");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("quota: a rate-limited re-run of a finished leaf keeps its result too", () => {
+  const prior = { ok: true };
+  equal(keepPriorOnQuota({ prior, st: "rate-limited", force: false }), true);
+  equal(keepPriorOnQuota({ prior, st: "failed", force: false }), false);
+  equal(keepPriorOnQuota({ prior, st: "rate-limited", force: true }), false);
 });
 
 test("quota: the fail-fast records a pending finished leaf ok, not quota", async () => {

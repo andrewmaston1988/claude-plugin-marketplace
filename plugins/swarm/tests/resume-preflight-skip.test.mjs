@@ -160,6 +160,18 @@ test("8: an ok leaf whose key drifted never reaches a failing preflight", async 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("11: --force preflights a finished leaf like any other", async () => {
+  const dir = tmp();
+  try {
+    const { io, calls, providerRegistry } = setUp(dir);
+    const a = leaf("a", dir);
+    const plan = planOf(dir, [a]);
+    saved(plan, a);
+    await runPlan(plan, cfgFor(dir), io, { providerRegistry, force: true });
+    equal(calls.length, 1, "--force redoes it cold, so its provider is checked");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("9: exhausted usage blocks only the unfinished leaf, never an ok one", async () => {
   const dir = tmp();
   try {

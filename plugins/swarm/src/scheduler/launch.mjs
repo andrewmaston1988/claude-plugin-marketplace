@@ -337,6 +337,7 @@ export function createLaunch(ctx) {
       // A finished leaf that ran out of usage keeps its ok result, with no fallback spent redoing it.
       if (keepPriorOnQuota({ prior, st, force: ctx.force })) {
         appendRunLog(plan.resultsDir, { ts: new Date().toISOString(), event: "kept-ok-on-quota", id: task.id, state: st });
+        if (task.isDigest) ctx.digestPath = writeDigestMd(plan.resultsDir, prior.output);
         ctx.record(task, "ok", r.durationMs, r.tokens);
         return task.id;
       }
