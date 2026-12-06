@@ -1,20 +1,13 @@
-// Client-side capture: which repos a manifest touches, and each one's HEAD and dirty state.
+// Client-side capture: which repos a manifest touches, and each one's snapshot ref.
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { applyArgsToRawTasks, readManifestJson } from "../manifest.mjs";
 import { manifestCwd } from "../manifest-top.mjs";
+import { swarmTempDir } from "../temp-dir.mjs";
 import { wslToWin } from "./paths.mjs";
 
-const DEFAULT_CAP_BYTES = 50 * 1024 * 1024;
-const LARGEST_SHOWN = 5;
-
-export class SnapshotTooLarge extends Error {
-  constructor(message) {
-    super(message);
-    this.name = "SnapshotTooLarge";
-  }
-}
+export const SNAPSHOT_REF_PREFIX = "refs/swarm/snapshot/";
 
 function git(cwd, args, opts = {}) {
   return spawnSync("git", args, { cwd, windowsHide: true, ...opts });
@@ -70,49 +63,29 @@ export function logicalOf(toplevel) {
   return (wslToWin(toplevel) ?? toplevel).replace(/\\/g, "/");
 }
 
-export function captureRepo(toplevel, { capBytes = DEFAULT_CAP_BYTES } = {}) {
+export function captureRepo(toplevel, runId) {
   const logical = logicalOf(toplevel);
   const head = gitOrThrow(toplevel, ["rev-parse", "HEAD"]).toString().trim();
   const ref = git(toplevel, ["symbolic-ref", "--short", "-q", "HEAD"]);
   const branch = ref.status === 0 ? ref.stdout.toString().trim() : null;
-  const diff = gitOrThrow(toplevel, ["diff", "--binary", "--no-textconv", "--no-ext-diff", "HEAD"], { maxBuffer: Infinity });
-  const listed = gitOrThrow(toplevel, ["ls-files", "--others", "--exclude-standard", "-z"], { maxBuffer: Infinity })
-    .toString("utf8").split("\0").filter(Boolean);
-  const untracked = listed.flatMap((path) => {
-    const abs = join(toplevel, path);
-    const st = lstatSync(abs);
-    // An untracked nested repo is listed as its directory; it is not this repo's content.
-    if (st.isDirectory()) return [];
-    if (st.isSymbolicLink()) {
-      const target = readlinkSync(abs);
-      return [{ path, mode: st.mode, size: Buffer.byteLength(target), target }];
-    }
-    return [{ path, mode: st.mode, size: st.size }];
-  });
+  if (runId === null) return { logical, head, branch, snapshot: null };
+  if (typeof runId !== "string") throw new TypeError("snapshot run ID must be a string or null");
 
-  const total = diff.length + untracked.reduce((n, f) => n + f.size, 0);
-  if (total > capBytes) {
-    const largest = [...untracked].sort((a, b) => b.size - a.size).slice(0, LARGEST_SHOWN)
-      .map((f) => `${f.path} (${f.size} bytes)`);
-    throw new SnapshotTooLarge(
-      `snapshot of ${logical} is ${total} bytes, over the ${capBytes}-byte cap ` +
-      `(tracked diff ${diff.length} bytes); largest untracked files: ${largest.join(", ") || "none"} — ` +
-      `commit, remove or gitignore them to shrink the snapshot`
-    );
+  const snapshot = SNAPSHOT_REF_PREFIX + runId;
+  gitOrThrow(toplevel, ["check-ref-format", snapshot]);
+  const tmp = swarmTempDir("snapshot-index-");
+  const opts = { env: { ...process.env, GIT_INDEX_FILE: join(tmp, "index") } };
+  try {
+    gitOrThrow(toplevel, ["read-tree", head], opts);
+    gitOrThrow(toplevel, ["add", "-A"], opts);
+    const tree = gitOrThrow(toplevel, ["write-tree"], opts).toString().trim();
+    const commit = gitOrThrow(toplevel, [
+      "-c", "user.name=Swarm", "-c", "user.email=swarm@localhost",
+      "commit-tree", tree, "-p", head, "--no-gpg-sign", "-m", "Swarm snapshot",
+    ], opts).toString().trim();
+    gitOrThrow(toplevel, ["update-ref", snapshot, commit], opts);
+    return { logical, head, branch, snapshot };
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
   }
-  if (!diff.length && !untracked.length) return { logical, head, branch, snapshot: null };
-
-  return {
-    logical,
-    head,
-    branch,
-    snapshot: {
-      diff: diff.toString("base64"),
-      untracked: untracked.map((f) => ({
-        path: f.path,
-        mode: f.mode,
-        data: (f.target !== undefined ? Buffer.from(f.target) : readFileSync(join(toplevel, f.path))).toString("base64"),
-      })),
-    },
-  };
 }
