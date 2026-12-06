@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
-  matchQuota, parseQuotaReset, parseUsageLimits, checkQuota, DEFAULT_QUOTA_PATTERNS,
+  matchQuota, matchRateLimit, parseQuotaReset, parseUsageLimits, checkQuota, DEFAULT_QUOTA_PATTERNS,
 } from "../src/quota.mjs";
 import { runCliInProcess } from "./helpers/cli.mjs";
 import { createCodexProviderAdapter } from "../src/codex.mjs";
@@ -52,6 +52,23 @@ test("matchQuota: a provider's phrasing counts only on that provider's own leaf"
   const ollama = "you (someone) have reached your weekly usage limit, add extra usage: https://ollama.com/settings";
   ok(matchQuota(ollama, { provider: "ollama" }));
   ok(!matchQuota(ollama, { provider: "codex" }));
+});
+
+// Cursor has no captured limit log yet: these are the CLI bundle's error-kind names.
+test("matchQuota: Cursor usage-limit kinds count as quota on a Cursor leaf only", () => {
+  for (const text of ["ConnectError: [resource_exhausted] PRO_USER_USAGE_LIMIT", "FREE_USER_USAGE_LIMIT", "You have reached your usage limit"]) {
+    ok(matchQuota(text, { provider: "cursor" }), text);
+    ok(!matchQuota(text, { provider: "claude" }), `${text} on claude`);
+    ok(!matchQuota(text, { provider: "codex" }), `${text} on codex`);
+  }
+});
+
+test("matchRateLimit: generic wording on any leaf; resource_exhausted only on a Cursor leaf", () => {
+  ok(matchRateLimit("429 Too Many Requests"));
+  ok(matchRateLimit("PRO_USER_RATE_LIMIT_EXCEEDED", { provider: "cursor" }));
+  ok(matchRateLimit("ConnectError: [resource_exhausted] slow down", { provider: "cursor" }));
+  ok(!matchRateLimit("ConnectError: [resource_exhausted] slow down", { provider: "ollama" }));
+  ok(!matchRateLimit("segfault", { provider: "cursor" }));
 });
 
 // The raw line ends `PM."}`, so only the unanchored fallback regex can read it; the

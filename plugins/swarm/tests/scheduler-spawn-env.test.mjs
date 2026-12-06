@@ -310,3 +310,19 @@ test("a reader spawns in its own cwd and is never given a tree", async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// A leaf launched from inside a git alias or hook inherits git's location vars; a test
+// fixture that then runs `git init` writes into the operator's repo, not its temp dir.
+test("spawn env drops inherited git location variables", async () => {
+  const dir = tmp();
+  try {
+    const spawn = fakeSpawnFactory(() => ({ output: "ok" }));
+    const io = makeIo(spawn);
+    const vars = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"];
+    for (const v of vars) io.env[v] = join(dir, "live-repo", v);
+    const p = plan(dir, [task("leaf", { cwd: dir, originalCwd: dir })]);
+    await runPlan(p, { ...CFG, provider: { ...CFG.provider, allowedRoots: [dir] } }, io);
+    equal(spawn.calls.length, 1);
+    for (const v of vars) ok(!(v in spawn.calls[0].opts.env), `${v} reached the leaf env`);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

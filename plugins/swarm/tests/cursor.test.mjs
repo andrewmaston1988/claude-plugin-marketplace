@@ -182,6 +182,17 @@ test("cli-config.json EPERM rename race classifies as transient-startup", () => 
   match(res.message, /EPERM/);
 });
 
+test("a Cursor usage limit classifies as quota, a rate limit as rate-limited", () => {
+  for (const stderr of ["ConnectError: [resource_exhausted] PRO_USER_USAGE_LIMIT", "FREE_USER_USAGE_LIMIT", "You have hit your usage limit"]) {
+    equal(classifyCursorExit({ code: 1, stdout: "", stderr })?.kind, "quota", stderr);
+  }
+  for (const stderr of ["FREE_USER_RATE_LIMIT_EXCEEDED", "ConnectError: [resource_exhausted] try later"]) {
+    equal(classifyCursorExit({ code: 1, stdout: "", stderr })?.kind, "rate-limited", stderr);
+  }
+  // A clean exit is never re-read for limit wording, even if the answer mentions one.
+  equal(classifyCursorExit({ code: 0, stdout: read("print", "stdout"), stderr: "usage limit" }), null);
+});
+
 test("a missing login fails with the login fix named", () => {
   const problem = classifyCursorExit({ code: 1, stdout: "", stderr: "Authentication required" });
   ok(problem, "missing login is an error");
