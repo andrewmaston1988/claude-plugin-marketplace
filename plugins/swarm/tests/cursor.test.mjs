@@ -72,15 +72,15 @@ test("Windows Cursor child clears Git Bash selectors and preserves leaf environm
   deepEqual({ ...parent, ...make("linux").env }, { ...parent, EXTRA: "kept" });
 });
 
-// A fake install: versions/<name>/{node.exe,index.js}. The mtime is set opposite to
+// A fake install: versions/<name>/{<nodeName>,index.js}. The mtime is set opposite to
 // the name's date so a resolver that sorts by mtime picks the wrong directory.
-function fakeInstall(versions) {
+function fakeInstall(versions, nodeName = "node.exe") {
   const root = mkdtempSync(join(tmpdir(), "cursor-resolve-"));
   const versionsDir = join(root, "cursor-agent", "versions");
   for (const name of Object.keys(versions)) {
     const dir = join(versionsDir, name);
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "node.exe"), "");
+    writeFileSync(join(dir, nodeName), "");
     writeFileSync(join(dir, "index.js"), "");
   }
   for (const [name, when] of Object.entries(versions)) utimesSync(join(versionsDir, name), when, when);
@@ -93,7 +93,7 @@ test("resolution picks the newest versions/<version> by its date and spawns its 
     "2026.11.22-e9042b2": new Date("2026-11-01T00:00:00Z"),
   });
   try {
-    const { node, script } = resolveCursorExecutable({ localAppData: root, fs });
+    const { node, script } = resolveCursorExecutable({ localAppData: root, platform: "win32", fs });
     const newest = join(versionsDir, "2026.11.22-e9042b2");
     equal(node, join(newest, "node.exe"));
     equal(script, join(newest, "index.js"));
@@ -106,9 +106,25 @@ test("resolution picks the newest versions/<version> by its date and spawns its 
 test("a missing binary fails resolution with the install fix named", () => {
   const empty = mkdtempSync(join(tmpdir(), "cursor-empty-"));
   try {
-    throws(() => resolveCursorExecutable({ localAppData: empty, fs }), /install/i);
+    throws(() => resolveCursorExecutable({ localAppData: empty, platform: "win32", fs }), /install/i);
+    throws(() => resolveCursorExecutable({ dataHome: empty, platform: "linux", fs }), /install/i);
   } finally {
     rmSync(empty, { recursive: true, force: true });
+  }
+});
+
+test("on Linux resolution reads the data home and spawns the bundled node, never node.exe", () => {
+  const versions = { "2026.12.04-3564be9": new Date("2026-11-01T00:00:00Z"), "2026.11.20-aaaaaaa": new Date("2026-12-01T00:00:00Z") };
+  const linux = fakeInstall(versions, "node");
+  const windows = fakeInstall(versions);
+  try {
+    const { node, script } = resolveCursorExecutable({ dataHome: linux.root, platform: "linux", fs });
+    equal(node, join(linux.versionsDir, "2026.12.04-3564be9", "node"));
+    equal(script, join(linux.versionsDir, "2026.12.04-3564be9", "index.js"));
+    throws(() => resolveCursorExecutable({ dataHome: windows.root, platform: "linux", fs }), /install/i);
+  } finally {
+    rmSync(linux.root, { recursive: true, force: true });
+    rmSync(windows.root, { recursive: true, force: true });
   }
 });
 

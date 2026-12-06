@@ -298,14 +298,15 @@ test("the batched start-time query answers every PID from one spawn", async () =
 async function listingFor(pid, deadlineMs = 20000) {
   const started = Date.now();
   for (;;) {
-    const entry = (await listProcesses()).find((row) => row.pid === pid);
+    // The default five-second listing budget is overrun on a machine busy with other suites.
+    const entry = (await listProcesses({ timeoutMs: 30_000 })).find((row) => row.pid === pid);
     if (entry) return entry;
     if (Date.now() - started >= deadlineMs) assert.fail(`pid ${pid} never appeared in the process listing`);
     await new Promise((done) => setTimeout(done, 200));
   }
 }
 
-test("profileFromCommandLine round-trips an argument the OS captured from a real spawn", { timeout: 60000 }, async (t) => {
+test("profileFromCommandLine round-trips an argument the OS captured from a real spawn", { timeout: 120000 }, async (t) => {
   // Node quotes the whole argument only when it contains a space, so the fixture needs a
   // space in the path — the shape the ownership verdicts otherwise never see.
   const root = mkdtempSync(join(tmpdir(), "ui-probe fixture "));

@@ -6,7 +6,7 @@ import { buildDispatch, createDispatchRegistry } from "./dispatch.mjs";
 import { buildDigestTask } from "./digest.mjs";
 import { usageFromCache } from "./ollama-usage.mjs";
 import { checkGovernance, checkRunRoots } from "./governance.mjs";
-import { manifestCwd, checkChildTopKeys } from "./manifest-top.mjs";
+import { manifestCwd, manifestHost, checkHostMatch, checkChildTopKeys } from "./manifest-top.mjs";
 import { defaultManifestIo, projectFor } from "./manifest-leaf-guard.mjs";
 import { leafMcpOff } from "./leaf-mcp.mjs";
 import { leafPluginsOff } from "./leaf-plugins.mjs";
@@ -52,7 +52,7 @@ function renderArg(v) {
 
 // Substitute into every task prompt of a raw manifest (parent or child).
 // Known keys are recorded in `used`; unknown keys produce a labelled error.
-function applyArgsToRawTasks(rawTasks, args, used, errors, label) {
+export function applyArgsToRawTasks(rawTasks, args, used, errors, label) {
   for (const t of rawTasks) {
     if (!t || typeof t !== "object" || typeof t.prompt !== "string") continue;
     t.prompt = t.prompt.replace(ARGS_TEMPLATE_RE, (whole, key) => {
@@ -91,9 +91,13 @@ export function argsFingerprint(args) {
 // manifest is always used verbatim (resolved against cwd). With --args the
 // stem carries the args fingerprint — a differently-parameterized run must
 // never resume into another parameterization's dir.
-function defaultResultsDir(manifestPath, toplevel, argsFp) {
+export function defaultResultsDir(manifestPath, toplevel, argsFp) {
+  return latestRunDir(join(swarmHome(), "runs", runsKeyFor(toplevel)), manifestPath, argsFp);
+}
+
+// The highest-numbered `<stem>-<n>` dir under `base`, or `<stem>-1` when there is none.
+export function latestRunDir(base, manifestPath, argsFp) {
   const stem = basename(manifestPath).replace(/\.json$/i, "") + (argsFp ? `.${argsFp}` : "");
-  const base = join(swarmHome(), "runs", runsKeyFor(toplevel));
   let n = 0;
   if (existsSync(base)) {
     const re = new RegExp(`^${stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-(\\d+)$`);
@@ -207,6 +211,8 @@ export function loadManifest(path, cfg, cwd = process.cwd(), { args, fromRegistr
     throw new ValidationError(["manifest must contain a non-empty 'tasks' array"]);
   }
   cwd = manifestCwd(raw, cwd, errors);
+  const host = manifestHost(raw, errors);
+  checkHostMatch(host, errors);
 
   const usedArgs = new Set();
   const argsLabel = (t) => (t?.id ? `task '${t.id}'` : "task with missing id");
@@ -394,6 +400,7 @@ export function loadManifest(path, cfg, cwd = process.cwd(), { args, fromRegistr
     goal: raw.goal || "",
     // The dispatching repo, which the run is filed under.
     repoToplevel: toplevel,
+    host,
     ...(planOff.length && { mcpOff: planOff }),
     ...(planPluginsOff.length && { pluginsOff: planPluginsOff }),
     ...(args && Object.keys(args).length && { args }),

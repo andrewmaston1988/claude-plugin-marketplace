@@ -7,6 +7,7 @@ import { gradeFooter, renderStatus as renderRunStatus, formatKeptWorktrees } fro
 import { runLiveness } from "./runlog.mjs";
 import { enginePath } from "./config.mjs";
 import { appendRunLog } from "./runlog-append.mjs";
+import { readWslRecord } from "./wsl-record.mjs";
 
 export { appendRunLog };
 
@@ -247,10 +248,25 @@ export {
   truncationLines,
 } from "./results-render.mjs";
 
+// The host a WSL run's trees live on, from its record, or null for a run made on this machine.
+// An unreadable record lists the trees without a host rather than failing the listing.
+function wslRunHost(dir) {
+  try {
+    const host = readWslRecord(dir)?.host;
+    return typeof host === "string" && host ? host : null;
+  } catch {
+    return null;
+  }
+}
+
 // Kept trees still on disk for a FINISHED run — none for a live or resumed run, whose old
-// summary.json still lists them. summary.json is read first: most runs keep no tree.
+// summary.json still lists them. summary.json is read first: most runs keep no tree. A WSL
+// run's trees are on the distro's disk, which this machine may not see: each is listed, with its host.
 export function keptWorktreesOnDisk(dir, { heartbeatMs = 15_000 } = {}) {
-  const kept = (readSummary(dir, { normalize: false })?.worktreesKept || []).filter((wt) => wt?.path && existsSync(wt.path));
+  const listed = (readSummary(dir, { normalize: false })?.worktreesKept || []).filter((wt) => wt?.path);
+  if (!listed.length) return [];
+  const host = wslRunHost(dir);
+  const kept = host ? listed.map((wt) => ({ ...wt, host })) : listed.filter((wt) => existsSync(wt.path));
   if (!kept.length) return [];
   const live = runLiveness(dir, { heartbeatMs });
   return live.finishedMs == null && live.stoppedMs == null ? [] : kept;

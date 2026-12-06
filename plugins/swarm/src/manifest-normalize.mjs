@@ -15,8 +15,25 @@ import { leafMcpOff, toolUsesServer } from "./leaf-mcp.mjs";
 import { leafPluginsOff, overlapMessage, pluginServerOverlaps, pluginsReportLine } from "./leaf-plugins.mjs";
 import { PROVIDERS, checkDenylist, checkHeadroom, resolveProvider, validateEffort } from "./manifest-model-gates.mjs";
 import { checkModelIdentity } from "./model-identity.mjs";
+import { hostId } from "./wsl/paths.mjs";
+
+// A Windows path in a prompt is a file a WSL leaf cannot read as written.
+const WINDOWS_PATH_RE = /(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\s"'`<>|]*[^\s"'`<>|.,;:)\]]/g;
+
+// The servers an allowedTools list names: the `<server>` of each `mcp__<server>` tool.
+function explicitMcpServers(allowedTools) {
+  const servers = new Set();
+  for (const tool of String(allowedTools).split(",")) {
+    const bare = tool.replace(/\(.*\)$/, "").trim();
+    const m = bare.match(/^mcp__(.+?)(?:__.*)?$/);
+    if (m) servers.add(m[1]);
+  }
+  return [...servers];
+}
 
 export function normalizeTasks(rawTasks, { cwd, resultsDir, cfg, defaultTimeoutMs, errors, label, childPlans, headroom, warnings = [], cache = [], catalogFetchedAt, io = defaultManifestIo(), probedGuards = new Set(), providerRegistry = PROVIDERS }) {
+  // An engine in a WSL distro checks what the manifest names against this machine.
+  const inDistro = hostId().startsWith("wsl:");
   // Many tasks share a cwd; ask git once per directory.
   const tops = new Map();
   const repoTop = (dir) => {
@@ -76,6 +93,22 @@ export function normalizeTasks(rawTasks, { cwd, resultsDir, cfg, defaultTimeoutM
     const isIntegrate = t.integrate !== undefined;
     const isManifest = t.manifest !== undefined;
     const originalCwd = t.cwd ? resolve(cwd, t.cwd) : cwd;
+    if (inDistro && !isCompute && !isManifest && !isIntegrate) {
+      for (const server of explicitMcpServers(t.allowedTools || "")) {
+        const name = `mcp__${server}`;
+        if (name.startsWith("mcp__claude_ai_") || mcpNames().includes(name)) continue;
+        if (name.startsWith("mcp__plugin_")) {
+          warnings.push(`task '${t.id}': allowedTools names ${name}, a plugin-provided server that this machine's ~/.claude.json does not list, so it is not checked here`);
+        } else {
+          errors.push(`task '${t.id}': allowedTools names ${name}, which is not available on this machine (${hostId()}) — add it to this machine's Claude, drop it, or set "host": "windows" on the manifest`);
+        }
+      }
+    }
+    if (inDistro && typeof t.prompt === "string") {
+      for (const p of new Set(t.prompt.match(WINDOWS_PATH_RE) ?? [])) {
+        warnings.push(`task '${t.id}': prompt names Windows path '${p}' — a WSL leaf cannot read it as written; set "host": "windows" on the manifest if it needs the Windows file`);
+      }
+    }
     // compute/manifest nodes spawn nothing themselves and no code leaves the
     // machine — no governance, no isolation.
     let provider;
@@ -209,6 +242,12 @@ export function normalizeTasks(rawTasks, { cwd, resultsDir, cfg, defaultTimeoutM
     const forEachBlock = !isCompute && t.forEach && typeof t.forEach === "object" && !Array.isArray(t.forEach)
       ? { forEach: { from: t.forEach.from, path: t.forEach.path ?? "", maxItems: t.forEach.maxItems } } : {};
     const outputDir = t.outputDir ? resolve(cwd, t.outputDir) : undefined;
+    const check = !isCompute && !isManifest && !isIntegrate && Array.isArray(t.check) ? [...t.check] : undefined;
+    if (inDistro && check) {
+      for (const p of new Set(check.flatMap((arg) => (typeof arg === "string" ? arg.match(WINDOWS_PATH_RE) ?? [] : [])))) {
+        warnings.push(`task '${t.id}': check names Windows path '${p}' — the check runs in the distro, which cannot read it as written; set "host": "windows" on the manifest`);
+      }
+    }
     // The write guard's roots are NOT computed here. A forEach clone is renamed after
     // normalize, the quota fallback flips `provider` in place, and the generated digest
     // bypasses normalize entirely — so roots frozen at this point would name a tree the
@@ -250,7 +289,7 @@ export function normalizeTasks(rawTasks, { cwd, resultsDir, cfg, defaultTimeoutM
       ...forEachBlock,
       ...(!isCompute && !isManifest && t.returns && typeof t.returns === "object" && !Array.isArray(t.returns) && { returns: t.returns }),
       ...(!isCompute && !isManifest && !isIntegrate && Array.isArray(t.mustRead) && { mustRead: t.mustRead }),
-      ...(!isCompute && !isManifest && !isIntegrate && Array.isArray(t.check) && { check: [...t.check] }),
+      ...(check && { check }),
       ...(!isCompute && !isManifest && !isIntegrate && t.contextWindow !== undefined && { contextWindow: t.contextWindow }),
       ...(typeof t.verifyCitations === "boolean" && { verifyCitations: t.verifyCitations }),
       ...(t.settings && typeof t.settings === "object" && !Array.isArray(t.settings) && { settings: t.settings }),

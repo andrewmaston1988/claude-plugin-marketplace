@@ -20,7 +20,8 @@ function verifierProfile(task, allowed) {
 // `--max-budget-usd` is NEVER added: proxied dispatch costs $0 but Claude Code
 // would meter Anthropic pricing on tokens and trip the ceiling mid-task.
 // `oneMillionEnv` is the provider's call, not an id test: only `claude` sets it.
-export function claudeCliArgs(task, prompt, cfg, { oneMillionEnv = false } = {}) {
+// Reads the leaf plugin dir from `env`.
+export function claudeCliArgs(task, prompt, cfg, { oneMillionEnv = false, env = {} } = {}) {
   // The engine's typed write targets reach this runner as a flat root list: the
   // injected PreToolUse guard treats an exact path as inside its own root, so a
   // `file` target confines writes to that one file and a `directory` target to
@@ -80,12 +81,14 @@ export function claudeCliArgs(task, prompt, cfg, { oneMillionEnv = false } = {})
     // The CLI hands the model a StructuredOutput tool built from this schema, so a
     // leaf is bound to the shape from its first turn instead of only at the re-ask.
     ...(task.returns ? ["--json-schema", JSON.stringify(task.returns)] : []),
+    // A WSL leaf loads the distro's plugin copy, not the Windows install.
+    ...(env.SWARM_LEAF_PLUGIN_DIR ? ["--plugin-dir", env.SWARM_LEAF_PLUGIN_DIR] : []),
   ];
   return { args, cliModel };
 }
 
 // Plain `claude -p …` for the `claude` provider.
-export function buildClaudeInvocation(task, prompt, cfg = {}) {
-  const { args } = claudeCliArgs(task, prompt, cfg, { oneMillionEnv: true });
+export function buildClaudeInvocation(task, prompt, cfg = {}, env = {}) {
+  const { args } = claudeCliArgs(task, prompt, cfg, { oneMillionEnv: true, env });
   return { argv: [cfg.claudePath || "claude", ...args], env: {}, runner: "claude", parser: "claude" };
 }

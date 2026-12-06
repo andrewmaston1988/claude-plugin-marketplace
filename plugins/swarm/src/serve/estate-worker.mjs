@@ -3,11 +3,13 @@
 // mirrors live.js's browser-side singleFlight — a poll tick or a refresh message
 // arriving mid-rebuild sets `dirty` and reruns once, instead of overlapping scans.
 import { parentPort, workerData } from "node:worker_threads";
+import { refreshRunMirror } from "../wsl/client.mjs";
 import { buildSnapshot } from "./estate.mjs";
 
 const { home, pollMs, heartbeatMs, quietWarnMs, cloudSuffix } = workerData;
 const cache = new Map();
 let lastVersion = null;
+let lastMirrorError = null;
 
 function singleFlight(fn) {
   let running = false;
@@ -22,7 +24,17 @@ function singleFlight(fn) {
   return () => { if (running) { dirty = true; return; } run(); };
 }
 
-const rebuild = singleFlight(() => {
+// WSL runs are read from this machine's copies of them, refreshed before each scan. A service that
+// stays down is reported once, not on every poll.
+async function refreshMirror() {
+  const mirror = await refreshRunMirror().catch((e) => ({ error: e.message }));
+  const error = mirror?.error ?? null;
+  if (error && error !== lastMirrorError) parentPort.postMessage({ type: "build-error", msg: "WSL run mirror: " + error });
+  lastMirrorError = error;
+}
+
+const rebuild = singleFlight(async () => {
+  await refreshMirror();
   let snapshot;
   // A failing build must be visible: report it rather than let singleFlight's
   // catch swallow it and leave every request on the in-thread fallback, silently.

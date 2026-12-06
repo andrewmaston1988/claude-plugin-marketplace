@@ -31,6 +31,7 @@ export const USAGE = `usage: swarm.mjs <command>
   refresh-prices [--dry-run]   re-read both vendors' published price tables and bank them at ~/.swarm/rate-cards.json
   serve [--daemon]           phone dashboard over ~/.swarm/runs on the LAN (config: dashboard.enabled/port/bind/token)
   serve restart | doctor | stop | status | enable | disable | install-autostart | uninstall-autostart
+  service install | start | stop | restart | status | doctor   the WSL service in the distro (doctor exits 1 when any check fails)
   config init                write every shipped key into ~/.swarm/config.json, keeping what is set and folding an old-shaped file ("provider"/"codex") into "providers" — it prints the mapping and leaves the previous file at config.json.bak; the /swarm:swarm setup skill walks it
   statusline install         write the self-resolving statusline shim to ~/.swarm/statusline.mjs and print the settings.json line
   install                    put swarm on PATH: bash + cmd wrappers and the resolver copy in ~/.local/bin (idempotent; never edits a shell profile)`;

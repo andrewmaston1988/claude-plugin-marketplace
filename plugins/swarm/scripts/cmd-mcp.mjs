@@ -8,6 +8,7 @@ import { getConfig, runsKeyFor, swarmHome, updateUserConfig } from "../src/confi
 import { cleanMcpConfig, namesEqual, parseMcpList } from "../src/leaf-mcp.mjs";
 import { overlapMessage, pluginServerOverlaps } from "../src/leaf-plugins.mjs";
 import { toSpawnable } from "../src/dispatch.mjs";
+import { winToWsl } from "../src/wsl/paths.mjs";
 import { out as stdout, err as stderr } from "../src/ui.mjs";
 
 const MAX_REPOS = 16;
@@ -51,17 +52,19 @@ function lastRunNamed(runsRoot, name) {
 // first, then every repo already in `projects`. Configured projects always make the
 // list whatever their run history — `set` is authoritative, so a project that fell
 // out of the listing would lose its `on` on the next setup run.
-export function repoCandidates(cfg, home) {
+// Off Windows a drive-path root (the WSL service reads the Windows config) is read through its mount.
+export function repoCandidates(cfg, home, { platform = process.platform } = {}) {
+  const local = (p) => (platform === "win32" ? p : winToWsl(p));
   const runsRoot = join(home, "runs");
   const projects = projectsOf(cfg);
   const byName = new Map();
   for (const root of Array.isArray(cfg?.allowedRoots) ? cfg.allowedRoots : []) {
     let entries;
-    try { entries = readdirSync(root, { withFileTypes: true }); } catch { continue; }
+    try { entries = readdirSync(local(root), { withFileTypes: true }); } catch { continue; }
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
       const dir = join(root, entry.name);
-      if (!existsSync(join(dir, ".git"))) continue;
+      if (!existsSync(join(local(dir), ".git"))) continue;
       const lastRun = newestRun(runsRoot, runsKeyFor(dir));
       if (lastRun == null) continue;
       byName.set(entry.name, { name: entry.name, lastRun });

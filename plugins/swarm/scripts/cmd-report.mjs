@@ -2,8 +2,10 @@
 // shape as cmd-status.mjs. Renders a finished run's pages; the backfill for runs that predate them.
 import { basename } from "node:path";
 import { out, err } from "../src/ui.mjs";
+import { refreshForReader } from "../src/wsl/client.mjs";
 
 export async function cmdReport(rest) {
+  await refreshForReader(rest[0], err);
   const { renderRunPages } = await import("../src/md_to_html.mjs");
   let written;
   try {

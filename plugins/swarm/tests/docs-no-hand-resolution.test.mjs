@@ -17,7 +17,9 @@ function* walkMd(dir) {
   }
 }
 
-const scopeFiles = [readme, ...walkMd(skillsDir)]
+const docsDir = join(root, "plugins", "swarm", "docs");
+
+const scopeFiles = [readme, ...walkMd(docsDir), ...walkMd(skillsDir)]
   .map((p) => relative(root, p))
   .sort();
 

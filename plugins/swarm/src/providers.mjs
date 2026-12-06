@@ -309,9 +309,9 @@ async function preflightClaude({ config: cfg = {}, fetch, now, io, env, tasks = 
 
 // Ollama reaches open models through the Claude CLI: env mode points it at the
 // provider's Anthropic-format endpoint, launch mode wraps it in a launcher template.
-function buildOllamaInvocation(task, prompt, cfg) {
+function buildOllamaInvocation(task, prompt, cfg, env = {}) {
   const ollama = providerConfig(cfg, "ollama");
-  const { args, cliModel } = claudeCliArgs(task, prompt, cfg);
+  const { args, cliModel } = claudeCliArgs(task, prompt, cfg, { env });
   if (ollama.mode === "launch") {
     if (task.contextWindow === CONTEXT_WINDOW_1M) {
       throw new Error('contextWindow "1m" is unsupported with Ollama launch mode because the launcher rejects [1m] model names; use env mode or remove contextWindow');
@@ -357,7 +357,7 @@ export function defaultProviderAdapters({ codexAdapter, ollamaCapabilities = {} 
       defaultEnabled: true,
       rosterHydration: "local",
       validateModel: claudeModelProblem,
-      buildInvocation: (task, prompt, context = {}) => buildClaudeInvocation(task, prompt, context.config || {}),
+      buildInvocation: (task, prompt, context = {}) => buildClaudeInvocation(task, prompt, context.config || {}, context.env || {}),
       capabilities: {
         preflight: preflightClaude,
         discoverModels: readClaudeCatalog,
@@ -375,7 +375,7 @@ export function defaultProviderAdapters({ codexAdapter, ollamaCapabilities = {} 
       runnerId: "claude",
       defaultEnabled: true,
       rosterHydration: "network",
-      buildInvocation: (task, prompt, context = {}) => buildOllamaInvocation(task, prompt, context.config || {}),
+      buildInvocation: (task, prompt, context = {}) => buildOllamaInvocation(task, prompt, context.config || {}, context.env || {}),
       transcriptRunner: (_task, cfg) => ollamaTranscriptRunner(cfg),
       capabilities: { preflight: pingOllamaEndpoint, ...ollamaCapabilities },
     }),

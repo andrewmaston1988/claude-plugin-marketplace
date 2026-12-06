@@ -9,7 +9,7 @@ the decisions **in stages** — each stage explains one thing, shows the current
 one question. Nothing is written without the operator naming the value.
 
 **This is a conversation, not a listing.** Do not print the key table at the operator; it is
-an appendix for you. Say what a stage controls and what the trade-off is, in two or three
+[config-keys.md](config-keys.md), for you. Say what a stage controls and what the trade-off is, in two or three
 sentences, then ask. Skip a stage's question when the operator has already said what they want
 for it.
 
@@ -158,7 +158,7 @@ For Ollama's meter:
 Codex is opt-in under `providers.codex.enabled` and uses its configured app-server command;
 its usage reader is explicit rather than a background preflight.
 
-For Cursor, ask whether to enable `providers.cursor.enabled` (shipped off). Install the Cursor Agent CLI and run `agent login` (or set `CURSOR_API_KEY`). On Windows swarm resolves the newest version under `LOCALAPPDATA/cursor-agent/versions` and passes `--trust`. Writer leaves that commit need `Shell(git)` in `permissions.allow` in `~/.cursor/cli-config.json` (`{"permissions":{"allow":["Shell(git)"]}}`); swarm never passes `--force`. Discovery seats `composer-2.5`, `cursor-grok-4.5-{low,medium,high}`, `cursor-grok-4.6-{low,medium,high,xhigh}` and `grok-4.7-{low,medium,high,xhigh}`. For its account-wide usage pool, have the operator copy the grok.com Cookie header containing `cursor-csrf-token` and run `swarm cursor-usage --cookie '<value>'` (saved to `~/.swarm/cursor-cookie.txt`; never paste credentials into chat).
+For Cursor, ask whether to enable `providers.cursor.enabled` (shipped off). Install the Cursor Agent CLI and run `agent login` (or set `CURSOR_API_KEY`). Swarm resolves the newest version under `LOCALAPPDATA/cursor-agent/versions` on Windows, or `~/.local/share/cursor-agent/versions` on Linux, and passes `--trust`. Writer leaves that commit need `Shell(git)` in `permissions.allow` in `~/.cursor/cli-config.json` (`{"permissions":{"allow":["Shell(git)"]}}`); swarm never passes `--force`. Discovery seats `composer-2.5`, `cursor-grok-4.5-{low,medium,high}`, `cursor-grok-4.6-{low,medium,high,xhigh}` and `grok-4.7-{low,medium,high,xhigh}`. For its account-wide usage pool, have the operator copy the grok.com Cookie header containing `cursor-csrf-token` and run `swarm cursor-usage --cookie '<value>'` (saved to `~/.swarm/cursor-cookie.txt`; never paste credentials into chat). Under WSL mode install the CLI, sign in and add the `Shell(git)` allow inside the distro.
 
 For Antigravity, ask whether to enable `providers.antigravity.enabled` (shipped off). Install the Antigravity CLI (`agy`) and run `agy` once to authenticate. On Windows swarm checks `PATH` then falls back to `%LOCALAPPDATA%\agy\bin\agy.exe`. Every leaf runs with `--sandbox --disable-slash-commands` in a scheduler worktree (never live checkout). Discovery seats the 11 first-party Gemini 4 ids (`gemini-4-{neon,carbon,hydrogen}-{low,medium,high,xhigh}`, omitting orchestrators and 3P Claude rows). Usage reads natively via `agy usage --json` (5h + weekly Gemini pool; no browser cookie) and pricing refreshes from `ai.google.dev/gemini-api/docs/pricing.md.txt`.
 
@@ -404,73 +404,56 @@ question, **"Do any other repos get the turned-off plugins?"**, then
 keyed on `SWARM_LEAF`), and a plugin off for a repo whose `plugin:<name>:*` server is on, naming
 both fixes — give the plugin back to that repo, or turn the server off (`swarm mcp set --off …`).
 
+
+### Stage 7g — WSL mode (`wsl`), when a distro exists
+
+This stage is for Claude Code running on Windows. Inside a distro (`WSL_DISTRO_NAME` is set),
+or on any other non-Windows host, skip it and say nothing about it: swarm already runs natively
+there, and the setup above is all it needs.
+
+Run `wsl.exe -l -q`. No distro listed → skip this stage and say nothing about it.
+
+A distro listed → explain: **"WSL mode runs swarm's engine inside `<distro>`. Leaves run there,
+and their clones, trees and run dirs go on its ext4. Code and results move over git through the service, and Windows reads run dirs through it. Windows keeps the dashboard, status and config. The
+distro needs systemd, Node 22 or later, git, and Claude Code signed in; Ollama and Codex leaves need their own
+install there."** Then one `AskUserQuestion`:
+**"Run swarm's engine in `<distro>`?"** — "Yes, set up WSL mode" (steps 1–4) or "No, stay on
+Windows" (nothing written).
+
+1. `Edit` `~/.swarm/config.json` to add `"wsl": { "distro": "<name>" }`, keeping every other key.
+   Do not set `overrides`; `port`, `cloneRoot` and `treeRoot` take their defaults.
+2. Install the tooling in the distro, for every provider enabled in Stage 1 — leaves run there, so
+   a Windows install does not count. Check each first (`wsl.exe -d <distro> -- bash -lc '<tool> --version'`)
+   and install only what is missing. Do every install that needs no sudo yourself; ask before
+   running any remote install script (Ollama's, Cursor's), naming its URL. Hand the operator only
+   the `sudo` lines and the sign-ins, and copy them to the clipboard:
+   - **Claude Code** — `claude`, then `/login` (always; leaves and the digest need it).
+   - **Ollama** — `sudo apt-get install -y zstd` first (the installer refuses without it),
+     then the official installer, `curl -fsSL https://ollama.com/install.sh | sh` (a
+     `sudo` line: it sets up the system `ollama.service`, which starts with the distro);
+     sign-in `ollama signin` for `:cloud` models.
+   - **Codex** — `npm i -g @openai/codex` under a user npm prefix; sign-in `codex login`.
+   - **Cursor** — its install script puts the CLI under `~/.local/share/cursor-agent`; add the
+     `Shell(git)` allow to the distro's `~/.cursor/cli-config.json`; sign-in `cursor-agent login`.
+   - **gh** — only when leaves open PRs; sign-in `gh auth login`.
+3. `swarm service install`. It prints the linger command if it needs a password — show that
+   command to the operator and wait for them to run it. Never print or echo the token in
+   `~/.swarm/wsl-token`.
+4. `swarm service doctor`. Every check must print `ok`. For each `FAIL`, quote its detail line — if it
+   names a fix, show that fix; either way, stop there and do not run anything unasked.
+5. Leave automount on. The service reads its config, token and plugin source through `/mnt/c`,
+   so turning automount off in `/etc/wsl.conf` stops it. Doctor's `automount-off` line is
+   informational, never a `FAIL`.
+
 ### Stage 8 — advanced, only on request
 
 Say once: "the remaining keys are tuning — timeouts, retries, concurrency, quota thresholds,
 display cadence, provider plumbing. Want any of them?" If yes, explain only the ones named,
-from the appendix. If no, close.
-
-## Appendix — every key, for you
-
-| Key | Default | What it does |
-|---|---|---|
-| `allowedRoots` | *(unset)* | Stage 2. The root list for EVERY provider, Claude included. Unset = unconfigured, which dispatches nothing; `[]` = denied on purpose, which is a different refusal. |
-| `providers.<name>.allowedRoots` | *(unset)* | Narrowing only — intersected with `allowedRoots`, so it can never add or widen a root. Set it when one provider must be held to less than the default. |
-| `providers.claude.enabled` | `false` | Stage 2. The host provider, turned on WITH the roots — governance refuses a provider that has no roots, so a fresh install ships it off and the walk enables it as the roots land. |
-| `providers.ollama.enabled` | `false` | Stage 1. Turns the Ollama provider on for dispatch. `false` is the shipped default, so declining an untouched file writes nothing; the probe result leads the question but never flips this on its own. |
-| `providers.ollama.url` | `http://localhost:11434` | Ollama endpoint the `:cloud` leaves talk to; pinged before an Ollama run, unreachable = refuse. |
-| `providers.ollama.mode` | `env` | `env` = plain `claude -p` with the Ollama endpoint and model injected; `launch` = shell out through `launchCmd`. |
-| `providers.ollama.launchCmd` | `ollama launch claude --model {model} -- {args}` | Only in `launch` mode. |
-| `providers.ollama.discoverCmd` | `ollama launch claude` | Scraped by the Ollama adapter as a last-resort discovery source. |
-| `providers.ollama.catalogUrl` | `https://ollama.com` | Where the Ollama adapter reads the cloud catalogue and recommendations. |
-| `providers.ollama.cloudSuffix` | `:cloud` | Which Ollama model names count as cloud tier. |
-| `providers.ollama.authToken` | `ollama` | Sent as the API key in `env` mode. Placeholder, not a secret. |
-| `providers.ollama.name` | `ollama` | Label only. |
-| `providers.ollama.cloud.ollama.enabled` | `false` | Stage 1b. Gates the whole meter: off, `models`/`validate`/`modeFor` never read the cache and the feature is invisible. |
-| `providers.ollama.cloud.ollama.cookiePath` | `null` | Stage 1b. Where `ollama-usage --cookie` writes the browser token; falls back to `~/.swarm/ollama-cookie.json` when unset. Never `config.json` itself. |
-| `providers.ollama.cloud.ollama.settingsUrl` | `https://ollama.com/settings` | Where the usage fetch reads the meter; a test hook like `quotaUsageUrl`. |
-| `providers.ollama.cloud.ollama.costBands` / `valueMargin` | `[2, 5]` / `0.5` | Band edges for `swarm cost`'s 1/2/3 cost band, and the "near the top" margin `perf --overall` allows a gap candidate. Malformed values fall back to the defaults. |
-| `providers.ollama.usageTimeoutMs` | `5000` | Bound on the usage fetch; a hung ollama.com times out into the cached reading (banner: `/!\ Fetch Timed Out`) instead of wedging `validate`. |
-| `providers.codex.enabled` / `path` / `sandbox` | `false` / `codex` / `workspace-write` | Opt-in Codex app-server provider; model discovery uses `model/list`, and live usage is explicit. |
-| `providers.antigravity.enabled` / `path` | `false` / *(unset)* | Opt-in Antigravity CLI (`agy`) provider; unset `path` checks `PATH` then `%LOCALAPPDATA%\agy\bin\agy.exe` on Windows. Native `agy usage --json` quota and Gemini API rate card. |
-| `concurrency` | `4` | Ceiling on leaves alive at once (each is a full headless `claude` session). A manifest may run narrower, never wider — asking for more fails `validate`. A rate-limited leaf frees its slot while it backs off. |
-| `timeoutMs` | `3600000` | Per-leaf budget, charged for live loop time only: a loop stall extends the leaf's deadline by at most one extra budget. Past it the leaf is `timeout`, slot freed. |
-| `minFreeMemMb` / `valveFreeMemMb` | `2048` / `1024` | Machine headroom, in MB free. Once a leaf is already running, a further leaf does not spawn below `minFreeMemMb` — it parks as `retrying` with `⏸ low memory` and is re-driven once memory recovers (or once nothing else runs at all); the run's first leaf is never gated, so it may spawn below the floor. Below `valveFreeMemMb` the newest running leaf is stopped rather than the whole run dying to an OOM, and never when it is the only one running. `0` disables that half; a `valveFreeMemMb` above `minFreeMemMb` fails the config load. |
-| `disable1mContext` | `true` | Stage 7b. `false` gives every Claude leaf the 1M context window by default (a wall-clock lever, ~+45% cost, same quality); a task's own `settings` always wins. |
-| `retry.rateLimited` / `retry.backoffMs` | `2` / `30000` | Retries after a rate-limit failure, exponential from the backoff; the slot frees while waiting. |
-| `retry.spawnError` | `1` | Retries when the leaf process fails to start. |
-| `retry.lookupFailed` | `3` | Retries when the leaf's own repository lookup fails, on the same exponential backoff. |
-| `resultInlineCap` | `4000` | Between leaves, during a run: when leaf B's prompt says `{{result:A}}`, the engine pastes A's output text into B's prompt before launching B — up to this many characters, then cuts (flagged on the leaf, in `run.log` and the closing block). `{{resultPath:A}}` pastes the file path instead, uncapped; verifiers must use that. Not the digest — the digest reads every result file from disk after the run. |
-| `worktreeBranchPrefix` | `swarm/` | Branch prefix for worktree-isolated leaves. |
-| `treeRoot` | `null` | Where isolated trees are cut — `<treeRoot>/<project>/<run>/<name>`. Unset = `~/.swarm/worktrees`. Moving it affects new trees only; an existing run's trees are still found through the records it wrote. |
-| `modelDenylist` | `[]` | Case-insensitive substrings; matching models fail `validate` and vanish from `models`. |
-| `notifyCmd` | `null` | Stage 6. |
-| `quotaPreflight` | `true` | Before dispatch, read usage for every enabled provider with its own credentials; refuse when usage is exhausted. `false` skips every provider's usage preflight, including Codex and Antigravity. |
-| `quotaWarnPct` | `80` | Warn once when the worst window is at or past this percent. |
-| `quotaCacheSecs` | `300` | How long one usage read is reused. |
-| `quotaPatterns` | four strings | Output substrings that classify a failed leaf as quota-hit. |
-| `heartbeatSecs` | `15` | Two jobs on one number. The roster is the boxed table the engine prints while a run is live — one row per leaf: state glyph, id, model, elapsed, work tokens, last tool call. It repaints on every leaf event and, so timers and token counts keep moving between events, every this-many seconds — paint cadence for the operator's watch terminal. It is also the engine's liveness signal: it paints a heartbeat file on the same cadence, and `runLiveness`/`status`/`stop` treat a heartbeat older than 3x this value as a dead engine. Raising it slows the roster AND widens the window before a wedged engine is declared dead. |
-| `quietWarnSecs` | `60` | A running leaf that has emitted no event (no tool call, no token update) for this long gets `⚠ quiet Ns` in the roster, the statusline and the dashboard. The stall signal — token counts are not. Raise it for models that think in long silent turns. |
-| `dashboard.enabled` / `bind` / `token` | `true` / `0.0.0.0` / `null` | Stage 4. |
-| `dashboard.port` | `7331` | Listen port; also the firewall rule's port. |
-| `dashboard.https` | `false` | Stage 4. Serves TLS on that same port from a CA swarm generates under `~/.swarm/tls/`. On buys a phone app (Chrome mints a standalone one only for a secure origin); on costs the old `http://` bookmarks and every phone's one-time CA install. |
-| `dashboard.livenessPollMs` | `10000` | How often the server re-checks which runs are live and tells connected browsers. Two things produce no filesystem event and are only ever caught by this clock: a run finishing (its `summary.json` lands in a path nothing watches) and an engine dying. It also rebuilds file watchers, so one that silently stops delivering recovers instead of leaving the page deaf until a manual refresh. Ticks only while a dashboard is actually open — nothing runs with no client connected. Lower it for a snappier list at the cost of more directory scans. |
-| `dashboard.clockMs` / `dashboard.uiPollMs` / `dashboard.usagePollMs` / `dashboard.statsPollMs` | `1000` / `5000` / `60000` / `300000` | Browser-side cadence, handed to the page by the server: the clock that moves elapsed timers, the full-view revalidation, and the usage and stats tabs' own refresh. Nothing runs server-side on these. |
-| `dashboard.finishedPerProject` | `10` | How many finished runs each displayed project keeps on the runs list, newest first. A repo and its worktree keys are one group — the cap is per displayed project, not per run directory — and a truncated section header reads `N of M finished`. A `Show all N` row at the foot of an expanded stack fetches that project in full when you want the rest. |
-| `dashboard.autoRestartOnUpdate` | `true` | A running daemon hands the port to a shim-started replacement when the installed version moves; `false` reports the mismatch instead — `status` and `doctor` show the running version as stale, `serve restart` applies it by hand. |
-| `dashboard.tray` | `true` | Windows only: the tray icon, titled `swarm`, that polls the pid record so it follows the daemon across restarts and re-execs — Open dashboard / Restart / Stop, the running version, and a status line. With `dashboard.enabled: false` it still appears, in its disabled state: `Open dashboard (Disabled)` greyed, `Enable dashboard` in place of Stop. `false` spawns no tray at all. |
-| `swarm.always` | `false` | Stage 3. |
-| `swarm.workflowNudge` | `true` | One-time "consider swarm" on the first `Workflow` call of a session on an armed machine. |
-| `swarm.agentNudge` / `swarm.pruneNudge` | `true` / `true` | The sibling nudges: one on the first `Agent` call of a session, one reminding you to `prune` when finished runs have piled up. `false` silences either. |
-| `grading.enabled` | `false` | Stage 7. |
-| `display.money` | *(unset = off)* | Stage 7d. `true` adds dollar figures (`$` billed, `≈$… api-eq` estimate) beside the work tokens; a non-boolean fails the config load. |
-| `mcp` | `{ "off": [] }` | Stage 7e. Machine-wide servers leaves do not start; absent or empty = every server on. `projects[].mcp.on` turns one back on for a repo's leaves, and a task naming a server's tool turns it on for that one leaf. Names are the CLI's own (`blender`, `plugin:<plugin>:<server>`). |
-| `plugins` | `{ "off": [] }` | Stage 7f. Machine-wide plugin ids (`name@marketplace`) leaves do not load; absent or empty = every plugin on. `projects[].plugins.on` turns one back on for a repo's leaves. `swarm@…` is refused. |
-| `projects` | `[]` | Stages 7c, 7e and 7f. Array of `{ name, hooks?, mcp?, plugins? }`, at least one key: `hooks.preToolUse` is the repo's own PreToolUse hook for leaves whose repo root basename matches `name` (payload on stdin, exit 0 allows, exit 2 denies with stderr, anything else denies — fail-closed; probed once at `validate`; `"leafGuard": false` opts a task out); `mcp.on` / `plugins.on` list the servers / plugins that repo's leaves get back. |
+from [config-keys.md](config-keys.md). If no, close.
 
 ## Common mistakes
 
-- **Printing the appendix at the operator.** Observed 2026-09-05: a session dumped every key
+- **Printing the key table at the operator.** Observed 2026-09-05: a session dumped every key
   with its value in one message and then asked four questions at once — "you just bombed me
   with a list of settings without telling me what they do". Stages, one at a time.
 - **Editing `config.default.json`** — lost on the next plugin update. Only `~/.swarm/config.json` persists.

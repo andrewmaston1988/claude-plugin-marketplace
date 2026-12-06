@@ -9,15 +9,15 @@ import { addWorktree, timeoutMessage, gitRunAsync } from "./worktree-add.mjs";
 
 export const WORKTREE_ADD_TIMEOUT_MS = 180000;
 
-// `timeout` is required: snapshot calls pass a long one, and a silent timeout
+// Core callers always pass `timeout`: snapshot calls pass a long one, and a silent timeout
 // mid-checkout would leave a locked, half-populated tree. `env` merges over process.env;
-// `input` feeds a path list on stdin.
-function git(args, cwd, { timeout, env, input }) {
+// `input` feeds stdin. Output is unbounded, and `error` is the spawn error, if any.
+export function git(args, cwd, { timeout, env, input }) {
   const r = spawnSync("git", args, {
-    cwd, encoding: "utf8", windowsHide: true, timeout, input,
+    cwd, encoding: "utf8", windowsHide: true, timeout, input, maxBuffer: Infinity,
     env: env ? { ...process.env, ...env } : process.env,
   });
-  return { status: r.status, stdout: (r.stdout || "").trim(), stderr: (r.stderr || "").trim(), timedOut: r.error?.code === "ETIMEDOUT" };
+  return { status: r.status, stdout: (r.stdout || "").trim(), stderr: (r.stderr || "").trim(), timedOut: r.error?.code === "ETIMEDOUT", error: r.error };
 }
 
 // Maps every ref-illegal sequence to "-". expandManifest names a child's tree `<node>~<child>`,

@@ -2,7 +2,7 @@ import { readFileSync, existsSync, writeFileSync, renameSync, mkdirSync } from "
 import { join, dirname, isAbsolute } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { isSwarmPlugin } from "./leaf-plugins.mjs";
+import { PLUGINS_OFF_EXAMPLE, isPlainObject, validateMcp, validatePluginNames, validateProjects } from "./config-leaf-checks.mjs";
 
 const DEFAULTS_PATH = fileURLToPath(new URL("../config.default.json", import.meta.url));
 
@@ -21,100 +21,6 @@ export function swarmHome(env = process.env) {
 // config.default.json mirrors it and config.test.mjs pins them together so the
 // fallback sites (which import this) can never drift from the user-facing value.
 export const DEFAULT_TIMEOUT_MS = 3_600_000;
-
-function isPlainObject(v) {
-  return v !== null && typeof v === "object" && !Array.isArray(v);
-}
-
-const KNOWN_PROJECT_HOOK_KEYS = new Set(["preToolUse"]);
-const PROJECTS_EXAMPLE = '"projects": [{"name": "myrepo", "hooks": {"preToolUse": "cmd"}}]';
-const PROJECT_MCP_EXAMPLE = '{"name": "rts-mobile", "mcp": {"on": ["blender"]}}';
-const PROJECT_PLUGINS_EXAMPLE = '{"name": "rts-mobile", "plugins": {"on": ["superpowers@claude-plugins-official"]}}';
-const PLUGINS_OFF_EXAMPLE = '"plugins": {"off": ["superpowers@claude-plugins-official"]}';
-
-// Each entry: name (required, non-empty, unique) + hooks, mcp and/or plugins. `hooks` is
-// reserved for later hook events, so an unknown key there is a hard error naming
-// the known ones. `mcp.on` names the servers this repo's leaves get back.
-function validateProjects(projects) {
-  if (!Array.isArray(projects)) {
-    throw new Error(`projects must be an array — e.g. ${PROJECTS_EXAMPLE} in ~/.swarm/config.json`);
-  }
-  const seen = new Set();
-  projects.forEach((p, i) => {
-    if (!isPlainObject(p) || typeof p.name !== "string" || !p.name) {
-      throw new Error(`projects[${i}].name must be a non-empty string — e.g. ${PROJECTS_EXAMPLE}`);
-    }
-    if (seen.has(p.name)) {
-      throw new Error(`projects[${i}].name '${p.name}' is a duplicate — project names must be unique`);
-    }
-    seen.add(p.name);
-    if (p.hooks === undefined && p.mcp === undefined && p.plugins === undefined) {
-      throw new Error(`projects[${i}] '${p.name}' sets neither hooks, mcp nor plugins — e.g. ${PROJECT_MCP_EXAMPLE} in ~/.swarm/config.json`);
-    }
-    if (p.hooks !== undefined) {
-      if (!isPlainObject(p.hooks)) {
-        throw new Error(`projects[${i}].hooks must be an object — e.g. ${PROJECTS_EXAMPLE}`);
-      }
-      for (const k of Object.keys(p.hooks)) {
-        if (!KNOWN_PROJECT_HOOK_KEYS.has(k)) {
-          throw new Error(`projects[${i}].hooks has unknown key '${k}' — known keys: ${[...KNOWN_PROJECT_HOOK_KEYS].join(", ")}`);
-        }
-      }
-      if (p.hooks.preToolUse !== undefined && typeof p.hooks.preToolUse !== "string") {
-        throw new Error(`projects[${i}].hooks.preToolUse must be a command string — e.g. ${PROJECTS_EXAMPLE}`);
-      }
-    }
-    if (p.mcp !== undefined) {
-      if (!isPlainObject(p.mcp)) {
-        throw new Error(`projects[${i}].mcp must be an object — e.g. ${PROJECT_MCP_EXAMPLE}`);
-      }
-      for (const k of Object.keys(p.mcp)) {
-        if (k !== "on") {
-          throw new Error(`projects[${i}].mcp has unknown key '${k}' — known keys: on — e.g. ${PROJECT_MCP_EXAMPLE}`);
-        }
-      }
-      if (p.mcp.on !== undefined && (!Array.isArray(p.mcp.on) || p.mcp.on.some((s) => typeof s !== "string" || !s))) {
-        throw new Error(`projects[${i}].mcp.on must be an array of non-empty server names — e.g. ${PROJECT_MCP_EXAMPLE}`);
-      }
-    }
-    if (p.plugins !== undefined) validatePluginNames(p.plugins, "on", `projects[${i}].plugins`, PROJECT_PLUGINS_EXAMPLE);
-  });
-}
-
-// `plugins` is `{off: [ids]}` on the machine and `{on: [ids]}` on a project: one object
-// with one known key holding plugin ids (`<name>@<marketplace>`).
-function validatePluginNames(value, key, path, example, where = "") {
-  if (!isPlainObject(value)) {
-    throw new Error(`${path}${where} must be an object — e.g. ${example}`);
-  }
-  for (const k of Object.keys(value)) {
-    if (k !== key) throw new Error(`${path}${where} has unknown key '${k}' — known keys: ${key} — e.g. ${example}`);
-  }
-  if (value[key] !== undefined && (!Array.isArray(value[key]) || value[key].some((s) => typeof s !== "string" || !s))) {
-    throw new Error(`${path}.${key}${where} must be an array of non-empty plugin ids — e.g. ${example}`);
-  }
-  const swarmId = (value[key] || []).find(isSwarmPlugin);
-  if (swarmId) {
-    throw new Error(`${path}.${key}${where} names '${swarmId}' — swarm's own plugin carries the leaf guard hooks (they key off SWARM_LEAF), so it cannot be listed — e.g. ${example}`);
-  }
-}
-
-// The machine-wide off list: servers every leaf skips unless a repo or a task
-// turns one back on. Absent (or an empty `off`) means every server is on.
-function validateMcp(value, path) {
-  if (value === undefined) return;
-  if (!isPlainObject(value)) {
-    throw new Error(`mcp in ${path} must be an object — e.g. "mcp": {"off": ["blender"]}`);
-  }
-  for (const k of Object.keys(value)) {
-    if (k !== "off") {
-      throw new Error(`mcp in ${path} has unknown key '${k}' — known keys: off — e.g. "mcp": {"off": ["blender"]}`);
-    }
-  }
-  if (value.off !== undefined && (!Array.isArray(value.off) || value.off.some((s) => typeof s !== "string" || !s))) {
-    throw new Error(`mcp.off in ${path} must be an array of non-empty server names — e.g. "mcp": {"off": ["blender", "plugin:slack-bridge:slack-bridge-remote"]}`);
-  }
-}
 
 // minFreeMemMb (spawn floor) and valveFreeMemMb (kill-newest-running valve) are
 // both hard-error, not silent-fallback: a malformed value would arm/disarm
@@ -226,12 +132,72 @@ function validateTreeRoot(cfg) {
   }
 }
 
+const WSL_EXAMPLE = '"wsl": {"distro": "my-distro"}';
+// Each override is checked by the validator that already owns that key. notifyCmd and
+// claudePath have none, so they get the minimal shape check here.
+const WSL_OVERRIDE_CHECKS = {
+  projects: (v) => validateProjects(v),
+  mcp: (v, path) => validateMcp(v, path),
+  notifyCmd: (v) => {
+    if (v !== null && (typeof v !== "string" || !v)) throw new Error("must be null or a non-empty command string");
+  },
+  claudePath: (v) => {
+    if (typeof v !== "string" || !v) throw new Error("must be a non-empty command string");
+  },
+};
+
+const WSL_KEYS = ["distro", "port", "cloneRoot", "treeRoot", "overrides"];
+
+// The WSL block. null is WSL mode off (the shipped value). allowedRoots is not overridable:
+// governance stays one list.
+function validateWsl(wsl, configPath) {
+  if (wsl === null || wsl === undefined) return;
+  if (!isPlainObject(wsl)) throw new Error(`wsl must be an object or null — e.g. ${WSL_EXAMPLE} in ~/.swarm/config.json`);
+  for (const key of Object.keys(wsl)) {
+    if (!WSL_KEYS.includes(key)) throw new Error(`wsl has unknown key '${key}' — known keys: ${WSL_KEYS.join(", ")} — e.g. ${WSL_EXAMPLE}`);
+  }
+  if (typeof wsl.distro !== "string" || !wsl.distro) throw new Error(`wsl.distro must be a non-empty string — e.g. ${WSL_EXAMPLE} in ~/.swarm/config.json`);
+  if (wsl.port !== undefined && (!Number.isInteger(wsl.port) || wsl.port < 1024 || wsl.port > 65535)) {
+    throw new Error('wsl.port must be an integer from 1024 to 65535 — e.g. "wsl": {"distro": "my-distro", "port": 7332}');
+  }
+  for (const key of ["cloneRoot", "treeRoot"]) {
+    if (wsl[key] !== undefined && (typeof wsl[key] !== "string" || !/^(\/|~\/)/.test(wsl[key]))) {
+      throw new Error(`wsl.${key} must start with "/" or "~/" — e.g. "wsl": {"distro": "my-distro", "${key}": "~/code"}`);
+    }
+  }
+  if (wsl.overrides === undefined) return;
+  if (!isPlainObject(wsl.overrides)) throw new Error('wsl.overrides must be an object — e.g. "wsl": {"distro": "my-distro", "overrides": {"notifyCmd": null}}');
+  for (const [key, value] of Object.entries(wsl.overrides)) {
+    if (!Object.hasOwn(WSL_OVERRIDE_CHECKS, key)) {
+      throw new Error(`wsl.overrides has unknown key '${key}' — known keys: ${Object.keys(WSL_OVERRIDE_CHECKS).join(", ")}`);
+    }
+    try {
+      WSL_OVERRIDE_CHECKS[key](value, configPath);
+    } catch (e) {
+      throw new Error(`wsl.overrides.${key}: ${e.message}`);
+    }
+  }
+}
+
+export function wslSettings(cfg) {
+  const w = cfg.wsl;
+  if (w === null || w === undefined) return null;
+  return {
+    distro: w.distro,
+    port: w.port ?? 7332,
+    cloneRoot: w.cloneRoot ?? "~/code",
+    treeRoot: w.treeRoot ?? "~/.swarm/worktrees",
+    overrides: w.overrides ?? {},
+  };
+}
+
 // Every check a config must pass, in one place: loadConfig runs it on the merged
 // view, initConfig on the object it is about to write. The valve/minFreeMemMb
 // ordering below is the one an extraction keeps dropping.
 function validateConfig(cfg, configPath) {
   validateProviderConfig(cfg);
   validateTreeRoot(cfg);
+  validateWsl(cfg.wsl, configPath);
   validateModelDenylist(cfg.modelDenylist, configPath);
   if (typeof cfg.disable1mContext !== "boolean") {
     throw new Error('disable1mContext must be true or false — e.g. "disable1mContext": false in ~/.swarm/config.json gives every Claude leaf the 1M window');
@@ -293,7 +259,7 @@ function readDefaults() {
   return JSON.parse(readFileSync(DEFAULTS_PATH, "utf8"));
 }
 
-function writeAtomic(path, obj) {
+export function writeAtomic(path, obj) {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path + ".tmp", JSON.stringify(obj, null, 2) + "\n");
   renameSync(path + ".tmp", path);

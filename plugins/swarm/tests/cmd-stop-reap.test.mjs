@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { cmdStop } from "../scripts/cmd-stop.mjs";
 import { setSink } from "../src/ui.mjs";
 import { gateConfig, tmp } from "./helpers/cli-fixture.mjs";
+import { hostId } from "../src/wsl/paths.mjs";
 
 const NOW = Date.now();
 const line = (o) => JSON.stringify({ ts: new Date(NOW).toISOString(), ...o });
@@ -46,6 +47,45 @@ test("stop on a dead engine reaps the recorded leaves with the dead-engine windo
     ok(/reaped|killed/.test(r.stdout), r.stdout);
     ok(!r.stdout.includes("no process touched"), r.stdout);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("stop on a dead engine refuses a run whose leaves ran on another host, reaping nothing and recording no stop", async () => {
+  const dir = tmp();
+  try {
+    const resultsDir = deadRun(dir, [{ event: "leaf-spawn", id: "a", pid: 4100, startedMs: NOW - 5000, host: "wsl:other-distro" }]);
+    const r = await stop(dir, () => { throw new Error("a foreign pid must never be reaped"); });
+    equal(r.status, 1, r.stdout + r.stderr);
+    ok(r.stderr.includes("its leaves ran on wsl:other-distro") && r.stderr.includes("stop it from there"), r.stderr);
+    const log = readFileSync(join(resultsDir, "run.log"), "utf8");
+    ok(!log.includes('"run-stop"'), log);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("stop on a dead engine reaps leaves recorded on this host", async () => {
+  const dir = tmp();
+  try {
+    deadRun(dir, [{ event: "leaf-spawn", id: "a", pid: 4100, startedMs: NOW - 5000, host: hostId() }]);
+    let reaped = 0;
+    const r = await stop(dir, () => { reaped++; return { killed: [], failure: null }; });
+    equal(r.status, 0, r.stdout + r.stderr);
+    equal(reaped, 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("stop on a dead engine treats a distro name that differs only in case as this host", async () => {
+  const dir = tmp();
+  const prev = process.env.WSL_DISTRO_NAME;
+  process.env.WSL_DISTRO_NAME = "My-Distro";
+  try {
+    deadRun(dir, [{ event: "leaf-spawn", id: "a", pid: 4100, startedMs: NOW - 5000, host: "wsl:my-distro" }]);
+    let reaped = 0;
+    const r = await stop(dir, () => { reaped++; return { killed: [], failure: null }; });
+    equal(r.status, 0, r.stdout + r.stderr);
+    equal(reaped, 1);
+  } finally {
+    if (prev === undefined) delete process.env.WSL_DISTRO_NAME; else process.env.WSL_DISTRO_NAME = prev;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("stop on a dead engine with no leaf records still says no process was touched", async () => {

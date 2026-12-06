@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import dc from "node:diagnostics_channel";
@@ -15,6 +15,30 @@ function makeLog() {
 }
 
 function delay(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+// Waits on the reconnect itself, not the clock: a fixed sleep sized for an idle
+// machine misses it when every core is busy (seen in the full Windows suite).
+async function until(pred, what, deadlineMs = 10_000) {
+  const started = Date.now();
+  while (!pred()) {
+    if (Date.now() - started > deadlineMs) assert.fail(`timed out after ${deadlineMs} ms waiting for ${what}`);
+    await delay(10);
+  }
+}
+
+// A failed assertion skips a test's own stop(), and the leaked client's reconnect
+// timer keeps the file alive and cycling. Every client is stopped here instead.
+const ORIG_FETCH = globalThis.fetch;
+const live = [];
+function createClient(opts) {
+  const tracked = createSocketModeClient(opts);
+  live.push(tracked);
+  return tracked;
+}
+afterEach(() => {
+  for (const client of live.splice(0)) client.stop();
+  globalThis.fetch = ORIG_FETCH;
+});
 
 // Stub WebSocket that lets tests push messages and inspect sends.
 // Buffers outbound events until listeners attach.
@@ -51,7 +75,7 @@ function makeClientWithStub() {
   const origFetch = globalThis.fetch;
   globalThis.fetch = async () => ({ json: async () => ({ ok: true, url: "wss://stub.example.com" }) });
   const log = makeLog();
-  const client = createSocketModeClient({
+  const client = createClient({
     appToken: "xapp-test",
     log,
     _WebSocket: function() { return stub; },
@@ -156,7 +180,7 @@ function makeClientWithStubs({ staleMs }) {
   const origFetch = globalThis.fetch;
   globalThis.fetch = async () => ({ json: async () => ({ ok: true, url: "wss://stub.example.com" }) });
   const log = makeLog();
-  const client = createSocketModeClient({
+  const client = createClient({
     appToken: "xapp-test",
     log,
     _WebSocket: function() { const s = new StubWS(); stubs.push(s); return s; },
@@ -172,7 +196,7 @@ test("socket-mode — no frame for longer than the watchdog window → socket cl
   stubs[0].open();
   stubs[0].receive({ type: "hello" });
   // Silent from here: the watchdog fires at 50 ms, the first backoff is 1 s.
-  await delay(1300);
+  await until(() => stubs.length >= 2, "a reconnect");
   assert.equal(stubs[0].readyState, 3, "the silent socket must be force-closed");
   assert.ok(stubs.length >= 2, `a new socket must be opened, got ${stubs.length}`);
   assert.ok(log.entries.some(e => e.m?.includes("no frame")), "the watchdog logs why it reconnected");
@@ -180,13 +204,15 @@ test("socket-mode — no frame for longer than the watchdog window → socket cl
 });
 
 test("socket-mode — frames inside the watchdog window → no reconnect", async () => {
-  const { client, log, stubs, restore } = makeClientWithStubs({ staleMs: 80 });
+  // A wide frame-to-window ratio: a stalled loop delays the frame timer and the
+  // watchdog alike, and the frame is always due first.
+  const { client, log, stubs, restore } = makeClientWithStubs({ staleMs: 500 });
   client.start();
   await delay(10);
   stubs[0].open();
   stubs[0].receive({ type: "hello" });
-  for (let i = 0; i < 15; i++) {
-    await delay(25);
+  for (let i = 0; i < 20; i++) {
+    await delay(50);
     stubs[0].receive({ type: "ping", reply_to: i });
   }
   assert.equal(stubs[0].readyState, 1, "a socket that keeps receiving frames stays open");
@@ -198,14 +224,14 @@ test("socket-mode — frames inside the watchdog window → no reconnect", async
 // Slack's keepalive is a protocol-level ping every ~10 s, never a JSON frame;
 // undici surfaces it only on this diagnostics channel (probed live 2026-10-03).
 test("socket-mode — protocol pings inside the watchdog window → no reconnect", async () => {
-  const { client, log, stubs, restore } = makeClientWithStubs({ staleMs: 80 });
+  const { client, log, stubs, restore } = makeClientWithStubs({ staleMs: 500 });
   const ping = dc.channel("undici:websocket:ping");
   client.start();
   await delay(10);
   stubs[0].open();
   stubs[0].receive({ type: "hello" });
-  for (let i = 0; i < 15; i++) {
-    await delay(25);
+  for (let i = 0; i < 20; i++) {
+    await delay(50);
     ping.publish({ websocket: stubs[0], payload: Buffer.alloc(0) });
   }
   assert.equal(stubs.length, 1);
@@ -222,8 +248,11 @@ test("socket-mode — a protocol ping on another socket does not hold the watchd
   stubs[0].receive({ type: "hello" });
   const other = new StubWS();
   const keepAlive = setInterval(() => ping.publish({ websocket: other, payload: Buffer.alloc(0) }), 20);
-  await delay(1300);
-  clearInterval(keepAlive);
+  try {
+    await until(() => stubs.length >= 2, "a reconnect despite the foreign ping");
+  } finally {
+    clearInterval(keepAlive);
+  }
   assert.ok(stubs.length >= 2, `a foreign ping must not keep a silent socket alive, got ${stubs.length}`);
   restore(); client.stop();
 });
@@ -232,9 +261,9 @@ test("socket-mode — a URL fetch that never settles → the watchdog retries th
   const origFetch = globalThis.fetch;
   let fetches = 0;
   globalThis.fetch = () => { fetches++; return new Promise(() => {}); };
-  const client = createSocketModeClient({ appToken: "xapp-test", log: makeLog(), _WebSocket: function() { return new StubWS(); }, _staleMs: 50 });
+  const client = createClient({ appToken: "xapp-test", log: makeLog(), _WebSocket: function() { return new StubWS(); }, _staleMs: 50 });
   client.start();
-  await delay(1300);
+  await until(() => fetches >= 2, "a second fetch");
   client.stop(); globalThis.fetch = origFetch;
   assert.ok(fetches >= 2, `a hung connect must be retried, got ${fetches} fetch(es)`);
 });
@@ -242,7 +271,7 @@ test("socket-mode — a URL fetch that never settles → the watchdog retries th
 test("socket-mode — a handshake that never opens → the watchdog reconnects", async () => {
   const { client, stubs, restore } = makeClientWithStubs({ staleMs: 50 });
   client.start();
-  await delay(1300);
+  await until(() => stubs.length >= 2, "a reconnect");
   assert.equal(stubs[0].readyState, 3, "the never-opened socket must be closed");
   assert.ok(stubs.length >= 2, `a new socket must be opened, got ${stubs.length}`);
   restore(); client.stop();
@@ -259,7 +288,8 @@ test("socket-mode — a late frame on an abandoned socket does not disarm the li
   stubs[1].open();
   stubs[1].receive({ type: "hello" });
   stubs[0].receive({ type: "ping", reply_to: 1 }); // late frame from the abandoned socket
-  await delay(1300); // stubs[1] is silent too, so its watchdog must still fire
+  // stubs[1] is silent too, so its watchdog must still fire.
+  await until(() => stubs.length >= 3, "the live socket's watchdog to fire");
   assert.ok(stubs.length >= 3, `the live socket's watchdog must survive the late frame, got ${stubs.length} sockets`);
   restore(); client.stop();
 });
@@ -270,20 +300,27 @@ test("socket-mode — a connect the watchdog gave up on does not open a second s
   globalThis.fetch = () => {
     const n = ++fetches;
     const res = { json: async () => ({ ok: true, url: "wss://stub.example.com" }) };
-    return n === 1 ? new Promise(r => setTimeout(() => r(res), 1200)) : Promise.resolve(res);
+    // The first connect lands after the retry (500 ms watchdog + 1 s backoff) opened stubs[0].
+    if (n > 1) return Promise.resolve(res);
+    return new Promise(r => setTimeout(() => { r(res); lateLanded = true; }, 3000));
   };
+  let lateLanded = false;
   const stubs = [];
-  const client = createSocketModeClient({
-    appToken: "xapp-test", log: makeLog(), _staleMs: 50,
+  const client = createClient({
+    appToken: "xapp-test", log: makeLog(), _staleMs: 500,
     _WebSocket: function() { const s = new StubWS(); stubs.push(s); return s; },
   });
   client.start();
   while (stubs.length < 1) await delay(5); // the watchdog's retry connected
   stubs[0].open();
   stubs[0].receive({ type: "hello" });
-  const keepAlive = setInterval(() => stubs[0].receive({ type: "ping", reply_to: 0 }), 20);
-  await delay(400); // the first, abandoned fetch resolves meanwhile
-  clearInterval(keepAlive);
+  const keepAlive = setInterval(() => stubs[0].receive({ type: "ping", reply_to: 0 }), 50);
+  try {
+    await until(() => lateLanded, "the abandoned first fetch to resolve");
+    await delay(50); // its continuation runs after the resolve
+  } finally {
+    clearInterval(keepAlive);
+  }
   client.stop(); globalThis.fetch = origFetch;
   assert.equal(stubs.length, 1, "the late first connect must not open a second socket");
 });

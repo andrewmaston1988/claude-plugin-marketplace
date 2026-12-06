@@ -16,7 +16,7 @@ export const TRANSCRIPT_RUNNERS = new Set(["claude", "codex", "cursor", "antigra
 const MAX_ERROR_LINES = 10;
 
 const win32 = () => process.platform === "win32";
-const samePath = (a, b) => {
+export const samePath = (a, b) => {
   const ra = resolve(a), rb = resolve(b);
   return win32() ? ra.toLowerCase() === rb.toLowerCase() : ra === rb;
 };

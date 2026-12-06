@@ -42,7 +42,7 @@ function resultsDir() {
 // A post-checkout hook that hangs only while its flag file exists, removing the flag as
 // it starts: the killed attempt's hook outlives the timeout, later invocations return at
 // once, and a test can watch the flag go to know the branch ref is already written.
-function hangOnceHook(dir, flagMarker, hangMs = 3000) {
+function hangOnceHook(dir, flagMarker, hangMs) {
   const flag = hookPath(flagMarker);
   const script = `#!/bin/sh\nif [ -f '${flag}' ]; then\n  rm -f '${flag}'\n  node -e "setTimeout(() => {}, ${hangMs})"\nfi\n`;
   writeFileSync(join(dir, "post-checkout"), script, { mode: 0o755 });
@@ -192,7 +192,7 @@ test("a stop request aborts the add instead of waiting out its budget", { timeou
     ok(out.cancelled, "a stopped add reports itself cancelled");
     equal(out.attempts, 1, "a stop is not retried");
     ok(Date.now() - started < 10000, `the add did not run out its 30s budget: ${Date.now() - started}ms`);
-  } finally { rmSync(dir, { recursive: true, force: true }); for (const d of [results, hooks, repo]) removeEventually(d); }
+  } finally { for (const d of [dir, results, hooks, repo]) removeEventually(d); }
 });
 
 test("a clear that fails still reports the timed-out attempt", { timeout: 60000 }, async () => {
@@ -217,7 +217,7 @@ test("a clear that fails still reports the timed-out attempt", { timeout: 60000 
     ok(/has content/.test(error.message), error.message);
     ok(/timed out after 1\.5s/.test(error.message), `the timeout that led to it is still named: ${error.message}`);
     ok(/the timed-out attempt said: Preparing worktree/.test(error.message), `its own output survives the clear's failure: ${error.message}`);
-  } finally { rmSync(dir, { recursive: true, force: true }); for (const d of [results, hooks, repo]) removeEventually(d); }
+  } finally { for (const d of [dir, results, hooks, repo]) removeEventually(d); }
 });
 
 test("an old 0-byte lock and the half-made tree are cleared before the retry", { timeout: 60000 }, async () => {
@@ -229,11 +229,12 @@ test("an old 0-byte lock and the half-made tree are cleared before the retry", {
   const tree = treeDirFor(results, "slow", CFG);
   const window = 300;
   try {
-    hangOnceHook(hooks, flag);
+    // A 6 s first budget leaves the 12 s retry room on a loaded machine (as above).
+    hangOnceHook(hooks, flag, 30000);
     git(["config", "core.hooksPath", hooks], repo);
 
     const pending = prepareIsolation({ id: "slow", originalCwd: repo }, CFG, results,
-      { addTimeoutMs: 2000, base: git(["rev-parse", "HEAD"], repo), lockWindowMs: window });
+      { addTimeoutMs: 6000, base: git(["rev-parse", "HEAD"], repo), lockWindowMs: window });
     // The flag going means the hook is running, so git has written the branch ref and
     // released its lock: seed the debris a killed add leaves while nothing holds it.
     waitUntil(() => !existsSync(flag), 20000);

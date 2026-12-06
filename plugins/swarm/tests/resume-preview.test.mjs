@@ -7,7 +7,7 @@ import { deepEqual, equal, ok } from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { resumePreview } from "../src/resume-preview.mjs";
+import { rerunIds, resumePreview } from "../src/resume-preview.mjs";
 import { initResultsDir, writeResult } from "../src/results.mjs";
 import { taskKey } from "../src/task-key.mjs";
 
@@ -160,6 +160,25 @@ test("row 12: the default liveness is the run's real heartbeat", () => {
     utimesSync(beat, stale, stale);
     ok(resumePreview({ resultsDir: dir, tasks: [task("changed")] })[0].includes("(aborted)"));
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("rerunIds: null with no earlier run; otherwise the ids that re-execute, dependents included", () => {
+  const bare = tmpDir();
+  const dir = runDir();
+  try {
+    equal(rerunIds({ resultsDir: bare, tasks: [task("a")] }), null);
+    const a = task("a");
+    const b = task("b");
+    const c = task("c", { after: ["b"] });
+    const d = task("d");
+    stored(dir, a);
+    stored(dir, c);
+    stored(dir, d);
+    deepEqual([...rerunIds({ resultsDir: dir, tasks: [a, b, c, d] })].sort(), ["b", "c"]);
+  } finally {
+    rmSync(bare, { recursive: true, force: true });
     rmSync(dir, { recursive: true, force: true });
   }
 });

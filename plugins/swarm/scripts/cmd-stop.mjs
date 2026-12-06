@@ -9,6 +9,11 @@ import { registeredForRun, makeGit, reposFromManifest } from "../src/prune.mjs";
 import { formatKeptWorktrees, stopPath, appendRunLog, writeSummary, resultPath } from "../src/results.mjs";
 import { addTokens, emptyTokens } from "../src/stream.mjs";
 import { out, err } from "../src/ui.mjs";
+import { hostId } from "../src/wsl/paths.mjs";
+import { refreshForReader, stopWslRun } from "../src/wsl/client.mjs";
+
+// A distro name resolves without regard to case, so two spellings of one distro are one host.
+const sameHost = (a, b) => a === b || (a.startsWith("wsl:") && b.startsWith("wsl:") && a.toLowerCase() === b.toLowerCase());
 
 // Dead engine: no live process to signal, so the leaves it recorded are reaped here — a
 // dead engine is the only chance to reach a tree it left running. The run-stop
@@ -17,6 +22,12 @@ import { out, err } from "../src/ui.mjs";
 // the same way.
 async function recordDeadEngineStop(dir, cfg, { reap, abortedMs, heartbeatMs }) {
   const records = readLeafRecords(dir, { heartbeatMs }).records;
+  // A pid means nothing on another host: reaping it here could end an unrelated process.
+  const foreign = records.find((r) => r.host && !sameHost(r.host, hostId()));
+  if (foreign) {
+    err(`swarm: ${dir} — its leaves ran on ${foreign.host}, not ${hostId()}; stop it from there.`);
+    return 1;
+  }
   const reaped = records.length ? reapAndLog({ reap }, dir, records, { engineAlive: false, lastBeatMs: abortedMs, heartbeatMs }) : { killed: [], failure: null };
   appendRunLog(dir, { ts: new Date().toISOString(), event: "run-stop", reason: "dead-engine" });
   const run = readRun(dir);
@@ -67,19 +78,30 @@ export async function cmdStop(rest, { reap = reapLeaves } = {}) {
   const dir = resolve(rest[0]);
   const cfg = getConfig();
   const heartbeatMs = Math.max(50, (cfg.heartbeatSecs ?? 15) * 1000);
+  await refreshForReader(dir, err, { cfg });
   const live = runLiveness(dir, { heartbeatMs });
   if (live.finishedMs != null) { err(`swarm: ${dir} already finished — nothing to stop.`); return 1; }
   if (live.stoppedMs != null) { err(`swarm: ${dir} already stopped — nothing to stop.`); return 1; }
   if (live.abortedMs != null) return await recordDeadEngineStop(dir, cfg, { reap, abortedMs: live.abortedMs, heartbeatMs });
 
-  const { writeFileSync } = await import("node:fs");
-  writeFileSync(stopPath(dir), "");
+  let wsl;
+  try {
+    wsl = await stopWslRun(dir, { cfg });
+  } catch (e) {
+    err(`swarm: could not stop ${dir} — ${e.message}`);
+    return 1;
+  }
+  if (!wsl) {
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(stopPath(dir), "");
+  }
   const pollMs = heartbeatMs / 2;
   // Two beats to notice the stop file, plus the longest the engine can spend reaping.
   const waitMs = heartbeatMs * 2 + REAP_BUDGET_MS;
   const deadline = Date.now() + waitMs;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, pollMs));
+    if (wsl) await refreshForReader(dir, err, { cfg });
     const l = runLiveness(dir, { heartbeatMs });
     if (l.finishedMs != null || l.stoppedMs != null) {
       out(`swarm: ${dir} stopped.`);

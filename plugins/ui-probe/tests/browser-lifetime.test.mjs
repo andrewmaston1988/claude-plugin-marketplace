@@ -13,7 +13,8 @@ import { foldPath, killBrowserForProfile, listProcesses, profileFromCommandLine,
 
 const REQUIRED = process.env.UI_PROBE_REQUIRE_BROWSER === "1";
 const OVERRIDE = process.env.UI_PROBE_BROWSER || undefined;
-const HOLD_DEADLINE_MS = 10_000;
+// Edge winds down sixteen processes; with every core busy that alone has taken tens of seconds.
+const HOLD_DEADLINE_MS = 90_000;
 const POLL_MS = 250;
 // A listing of every process on a machine busy with other suites can outrun the reap's own
 // five-second ceiling; this row is about the browser, not the lister's budget.
@@ -116,9 +117,10 @@ test("row 1: a killed probe's browser is ended by the next launch's reaper", { s
       browser: browserPath,
       // The launch caps the reap at five seconds and a loaded suite can still be inside it when
       // the launch returns, so this asserts the call, not its completion; nobodyHolds is the rest.
+      // The reap's own listing gets the same room as the row's: a listing that times out kills nothing.
       _reap: async () => {
         reaped = true;
-        await reapOrphans();
+        await reapOrphans({ timeoutMs: LISTING_TIMEOUT_MS });
       },
     });
     assert.ok(reaped, "the next launch ran the reaper");
@@ -161,7 +163,10 @@ test("row 2: a launch that fails after the spawn ends its browser and retries th
   try {
     await assert.rejects(launched, /connect refused/);
     assert.ok(attempts.length >= 2, `the removal retried: ${attempts.length} attempt(s)`);
-    assert.equal(existsSync(attempts[0]), false, `the profile was removed: ${attempts[0]}`);
+    assert.ok(attempts.every((path) => path === attempts[0]), `every retry targeted the profile: ${attempts}`);
+    // Not asserted: that a retry deleted the folder. With every core busy Windows refused the delete
+    // (EPERM) for over a minute after the browser was gone, past the product's one second of
+    // retries; the product then leaves the folder for the next reap, by design.
     await nobodyHolds(attempts[0]);
   } finally {
     // A row that fails here has just leaked the browser it is complaining about.

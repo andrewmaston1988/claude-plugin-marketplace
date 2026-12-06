@@ -1,25 +1,35 @@
 import * as nodePath from "node:path";
+import { isWindowsPath } from "./wsl/paths.mjs";
 
-// Paths that differ only in separator style, case (win32) or a trailing/doubled
-// separator are one root. Exported so the intersection compares the same way this
-// check does — raw string equality silently drops C:\code against C:/code.
+// Paths that differ only in separator style, case or a trailing/doubled separator are
+// one root. A Windows-spelled path is always resolved and compared as win32 and
+// lowercased, on every platform; a Linux spelling keeps its case off win32.
+// Exported so the intersection compares the same way this check does — raw string
+// equality silently drops C:\code against C:/code.
 // `_path` is a test seam only: resolve("/") on win32 is the current drive root, so the
 // POSIX filesystem root is otherwise unreachable from a Windows runner.
 export function normalizeForCompare(path, { _path = nodePath } = {}) {
-  let normalized = _path.resolve(path).replace(/[\\/]+/g, _path.sep);
+  const win = isWindowsPath(path);
+  const p = win ? nodePath.win32 : _path;
+  let normalized = p.resolve(path).replace(/[\\/]+/g, p.sep);
   if (normalized.length > 1 && (normalized.endsWith("\\") || normalized.endsWith("/"))) {
     normalized = normalized.slice(0, -1);
   }
-  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+  return win || process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
-// True when dir is root or lives underneath it (path-boundary aware).
+// True when dir is root or lives underneath it (path-boundary aware). Takes absolute paths
+// only: a relative or UNC dir is never resolved against a drive root. A Windows spelling
+// and a Linux spelling never match each other.
 export function isUnderRoot(dir, root, { _path = nodePath } = {}) {
+  const win = isWindowsPath(root);
+  if (win !== isWindowsPath(dir)) return false;
   const d = normalizeForCompare(dir, { _path });
   const r = normalizeForCompare(root, { _path });
+  const sep = win ? "\\" : _path.sep;
   // A root that already ends in the separator is its own boundary: "/" + "/" is "//",
   // which matches no descendant.
-  return d === r || d.startsWith(r.endsWith(_path.sep) ? r : r + _path.sep);
+  return d === r || d.startsWith(r.endsWith(sep) ? r : r + sep);
 }
 
 // win32 absolute (C:\ or C:/) or POSIX absolute (/…). resolve() would otherwise

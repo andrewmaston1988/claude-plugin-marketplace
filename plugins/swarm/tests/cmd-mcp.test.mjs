@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { cleanMcpConfig, parseMcpList } from "../src/leaf-mcp.mjs";
 import { runsKeyFor } from "../src/config.mjs";
-import { cmdMcp } from "../scripts/cmd-mcp.mjs";
+import { cmdMcp, repoCandidates } from "../scripts/cmd-mcp.mjs";
 
 const SLACK = "plugin:slack-bridge:slack-bridge-remote";
 
@@ -301,6 +301,23 @@ test("swarm mcp set: a failed `claude mcp list` is named on stderr as an overlap
     equal(warning.length, 1, errors.join("\n"));
     ok(warning[0].includes("config only") && warning[0].includes("mcp-boom"), warning[0]);
     deepEqual(JSON.parse(readFileSync(box.configPath, "utf8")).mcp, { off: ["blender"] });
+  } finally {
+    box.done();
+  }
+});
+
+test("repoCandidates reads a drive-path root through its /mnt mount off Windows", { skip: process.platform !== "win32" && "needs a drive-spelled root" }, () => {
+  const box = sandbox();
+  try {
+    const reposRoot = join(box.root, "code");
+    const repo = join(reposRoot, "rts-mobile");
+    mkdirSync(join(repo, ".git"), { recursive: true });
+    const runDir = join(box.home, "runs", runsKeyFor(repo), "ship-1");
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(join(runDir, "run.log"), "2026-11-14T00:00:00Z run-start\n");
+    const cfg = { allowedRoots: [reposRoot], projects: [] };
+    deepEqual(repoCandidates(cfg, box.home, { platform: "win32" }).map((r) => r.name), ["rts-mobile"]);
+    deepEqual(repoCandidates(cfg, box.home, { platform: "linux" }), [], "off Windows the root was read as spelled, not through /mnt");
   } finally {
     box.done();
   }

@@ -63,6 +63,11 @@ if (!process.env.SWARM_HOME || process.env.SWARM_TEST_HOME !== "1") {
   });
 }
 
+// `hostId()` reads this, and an engine on a `wsl:` host treats a host-less lock as foreign, so
+// the suite would judge locks differently inside WSL than on CI. Tests that need a WSL host
+// inject `_hostId`.
+delete process.env.WSL_DISTRO_NAME;
+
 // No fetch in this process reaches a vendor. A CLI child a test spawns is not covered:
 // it inherits the env, not this patch. An outbound TLS connect here has killed node
 // outright with no output, so the run reports a bare `test failed` with nothing

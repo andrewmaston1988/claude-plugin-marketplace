@@ -40,7 +40,7 @@ export function readLeafRecords(dir, { heartbeatMs = 15_000 } = {}) {
     if (e?.event === "run-start") {
       closeEpoch(Date.parse(e.ts), previous);
     } else if (e?.event === "leaf-spawn" && Number.isInteger(e.pid) && Number.isFinite(e.startedMs)) {
-      records.push({ id: e.id, pid: e.pid, startedMs: e.startedMs, ...(typeof e.corr === "string" && e.corr && { corr: e.corr }) });
+      records.push({ id: e.id, pid: e.pid, startedMs: e.startedMs, ...(typeof e.corr === "string" && e.corr && { corr: e.corr }), ...(typeof e.host === "string" && e.host && { host: e.host }) });
     } else if (e?.event === "leaf-settle") {
       const open = records.findLast((r) => r.id === e.id && r.settledMs === undefined);
       if (open) open.settledMs = e.settledMs;

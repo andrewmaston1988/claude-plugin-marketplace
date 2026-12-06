@@ -10,6 +10,13 @@ const refs = join(root, "plugins", "swarm", "skills", "swarm", "references");
 
 const read = (name) => readFileSync(join(refs, name), "utf8");
 const skill = () => readFileSync(join(root, "plugins", "swarm", "skills", "swarm", "SKILL.md"), "utf8");
+// The user-facing doc set: the README plus every page under docs/.
+const swarmDir = join(root, "plugins", "swarm");
+const userDocs = () => [
+  ["README.md", readFileSync(join(swarmDir, "README.md"), "utf8")],
+  ...readdirSync(join(swarmDir, "docs")).filter((f) => f.endsWith(".md")).sort()
+    .map((f) => [`docs/${f}`, readFileSync(join(swarmDir, "docs", f), "utf8")]),
+];
 
 test("swarm reference docs do not restate roster token arithmetic", () => {
   const roster = read("reading-the-roster.md");
@@ -45,7 +52,7 @@ test("SKILL.md opens with the unconfigured check, before anything else", () => {
   ok(check.includes("references/setup.md"), `the check must route to the setup reference; got: ${check}`);
 });
 
-test("SKILL.md and README promise the dispatch gate on both hosts, never that Codex skips hooks", () => {
+test("SKILL.md and the README/docs promise the dispatch gate on both hosts, never that Codex skips hooks", () => {
   const text = skill();
   const claim = text.split(/\n\s*\n/).find((p) => p.includes("dispatch gate denies"));
   ok(claim, "SKILL.md must state what the dispatch gate enforces");
@@ -53,9 +60,8 @@ test("SKILL.md and README promise the dispatch gate on both hosts, never that Co
 
   // Codex runs plugin hooks (probed live); the old claim that it could not is banned by
   // its own vocabulary, so a true trust caveat ("do not fire until trusted") still passes.
-  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
   const lie = /declares none|declare them yet|plugin_hooks|server-controlled/i;
-  for (const [name, doc] of [["SKILL.md", text], ["README.md", readme]]) {
+  for (const [name, doc] of [["SKILL.md", text], ...userDocs()]) {
     const hit = doc.split(/\n\s*\n/).find((p) => /codex/i.test(p) && lie.test(p));
     ok(!hit, `${name} must not claim Codex skips swarm's hooks; got: ${hit}`);
   }
@@ -167,18 +173,18 @@ test("setup walks leaf plugins through swarm plugins set", () => {
   ok(/^### Stage 7f —/m.test(setup), "Stage 7f must be a stage the walk reaches");
 });
 
-test("setup's projects row describes the optional hooks, mcp and plugins keys", () => {
-  const setup = read("setup.md");
-  ok(setup.includes("{ name, hooks?, mcp?, plugins? }"), "the projects appendix row must describe all four fields");
-  ok(setup.includes("| `mcp` |"), "the appendix must carry its own `mcp` row");
-  ok(setup.includes("| `plugins` |"), "the appendix must carry its own `plugins` row");
-  ok(setup.includes("Stage 7e") && setup.includes("Stage 7f"), "the projects row must point at the MCP and plugin stages");
+test("config-keys.md's projects row describes the optional hooks, mcp and plugins keys", () => {
+  const keys = read("config-keys.md");
+  ok(keys.includes("{ name, hooks?, mcp?, plugins? }"), "the projects row must describe all four fields");
+  ok(keys.includes("| `mcp` |"), "config-keys.md must carry its own `mcp` row");
+  ok(keys.includes("| `plugins` |"), "config-keys.md must carry its own `plugins` row");
+  ok(keys.includes("Stage 7e") && keys.includes("Stage 7f"), "the projects row must point at the MCP and plugin stages");
 });
 
-test("row 13: README names the port nudge and that pruneNudge silences both", () => {
-  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
-  const paragraph = readme.split(/\r?\n\r?\n/).find((p) => p.includes("port nudge")) || "";
-  ok(paragraph, "README must name the port nudge");
+test("row 13: docs/results-and-recovery.md names the port nudge and that pruneNudge silences both", () => {
+  const doc = readFileSync(new URL("../docs/results-and-recovery.md", import.meta.url), "utf8");
+  const paragraph = doc.split(/\r?\n\r?\n/).find((p) => p.includes("port nudge")) || "";
+  ok(paragraph, "docs/results-and-recovery.md must name the port nudge");
   ok(paragraph.includes("PostToolUseFailure"), "the port nudge's events must be named");
   ok(paragraph.includes("pruneNudge"), "the silencing switch must be named");
   ok(/silences both/.test(paragraph), "the switch must be said to silence both nudges");

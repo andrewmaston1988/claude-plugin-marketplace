@@ -323,7 +323,9 @@ function runMerge(repo, home, branches, extraArgs = []) {
   ], {
     env: homeEnv(home),
     encoding: "utf8",
-    timeout: 60_000,
+    // A full merge spawns dozens of git children: ~1 s idle, but 42-51 s measured with
+    // every core busy, so 60 s killed it mid-run under a loaded suite. Still bounds a hang.
+    timeout: 180_000,
   });
 }
 

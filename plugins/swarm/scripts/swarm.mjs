@@ -5,22 +5,21 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { loadConfig, swarmHome, getConfig } from "../src/config.mjs";
 import { costOfFor } from "../src/run-cost.mjs";
-import { loadManifest, effectivePlanDoc, matchDenylist, ValidationError } from "../src/manifest.mjs";
+import { matchDenylist, ValidationError } from "../src/manifest.mjs";
 import { resolveRef, listManifests } from "../src/registry.mjs";
 import { modelRoster, refreshRoster, providerEnabled, visibleProviderModels } from "../src/roster.mjs";
 import { collapseRoster, probeTopModels } from "../src/discovery.mjs";
 import { providerConfig, enabledProviderIds } from "../src/providers.mjs";
 import { costBands, seatCostRows } from "../src/cost-settings.mjs";
-import { seatCheck, launchableRoster } from "../src/seat-check.mjs";
+import { launchableRoster } from "../src/seat-check.mjs";
 import { defaultProviderRegistry } from "../src/default-providers.mjs";
-import { loadCorpus, estimateRun, formatEstimate, leafCounts, integrateCaps } from "../src/estimate.mjs";
-import { contractSummaryLines } from "../src/validate-summary.mjs";
 import { listLeaves, displayIdentity } from "../src/results.mjs";
 import { identityKey } from "../src/contracts.mjs";
 import { dim, out, err, setSink } from "../src/ui.mjs";
-import { markValidated, clearValidated } from "../src/validated.mjs";
 import { cmdRun, refuseLiveEngine } from "../src/cmd-run.mjs";
+import { cmdValidate } from "./cmd-validate.mjs";
 import { cmdServe } from "./cmd-serve.mjs";
+import { cmdService } from "./cmd-service.mjs";
 import { cmdStatus } from "./cmd-status.mjs";
 import { cmdPrune } from "./cmd-prune.mjs";
 import { cmdCompact } from "./cmd-compact.mjs";
@@ -35,6 +34,7 @@ import { cmdPerf } from "./cmd-perf.mjs";
 import { getFlag } from "../src/flags.mjs";
 import { modelLine, effortsCell } from "../src/model-row.mjs";
 import { USAGE } from "./usage.mjs";
+import { refreshForReader, routeRequest } from "../src/wsl/client.mjs";
 
 // --args '<json>' → object, or a teaching error. Anything that isn't a JSON
 // object (bad JSON, array, scalar) fails the same way.
@@ -175,68 +175,6 @@ function writeRosterErrors(errors, write) {
   for (const [provider, message] of Object.entries(errors)) write(`roster: ${provider} — ${message}`);
 }
 
-// A refused seat's own teaching line: the record, who beats it, and the two ways out.
-const seatRefusalText = (r) =>
-  `task '${r.leaf}': seats ${r.model} (overall ${r.wtd.toFixed(2)} n=${r.n}), dominated by ${r.dominatedBy} — `
-  + `seat ${r.dominatedBy} or a frontier model, or add "seatReason": "<why this seat>" to ${r.digest ? "the digest block" : "the task"}, `
-  + `e.g. "seatReason": "cross-family verifier: every non-deepseek ollama model is dominated"`;
-
-async function cmdValidate(rest) {
-  const cfg = getConfig();
-  const args = parseArgsFlag(rest);
-  const ref = resolveManifestRef(rest[0]);
-  const fromRegistry = ref.source !== "path";
-  const roster = modelRoster({ config: cfg, env: process.env, registry: defaultProviderRegistry() });
-  writeRosterErrors(roster.errors, err);
-  const plan = loadManifest(ref.path, cfg, process.cwd(), { args, fromRegistry, headroom: await usageHeadroom(cfg), cache: roster.models, previewResume: true, ...(fromRegistry && { ref: rest[0] }) });
-  // The seats are read before the first line: `manifest OK` is the approval, and
-  // a refused seat is not approved — so it is never printed above the refusal.
-  const seats = await seatCheck(plan, cfg);
-  if (!seats.refusals.length) out(`manifest OK: ${plan.tasks.length} task(s)${plan.digest ? " + digest" : ""}`);
-  for (const warning of plan.warnings || []) out(`warning: ${warning}`);
-  // The preview IS the approval: with forEach or composition in play, show the
-  // worst-case leaf count the caps permit before anything runs.
-  const fans = plan.tasks.filter((t) => t.forEach && !t.childPlan);
-  const computes = plan.tasks.filter((t) => t.compute);
-  const composed = plan.tasks.filter((t) => t.childPlan);
-  if (fans.length || computes.length || composed.length) {
-    const leaves = [...leafCounts(plan.tasks, undefined).values()].reduce((a, b) => a + b, 0);
-    const caps = [
-      ...fans.map((t) => `${t.id} ≤ ${t.forEach.maxItems}`),
-      ...composed.map((t) => {
-        const n = t.childPlan.tasks.filter((c) => c.compute === undefined).length;
-        return t.forEach ? `${t.id} ≤ ${t.forEach.maxItems} × ${n} child leaves` : `${t.id} = ${n} child leaves`;
-      }),
-      ...integrateCaps(plan.tasks),
-    ].join(", ");
-    const label = composed.length ? "expansion" : "forEach expansion";
-    out(`worst case: up to ${leaves} leaves${caps ? ` after ${label} (${caps})` : ""}${computes.length ? ` · ${computes.length} compute step(s), zero tokens` : ""}`);
-  }
-  // The contract the approval is buying: shape, citations, reading and output check.
-  for (const line of contractSummaryLines(plan.tasks)) out(line);
-  // The consent line: worst-case leaves × historical per-model medians.
-  out(formatEstimate(estimateRun(plan.tasks, plan.digest, loadCorpus(join(swarmHome(), "runs")))));
-  for (const line of seats.lines) out(line);
-  // A refusal stops here and revokes any earlier pass: the marker `run` reads is
-  // written only past this point, so the same bytes are refused by `run` too.
-  if (seats.refusals.length) {
-    clearValidated(plan, args);
-    err("manifest validation failed:");
-    for (const refusal of seats.refusals) err(`  - ${seatRefusalText(refusal)}`);
-    return 1;
-  }
-  out(`resultsDir: ${plan.resultsDir}`);
-  // The gate-preview contract for named/parameterized runs: print the fully
-  // resolved document (args substituted, children expanded) LAST, so the whole
-  // tail of stdout is the JSON being approved. Every leaf's model and prompt
-  // must be visible here — that is W1's acceptance invariant.
-  if (rest.includes("--resolved")) {
-    out("resolved manifest:");
-    out(JSON.stringify(effectivePlanDoc(plan), null, 2));
-  }
-  return markValidated(plan, args);
-}
-
 async function cmdUsage(rest = [], {
   cfg = getConfig(),
   env = process.env,
@@ -277,6 +215,8 @@ async function cmdCursorUsage(rest = [], { env = process.env, fetchImpl = global
 async function dispatch(argv) {
   const [cmd, ...rest] = argv;
   try {
+    const routed = await routeRequest(cmd, rest, { resolveManifestRef, parseArgsFlag });
+    if (routed !== null) return routed;
     switch (cmd) {
       case "models":
         return await cmdModels(rest);
@@ -293,7 +233,7 @@ async function dispatch(argv) {
       }
       case "validate": {
         if (!rest[0]) { err(USAGE); return 1; }
-        return await cmdValidate(rest);
+        return await cmdValidate(rest, { parseArgsFlag, resolveManifestRef, usageHeadroom, writeRosterErrors });
       }
       case "run": {
         if (!rest[0]) { err(USAGE); return 1; }
@@ -317,6 +257,8 @@ async function dispatch(argv) {
       }
       case "serve":
         return await cmdServe(rest, { readProviderUsage });
+      case "service":
+        return await cmdService(rest);
       case "statusline": {
         if (rest[0] !== "install") { err(USAGE); return 1; }
         const { copyFileSync, mkdirSync } = await import("node:fs");
@@ -369,7 +311,13 @@ async function dispatch(argv) {
       case "wait": {
         if (!rest[0]) { err(USAGE); return 1; }
         const { runWaitCommand } = await import("../src/wait.mjs");
-        return await runWaitCommand(rest[0], { quietWarnSecs: getConfig().quietWarnSecs, timeoutSecs: Number(getFlag("timeout", rest)) || null, out, err });
+        await refreshForReader(rest[0], err);
+        // Each poll reads a fresh copy of a WSL run.
+        const sleep = async (ms) => {
+          await new Promise((done) => setTimeout(done, ms));
+          await refreshForReader(rest[0], err);
+        };
+        return await runWaitCommand(rest[0], { quietWarnSecs: getConfig().quietWarnSecs, timeoutSecs: Number(getFlag("timeout", rest)) || null, out, err, sleep });
       }
       case "report": {
         if (!rest[0]) { err(USAGE); return 1; }

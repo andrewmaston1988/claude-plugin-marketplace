@@ -18,6 +18,7 @@ import { loopStallMs, nextStallCredit } from "./loop-stall.mjs";
 import { appendRunLog } from "../runlog-append.mjs";
 import { reapAndLog, reapLeaves } from "../reap.mjs";
 import { listProcessesAsync } from "../process-listing.mjs";
+import { hostId } from "../wsl/paths.mjs";
 
 const RATE_LIMIT_RE = /rate.?limit|429|too many requests/i;
 const EXIT_DRAIN_MS = 2000;
@@ -219,7 +220,7 @@ export function runTask(task, prompt, cfg, io, leafLog, { onTokens, onActivity, 
       return;
     }
     // Recorded so a stop (even from a later process, after this engine died) can find the tree.
-    const record = child.pid && runtime.resultsDir ? { id: task.id, pid: child.pid, startedMs: started, corr: leafEnv.CORRELATION_ID } : null;
+    const record = child.pid && runtime.resultsDir ? { id: task.id, pid: child.pid, startedMs: started, corr: leafEnv.CORRELATION_ID, host: hostId() } : null;
     // A log that cannot be written must not lose the child: the reap still has the live handle.
     const logLeaf = (fields) => {
       if (!record) return;

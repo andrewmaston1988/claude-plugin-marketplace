@@ -2,7 +2,8 @@ import { dirname } from "node:path";
 import { runResult } from "./contracts.mjs";
 import { createCodexStreamParser } from "./stream.mjs";
 import { codexModelProblem, providerConfig, readNow } from "./providers.mjs";
-import { normalizeForCompare } from "./roots.mjs";
+import { isUnderRoot, normalizeForCompare } from "./roots.mjs";
+import { git } from "./worktree.mjs";
 import { hasWriteTools } from "./manifest-task-policy.mjs";
 import { staleNotes } from "./usage.mjs";
 import { discoverCodexModels } from "./codex-app-server.mjs";
@@ -59,6 +60,12 @@ function writeGuardRootsEnv(task) {
   return paths.length ? JSON.stringify(paths) : "";
 }
 
+// The repo's absolute git common dir, or null when cwd is not inside a repo.
+function gitCommonDir(cwd) {
+  const r = git(["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd, { timeout: 10000 });
+  return r.status === 0 && r.stdout ? r.stdout : null;
+}
+
 /** Build native `codex exec --json` argv. */
 export function buildCodexInvocation(task, prompt, context = {}) {
   const cfg = providerConfig(context.config || context.cfg || {}, "codex");
@@ -82,7 +89,11 @@ export function buildCodexInvocation(task, prompt, context = {}) {
     args.push("--add-dir", dir);
     writable.add(normalizeForCompare(dir));
   }
-  for (const dir of writeTargetDirs(task)) {
+  // A linked worktree commits into the main checkout's .git, outside the cwd, so a
+  // writer needs it granted or `git commit` is refused by the sandbox.
+  const commonDir = sandbox === "read-only" || !task.cwd ? null : (context._gitCommonDir ?? gitCommonDir)(task.cwd);
+  const outsideCwd = commonDir && !isUnderRoot(commonDir, task.cwd);
+  for (const dir of [...writeTargetDirs(task), ...(outsideCwd ? [commonDir] : [])]) {
     const key = normalizeForCompare(dir);
     if (writable.has(key)) continue;
     writable.add(key);

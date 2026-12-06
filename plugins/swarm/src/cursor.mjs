@@ -36,22 +36,26 @@ function versionKey(name) {
   return ((((y * 100 + mo) * 100 + d) * 100 + h) * 100 + mi) * 100 + s;
 }
 
-/** The newest installed version's `node.exe` + `index.js`; never agent.cmd or PowerShell. */
-export function resolveCursorExecutable({ localAppData = process.env.LOCALAPPDATA, fs = nodeFs } = {}) {
-  if (!localAppData) {
+/** The newest installed version's bundled node + `index.js`; never the agent.cmd, PowerShell or bash launcher.
+ *  Windows installs under LOCALAPPDATA; Linux under XDG_DATA_HOME (default ~/.local/share). */
+export function resolveCursorExecutable({ localAppData = process.env.LOCALAPPDATA, dataHome, platform = process.platform, fs = nodeFs } = {}) {
+  const windows = platform === "win32";
+  if (windows && !localAppData) {
     throw new Error("Cursor agent not found: LOCALAPPDATA is unset — install the Cursor Agent CLI (https://cursor.com/install)");
   }
-  const versions = join(localAppData, "cursor-agent", "versions");
+  const base = windows ? localAppData : dataHome ?? (process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"));
+  const nodeName = windows ? "node.exe" : "node";
+  const versions = join(base, "cursor-agent", "versions");
   let names = [];
   try { names = fs.readdirSync(versions); } catch { /* reported below */ }
   const newest = names
     .map((name) => ({ name, key: versionKey(name) }))
-    .filter((v) => v.key !== null && fs.existsSync(join(versions, v.name, "node.exe")))
+    .filter((v) => v.key !== null && fs.existsSync(join(versions, v.name, nodeName)))
     .sort((a, b) => b.key - a.key)[0];
   if (!newest) {
     throw new Error(`Cursor agent not found under ${versions} — install the Cursor Agent CLI (https://cursor.com/install)`);
   }
-  return { node: join(versions, newest.name, "node.exe"), script: join(versions, newest.name, "index.js") };
+  return { node: join(versions, newest.name, nodeName), script: join(versions, newest.name, "index.js") };
 }
 
 /** argv after the executable. `--mode ask`, --force, --yolo, -f, -w and

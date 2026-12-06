@@ -103,7 +103,7 @@ markers with the node `ok` — it stops the merge there, and the clones after it
 
 ## Worktree names do not carry across manifests
 
-The tree is run-scoped — `<treeRoot>/<project>/<run>/<name>`, the layout the swarm README spells
+The tree is run-scoped — `<treeRoot>/<project>/<run>/<name>`, the layout the swarm docs/results-and-recovery.md spells
 out — so a later manifest naming the same worktree gets a *new* tree, and its branch
 `swarm/<name>` already exists, which fails. To put a tree on a specific branch, name it:
 `"workspace": "p3", "branch": "swarm/eco-p3"`. The engine refuses to reset a branch carrying
@@ -115,7 +115,9 @@ Set `"role": "verifier"` on a reporting leaf so `swarm validate` enforces the ve
 contract: it cannot hold `Edit`, `Write` or `NotebookEdit`, and it cannot name a `workspace`
 that a writer also occupies — including the tree a writer derives from its own id. `Bash` is
 allowed for inspecting commits, and a verifier holding it runs in its own private tree; a
-read-only one gets no tree and reads the live repo it was pointed at.
+read-only one gets no tree and reads the live repo it was pointed at (under WSL mode, a repo the
+service cloned into the distro is read through a snapshot cut at its head that carries the
+requester's uncommitted edits).
 
 A verifier that must start from another task's commits names its OWN tree, seeded exactly as
 a writer's is — it is the one `workspace` the contract allows, because no writer names it:

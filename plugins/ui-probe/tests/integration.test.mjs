@@ -420,7 +420,9 @@ test("row 11: expect_prop reads paused/currentTime and expect_count counts video
 });
 
 test("row 12: over mode all fails when the text changes mid-window and passes when the window closes first", { skip: SKIP }, async () => {
-  const late = await runTv(steps("/tv-grid.html", { key: { key: "Digit2" } }, { expect_text: { target: "#timed-text", equals: "before", over: 400, mode: "all" } }));
+  // The text changes 1000 ms after the key. A busy machine delays the expect's start by hundreds of
+  // ms, so each window keeps that much clear of the change: 200 ms closes first, 1500 ms spans it.
+  const late = await runTv(steps("/tv-grid.html", { key: { key: "Digit2" } }, { expect_text: { target: "#timed-text", equals: "before", over: 1500, mode: "all" } }));
   assert.equal(late.outcome, "failed");
   assert.equal(late.steps[2].measured, "after");
 
@@ -428,7 +430,7 @@ test("row 12: over mode all fails when the text changes mid-window and passes wh
   assert.equal(early.outcome, "passed", JSON.stringify(early.steps));
 
   // mode any keeps phase 1's rule: one matching frame is enough.
-  const any = await runTv(steps("/tv-grid.html", { key: { key: "Digit2" } }, { expect_text: { target: "#timed-text", equals: "before", over: 400, mode: "any" } }));
+  const any = await runTv(steps("/tv-grid.html", { key: { key: "Digit2" } }, { expect_text: { target: "#timed-text", equals: "before", over: 1500, mode: "any" } }));
   assert.equal(any.outcome, "passed", JSON.stringify(any.steps));
 });
 

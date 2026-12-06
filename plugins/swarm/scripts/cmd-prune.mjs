@@ -3,12 +3,11 @@
 // refused. Split out of swarm.mjs, which now just dispatches to it. The CLI-wide usage
 // text stays in swarm.mjs and is passed in, so a bare `prune` still prints the same
 // block as every other bad invocation.
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { getConfig, swarmHome } from "../src/config.mjs";
 import { readTaken } from "../src/taken.mjs";
-import { runLiveness } from "../src/runlog.mjs";
 import { writeSummary } from "../src/results.mjs";
-import { plan as planPrune, execute as executePrune, formatPrune, workCounts, blockers as pruneBlockers, isHeldBack, makeGit, runForPrune, checkoutBase } from "../src/prune.mjs";
+import { plan as planPrune, execute as executePrune, formatPrune, workCounts, blockers as pruneBlockers, isHeldBack, makeGit, runForPrune, checkoutBase, pruneRefusal } from "../src/prune.mjs";
 import { lockPath, classifyLock, gitRunning } from "../src/stale-lock.mjs";
 import { out, err } from "../src/ui.mjs";
 
@@ -20,16 +19,9 @@ export async function cmdPrune(rest, { usage }) {
   const dir = resolve(target);
   const dryRun = rest.includes("--dry-run");
   const fs = await import("node:fs");
-  // runLiveness reads "no run.log, no summary, no heartbeat" as a live run with
-  // nothing written yet — for prune that is a typo'd path, not something to refuse.
-  if (!fs.existsSync(join(dir, "run.log"))) { err(`swarm: no run at ${dir} (no run.log)`); return 1; }
   const cfg = getConfig();
-  const heartbeatMs = Math.max(50, (cfg.heartbeatSecs ?? 15) * 1000);
-  const live = runLiveness(dir, { heartbeatMs });
-  if (live.finishedMs == null && live.stoppedMs == null && live.abortedMs == null) {
-    err(`swarm: ${dir} live — swarm stop it first`);
-    return 1;
-  }
+  const refusal = pruneRefusal(dir, cfg);
+  if (refusal) { err(refusal); return 1; }
 
   const { spawnSync } = await import("node:child_process");
   // A killed run wrote no summary.json; prune must tolerate that and never invent one.

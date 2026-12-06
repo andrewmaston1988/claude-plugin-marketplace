@@ -247,7 +247,7 @@ export function formatKeptWorktrees(worktreesKept, { resultsDir, engine } = {}) 
     // A shared chain's branch carries several leaves' commits — name them, so
     // the session merging it knows whose work is on there.
     const chain = wt.taskIds?.length > 1 ? ` ${dim(`(${wt.taskIds.join(" → ")})`)}` : "";
-    lines.push(`  ${bold(wt.name)}: ${magenta(wt.branch)} at ${wt.path}${chain}`);
+    lines.push(`  ${bold(wt.name)}: ${magenta(wt.branch)} at ${wt.path}${wt.host ? ` on ${wt.host}` : ""}${chain}`);
     // A writer's tree with edits outside git history: loud, with the counts a merge needs.
     const u = wt.uncommitted;
     if (u?.files === null || u?.files > 0) {

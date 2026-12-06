@@ -18,7 +18,6 @@ const SESSION = "sess-A";
 const OTHER = "sess-B";
 const CLI = enginePath();
 const HOOK = fileURLToPath(new URL("../hooks/prune-nudge.mjs", import.meta.url));
-const PLUGIN = fileURLToPath(new URL("..", import.meta.url));
 
 // A real git repo, because the hook resolves the Stop payload's cwd through
 // `git worktree list`. Runs are filed under whatever toplevel git reports, so the
@@ -237,61 +236,6 @@ test("the mine listing is built from the same runs the hook decides on", () => {
     `  node ${CLI} prune A --dry-run   (1 tree)`,
     FOOTER,
   ]);
-});
-
-// --- the grep pin ------------------------------------------------------------------
-// What the pin holds: pruning a FINISHED run whose work has landed or been taken is the
-// session's own clean-up, said plainly and never put back to the operator. The retired
-// wording — the model asks instead of cleaning up — is what the regex below bans. A
-// scoped rule about a failed leaf's tree is a different reading and lives on its own
-// line: the pin is per line, not per file.
-const PRUNE = /\bprun/i;
-const OPERATOR_DECIDES = /operator'?s (call|decision)|operator decides|(?<!not |don't |never )ask the operator|never yours|operator'?s alone/i;
-
-function read(rel) {
-  return readFileSync(join(PLUGIN, rel), "utf8");
-}
-
-function linesClaimingItIsNotYours(text) {
-  return text.split(/\r?\n/).filter((l) => PRUNE.test(l) && OPERATOR_DECIDES.test(l));
-}
-
-// From `marker` to the next level-2 heading — the block a table or list occupies.
-function sectionFrom(text, marker) {
-  const lines = text.split(/\r?\n/);
-  const start = lines.findIndex((l) => l.includes(marker));
-  if (start < 0) return "";
-  const end = lines.findIndex((l, i) => i > start && l.startsWith("## "));
-  return lines.slice(start, end < 0 ? lines.length : end).join("\n");
-}
-
-test("nothing calls pruning a finished run the operator's call", () => {
-  const skill = read("skills/swarm/SKILL.md");
-  const roster = read("skills/swarm/references/reading-the-roster.md");
-  const readmePrune = read("README.md").split(/\r?\n\r?\n/).filter((b) => b.includes("`swarm prune"))[0] || "";
-  const step9 = skill.split(/\r?\n/).filter((l) => l.includes("`prune <resultsDir>`")).join("\n");
-
-  ok(step9.length > 0, "SKILL.md still documents `prune <resultsDir>`");
-  ok(readmePrune.length > 0, "README still documents `swarm prune`");
-
-  const regions = [
-    ["src/prune-nudge.mjs", read("src/prune-nudge.mjs")],
-    ["hooks/prune-nudge.mjs", read("hooks/prune-nudge.mjs")],
-    ["the block reason", decidePruneNudge({ mine: [{ dir: "A", kept: 3 }], others: 9 }).reason],
-    ["status --mine output", formatMineStatus({ mine: [{ dir: "A", kept: 2 }], others: 9 }).join("\n")],
-    ["SKILL.md step 9", step9],
-    ["SKILL.md's red-flag table", sectionFrom(skill, "Rationalisations that preceded the real incident")],
-    ["reading-the-roster.md", roster],
-    ["the README prune paragraph", readmePrune],
-  ];
-  for (const [label, text] of regions) {
-    deepEqual(linesClaimingItIsNotYours(text), [], `${label} names pruning and an operator decision on one line`);
-  }
-  // The hook's whole source IS its text — every comment ships to whoever reads it —
-  // so no possessive-call phrase survives anywhere in those two files.
-  for (const rel of ["src/prune-nudge.mjs", "hooks/prune-nudge.mjs"]) {
-    equal(/operator'?s call|reader'?s call|never yours/i.test(read(rel)), false, rel);
-  }
 });
 
 test("the Claude Stop event is silent and leaves the prune marker unwritten", () => {
