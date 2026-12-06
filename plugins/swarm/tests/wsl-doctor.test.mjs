@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { deepEqual, equal, ok } from "node:assert/strict";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { defaultProbes, runDoctor } from "../src/wsl/doctor.mjs";
+import { automountDisabled, defaultProbes, runDoctor } from "../src/wsl/doctor.mjs";
 import { loadConfig } from "../src/config.mjs";
 import { pluginIdentity } from "../src/wsl/plugin-copy.mjs";
 import { fileURLToPath } from "node:url";
@@ -29,6 +29,7 @@ function rig(overrides = {}) {
     cloneRootExt4: pass,
     treeRootExt4: pass,
     mountRoot: pass,
+    automountOff: pass,
     overridesResolve: pass,
     ...overrides,
   };
@@ -62,9 +63,42 @@ test("a passing rig reports every check ok", async () => {
     "clone-root-ext4",
     "tree-root-ext4",
     "mount-root",
+    "automount-off",
     "overrides-resolve",
   ]);
   ok(results.every((r) => r.ok));
+});
+
+test("automountDisabled is true only for [automount] enabled=false", () => {
+  equal(automountDisabled("[automount]\nenabled=false\n"), true);
+  equal(automountDisabled("[automount]\r\nenabled = False # sandbox\r\n"), true);
+  equal(automountDisabled("[automount]\nenabled=true\n"), false);
+  equal(automountDisabled("[boot]\nenabled=false\n"), false);
+  equal(automountDisabled("[automount]\n# enabled=false\n"), false);
+  equal(automountDisabled(""), false);
+});
+
+test("automount-off reads /etc/wsl.conf in the distro and reports either state as ok", async () => {
+  const cfg = { ...loadConfig(), wsl: { distro: "my-distro" } };
+  const wslConf = (text) => {
+    const scripts = [];
+    const wsl = (_distro, script) => {
+      scripts.push(script);
+      return { status: 0, stdout: script.includes("/etc/wsl.conf") ? text : "", stderr: "" };
+    };
+    return { wsl, scripts };
+  };
+
+  const off = wslConf("[automount]\nenabled = false\n");
+  const offVerdict = await defaultProbes(cfg, { wsl: off.wsl }).automountOff();
+  equal(offVerdict.ok, true);
+  ok(offVerdict.detail.startsWith("automount is off"), offVerdict.detail);
+  ok(off.scripts.some((s) => s.includes("/etc/wsl.conf")), off.scripts.join("\n"));
+
+  const on = wslConf("[boot]\nsystemd=true\n");
+  const onVerdict = await defaultProbes(cfg, { wsl: on.wsl }).automountOff();
+  equal(onVerdict.ok, true);
+  ok(onVerdict.detail.startsWith("automount is on"), onVerdict.detail);
 });
 
 test("mount-root checks that the distro mounts /mnt/c", async () => {
