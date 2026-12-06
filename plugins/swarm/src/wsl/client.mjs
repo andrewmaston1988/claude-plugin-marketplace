@@ -1,6 +1,7 @@
 // The Windows side of the WSL swarm service: sends an engine subcommand to the service in the
 // distro, streams its output back with paths translated, and keeps the distro up for a run.
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -60,9 +61,8 @@ function launch(spawnImpl, args, options, onError = () => {}) {
 
 function captureRepos(cmd, ref, args, cwd) {
   const dirs = collectLogicalRepos(ref.path, args, cwd, { fromRegistry: ref.source !== "path" });
-  return dirs.map((dir) => (cmd === "run"
-    ? captureRepo(dir)
-    : { ...captureRepo(dir, { capBytes: Infinity }), snapshot: null }));
+  const runId = cmd === "run" ? randomUUID() : null;
+  return dirs.map((dir) => captureRepo(dir, runId));
 }
 
 async function* lines(body) {

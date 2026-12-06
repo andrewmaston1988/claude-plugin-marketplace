@@ -1,24 +1,16 @@
 // Service-side clones of the requester's repos, and the detached snapshot trees built on them.
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { SNAPSHOT_REF_PREFIX } from "./capture.mjs";
 import { winToWsl } from "./paths.mjs";
 
 const REMOTE = "swarm-logical";
-const REMEDY_APPLY = "— commit or stash those changes on Windows, or retry the run";
-const REMEDY_ENTRY = "— remove or rename that file in your checkout";
 
 export class ForeignClone extends Error {
   constructor(message) {
     super(message);
     this.name = "ForeignClone";
-  }
-}
-
-export class SnapshotApplyFailed extends Error {
-  constructor(message) {
-    super(message);
-    this.name = "SnapshotApplyFailed";
   }
 }
 
@@ -93,72 +85,17 @@ export function syncClone(physical, head) {
   }
 }
 
-function namedFiles(stderr) {
-  const names = [];
-  for (const line of stderr.split(/\r?\n/)) {
-    const m = /^error: patch failed: (.+):\d+$/.exec(line)
-      ?? /^error: (.+): (?:patch does not apply|does not exist in index|already exists in working directory|No such file or directory)$/.exec(line);
-    if (m && !names.includes(m[1])) names.push(m[1]);
-  }
-  return names;
-}
-
-function applyDiff(dir, head, diff) {
-  const r = runGit(["apply", "--binary"], { cwd: dir, input: Buffer.from(diff, "base64") });
-  if (r.error || r.status !== 0) {
-    const stderr = (r.stderr || r.error?.message || "").trim();
-    throw new SnapshotApplyFailed(`snapshot does not apply to ${head} (${namedFiles(stderr).join(", ") || "files not named by git"}): ${stderr} ${REMEDY_APPLY}`);
-  }
-}
-
-function confinedTarget(dir, path) {
-  const root = resolve(dir);
-  const abs = resolve(root, path);
-  const rel = relative(root, abs);
-  if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
-    throw new SnapshotApplyFailed(`untracked ${path} would be written outside the snapshot tree ${REMEDY_ENTRY}`);
-  }
-  let cur = root;
-  for (const part of rel.split(sep)) {
-    cur = join(cur, part);
-    if (lstatSync(cur, { throwIfNoEntry: false })?.isSymbolicLink()) {
-      throw new SnapshotApplyFailed(`untracked ${path} is reached through a symlink in the snapshot tree ${REMEDY_ENTRY}`);
-    }
-  }
-  return abs;
-}
-
-function writeUntracked(dir, { path, mode, data }) {
-  const abs = confinedTarget(dir, path);
-  const bytes = Buffer.from(data, "base64");
-  try {
-    mkdirSync(dirname(abs), { recursive: true });
-    if ((mode & 0o170000) === 0o120000) {
-      symlinkSync(bytes.toString("utf8"), abs);
-    } else {
-      writeFileSync(abs, bytes);
-      chmodSync(abs, mode & 0o777);
-    }
-  } catch (e) {
-    throw new SnapshotApplyFailed(`could not write untracked ${path} into the snapshot: ${e.message} ${REMEDY_ENTRY}`);
-  }
-}
-
 export function buildSnapshot(physical, head, snapshot, dir, { git = runGit } = {}) {
   if (lstatSync(dir, { throwIfNoEntry: false })) throw new Error(`snapshot directory ${dir} already exists; choose a path that does not exist`);
-  mkdirSync(dirname(dir), { recursive: true });
-  gitOrThrow(git, physical, ["worktree", "add", "--detach", dir, head], { env: lfsEnv() });
-  try {
-    if (snapshot?.diff) applyDiff(dir, head, snapshot.diff);
-    for (const f of snapshot?.untracked ?? []) writeUntracked(dir, f);
-  } catch (e) {
-    try {
-      removeSnapshot(physical, dir);
-    } catch {
-      // The apply error is the one to report; a failed cleanup must not replace it.
+  if (snapshot !== null) {
+    if (typeof snapshot !== "string" || !snapshot.startsWith(SNAPSHOT_REF_PREFIX)) {
+      throw new Error("invalid snapshot ref");
     }
-    throw e;
+    gitOrThrow(git, physical, ["check-ref-format", snapshot]);
+    gitOrThrow(git, physical, ["fetch", "--no-tags", "--no-write-fetch-head", REMOTE, `${snapshot}:${snapshot}`], { env: lfsEnv() });
   }
+  mkdirSync(dirname(dir), { recursive: true });
+  gitOrThrow(git, physical, ["worktree", "add", "--detach", dir, snapshot ?? head], { env: lfsEnv() });
   return dir;
 }
 
