@@ -2,7 +2,7 @@ import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { deepEqual, equal, match, ok } from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { handleExec } from "../src/wsl/exec.mjs";
@@ -119,6 +119,30 @@ test("different Windows configs derive to different files, each holding its own 
   const stableRoots = (file) => JSON.parse(readFileSync(file, "utf8")).allowedRoots.filter((path) => !path.startsWith(snapshotRoot));
   deepEqual(stableRoots(a), [f.base, realpathSync(f.clonePath)]);
   deepEqual(stableRoots(b), [f.base, realpathSync(f.clonePath), "/another/root"]);
+});
+
+test("a request sweeps derived configs untouched for over a week and keeps newer ones", async () => {
+  const f = fixture();
+  const dir = join(homedir(), ".swarm-service");
+  mkdirSync(dir, { recursive: true });
+  const day = 24 * 60 * 60 * 1000;
+  const aged = (name, days) => {
+    const file = join(dir, name);
+    writeFileSync(file, "{}");
+    const when = new Date(Date.now() - days * day);
+    utimesSync(file, when, when);
+    return file;
+  };
+  const stale = aged("config-00000000000000aa.json", 8);
+  const recent = aged("config-00000000000000bb.json", 6);
+  const unrelated = aged("manifest-notes.json", 30);
+
+  const r = await call(f, { cmd: "validate", stub: 'console.log("ok");' });
+
+  equal(r.code, 0, JSON.stringify(r.lines));
+  ok(!existsSync(stale), "a config untouched for 8 days survived the sweep");
+  ok(existsSync(recent), "a config touched 6 days ago was swept");
+  ok(existsSync(unrelated), "a file that is not a derived config was swept");
 });
 
 test("a command the service does not forward is refused without spawning an engine", async () => {

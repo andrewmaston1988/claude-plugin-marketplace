@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { stopPath } from "../results.mjs";
 import { isWindowsPath, wslToWin } from "./paths.mjs";
-import { readWslRecord } from "./push-back.mjs";
+import { readWslRecord } from "../wsl-record.mjs";
 import { SERVICE_DIR } from "./request-repos.mjs";
 
 export const serviceRunsRoot = () => join(homedir(), SERVICE_DIR, "runs");

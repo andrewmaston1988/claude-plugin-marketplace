@@ -9,7 +9,7 @@ import { handleExec } from "../../src/wsl/exec.mjs";
 import { captureRepo } from "../../src/wsl/capture.mjs";
 import { ensureClone } from "../../src/wsl/repos.mjs";
 import { hostId } from "../../src/wsl/paths.mjs";
-import { writeWslRecord } from "../../src/wsl/push-back.mjs";
+import { writeWslRecord } from "../../src/wsl-record.mjs";
 import { serviceRunDir, serviceRunsRoot } from "../../src/wsl/run-dirs.mjs";
 import { markValidated } from "../../src/validated.mjs";
 import { runScopeKey } from "../../src/worktree.mjs";

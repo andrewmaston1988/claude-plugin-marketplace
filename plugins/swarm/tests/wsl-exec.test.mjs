@@ -7,7 +7,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import { handleExec } from "../src/wsl/exec.mjs";
 import { hostId } from "../src/wsl/paths.mjs";
-import { readWslRecord, writeWslRecord } from "../src/wsl/push-back.mjs";
+import { readWslRecord, writeWslRecord } from "../src/wsl-record.mjs";
 import { runScopeKey } from "../src/worktree.mjs";
 import { askFixture, call, fixture, git, refOf, same, text, toLocal } from "./helpers/wsl-exec-fixture.mjs";
 

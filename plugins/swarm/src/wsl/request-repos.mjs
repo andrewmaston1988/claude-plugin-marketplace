@@ -9,7 +9,7 @@ import { defaultProviderRegistry } from "../default-providers.mjs";
 import { isUnderRoot } from "../roots.mjs";
 import { listTreeRecords } from "../worktree.mjs";
 import { expandHome, isWindowsPath } from "./paths.mjs";
-import { readWslRecord } from "./push-back.mjs";
+import { WSL_RECORD, readWslRecord } from "../wsl-record.mjs";
 import { buildSnapshot, ensureClone, removeSnapshot } from "./repos.mjs";
 
 export const SERVICE_DIR = ".swarm-service";
@@ -152,7 +152,7 @@ export function checkRecordedPaths(entries, { settings, inPlace }) {
 export function recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace }) {
   const rec = readWslRecord(resultsDir);
   if (!rec || !Array.isArray(rec.pathMap)) {
-    throw new Error(`swarm: ${cmd} needs a run made through the WSL service — no ${join(resultsDir, "wsl.json")}; run it from Windows with WSL mode on`);
+    throw new Error(`swarm: ${cmd} needs a run made through the WSL service — no ${join(resultsDir, WSL_RECORD)}; run it from Windows with WSL mode on`);
   }
   const repos = rec.pathMap.map((entry) => ({ ...entry, logical: logicalRepoPath(entry.logical) }));
   checkRepoRefs(repos, git);

@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hostId } from "../src/wsl/paths.mjs";
-import { readWslRecord, writeWslRecord } from "../src/wsl/push-back.mjs";
+import { readWslRecord, writeWslRecord } from "../src/wsl-record.mjs";
 import { runScopeKey } from "../src/worktree.mjs";
 import { call, fixture, git, refOf, text } from "./helpers/wsl-exec-fixture.mjs";
 

@@ -2,7 +2,7 @@
 // the engine inside the distro against them, and streams its output and branch locations.
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import { loadConfig, swarmHome, wslSettings } from "../config.mjs";
@@ -18,7 +18,7 @@ import { hostId, winToWsl } from "./paths.mjs";
 import { outboundRunPayload } from "./service.mjs";
 import { createPathTranslator, resolveRequester, stageManifest } from "./translate.mjs";
 import { syncPluginCopy } from "./plugin-copy.mjs";
-import { readWslRecord, writeWslRecord } from "./push-back.mjs";
+import { readWslRecord, writeWslRecord } from "../wsl-record.mjs";
 import { FORWARDED } from "./route.mjs";
 import { cloneIdentity, runGit } from "./repos.mjs";
 import { serviceRunDir, serviceRunsRoot } from "./run-dirs.mjs";
@@ -31,14 +31,33 @@ const WATCH_LINE = /^(watch:\s+node )(.+?) status (.+) --watch$/;
 
 const STOP_REWRITE_MS = 2000;
 
+// A detached engine re-reads its config at any point in its run, so only a config untouched for longer
+// than any run lasts is swept. Each write renames over the file, which renews a reused config's age.
+export const DERIVED_CONFIG_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const DERIVED_CONFIG = /^config-[0-9a-f]{16}.json$/;
+
 // A config's file is named by its content, so concurrent requests with different configs never share
-// one and identical configs share one. Nothing removes it: a detached engine may read it later.
+// one and identical configs share one. It can carry the dashboard token, so stale ones are swept.
 function writeDerivedConfigByContent(cfg) {
+  const dir = join(homedir(), SERVICE_DIR);
   const hash = createHash("sha256").update(JSON.stringify(cfg)).digest("hex").slice(0, 16);
-  const path = join(homedir(), SERVICE_DIR, `config-${hash}.json`);
+  const path = join(dir, `config-${hash}.json`);
   const staged = writeDerivedConfig(cfg, `${path}.${randomUUID().slice(0, 8)}.tmp`);
   renameSync(staged, path);
+  sweepDerivedConfigs(dir, Date.now() - DERIVED_CONFIG_RETENTION_MS);
   return path;
+}
+
+function sweepDerivedConfigs(dir, cutoff) {
+  for (const name of readdirSync(dir)) {
+    if (!DERIVED_CONFIG.test(name)) continue;
+    const file = join(dir, name);
+    try {
+      if (statSync(file).mtimeMs < cutoff) rmSync(file, { force: true });
+    } catch {
+      // Another request swept or rewrote it first.
+    }
+  }
 }
 
 // Whether an engine stderr line says the claim on the run dir is held by a live engine: matches the

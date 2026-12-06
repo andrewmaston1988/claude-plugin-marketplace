@@ -5,7 +5,7 @@ import { wslSettings } from "../config.mjs";
 import { readEngineLock } from "../engine-lock.mjs";
 import { readManifestJson } from "../manifest.mjs";
 import { resolveRef } from "../registry.mjs";
-import { readWslRecord } from "./push-back.mjs";
+import { readWslRecord } from "../wsl-record.mjs";
 
 export const FORWARDED = new Set(["validate", "run", "ask", "prune", "models", "quota", "usage", "mcp", "plugins"]);
 

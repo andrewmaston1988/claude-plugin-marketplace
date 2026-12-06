@@ -112,7 +112,7 @@ export function defaultProbes(cfg, { wsl = (distro, script) => runInDistro(distr
     const port = settings.port;
     let res;
     try {
-      res = await fetchImpl(`http://127.0.0.1:${port}/v1/health`, {
+      res = await fetchImpl(`http://127.0.0.1:${port}/${PROTOCOL}/health`, {
         headers: { authorization: `Bearer ${token}` },
         signal: AbortSignal.timeout(5000),
       });

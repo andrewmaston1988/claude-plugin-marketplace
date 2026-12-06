@@ -7,6 +7,7 @@ import { gradeFooter, renderStatus as renderRunStatus, formatKeptWorktrees } fro
 import { runLiveness } from "./runlog.mjs";
 import { enginePath } from "./config.mjs";
 import { appendRunLog } from "./runlog-append.mjs";
+import { readWslRecord } from "./wsl-record.mjs";
 
 export { appendRunLog };
 
@@ -247,10 +248,11 @@ export {
   truncationLines,
 } from "./results-render.mjs";
 
-// The host a WSL run's trees live on, from its wsl.json, or null for a run made on this machine.
+// The host a WSL run's trees live on, from its record, or null for a run made on this machine.
+// An unreadable record lists the trees without a host rather than failing the listing.
 function wslRunHost(dir) {
   try {
-    const host = JSON.parse(readFileSync(join(dir, "wsl.json"), "utf8"))?.host;
+    const host = readWslRecord(dir)?.host;
     return typeof host === "string" && host ? host : null;
   } catch {
     return null;

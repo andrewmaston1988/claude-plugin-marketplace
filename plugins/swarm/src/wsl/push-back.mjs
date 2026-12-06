@@ -1,31 +1,10 @@
 // Fetches completed run branches into the requester's repo.
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { writeAtomic } from "../config.mjs";
 import { winToWsl, wslToWin } from "./paths.mjs";
 import { gitRemoteUrl, runRemoteGit } from "./remote.mjs";
 import { runGit } from "./repos.mjs";
 
-const WSL_RECORD = "wsl.json";
 const FETCH_REFLOG = "swarm: fetch from WSL";
-
-export function readWslRecord(resultsDir) {
-  const file = join(resolve(resultsDir), WSL_RECORD);
-  let rec;
-  try {
-    rec = JSON.parse(readFileSync(file, "utf8"));
-  } catch (err) {
-    if (err.code === "ENOENT") return null;
-    throw new Error(`${file} is unreadable (${err.message}) — fix or delete it`);
-  }
-  if (rec === null || typeof rec !== "object" || Array.isArray(rec)) throw new Error(`${file} is not a WSL record — fix or delete it`);
-  return rec;
-}
-
-export function writeWslRecord(resultsDir, rec) {
-  writeAtomic(join(resolve(resultsDir), WSL_RECORD), rec);
-}
 
 function refSha(cwd, ref) {
   const result = runGit(["rev-parse", "--verify", "-q", ref], { cwd });

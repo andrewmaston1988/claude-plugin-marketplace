@@ -12,7 +12,7 @@ import { stopRunOnSigterm } from "../src/wsl/exec.mjs";
 import { stopPath } from "../src/results.mjs";
 import { askFixture, call, fixture, pushFixture, text } from "./helpers/wsl-exec-fixture.mjs";
 import { hostId } from "../src/wsl/paths.mjs";
-import { readWslRecord, writeWslRecord } from "../src/wsl/push-back.mjs";
+import { readWslRecord, writeWslRecord } from "../src/wsl-record.mjs";
 
 test("SIGTERM after the engine names its results directory writes that run's stop file", () => {
   const dir = mkdtempSync(join(tmpdir(), "swarm-wsl-exec-stop-"));

@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { routeRequest } from "../src/wsl/client.mjs";
-import { writeWslRecord } from "../src/wsl/push-back.mjs";
+import { writeWslRecord } from "../src/wsl-record.mjs";
 import { winToWsl } from "../src/wsl/paths.mjs";
 import { startService } from "../src/wsl/service.mjs";
 

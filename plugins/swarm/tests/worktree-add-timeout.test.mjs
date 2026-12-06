@@ -192,7 +192,7 @@ test("a stop request aborts the add instead of waiting out its budget", { timeou
     ok(out.cancelled, "a stopped add reports itself cancelled");
     equal(out.attempts, 1, "a stop is not retried");
     ok(Date.now() - started < 10000, `the add did not run out its 30s budget: ${Date.now() - started}ms`);
-  } finally { rmSync(dir, { recursive: true, force: true }); for (const d of [results, hooks, repo]) removeEventually(d); }
+  } finally { for (const d of [dir, results, hooks, repo]) removeEventually(d); }
 });
 
 test("a clear that fails still reports the timed-out attempt", { timeout: 60000 }, async () => {
@@ -217,7 +217,7 @@ test("a clear that fails still reports the timed-out attempt", { timeout: 60000 
     ok(/has content/.test(error.message), error.message);
     ok(/timed out after 1\.5s/.test(error.message), `the timeout that led to it is still named: ${error.message}`);
     ok(/the timed-out attempt said: Preparing worktree/.test(error.message), `its own output survives the clear's failure: ${error.message}`);
-  } finally { rmSync(dir, { recursive: true, force: true }); for (const d of [results, hooks, repo]) removeEventually(d); }
+  } finally { for (const d of [dir, results, hooks, repo]) removeEventually(d); }
 });
 
 test("an old 0-byte lock and the half-made tree are cleared before the retry", { timeout: 60000 }, async () => {

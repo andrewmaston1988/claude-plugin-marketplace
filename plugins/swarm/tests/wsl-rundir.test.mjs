@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { call, fixture } from "./helpers/wsl-exec-fixture.mjs";
 import { stopPath } from "../src/results.mjs";
 import { readRun } from "../src/runlog.mjs";
-import { readWslRecord, writeWslRecord } from "../src/wsl/push-back.mjs";
+import { readWslRecord, writeWslRecord } from "../src/wsl-record.mjs";
 import { MIRROR_MARK, mirrorRuns, stopMirroredRun } from "../src/wsl/run-mirror.mjs";
 import { serviceRunDir, serviceRunsRoot } from "../src/wsl/run-dirs.mjs";
 import { startService } from "../src/wsl/service.mjs";

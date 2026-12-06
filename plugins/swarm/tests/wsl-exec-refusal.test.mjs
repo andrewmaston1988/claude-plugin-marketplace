@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { lockRefusal } from "../src/engine-lock.mjs";
 import { spawnEngine } from "../src/wsl/exec.mjs";
-import { readWslRecord } from "../src/wsl/push-back.mjs";
+import { readWslRecord } from "../src/wsl-record.mjs";
 import { runScopeKey } from "../src/worktree.mjs";
 import { askFixture, call, fixture, refOf, text } from "./helpers/wsl-exec-fixture.mjs";
 
