@@ -215,7 +215,6 @@ test("a repo used in place is never pushed back to or pruned", async () => {
 
   equal(run.code, 0, JSON.stringify(run.lines));
   ok(refOf(f.logical, leaf), "the stub's own commit is in the repo");
-  equal(text(run.lines, "out").filter((l) => l.includes("pushed")).length, 0);
   equal(text(run.lines, "err").length, 0, JSON.stringify(run.lines));
   const rec = readWslRecord(f.resultsDir);
   equal(run.lines.some((message) => message.git), false);
@@ -227,5 +226,4 @@ test("a repo used in place is never pushed back to or pruned", async () => {
 
   equal(prune.code, 0, JSON.stringify(prune.lines));
   ok(refOf(f.logical, leaf), "prune deleted a branch from the requester's own repo");
-  equal(text(prune.lines, "out").filter((l) => l.includes("deleted")).length, 0);
 });

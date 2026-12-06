@@ -344,6 +344,8 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
         dropSnapshots(created, () => {});
         return code;
       }
+      // The finished run's trees now reference these snapshots: a failure below must not drop them.
+      created = [];
       const previous = started ? started.previous : readWslRecord(resultsDir);
       rec = { ...previous, pathMap: entries };
       const stale = (previous?.pathMap ?? []).filter((e) => !entries.some((n) => n.snapshot === e.snapshot));
@@ -357,7 +359,6 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
         }
       });
       retireSnapshots(resultsDir, entries, trusted, (e) => say("err", `swarm: ${e.message}`));
-      created = [];
     }
     if (cmd === "run" || cmd === "ask") {
       rec.host = hostId();

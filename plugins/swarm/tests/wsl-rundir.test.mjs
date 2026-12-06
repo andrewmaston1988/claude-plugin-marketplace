@@ -18,6 +18,11 @@ const TOKEN = "rundir-test-token";
 const serve = (runsRoot) => startService({ port: 0, cloneRoot: mkdtempSync(join(tmpdir(), "swarm-rundir-clones-")), runsRoot, readToken: () => TOKEN, version: "0.1.0", execImpl: async () => 0 });
 const baseOf = (server) => `http://127.0.0.1:${server.address().port}/v1`;
 const close = (server) => new Promise((resolve) => server.close(resolve));
+// A fresh service runs root and a requester run dir that does not exist yet.
+const runDirs = () => ({
+  runsRoot: mkdtempSync(join(tmpdir(), "swarm-rundir-runs-")),
+  requesterDir: join(mkdtempSync(join(tmpdir(), "swarm-rundir-req-")), "sweep-1"),
+});
 
 // A fetch that counts the run files it downloads, so an unchanged file can be shown not to move.
 function countingFetch() {
@@ -100,8 +105,7 @@ test("a forwarded run is filed on the service's disk and reaches the requester o
 });
 
 test("the mirror fetches only files that changed, and drops files the service no longer lists", async () => {
-  const runsRoot = mkdtempSync(join(tmpdir(), "swarm-rundir-runs-"));
-  const requesterDir = join(mkdtempSync(join(tmpdir(), "swarm-rundir-req-")), "sweep-1");
+  const { runsRoot, requesterDir } = runDirs();
   const dir = serviceRun(runsRoot, requesterDir);
   writeFileSync(join(dir, "results", "gone.json"), "{}");
   const server = await serve(runsRoot);
@@ -127,8 +131,7 @@ test("the mirror fetches only files that changed, and drops files the service no
 });
 
 test("a dir holding a local run is never overwritten by a mirror", async () => {
-  const runsRoot = mkdtempSync(join(tmpdir(), "swarm-rundir-runs-"));
-  const requesterDir = join(mkdtempSync(join(tmpdir(), "swarm-rundir-req-")), "sweep-1");
+  const { runsRoot, requesterDir } = runDirs();
   serviceRun(runsRoot, requesterDir);
   mkdirSync(requesterDir);
   writeFileSync(join(requesterDir, "run.log"), "local\n");
@@ -146,8 +149,7 @@ test("a dir holding a local run is never overwritten by a mirror", async () => {
 });
 
 test("run endpoints need the token and never serve outside a run dir", async () => {
-  const runsRoot = mkdtempSync(join(tmpdir(), "swarm-rundir-runs-"));
-  const requesterDir = join(mkdtempSync(join(tmpdir(), "swarm-rundir-req-")), "sweep-1");
+  const { runsRoot, requesterDir } = runDirs();
   const dir = serviceRun(runsRoot, requesterDir);
   writeFileSync(join(runsRoot, "secret.txt"), "secret");
   const [key, name] = dir.slice(runsRoot.length + 1).split(/[\\/]/);
@@ -167,8 +169,7 @@ test("run endpoints need the token and never serve outside a run dir", async () 
 });
 
 test("a stop of a mirrored run reaches the engine's own run dir", async () => {
-  const runsRoot = mkdtempSync(join(tmpdir(), "swarm-rundir-runs-"));
-  const requesterDir = join(mkdtempSync(join(tmpdir(), "swarm-rundir-req-")), "sweep-1");
+  const { runsRoot, requesterDir } = runDirs();
   const dir = serviceRun(runsRoot, requesterDir);
   const server = await serve(runsRoot);
   try {

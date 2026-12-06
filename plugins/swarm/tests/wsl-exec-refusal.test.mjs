@@ -1,11 +1,10 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
-import { deepEqual, equal, match, ok } from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { equal, match, ok } from "node:assert/strict";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { lockRefusal } from "../src/engine-lock.mjs";
 import { spawnEngine } from "../src/wsl/exec.mjs";
-import { readWslRecord } from "../src/wsl-record.mjs";
 import { runScopeKey } from "../src/worktree.mjs";
 import { askFixture, call, fixture, refOf, text } from "./helpers/wsl-exec-fixture.mjs";
 
@@ -20,7 +19,7 @@ test("second run of a locked run dir passes the refusal through and pushes nothi
 
   equal(code, 1);
   match(text(lines, "err").join("\n"), /locked by pid 4242/);
-  deepEqual(readWslRecord(f.resultsDir)?.pushed ?? {}, {});
+  equal(lines.some((message) => message.git), false);
   equal(refOf(f.logical, `swarm/${runScopeKey(f.resultsDir)}/leaf`), null);
 });
 
@@ -35,7 +34,7 @@ test("an ask refused for a live engine pushes nothing and leaves wsl.json unchan
   equal(code, 1);
   match(text(lines, "err").join("\n"), /already has a live engine/);
   equal(refOf(f.logical, leaf), null);
-  equal(text(lines, "out").filter((l) => l.includes("pushed")).length, 0);
+  equal(lines.some((message) => message.git), false);
   equal(readFileSync(join(f.resultsDir, "wsl.json"), "utf8"), before);
 });
 
@@ -50,7 +49,7 @@ test("an ask refused for a live engine on another host pushes nothing and leaves
   equal(code, 1);
   match(text(lines, "err").join("\n"), /already has a live engine \(pid 4242 on win32:HOST\)/);
   equal(refOf(f.logical, leaf), null);
-  equal(text(lines, "out").filter((l) => l.includes("pushed")).length, 0);
+  equal(lines.some((message) => message.git), false);
   equal(readFileSync(join(f.resultsDir, "wsl.json"), "utf8"), before);
 });
 
@@ -77,6 +76,22 @@ test("a run refused for a live engine leaves wsl.json and the earlier snapshots 
   equal(readFileSync(join(f.resultsDir, "wsl.json"), "utf8"), before);
   ok(existsSync(earlier), "the earlier snapshot was removed");
   ok(created !== earlier && !existsSync(created), "the refused run's snapshot was left behind");
+});
+
+test("a finished run whose wsl.json is unreadable keeps its snapshot", async () => {
+  const f = fixture();
+  mkdirSync(f.resultsDir, { recursive: true });
+  writeFileSync(join(f.resultsDir, "wsl.json"), "{not json");
+
+  let snapshot;
+  const { code, lines } = await call(f, {
+    cmd: "run", argv: ["m.json"], stub: `console.log("resultsDir: " + ${JSON.stringify(f.resultsDir)});`,
+    seams: { spawnEngine: (spec, onLine) => { snapshot = spec.cwd; return spawnEngine(spec, onLine); } },
+  });
+
+  equal(code, 1);
+  match(text(lines, "err").join("\n"), /unreadable/);
+  ok(existsSync(snapshot), "the finished run's snapshot was dropped");
 });
 
 test("an ask that fails for another reason still announces its Git branches", async () => {
