@@ -12,7 +12,7 @@ import {
   renderProvenance, stopPath, recordedSessionRecords,
 } from "./results.mjs";
 import { formatEstimate } from "./estimate.mjs";
-import { cacheHit, cachedClosure, reusable } from "./task-key.mjs";
+import { cacheHit, cachedClosure } from "./task-key.mjs";
 import { childId } from "./leaf-ids.mjs";
 import { addTokens, emptyTokens } from "./stream.mjs";
 import { defaultProviderRegistry } from "./default-providers.mjs";
@@ -28,6 +28,7 @@ import { createLivePaint } from "./scheduler/live-paint.mjs";
 import { createHeartbeatTick } from "./scheduler/heartbeat-tick.mjs";
 import { createDeterministicSteps } from "./scheduler/deterministic-steps.mjs";
 import { createLaunch } from "./scheduler/launch.mjs";
+import { priorOk } from "./scheduler/finished-leaf.mjs";
 import { releaseEngine } from "./engine-lock.mjs";
 import { holdNote } from "./usage.mjs";
 
@@ -138,21 +139,10 @@ export async function runPlan(plan, cfg, io = makeDefaultIo(), {
   // Preflights must see composed leaves too — a manifest node's children are
   // known statically even though they splice in at run time.
   const leafView = tasks.flatMap((t) => (t.childPlan ? t.childPlan.tasks.map((c) => ({ ...c, id: childId(t.id, c.id), parentId: t.id })) : [t]));
-  // A resume dispatches nothing for a leaf whose saved result is reusable and whose
-  // upstream stays cached, so such a leaf must not drag its provider into a preflight
-  // (or an exhausted-usage abort). Same closure the resume below applies, but pure:
-  // cacheHit would write cache-miss lines ahead of run-start.
+  // On resume a leaf whose saved result is ok has finished, whether or not it re-runs
+  // on a drifted key, so it never drags its provider into a preflight or an
+  // exhausted-usage abort. If it does re-run and hits quota, launch keeps its result.
   const resuming = !force && !ask;
-  const settled = resuming
-    ? cachedClosure(tasks, (t) => reusable(readResult(plan.resultsDir, t.id), t))
-    : new Set();
-  const depsByTask = new Map(tasks.map((t) => [t.id, t.after]));
-  const willDispatch = (t) => {
-    if (!resuming) return true;
-    const own = reusable(readResult(plan.resultsDir, t.id), t);
-    if (t.parentId === undefined) return !settled.has(t.id);
-    return !own || depsByTask.get(t.parentId).some((d) => !settled.has(d));
-  };
   const providerGroups = new Map();
   // Both preflights can throw to abort the run before dispatch — caught here
   // just to remove the signal handlers first; the leaked-listener bug (a later
@@ -160,7 +150,8 @@ export async function runPlan(plan, cfg, io = makeDefaultIo(), {
   // than the throw itself, since it corrupts unrelated tests.
   try {
     for (const task of leafView) {
-      if (isAgentless(task) || task.model === "manifest" || !willDispatch(task)) continue;
+      if (isAgentless(task) || task.model === "manifest") continue;
+      if (resuming && priorOk(plan.resultsDir, task.id)) continue;
       const identity = providerRegistry.resolve(task, {
         cache: cfg.modelCache || cfg.models || [],
         config: cfg,

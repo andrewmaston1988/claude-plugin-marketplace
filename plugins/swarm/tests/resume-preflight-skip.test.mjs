@@ -38,7 +38,7 @@ function saved(plan, task, over = {}) {
 }
 
 // Codex with its preflight swapped for a counting spy that can be told to fail.
-function setUp(dir, { healthy = true } = {}) {
+function setUp(dir, { healthy = true, exhausted = false } = {}) {
   const home = join(dir, "home");
   mkdirSync(home, { recursive: true });
   const spawn = fakeSpawnFactory(() => ({ output: "ok" }));
@@ -50,6 +50,7 @@ function setUp(dir, { healthy = true } = {}) {
     capabilities: {
       ...base.capabilities,
       preflight: async (ctx) => { calls.push(ctx.tasks.map((t) => t.id)); return healthy ? { ok: true } : { ok: false, error: "down" }; },
+      readUsage: async () => ({ exhausted, provenance: "live" }),
     },
   };
   return { io, spawn, calls, providerRegistry: createProviderRegistry([adapter]) };
@@ -99,12 +100,12 @@ test("3: one non-reusable leaf keeps the preflight, and a failing one still abor
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("4: a leaf whose saved key mismatches counts as dispatching", async () => {
+test("4: a failed leaf whose saved key mismatches counts as dispatching", async () => {
   const dir = tmp();
   try {
     const { io, calls, providerRegistry } = setUp(dir, { healthy: false });
     const plan = planOf(dir, [leaf("a", dir, { prompt: "edited" })]);
-    saved(plan, leaf("a", dir));
+    saved(plan, leaf("a", dir), { ok: false });
     await rejects(() => runPlan(plan, cfgFor(dir), io, { providerRegistry }), /preflight failed/);
     equal(calls.length, 1);
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -120,16 +121,15 @@ test("5: a fresh run preflights every provider seated by any leaf", async () => 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("7: a reusable dependent of a re-running upstream is still preflighted", async () => {
+test("7: a finished dependent of an unfinished upstream is left out; the upstream is preflighted", async () => {
   const dir = tmp();
   try {
     const { io, calls, providerRegistry } = setUp(dir);
     const b = leaf("b", dir, { after: ["a"] });
-    const plan = planOf(dir, [leaf("a", dir, { prompt: "edited" }), b]);
-    saved(plan, leaf("a", dir));
+    const plan = planOf(dir, [leaf("a", dir), b]);
     saved(plan, b);
     await runPlan(plan, cfgFor(dir), io, { providerRegistry });
-    equal(calls[0].join(","), "a,b", "b re-runs because a does, so its provider is checked");
+    equal(calls[0].join(","), "a", "b finished, so only a feeds the preflight");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -145,5 +145,52 @@ test("6: a composed child with a reusable result is left out of its provider's g
       ok(!/preflight failed/.test(e.message), e.message);
     });
     equal(calls.length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Exhaustion is about future dispatches: a finished leaf needs none, whatever its key says.
+test("8: an ok leaf whose key drifted never reaches a failing preflight", async () => {
+  const dir = tmp();
+  try {
+    const { io, calls, providerRegistry } = setUp(dir, { healthy: false });
+    const plan = planOf(dir, [leaf("a", dir, { fallbackModel: "gpt-5-codex-mini" })]);
+    saved(plan, leaf("a", dir));
+    await runPlan(plan, cfgFor(dir), io, { providerRegistry });
+    equal(calls.length, 0, "the finished leaf must not drag its provider into a preflight");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("11: --force preflights a finished leaf like any other", async () => {
+  const dir = tmp();
+  try {
+    const { io, calls, providerRegistry } = setUp(dir);
+    const a = leaf("a", dir);
+    const plan = planOf(dir, [a]);
+    saved(plan, a);
+    await runPlan(plan, cfgFor(dir), io, { providerRegistry, force: true });
+    equal(calls.length, 1, "--force redoes it cold, so its provider is checked");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("9: exhausted usage blocks only the unfinished leaf, never an ok one", async () => {
+  const dir = tmp();
+  try {
+    const { io, providerRegistry } = setUp(dir, { exhausted: true });
+    const plan = planOf(dir, [leaf("a", dir, { prompt: "edited" }), leaf("b", dir)]);
+    saved(plan, leaf("a", dir));
+    await rejects(() => runPlan(plan, cfgFor(dir), io, { providerRegistry }), (e) => {
+      ok(/usage is exhausted — b cannot dispatch/.test(e.message), e.message);
+      return true;
+    });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("10: exhausted usage does not abort a resume whose only drifted leaf is ok", async () => {
+  const dir = tmp();
+  try {
+    const { io, providerRegistry } = setUp(dir, { exhausted: true });
+    const plan = planOf(dir, [leaf("a", dir, { prompt: "edited" })]);
+    saved(plan, leaf("a", dir));
+    await runPlan(plan, cfgFor(dir), io, { providerRegistry });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

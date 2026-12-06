@@ -86,6 +86,10 @@ than `quietWarnSecs` (default 60) shows `⚠ quiet Ns` instead.
 - Running `run` again resumes: `ok` work is skipped and `rate-limited` work retries.
 - A Claude leaf that runs out of StructuredOutput retries is recorded as `failed`. It gets
   no retry within the run and no switch to its `fallbackModel`.
+- A leaf whose saved result is `ok` has finished. On resume it never feeds its provider's
+  preflight or the exhausted-usage check, even when its definition changed. If it re-runs
+  and ends `quota` or `rate-limited`, it keeps its `ok` result (run.log `kept-ok-on-quota`)
+  and does not switch to its `fallbackModel`. `--force` redoes it cold as before.
 
 `swarm status <resultsDir>` shows the same roster without changing anything; add `--watch`
 for a live redraw (`--interval <secs>`). If the engine has been silent past the staleness
