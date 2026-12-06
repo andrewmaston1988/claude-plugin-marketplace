@@ -34,7 +34,7 @@ import { cmdPerf } from "./cmd-perf.mjs";
 import { getFlag } from "../src/flags.mjs";
 import { modelLine, effortsCell } from "../src/model-row.mjs";
 import { USAGE } from "./usage.mjs";
-import { routeRequest } from "../src/wsl/client.mjs";
+import { refreshForReader, routeRequest } from "../src/wsl/client.mjs";
 
 // --args '<json>' → object, or a teaching error. Anything that isn't a JSON
 // object (bad JSON, array, scalar) fails the same way.
@@ -311,7 +311,13 @@ async function dispatch(argv) {
       case "wait": {
         if (!rest[0]) { err(USAGE); return 1; }
         const { runWaitCommand } = await import("../src/wait.mjs");
-        return await runWaitCommand(rest[0], { quietWarnSecs: getConfig().quietWarnSecs, timeoutSecs: Number(getFlag("timeout", rest)) || null, out, err });
+        await refreshForReader(rest[0], err);
+        // Each poll reads a fresh copy of a WSL run.
+        const sleep = async (ms) => {
+          await new Promise((done) => setTimeout(done, ms));
+          await refreshForReader(rest[0], err);
+        };
+        return await runWaitCommand(rest[0], { quietWarnSecs: getConfig().quietWarnSecs, timeoutSecs: Number(getFlag("timeout", rest)) || null, out, err, sleep });
       }
       case "report": {
         if (!rest[0]) { err(USAGE); return 1; }

@@ -129,7 +129,7 @@ test("the boundary stages manifests and translates paths in arguments", async ()
   const { f } = await askFixture("");
   const question = `${f.logical}/src/x.mjs is wrong, why?`;
 
-  const ask = await call(f, { cmd: "ask", argv: [f.resultsDir, "leaf", question, "--model", f.logical], stub: "", seams });
+  const ask = await call(f, { cmd: "ask", argv: [f.requesterDir, "leaf", question, "--model", f.logical], stub: "", seams });
   equal(ask.code, 0, JSON.stringify(ask.lines));
   deepEqual(engineArgs.slice(2), ["leaf", f.clonePath + join("/src", "x.mjs") + " is wrong, why?", "--model", f.logical]);
 
@@ -223,7 +223,7 @@ test("a repo used in place is never pushed back to or pruned", async () => {
   ok(!existsSync(f.clonePath));
 
   const pruneStub = `console.log("  /somewhere/tree  0.00 GB  ${leaf}"); console.log("freed 0.00 GB across 1 worktree");`;
-  const prune = await call(f, { cmd: "prune", argv: [f.resultsDir], stub: pruneStub, seams: { inPlace: () => true } });
+  const prune = await call(f, { cmd: "prune", argv: [f.requesterDir], stub: pruneStub, seams: { inPlace: () => true } });
 
   equal(prune.code, 0, JSON.stringify(prune.lines));
   ok(refOf(f.logical, leaf), "prune deleted a branch from the requester's own repo");

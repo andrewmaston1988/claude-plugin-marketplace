@@ -17,6 +17,7 @@ import { pluginIdentity } from "./plugin-copy.mjs";
 import { PROTOCOL } from "./service.mjs";
 import { cloneOrigin, gitRemoteUrl, runRemoteGit } from "./remote.mjs";
 import { fetchRunBranches } from "./push-back.mjs";
+import { mirrorRuns, readMirrorMark, stopMirroredRun } from "./run-mirror.mjs";
 import { FORWARDED, affinityFor, readManifestHost, shouldForward } from "./route.mjs";
 
 const PLUGIN_ROOT = resolve(fileURLToPath(new URL("../../", import.meta.url)));
@@ -26,8 +27,10 @@ const MNT_PATH = /\/mnt\/[A-Za-z]\/[^\s"'`]*/g;
 const RESULTS_LINE = /^(resultsDir:\s+)(.+)$/;
 const WATCH_LINE = /^(watch:\s+)node \S+ status (.+) --watch$/;
 const MANIFEST_CMDS = new Set(["run", "validate"]);
+const RUN_DIR_CMDS = new Set(["run", "ask", "prune"]);
 
 const delay = (ms) => new Promise((done) => setTimeout(done, ms));
+const serviceBase = (settings) => `http://127.0.0.1:${settings.port}/${PROTOCOL}`;
 const startArgs = (distro) => ["-d", distro, "--", "systemctl", "--user", "start", "swarm-service"];
 const holdArgs = (distro) => ["-d", distro, "--exec", "/bin/sh", "-c", `exec "$HOME/${SERVICE_SHIM}" service hold`];
 
@@ -129,7 +132,7 @@ export async function forward(cmd, rest, {
     return 1;
   }
 
-  const base = `http://127.0.0.1:${settings.port}/${PROTOCOL}`;
+  const base = serviceBase(settings);
   let res = await probe(base, token, fetchImpl);
   if (res === null) {
     launch(spawnImpl, startArgs(settings.distro), { stdio: "ignore" });
@@ -216,7 +219,57 @@ export async function forward(cmd, rest, {
       if (exit === 0) exit = 1;
     }
   }
+  if (RUN_DIR_CMDS.has(cmd)) {
+    const mirror = await mirrorFrom({ base, token, fetchImpl });
+    if (mirror.error) err("swarm: could not mirror the WSL run dirs — " + mirror.error);
+    for (const { dir, reason } of mirror.skipped ?? []) err("swarm: could not mirror " + dir + ": " + reason);
+  }
   return exit;
+}
+
+async function mirrorFrom(access) {
+  try {
+    return await mirrorRuns(access);
+  } catch (error) {
+    return { error: error.message };
+  }
+}
+
+// The service's address and token, or null when no WSL service is set up on this machine.
+function serviceAccess(cfg, env, fetchImpl) {
+  const settings = wslSettings(cfg);
+  const token = settings && readToken(join(swarmHome(env), "wsl-token"));
+  return token ? { base: serviceBase(settings), token, fetchImpl } : null;
+}
+
+/**
+ * Refreshes this machine's copies of the service's run dirs, for the readers that follow. Never starts the
+ * service: while it is down a reader sees the last copy. Null when no WSL service is set up, else
+ * `{ mirrored, skipped }` or `{ error }`.
+ */
+export async function refreshRunMirror({ cfg = getConfig(), env = process.env, fetchImpl = fetch } = {}) {
+  const access = serviceAccess(cfg, env, fetchImpl);
+  return access && mirrorFrom(access);
+}
+
+/** `refreshRunMirror` before a reader of `dir`: a failure is told only when `dir` is a WSL run's copy. */
+export async function refreshForReader(dir, say, deps) {
+  const mirror = await refreshRunMirror(deps);
+  if (mirror?.error && dir && readMirrorMark(resolve(dir))) {
+    say(`swarm: the WSL service did not answer (${mirror.error}) — ${dir} is the last copy fetched`);
+  }
+}
+
+/**
+ * Stops a WSL run through the service when `dir` is its mirror, where the stop file a local `swarm stop`
+ * writes would never reach the engine. False when `dir` is not a mirror; throws when the service refuses.
+ */
+export async function stopWslRun(dir, { cfg = getConfig(), env = process.env, fetchImpl = fetch } = {}) {
+  if (!readMirrorMark(dir)) return false;
+  const access = serviceAccess(cfg, env, fetchImpl);
+  if (!access) throw new Error(`${dir} mirrors a WSL run, and no WSL service is set up here — run swarm service install`);
+  await stopMirroredRun(dir, access);
+  return true;
 }
 
 // The run dir loadManifest would use: the manifest's own resultsDir, else the default filed

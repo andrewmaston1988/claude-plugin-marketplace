@@ -1,8 +1,10 @@
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, posix, win32 } from "node:path";
-import { argsFingerprint, defaultResultsDir, readManifestJson } from "../manifest.mjs";
+import { swarmHome, runsKeyFor } from "../config.mjs";
+import { argsFingerprint, latestRunDir, readManifestJson } from "../manifest.mjs";
 import { isUnderRoot } from "../roots.mjs";
 import { isWindowsPath, rewritePathText, winToWsl, wslToWin } from "./paths.mjs";
+import { serviceRunDir, serviceRunsBase, serviceRunsRoot } from "./run-dirs.mjs";
 
 const slash = (path) => path.replace(/\\/g, "/");
 const UNC = /^[/\\]{2}/;
@@ -121,6 +123,17 @@ function manifestSource(requesterPath, paths) {
   return existsSync(snapshot) ? snapshot : paths.sourcePath(requesterPath);
 }
 
+// The run dir in the requester's spelling: the manifest's own, else the newest default run of this
+// manifest, numbered from the service's dirs, since those are the ones that hold the runs.
+function runDirOf(raw, { file, requesterCwd, entries, args }) {
+  if (typeof raw.resultsDir === "string" && raw.resultsDir) return resolveRequester(requesterCwd, raw.resultsDir);
+  if (raw.resultsDir !== undefined) return null;
+  const repo = entries.find(({ logical }) => isUnderRoot(wslToWin(requesterCwd) ?? requesterCwd, logical));
+  if (!repo) return null;
+  const base = join(swarmHome(), "runs", runsKeyFor(repo.logical));
+  return join(base, basename(latestRunDir(serviceRunsBase(base, serviceRunsRoot()), file, argsFingerprint(args))));
+}
+
 // The dispatch gate keys on authored bytes; keep their paths alongside the staged files.
 export function stageManifest({ manifestPath, cwd, fromRegistry, entries, args, paths, dir }) {
   const file = manifestSource(manifestPath, paths);
@@ -134,11 +147,10 @@ export function stageManifest({ manifestPath, cwd, fromRegistry, entries, args, 
   const staged = { manifestFiles: [destination] };
   const manifest = paths.inbound(raw);
   const requesterCwd = typeof raw?.cwd === "string" && raw.cwd ? resolveRequester(cwd, raw.cwd) : cwd;
-  if (typeof raw.resultsDir === "string" && raw.resultsDir) {
-    manifest.resultsDir = paths.sourcePath(resolveRequester(requesterCwd, raw.resultsDir));
-  } else if (raw.resultsDir === undefined) {
-    const repo = entries.find(({ logical }) => isUnderRoot(wslToWin(requesterCwd) ?? requesterCwd, logical));
-    if (repo) manifest.resultsDir = defaultResultsDir(file, repo.logical, argsFingerprint(args));
+  const requesterDir = runDirOf(raw, { file, requesterCwd, entries, args });
+  if (requesterDir) {
+    manifest.resultsDir = serviceRunDir(requesterDir, serviceRunsRoot());
+    paths.rememberPath(paths.outboundPath(requesterDir), manifest.resultsDir);
   }
   const childBase = fromRegistry ? dirname(manifestPath) : requesterCwd;
   for (const [index, task] of (Array.isArray(raw.tasks) ? raw.tasks : []).entries()) {

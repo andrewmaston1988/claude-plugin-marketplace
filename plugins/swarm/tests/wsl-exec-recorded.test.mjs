@@ -13,7 +13,7 @@ async function refusedRecorded(f, entry, refusal, seams = {}) {
   writeWslRecord(f.resultsDir, { host: hostId(), pathMap: [entry], pushed: {}, failures: [] });
 
   for (const cmd of ["prune", "ask"]) {
-    const argv = cmd === "ask" ? [f.resultsDir, "leaf", "why?"] : [f.resultsDir];
+    const argv = cmd === "ask" ? [f.requesterDir, "leaf", "why?"] : [f.requesterDir];
     const { code, lines } = await call(f, { cmd, argv, stub: 'console.log("must not run");', seams });
 
     equal(code, 1, `${cmd} ${refusal}`);
@@ -50,7 +50,7 @@ test("prune drops service snapshots and leaves requester branches for core prune
   equal(text(resumed.lines, "err").length, 0, JSON.stringify(resumed.lines));
 
   const pruneStub = `console.log("  /somewhere/tree  0.00 GB  ${leaf}"); console.log("freed 0.00 GB across 1 worktree");`;
-  const { code, lines } = await call(f, { cmd: "prune", argv: [f.resultsDir], stub: pruneStub });
+  const { code, lines } = await call(f, { cmd: "prune", argv: [f.requesterDir], stub: pruneStub });
 
   equal(code, 0, JSON.stringify(lines));
   equal(refOf(f.logical, leaf), tip);
@@ -70,7 +70,7 @@ test("a recorded path map entry outside allowedRoots or with a bad head is refus
     writeWslRecord(f.resultsDir, { host: hostId(), pathMap: [entry], pushed: {}, failures: [] });
 
     for (const cmd of ["prune", "ask"]) {
-      const argv = cmd === "ask" ? [f.resultsDir, "leaf", "why?"] : [f.resultsDir];
+      const argv = cmd === "ask" ? [f.requesterDir, "leaf", "why?"] : [f.requesterDir];
       const { code, lines } = await call(f, { cmd, argv, stub: 'console.log("must not run");' });
 
       equal(code, 1, `${cmd} ${refusal}`);
@@ -145,7 +145,7 @@ test("a prune of a live run is refused before any clone is synced, and leaves it
   writeFileSync(join(f.resultsDir, "run.log"), JSON.stringify({ ts: new Date().toISOString(), event: "run-start", tasks: [] }) + "\n");
   writeFileSync(join(f.resultsDir, "heartbeat"), `${new Date().toISOString()} ${process.pid}\n`);
   let spawned = 0;
-  const { code, lines } = await call(f, { cmd: "prune", argv: [f.resultsDir], live: true, stub: 'console.log("must not run");', seams: { spawnEngine: async () => { spawned++; return 0; } } });
+  const { code, lines } = await call(f, { cmd: "prune", argv: [f.requesterDir], live: true, stub: 'console.log("must not run");', seams: { spawnEngine: async () => { spawned++; return 0; } } });
 
   equal(code, 1, JSON.stringify(lines));
   match(text(lines, "err").join("\n"), /live — swarm stop it first/);
@@ -164,7 +164,7 @@ test("a prune the engine fails leaves the run's snapshots in place", async () =>
   const snapshot = readWslRecord(f.resultsDir).pathMap[0].snapshot;
   ok(existsSync(snapshot));
 
-  const pruned = await call(f, { cmd: "prune", argv: [f.resultsDir], stub: "process.exit(1);" });
+  const pruned = await call(f, { cmd: "prune", argv: [f.requesterDir], stub: "process.exit(1);" });
 
   equal(pruned.code, 1, JSON.stringify(pruned.lines));
   ok(existsSync(snapshot), "a failed prune removed the snapshot");

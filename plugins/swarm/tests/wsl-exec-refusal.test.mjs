@@ -30,7 +30,7 @@ test("an ask refused for a live engine pushes nothing and leaves wsl.json unchan
   const refusing = stub + `console.error(${JSON.stringify(`swarm: ${refusal}`)}); process.exit(1);`;
   const before = readFileSync(join(f.resultsDir, "wsl.json"), "utf8");
 
-  const { code, lines } = await call(f, { cmd: "ask", argv: [f.resultsDir, "leaf", "why?"], stub: refusing });
+  const { code, lines } = await call(f, { cmd: "ask", argv: [f.requesterDir, "leaf", "why?"], stub: refusing });
 
   equal(code, 1);
   match(text(lines, "err").join("\n"), /already has a live engine/);
@@ -45,7 +45,7 @@ test("an ask refused for a live engine on another host pushes nothing and leaves
   const refusing = stub + `console.error(${JSON.stringify(`swarm: ${refusal}`)}); process.exit(1);`;
   const before = readFileSync(join(f.resultsDir, "wsl.json"), "utf8");
 
-  const { code, lines } = await call(f, { cmd: "ask", argv: [f.resultsDir, "leaf", "why?"], stub: refusing });
+  const { code, lines } = await call(f, { cmd: "ask", argv: [f.requesterDir, "leaf", "why?"], stub: refusing });
 
   equal(code, 1);
   match(text(lines, "err").join("\n"), /already has a live engine \(pid 4242 on win32:HOST\)/);
@@ -83,7 +83,7 @@ test("an ask that fails for another reason still announces its Git branches", as
   const { f, leaf, stub } = await askFixture("");
   const failing = stub + 'console.error("swarm: ask failed: model unavailable"); process.exit(1);';
 
-  const { code, lines } = await call(f, { cmd: "ask", argv: [f.resultsDir, "leaf", "why?"], stub: failing });
+  const { code, lines } = await call(f, { cmd: "ask", argv: [f.requesterDir, "leaf", "why?"], stub: failing });
 
   equal(code, 1);
   ok(refOf(f.clonePath, leaf), JSON.stringify(lines));

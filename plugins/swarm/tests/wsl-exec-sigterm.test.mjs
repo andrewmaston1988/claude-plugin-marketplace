@@ -182,7 +182,7 @@ test("a worker whose client leaves while the run is prepared drops the run and n
 test("an ask worker whose client leaves mid-ask runs to the end, record write included", { skip: process.platform === "win32" && "a signal ends a Windows process outright" }, async () => {
   const { f } = await askFixture("");
   writeFileSync(join(f.pluginRoot, "scripts", "swarm.mjs"), "");
-  const req = { cmd: "ask", argv: [f.resultsDir, "leaf", "why?"], cwd: f.logical, version: randomUUID(), pluginRoot: f.pluginRoot, configPath: f.configPath, sessionId: null, repos: [] };
+  const req = { cmd: "ask", argv: [f.requesterDir, "leaf", "why?"], cwd: f.logical, version: randomUUID(), pluginRoot: f.pluginRoot, configPath: f.configPath, sessionId: null, repos: [] };
   rmSync(join(f.resultsDir, "wsl.json"));
   writeWslRecord(f.resultsDir, { pathMap: [{ logical: f.logical, physical: f.clonePath, head: f.head, snapshot: null }], pushed: {}, failures: [] });
 

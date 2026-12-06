@@ -20,6 +20,7 @@ import { createPathTranslator, resolveRequester, stageManifest } from "./transla
 import { ensurePluginCopy, pluginIdentity } from "./plugin-copy.mjs";
 import { readWslRecord, writeWslRecord } from "./push-back.mjs";
 import { cloneIdentity, runGit } from "./repos.mjs";
+import { serviceRunDir, serviceRunsRoot } from "./run-dirs.mjs";
 import { SERVICE_DIR, allowedRoots, checkRecordedPaths, dropSnapshots, isExt4Path, isInPlace, preparePathMap, recordedPathMap, retireSnapshots } from "./request-repos.mjs";
 
 const PLUGIN_ROOT = "~/.swarm/plugin";
@@ -123,12 +124,12 @@ function withNodeFirst(env) {
 // Records a run's path map and snapshots as soon as the engine names its results directory, so a service
 // killed mid-run leaves its snapshots on record. Returns `{ previous }`, the record it replaced (null when there
 // was none), or null when nothing was written.
-function recordRunStart(resultsDir, entries, say) {
+function recordRunStart(resultsDir, entries, paths, say) {
   if (!resultsDir) return null;
   try {
     const previous = readWslRecord(resultsDir);
     const older = (previous?.pathMap ?? []).filter((entry) => entry.snapshot && !entries.some((e) => e.snapshot === entry.snapshot));
-    writeWslRecord(resultsDir, { ...previous, host: hostId(), pathMap: [...entries, ...older] });
+    writeWslRecord(resultsDir, { ...previous, host: hostId(), requester: paths.outboundPath(resultsDir), pathMap: [...entries, ...older] });
     return { previous };
   } catch (e) {
     say("err", `swarm: could not record the run in ${resultsDir}: ${e.message}`);
@@ -185,13 +186,15 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
     let entries;
     let rec = null;
     let resultsDir = null;
+    let requested = null;
     const pathAt = pathArgIndex(cmd, argv);
     if (cmd === "ask" || cmd === "prune") {
       if (pathAt === -1) {
         say("err", `swarm: ${cmd} needs a results directory`);
         return 1;
       }
-      resultsDir = source.sourcePath(resolveRequester(req.cwd, argv[pathAt]));
+      requested = resolveRequester(req.cwd, argv[pathAt]);
+      resultsDir = serviceRunDir(requested, serviceRunsRoot());
       // Refused before the clones are synced, so a live run's clones and record are left alone.
       const refusal = cmd === "prune" ? pruneRefusal(resultsDir, cfg) : null;
       if (refusal) {
@@ -237,7 +240,7 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
       }
     } else if (resultsDir) {
       translatedArgv[pathAt] = resultsDir;
-      paths.sourcePath(resolveRequester(req.cwd, argv[pathAt]));
+      paths.rememberPath(requested, resultsDir);
       if (cmd === "ask") {
         const positional = [];
         for (let i = 0; i < argv.length; i++) {
@@ -293,7 +296,7 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
         onEngineLine(s, line);
         if (s === "out") {
           stdout.push(line);
-          if (cmd === "run" && started === null) started = recordRunStart(RESULTS_DIR_LINE.exec(line)?.[1], entries, say);
+          if (cmd === "run" && started === null) started = recordRunStart(RESULTS_DIR_LINE.exec(line)?.[1], entries, paths, say);
         } else stderr.push(line);
         if (s === "out" && cmd === "validate" && argv.includes("--resolved")) {
           if (collectingResolved) { resolved.push(line); return; }
@@ -339,6 +342,7 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
     }
     if (cmd === "run" || cmd === "ask") {
       rec.host = hostId();
+      rec.requester = paths.outboundPath(resultsDir);
       const runPrefix = `${cfg.worktreeBranchPrefix || "swarm/"}${runScopeKey(resultsDir)}/`;
       writeWslRecord(resultsDir, rec);
       const clones = new Map(rec.pathMap.filter((entry) => !isInPlace(entry)).map((entry) => [entry.physical, entry]));

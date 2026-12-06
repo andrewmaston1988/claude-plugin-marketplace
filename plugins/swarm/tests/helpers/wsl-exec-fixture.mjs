@@ -10,6 +10,7 @@ import { captureRepo } from "../../src/wsl/capture.mjs";
 import { ensureClone } from "../../src/wsl/repos.mjs";
 import { hostId } from "../../src/wsl/paths.mjs";
 import { writeWslRecord } from "../../src/wsl/push-back.mjs";
+import { serviceRunDir, serviceRunsRoot } from "../../src/wsl/run-dirs.mjs";
 import { markValidated } from "../../src/validated.mjs";
 import { runScopeKey } from "../../src/worktree.mjs";
 
@@ -56,7 +57,8 @@ export function fixture({ allowedRoots } = {}) {
   return {
     base, logical: logicalPath, head, branch, pluginRoot, configPath,
     clonePath: join(homedir(), "clones", basename(logical)),
-    resultsDir: join(base, "run", "results"),
+    requesterDir: join(base, "run", "results"),
+    resultsDir: serviceRunDir(join(base, "run", "results"), serviceRunsRoot()),
     repos: [{ logical: logicalPath, head, branch, snapshot: null, remote: { logical: logicalPath, name: basename(logical) } }],
   };
 }
@@ -82,7 +84,8 @@ export function pushFixture(f, cloneRoot = join(homedir(), "clones")) {
 // A prune of a dir that holds no run yet is given a finished one, unless the test says `live`.
 export async function call(f, { cmd, argv = [], cwd = f.logical, sessionId = null, stub, seams = {}, version = randomUUID(), configPath = f.configPath, live = false, pushed = true, cloneRoot }) {
   if (pushed && (cmd === "run" || cmd === "validate") && !seams.inPlace) pushFixture(f, cloneRoot);
-  if (cmd === "prune" && !live && argv[0] && !existsSync(join(argv[0], "run.log"))) finishedRun(argv[0]);
+  const runDir = cmd === "prune" && argv[0] ? serviceRunDir(argv[0], serviceRunsRoot()) : null;
+  if (runDir && !live && !existsSync(join(runDir, "run.log"))) finishedRun(runDir);
   writeFileSync(join(f.pluginRoot, "scripts", "swarm.mjs"), stub);
   writeFileSync(join(f.pluginRoot, "package.json"), JSON.stringify({ version: randomUUID() }));
   if (cmd === "run" && argv[0] === "m.json") markValidated({ manifestFiles: [join(f.logical, "m.json")] });

@@ -80,7 +80,7 @@ function failingSpawn(message) {
 }
 
 function serve(execImpl) {
-  return startService({ port: 0, cloneRoot: root(), readToken: () => TOKEN, version: "0.1.0", execImpl });
+  return startService({ port: 0, cloneRoot: root(), runsRoot: root(), readToken: () => TOKEN, version: "0.1.0", execImpl });
 }
 
 function close(server) {

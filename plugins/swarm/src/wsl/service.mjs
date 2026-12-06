@@ -1,5 +1,6 @@
 // The HTTP face of the WSL swarm service: a loopback-only server that checks every request
 // before any route runs, then hands exec requests to the engine and streams its output back.
+import { createReadStream } from "node:fs";
 import http from "node:http";
 import { spawn } from "node:child_process";
 import { timingSafeEqual } from "node:crypto";
@@ -7,6 +8,7 @@ import { createInterface } from "node:readline";
 import { hostId } from "./paths.mjs";
 import { serveGit } from "./git-http.mjs";
 import { cloneIdentity, clonePath, ensureClone, expandHome, ForeignClone } from "./repos.mjs";
+import { listServiceRuns, runDirById, runFile, stopServiceRun } from "./run-dirs.mjs";
 
 export const PROTOCOL = "v1";
 
@@ -108,7 +110,7 @@ export async function readBody(req, limit = MAX_BODY_BYTES) {
  * rotated token file takes effect without a restart. At startup a throw or a blank result stops the service starting;
  * on a request it refuses that request with 401.
  */
-export function startService({ port, readToken, version, cloneRoot, execImpl = defaultExec }) {
+export function startService({ port, readToken, version, cloneRoot, runsRoot, execImpl = defaultExec }) {
   const first = readToken();
   if (typeof first !== "string" || first.trim() === "") {
     throw new Error("swarm: the service token is empty — run swarm service install");
@@ -190,6 +192,27 @@ export function startService({ port, readToken, version, cloneRoot, execImpl = d
     return serveGit(req, res, physical, endpoint, query);
   }
 
+  // GET /runs lists them; GET /runs/<key>/<name>/<file> reads one file; POST /runs/<key>/<name>/stop stops one.
+  function runs(req, res, route) {
+    if (!runsRoot) return refuse(res, 404, "run dirs are unavailable");
+    let segments;
+    try {
+      segments = route.split("/").filter(Boolean).map(decodeURIComponent);
+    } catch {
+      return refuse(res, 400, "invalid run path");
+    }
+    if (req.method === "GET" && !segments.length) return sendJson(res, 200, { runs: listServiceRuns(runsRoot) });
+    const dir = segments.length >= 3 ? runDirById(runsRoot, segments[0], segments[1]) : null;
+    if (!dir) return refuse(res, 404, "no such run");
+    if (req.method === "POST" && segments.length === 3 && segments[2] === "stop") {
+      return stopServiceRun(dir) ? res.writeHead(204).end() : refuse(res, 409, "the run has not started");
+    }
+    const file = req.method === "GET" ? runFile(dir, segments.slice(2)) : null;
+    if (!file) return refuse(res, 404, "no such run file");
+    res.writeHead(200, { "Content-Type": "application/octet-stream" });
+    createReadStream(file).on("error", () => res.destroy()).pipe(res);
+  }
+
   function handle(req, res) {
     const path = req.url.split("?")[0];
     const [, proto = "", route = ""] = /^\/([^/]*)(\/.*)?$/.exec(path) ?? [];
@@ -210,6 +233,7 @@ export function startService({ port, readToken, version, cloneRoot, execImpl = d
       return sendJson(res, 200, { protocol: PROTOCOL, version, host: hostId(), live });
     }
     if (req.method === "POST" && route === "/exec") return exec(req, res);
+    if (route === "/runs" || route.startsWith("/runs/")) return runs(req, res, route.slice("/runs".length));
     const remote = /^\/git\/([^/]+)(?:\/(.*))?$/.exec(route);
     if (remote) return git(req, res, remote[1], remote[2] ?? "");
     return refuse(res, 404, "no route " + req.method + " " + path);
