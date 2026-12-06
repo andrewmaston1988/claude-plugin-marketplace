@@ -33,8 +33,41 @@ export function pluginIdentity(root) {
   return `${version}+${h}`;
 }
 
+const copyBase = (root) => (root.startsWith("~") ? join(homedir(), root.slice(1)) : root);
+const SYNCED = ".synced.json";
+
+function readSynced(base) {
+  try {
+    return JSON.parse(readFileSync(join(base, SYNCED), "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * The copy of `src` for a requester whose own plugin identity is `requested`. While the requester sends the
+ * identity it sent when `src` was last synced, the copy made then is reused without reading `src`; any other
+ * identity re-syncs from `src`. The copy is always named by the identity computed here, never by `requested`.
+ */
+export function syncPluginCopy(src, requested, root) {
+  const base = copyBase(root);
+  const last = readSynced(base)[src];
+  if (typeof requested === "string" && last?.requested === requested && PLAIN_VERSION.test(last.identity ?? "") &&
+    existsSync(join(base, last.identity, MARKER))) {
+    return join(base, last.identity);
+  }
+  const identity = pluginIdentity(src);
+  const copy = ensurePluginCopy(src, identity, root);
+  if (typeof requested !== "string") return copy;
+  // A concurrent sync may win the rename; its record is as good as this one.
+  const temp = join(base, `${SYNCED}.tmp-${randomBytes(4).toString("hex")}`);
+  writeFileSync(temp, JSON.stringify({ ...readSynced(base), [src]: { requested, identity } }));
+  renameSync(temp, join(base, SYNCED));
+  return copy;
+}
+
 export function ensurePluginCopy(src, version, root) {
-  const base = root.startsWith("~") ? join(homedir(), root.slice(1)) : root;
+  const base = copyBase(root);
   const rel = relative(resolve(base), resolve(base, version));
   if (!PLAIN_VERSION.test(version) || rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
     throw new Error(`swarm: plugin version ${JSON.stringify(version)} — the plugin version must be a plain version string`);

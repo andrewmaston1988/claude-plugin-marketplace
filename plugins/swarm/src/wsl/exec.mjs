@@ -17,7 +17,7 @@ import { deriveConfig, writeDerivedConfig } from "./derived-config.mjs";
 import { hostId, winToWsl } from "./paths.mjs";
 import { outboundRunPayload } from "./service.mjs";
 import { createPathTranslator, resolveRequester, stageManifest } from "./translate.mjs";
-import { ensurePluginCopy, pluginIdentity } from "./plugin-copy.mjs";
+import { syncPluginCopy } from "./plugin-copy.mjs";
 import { readWslRecord, writeWslRecord } from "./push-back.mjs";
 import { cloneIdentity, runGit } from "./repos.mjs";
 import { serviceRunDir, serviceRunsRoot } from "./run-dirs.mjs";
@@ -181,7 +181,7 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
       say("err", `swarm: plugin root ${req.pluginRoot} is not under ${pluginsDir} or any allowedRoots entry — the service runs plugin code only from those places`);
       return 1;
     }
-    const copy = ensurePluginCopy(pluginSrc, pluginIdentity(pluginSrc), PLUGIN_ROOT);
+    const copy = syncPluginCopy(pluginSrc, req.version, PLUGIN_ROOT);
 
     let entries;
     let rec = null;
