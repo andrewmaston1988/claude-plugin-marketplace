@@ -22,7 +22,7 @@ async function refusedRecorded(f, entry, refusal, seams = {}) {
   }
 }
 
-test("prune deletes from the logical repo the branches the engine pruned", async () => {
+test("prune drops service snapshots and leaves requester branches for core prune", async () => {
   const f = fixture();
   const leaf = `swarm/${runScopeKey(f.resultsDir)}/leaf`;
   const runStub = `
@@ -38,7 +38,9 @@ test("prune deletes from the logical repo the branches the engine pruned", async
   `;
   const first = await call(f, { cmd: "run", argv: ["m.json"], stub: runStub });
   equal(first.code, 0, JSON.stringify(first.lines));
-  ok(refOf(f.logical, leaf));
+  const tip = refOf(f.clonePath, leaf);
+  ok(tip);
+  git(f.logical, ["fetch", f.clonePath, "refs/heads/" + leaf + ":refs/heads/" + leaf]);
   const earlier = readWslRecord(f.resultsDir).pathMap[0].snapshot;
   const resumed = await call(f, {
     cmd: "run", argv: ["m.json"], stub: `console.log("resultsDir: " + ${JSON.stringify(f.resultsDir)});`,
@@ -51,8 +53,9 @@ test("prune deletes from the logical repo the branches the engine pruned", async
   const { code, lines } = await call(f, { cmd: "prune", argv: [f.resultsDir], stub: pruneStub });
 
   equal(code, 0, JSON.stringify(lines));
-  equal(refOf(f.logical, leaf), null);
-  deepEqual(readWslRecord(f.resultsDir).pushed, {});
+  equal(refOf(f.logical, leaf), tip);
+  equal(lines.some((message) => message.git), false);
+  equal(existsSync(earlier), false);
 });
 
 test("a recorded path map entry outside allowedRoots or with a bad head is refused before any sync", async () => {
@@ -125,7 +128,7 @@ test("a run into a results dir whose earlier record names a snapshot outside the
   const first = await call(f, { cmd: "validate", stub: 'console.log("ok");' });
   equal(first.code, 0, JSON.stringify(first.lines));
   const elsewhere = join(mkdtempSync(join(tmpdir(), "swarm-wsl-exec-previous-")), "tree");
-  git(f.clonePath, ["worktree", "add", "-q", "--detach", elsewhere]);
+  git(f.clonePath, ["worktree", "add", "-q", "--detach", elsewhere, f.head]);
   writeWslRecord(f.resultsDir, { host: hostId(), pathMap: [{ logical: f.logical, physical: f.clonePath, head: f.head, snapshot: elsewhere }], pushed: {}, failures: [] });
 
   const { code, lines } = await call(f, { cmd: "run", argv: ["m.json"], stub: `console.log("resultsDir: " + ${JSON.stringify(f.resultsDir)});` });

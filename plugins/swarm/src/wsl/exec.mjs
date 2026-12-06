@@ -1,10 +1,10 @@
 // Request handling for the WSL swarm service: clones and snapshots the requester's repos, runs
-// the engine inside the distro against them, streams its output, and moves branches back.
+// the engine inside the distro against them, and streams its output and branch locations.
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { loadConfig, swarmHome, wslSettings } from "../config.mjs";
 import { clearValidated, markValidated, unvalidatedRefusal } from "../validated.mjs";
 import { isPathRef, resolveRef } from "../registry.mjs";
@@ -18,8 +18,8 @@ import { hostId, winToWsl } from "./paths.mjs";
 import { outboundRunPayload } from "./service.mjs";
 import { createPathTranslator, resolveRequester, stageManifest } from "./translate.mjs";
 import { ensurePluginCopy, pluginIdentity } from "./plugin-copy.mjs";
-import { pushBack, prunePushed, readWslRecord, writeWslRecord } from "./push-back.mjs";
-import { runGit } from "./repos.mjs";
+import { readWslRecord, writeWslRecord } from "./push-back.mjs";
+import { cloneIdentity, runGit } from "./repos.mjs";
 import { SERVICE_DIR, allowedRoots, checkRecordedPaths, dropSnapshots, isExt4Path, isInPlace, preparePathMap, recordedPathMap, retireSnapshots } from "./request-repos.mjs";
 
 const PLUGIN_ROOT = "~/.swarm/plugin";
@@ -120,25 +120,6 @@ function withNodeFirst(env) {
   return { ...env, [key]: [dirname(process.execPath), env[key]].filter(Boolean).join(delimiter) };
 }
 
-// The `branch` column of every freed row `swarm prune` printed.
-function prunedBranches(lines) {
-  const branches = [];
-  for (const line of lines) {
-    const m = /^ {2}(.+?) {2}[\d.]+ GB {2}(\S+)/.exec(line);
-    if (m && !m[2].startsWith("(")) branches.push(m[2]);
-  }
-  return branches;
-}
-
-// pushBack and prunePushed see the cloned repos only: a repo used in place is the requester's own.
-function onClones(rec, fn) {
-  const view = { ...rec, pathMap: rec.pathMap.filter((entry) => !isInPlace(entry)) };
-  const result = fn(view);
-  rec.pushed = view.pushed;
-  rec.failures = view.failures;
-  return result;
-}
-
 // Records a run's path map and snapshots as soon as the engine names its results directory, so a service
 // killed mid-run leaves its snapshots on record. Returns `{ previous }`, the record it replaced (null when there
 // was none), or null when nothing was written.
@@ -147,7 +128,7 @@ function recordRunStart(resultsDir, entries, say) {
   try {
     const previous = readWslRecord(resultsDir);
     const older = (previous?.pathMap ?? []).filter((entry) => entry.snapshot && !entries.some((e) => e.snapshot === entry.snapshot));
-    writeWslRecord(resultsDir, { ...previous, host: hostId(), pathMap: [...entries, ...older], pushed: previous?.pushed ?? {}, failures: previous?.failures ?? [] });
+    writeWslRecord(resultsDir, { ...previous, host: hostId(), pathMap: [...entries, ...older] });
     return { previous };
   } catch (e) {
     say("err", `swarm: could not record the run in ${resultsDir}: ${e.message}`);
@@ -219,14 +200,14 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
       }
       ({ rec, entries } = recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace }));
     } else if (cmd === "validate" || cmd === "run") {
-      entries = preparePathMap(req, { settings, cfg, snapshots: cmd === "run", toLocal: source.sourcePath, git, inPlace });
+      entries = preparePathMap(req, { settings, cfg, git, inPlace });
       created = entries;
     } else {
       entries = [];
     }
 
     paths = createPathTranslator(entries, { toLocal, distro: settings.distro });
-    const cwd = paths.inboundPath(req.cwd, { snapshot: cmd === "run" });
+    const cwd = paths.inboundPath(req.cwd);
     const translatedArgv = [...argv];
     const argsAt = cmd === "run" || cmd === "validate" ? argv.indexOf("--args") : -1;
     let args;
@@ -342,7 +323,7 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
         return code;
       }
       const previous = started ? started.previous : readWslRecord(resultsDir);
-      rec = { ...previous, pathMap: entries, pushed: previous?.pushed ?? {}, failures: previous?.failures ?? [] };
+      rec = { ...previous, pathMap: entries };
       const stale = (previous?.pathMap ?? []).filter((e) => !entries.some((n) => n.snapshot === e.snapshot));
       const trusted = stale.filter((e) => {
         try {
@@ -359,20 +340,13 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
     if (cmd === "run" || cmd === "ask") {
       rec.host = hostId();
       const runPrefix = `${cfg.worktreeBranchPrefix || "swarm/"}${runScopeKey(resultsDir)}/`;
-      const { pushed, failed } = onClones(rec, (clones) => {
-        // New records can name the snapshot as the repo; old records can name the clone.
-        const aliases = clones.pathMap.filter((entry) => entry.snapshot)
-          .map((entry) => ({ ...entry, physical: entry.snapshot }));
-        clones.pathMap = [...clones.pathMap, ...aliases];
-        return pushBack(resultsDir, clones, { runPrefix, inPlace: rec.pathMap.filter(isInPlace) });
-      });
-      for (const { branch, sha } of pushed) say("out", `swarm: pushed ${branch} (${sha.slice(0, 12)}) back to the logical repo`);
-      for (const { branch, reason } of failed) say("err", `swarm: could not push ${branch}: ${reason}`);
       writeWslRecord(resultsDir, rec);
+      const clones = new Map(rec.pathMap.filter((entry) => !isInPlace(entry)).map((entry) => [entry.physical, entry]));
+      for (const { physical, logical } of clones.values()) {
+        const requester = cloneIdentity(physical, git) ?? logical;
+        emit({ git: { name: basename(physical), logical: requester, prefix: runPrefix } });
+      }
     } else if (cmd === "prune" && !argv.includes("--dry-run")) {
-      const { deleted, kept } = onClones(rec, (clones) => prunePushed(clones, prunedBranches(stdout)));
-      for (const branch of deleted) say("out", `swarm: deleted ${branch} from the logical repo`);
-      for (const { branch, reason } of kept) say("err", `swarm: kept ${branch} in the logical repo: ${reason}`);
       if (code === 0) dropSnapshots(rec.pathMap, (e) => say("err", `swarm: ${e.message}`));
       writeWslRecord(resultsDir, rec);
     }
@@ -382,6 +356,7 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
     say("err", e.message);
     return 1;
   } finally {
+    if (cmd === "validate") dropSnapshots(created, (e) => say("err", e.message));
     if (staged) {
       try {
         rmSync(staged, { recursive: true, force: true });
@@ -444,7 +419,7 @@ export function stopRunOnSigterm(proc = process, onError = () => {}, timer = set
  * The entry point of an exec worker process: reads one request as JSON from stdin, serves it with
  * `handleExec`, and writes each output line as `{ s, line }` and the exit code as `{ exit }` to stdout,
  * which the service relays. A run's worker that gets SIGTERM stops its run through the stop file; an ask or prune
- * worker carries on to the end, so its push-back and record write still happen.
+ * worker carries on to the end so its record write still happens.
  * `seams` are handleExec's, for tests.
  */
 export async function workerMain(seams = {}) {
@@ -460,7 +435,7 @@ export async function workerMain(seams = {}) {
   let code;
   try {
     const req = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-    // Without a listener SIGTERM ends the worker before push-back and the record write, while the engine goes on.
+    // Without a listener SIGTERM ends the worker before the record write, while the engine goes on.
     if (req.cmd === "run" || req.cmd === "ask" || req.cmd === "prune") {
       process.once("SIGTERM", () => {
         terminated = true;

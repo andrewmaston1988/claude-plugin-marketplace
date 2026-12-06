@@ -18,6 +18,7 @@ test("the engine child gets a staged manifest, plugin dir, session id and physic
     cmd: "validate", argv: ["--flag", f.logical + "/manifest.json"], sessionId: "sess-1", stub: "",
     seams: { spawnEngine: async ({ cwd, args, env }) => {
       seen = { ...env, cwd, argv: args.slice(1), firstPath: env.PATH.split(delimiter)[0] };
+      equal(git(cwd, ["rev-parse", "HEAD^"]), f.head);
       equal(JSON.parse(readFileSync(args[3], "utf8")).tasks[0].id, "one");
       return 0;
     } },
@@ -25,7 +26,7 @@ test("the engine child gets a staged manifest, plugin dir, session id and physic
 
   equal(code, 0, JSON.stringify(lines));
   equal(seen.SWARM_PATH_MAP, undefined);
-  ok(same(seen.cwd, f.clonePath));
+  ok(!existsSync(seen.cwd), "the validation checkout was left behind");
   equal(basename(seen.argv[2]), "manifest.json");
   ok(!existsSync(seen.argv[2]));
   equal(seen.argv[0], "validate");
@@ -38,7 +39,7 @@ test("the engine child gets a staged manifest, plugin dir, session id and physic
   equal(seen.firstPath, dirname(process.execPath));
 });
 
-test("run pushes branches back and writes wsl.json with this host", async () => {
+test("run announces its Git remote and writes wsl.json with this host", async () => {
   const f = fixture();
   const leaf = `swarm/${runScopeKey(f.resultsDir)}/leaf`;
   const stub = `
@@ -56,12 +57,13 @@ test("run pushes branches back and writes wsl.json with this host", async () => 
   const { code, lines } = await call(f, { cmd: "run", argv: ["m.json"], stub });
 
   equal(code, 0, JSON.stringify(lines));
-  const sha = refOf(f.logical, leaf);
-  ok(sha, "the leaf branch reached the logical repo");
-  ok(text(lines, "out").some((l) => l.includes(`pushed ${leaf}`)));
+  ok(refOf(f.clonePath, leaf));
+  equal(refOf(f.logical, leaf), null);
   const rec = readWslRecord(f.resultsDir);
   equal(rec.host, hostId());
-  deepEqual(rec.pushed, { [leaf]: sha });
+  deepEqual(lines.find((message) => message.git)?.git, {
+    logical: f.logical, name: basename(f.clonePath), prefix: "swarm/" + runScopeKey(f.resultsDir) + "/",
+  });
   equal(rec.pathMap[0].logical, f.logical);
   equal(rec.pathMap[0].head, f.head);
 });
@@ -112,16 +114,18 @@ test("a clone under a symlinked cloneRoot is recorded by its real path", { skip:
   writeFileSync(f.configPath, JSON.stringify({ allowedRoots: [f.base], wsl: { distro: "test", cloneRoot: `~/${name}` } }));
   let physical;
   const { code, lines } = await call(f, {
-    cmd: "validate", stub: "", seams: { spawnEngine: async ({ cwd }) => { physical = cwd; return 0; } },
+    cmd: "validate", cloneRoot: join(homedir(), name), stub: "",
+    seams: { spawnEngine: async ({ cwd }) => { physical = git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]); return 0; } },
   });
 
   equal(code, 0, JSON.stringify(lines));
-  equal(physical, realpathSync(join(target, basename(f.logical))));
+  ok(same(physical, realpathSync(join(target, basename(f.logical), ".git"))));
 });
 
 test("the boundary stages manifests and translates paths in arguments", async () => {
   let engineArgs;
-  const seams = { spawnEngine: async ({ args }) => { engineArgs = args.slice(1); return 0; } };
+  let engineCwd;
+  const seams = { spawnEngine: async ({ args, cwd }) => { engineArgs = args.slice(1); engineCwd = cwd; return 0; } };
   const { f } = await askFixture("");
   const question = `${f.logical}/src/x.mjs is wrong, why?`;
 
@@ -136,10 +140,10 @@ test("the boundary stages manifests and translates paths in arguments", async ()
   const [, manifest, flag, value] = engineArgs;
   equal(basename(manifest), "m.json");
   equal(flag, "--args");
-  ok(same(JSON.parse(value).base, f.clonePath));
+  equal(JSON.parse(value).base, engineCwd);
 });
 
-test("a clean repo still gets a snapshot at its head, and a later run's snapshot holds the later commit", async () => {
+test("each run uses a snapshot parented to the requesting checkout's current head", async () => {
   const f = fixture();
   const stub = `
     import { existsSync, readFileSync } from "node:fs";
@@ -155,7 +159,7 @@ test("a clean repo still gets a snapshot at its head, and a later run's snapshot
 
   equal(first.code, 0, JSON.stringify(first.lines));
   equal(outLine(first.lines, "content"), "absent");
-  equal(git(firstSnapshot, ["rev-parse", "HEAD"]), f.head);
+  equal(git(firstSnapshot, ["rev-parse", "HEAD^"]), f.head);
   writeFileSync(join(f.logical, "b.txt"), "B");
   git(f.logical, ["add", "b.txt"]);
   git(f.logical, ["commit", "-q", "-m", "second"]);
@@ -165,22 +169,13 @@ test("a clean repo still gets a snapshot at its head, and a later run's snapshot
 
   equal(second.code, 0, JSON.stringify(second.lines));
   equal(outLine(second.lines, "content"), "B");
-  equal(git(readWslRecord(f.resultsDir).pathMap[0].snapshot, ["rev-parse", "HEAD"]), f.repos[0].head);
+  equal(git(readWslRecord(f.resultsDir).pathMap[0].snapshot, ["rev-parse", "HEAD^"]), f.repos[0].head);
   ok(!existsSync(firstSnapshot), "the first run's snapshot was left behind");
-});
-
-test("a validate run of a clean repo builds no snapshot", async () => {
-  const f = fixture();
-  const { code, lines } = await call(f, {
-    cmd: "validate", stub: "", seams: { spawnEngine: async ({ cwd }) => { ok(same(cwd, f.clonePath)); return 0; } },
-  });
-
-  equal(code, 0, JSON.stringify(lines));
 });
 
 test("an ext4 logical path is used in place: physical is logical and nothing is cloned", async () => {
   const f = fixture({ allowedRoots: ["/home/u/code"] });
-  f.repos = [{ logical: "/home/u/code/x", head: f.head, branch: null, snapshot: { diff: "", untracked: [] } }];
+  f.repos = [{ logical: "/home/u/code/x", head: f.head, branch: null, snapshot: null }];
   const gitCalls = [];
   let seen = null;
 
@@ -223,7 +218,7 @@ test("a repo used in place is never pushed back to or pruned", async () => {
   equal(text(run.lines, "out").filter((l) => l.includes("pushed")).length, 0);
   equal(text(run.lines, "err").length, 0, JSON.stringify(run.lines));
   const rec = readWslRecord(f.resultsDir);
-  deepEqual(rec.pushed, {});
+  equal(run.lines.some((message) => message.git), false);
   equal(rec.pathMap[0].physical, f.logical);
   ok(!existsSync(f.clonePath));
 

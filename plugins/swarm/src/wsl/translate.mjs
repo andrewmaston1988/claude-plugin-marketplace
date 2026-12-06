@@ -117,8 +117,8 @@ export function resolveRequester(base, path) {
 }
 
 function manifestSource(requesterPath, paths) {
-  const source = paths.sourcePath(requesterPath);
-  return existsSync(source) ? source : paths.inboundPath(requesterPath);
+  const snapshot = paths.inboundPath(requesterPath);
+  return existsSync(snapshot) ? snapshot : paths.sourcePath(requesterPath);
 }
 
 // The dispatch gate keys on authored bytes; keep their paths alongside the staged files.

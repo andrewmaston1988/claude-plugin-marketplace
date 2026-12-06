@@ -15,6 +15,8 @@ import { captureRepo, collectLogicalRepos } from "./capture.mjs";
 import { SERVICE_SHIM, winToWsl, wslToWin } from "./paths.mjs";
 import { pluginIdentity } from "./plugin-copy.mjs";
 import { PROTOCOL } from "./service.mjs";
+import { cloneOrigin, gitRemoteUrl, runRemoteGit } from "./remote.mjs";
+import { fetchRunBranches } from "./push-back.mjs";
 import { FORWARDED, affinityFor, readManifestHost, shouldForward } from "./route.mjs";
 
 const PLUGIN_ROOT = resolve(fileURLToPath(new URL("../../", import.meta.url)));
@@ -59,10 +61,25 @@ function launch(spawnImpl, args, options, onError = () => {}) {
   return child;
 }
 
-function captureRepos(cmd, ref, args, cwd) {
+async function pushRepos(ref, args, cwd, { base, token, fetchImpl, remoteGit }) {
   const dirs = collectLogicalRepos(ref.path, args, cwd, { fromRegistry: ref.source !== "path" });
-  const runId = cmd === "run" ? randomUUID() : null;
-  return dirs.map((dir) => captureRepo(dir, runId));
+  const runId = randomUUID();
+  const repos = [];
+  for (const [index, dir] of dirs.entries()) {
+    const remote = cloneOrigin(dir);
+    const repo = captureRepo(dir, index === 0 ? runId : runId + "-" + index);
+    const url = gitRemoteUrl(base, remote.name);
+    const reply = await fetchImpl(url, {
+      method: "PUT",
+      headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+      body: JSON.stringify({ logical: remote.logical }),
+    });
+    if (!reply.ok) throw new Error(await refusalOf(reply));
+    // The service receives Git objects only. The local pre-push hook may contact LFS or another remote.
+    await remoteGit(["push", "--no-verify", "--no-follow-tags", "--recurse-submodules=no", url, repo.snapshot + ":" + repo.snapshot], { cwd: dir, token, url });
+    repos.push({ ...repo, remote });
+  }
+  return repos;
 }
 
 async function* lines(body) {
@@ -92,6 +109,7 @@ export async function forward(cmd, rest, {
   env = process.env,
   fetchImpl = fetch,
   spawnImpl = spawn,
+  remoteGit = runRemoteGit,
   out = defaultOut,
   err = defaultErr,
   resolveManifestRef,
@@ -134,7 +152,13 @@ export async function forward(cmd, rest, {
   const at = runDirArgIndex(cmd, rest);
   const named = rest.map((a, i) => (i === at ? resolve(process.cwd(), a) : a));
   const argv = (ref ? [ref.path, ...named.slice(1)] : named).map((a, i) => ((ref && i === 0) || i === at ? winToWsl(a) : a));
-  const repos = ref ? captureRepos(cmd, ref, parseArgsFlag(rest), process.cwd()) : [];
+  let repos = [];
+  try {
+    if (ref) repos = await pushRepos(ref, parseArgsFlag(rest), process.cwd(), { base, token, fetchImpl, remoteGit });
+  } catch (error) {
+    err("swarm: could not push the WSL snapshot — " + error.message);
+    return 1;
+  }
   const body = {
     cmd,
     argv,
@@ -166,6 +190,7 @@ export async function forward(cmd, rest, {
   }
 
   let exit = null;
+  const transfers = [];
   for await (const line of lines(reply.body)) {
     if (!line.trim()) continue;
     const msg = JSON.parse(line);
@@ -173,11 +198,23 @@ export async function forward(cmd, rest, {
       exit = msg.exit;
       break;
     }
-    (msg.s === "err" ? err : out)(translate(msg.line));
+    if (msg.git) transfers.push(msg.git);
+    else (msg.s === "err" ? err : out)(translate(msg.line));
   }
   if (exit === null) {
     err("swarm: the WSL service ended the stream without an exit code");
     return 1;
+  }
+  for (const transfer of transfers) {
+    try {
+      const { fetched, failed } = await fetchRunBranches(transfer, { base, token, remoteGit });
+      for (const { branch, sha } of fetched) out("swarm: fetched " + branch + " (" + sha.slice(0, 12) + ")");
+      for (const { branch, reason } of failed) err("swarm: could not fetch " + branch + ": " + reason);
+      if (failed.length && exit === 0) exit = 1;
+    } catch (error) {
+      err("swarm: could not fetch WSL run branches — " + error.message);
+      if (exit === 0) exit = 1;
+    }
   }
   return exit;
 }

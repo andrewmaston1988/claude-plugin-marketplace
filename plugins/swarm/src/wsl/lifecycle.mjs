@@ -237,8 +237,8 @@ export async function status({ cfg = getConfig(), home = defaultSwarmHome(), ...
 }
 
 export function run({ cfg = getConfig(), home = defaultSwarmHome(), version = runningVersion() } = {}) {
-  const { port } = settingsOf(cfg);
-  return startService({ port, readToken: () => readToken(home), version });
+  const { port, cloneRoot } = settingsOf(cfg);
+  return startService({ port, cloneRoot, readToken: () => readToken(home), version });
 }
 
 export async function hold({ cfg = getConfig(), home = defaultSwarmHome(), ...seams } = {}) {

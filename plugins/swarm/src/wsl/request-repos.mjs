@@ -10,11 +10,9 @@ import { isUnderRoot } from "../roots.mjs";
 import { listTreeRecords } from "../worktree.mjs";
 import { isWindowsPath } from "./paths.mjs";
 import { readWslRecord } from "./push-back.mjs";
-import { buildSnapshot, ensureClone, removeSnapshot, syncClone } from "./repos.mjs";
+import { buildSnapshot, ensureClone, expandHome, removeSnapshot } from "./repos.mjs";
 
 export const SERVICE_DIR = ".swarm-service";
-
-const expandHome = (path) => (path.startsWith("~/") ? join(homedir(), path.slice(2)) : path);
 
 // The roots every enabled provider allows: where a repo, or plugin code, may come from.
 export const allowedRoots = (cfg) => enabledProviderIds(cfg, defaultProviderRegistry()).flatMap((id) => allowedRootsFor(cfg, id).roots ?? []);
@@ -86,10 +84,8 @@ function checkRoots(repos, cfg) {
   }
 }
 
-// Clones, syncs and (for run) snapshots every cloned repo; nothing runs until all have passed the roots check.
-// A run's readers in a cloned repo read a snapshot, cut at the repo's head, with the requester's uncommitted
-// changes applied when the request carries them; a repo used in place is read as it stands.
-export function preparePathMap(req, { settings, cfg, snapshots, toLocal, git, inPlace }) {
+// Each checkout comes from a ref already pushed by the requester.
+export function preparePathMap(req, { settings, cfg, git, inPlace }) {
   const repos = req.repos.map((repo) => ({
     ...repo, requester: repo.logical, logical: logicalRepoPath(repo.logical),
   }));
@@ -99,16 +95,14 @@ export function preparePathMap(req, { settings, cfg, snapshots, toLocal, git, in
   const snapshotBase = join(homedir(), SERVICE_DIR, "snapshots", randomUUID().slice(0, 8));
   const entries = [];
   try {
-    for (const repo of repos) {
+    for (const [index, repo] of repos.entries()) {
       if (inPlace(repo.logical)) {
         entries.push({ logical: repo.logical, physical: repo.logical, head: repo.head, snapshot: null });
         continue;
       }
-      const physical = realpathSync(ensureClone(repo.logical, { cloneRoot, branch: repo.branch ?? undefined, toSource: toLocal, git }));
-      syncClone(physical, repo.head);
-      const snapshot = snapshots
-        ? buildSnapshot(physical, repo.head, repo.snapshot ?? null, join(snapshotBase, basename(physical)), { git })
-        : null;
+      if (!repo.remote) throw new Error("swarm: missing Git remote for " + repo.logical);
+      const physical = realpathSync(ensureClone(repo.remote, { cloneRoot, git }));
+      const snapshot = buildSnapshot(physical, repo.head, repo.snapshot, join(snapshotBase, index + "-" + basename(physical)), { git });
       entries.push({
         logical: repo.logical, physical, head: repo.head, snapshot,
         ...(repo.requester !== repo.logical && { requester: repo.requester }),
@@ -164,8 +158,5 @@ export function recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace }
   checkRepoRefs(repos, git);
   checkRoots(repos, cfg);
   checkRecordedPaths(rec.pathMap, { settings, inPlace });
-  if (cmd === "prune") {
-    for (const entry of rec.pathMap) if (!isInPlace(entry)) syncClone(entry.physical, entry.head);
-  }
   return { rec, entries: rec.pathMap };
 }

@@ -84,15 +84,16 @@ test("snapshot captures the working tree and leaves the requester index and file
   match(git(repo, ["ls-tree", snapshot, "script.sh"]), /^100755 blob /);
 });
 
-test("service clone fetches the snapshot ref and checks it out detached", () => {
+test("service clone checks out a pushed snapshot ref detached", () => {
   const base = root();
   const repo = makeRepo(join(base, "requester"), { "tracked.txt": "old\n" });
-  const physical = ensureClone(repo, { cloneRoot: join(base, "clones"), toSource: (dir) => dir });
+  const physical = ensureClone({ logical: repo, name: "requester" }, { cloneRoot: join(base, "clones"), create: true });
   writeFileSync(join(repo, "tracked.txt"), "edited\n");
   writeFileSync(join(repo, "new.txt"), "new\n");
   const { head, snapshot } = captureRepo(repo, "run-fetch");
+  git(repo, ["push", "--quiet", physical, snapshot + ":" + snapshot]);
   const dir = join(base, "worktree");
-  throws(() => buildSnapshot(physical, head, "refs/swarm/snapshot/missing", dir), /git fetch/);
+  throws(() => buildSnapshot(physical, head, "refs/swarm/snapshot/missing", dir), /rev-parse/);
   equal(existsSync(dir), false);
   equal(buildSnapshot(physical, head, snapshot, dir), dir);
   equal(readFileSync(join(dir, "tracked.txt"), "utf8"), "edited\n");

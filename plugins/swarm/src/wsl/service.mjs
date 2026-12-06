@@ -5,6 +5,8 @@ import { spawn } from "node:child_process";
 import { timingSafeEqual } from "node:crypto";
 import { createInterface } from "node:readline";
 import { hostId } from "./paths.mjs";
+import { serveGit } from "./git-http.mjs";
+import { cloneIdentity, clonePath, ensureClone, expandHome, ForeignClone } from "./repos.mjs";
 
 export const PROTOCOL = "v1";
 
@@ -24,7 +26,7 @@ const MAX_BODY_BYTES = 128 * 1024 * 1024;
 /**
  * Serves each exec request in a child process, so the git and copy work of preparing a request never
  * stalls this process's event loop (and so `/health`). The request goes in on stdin as JSON; the child
- * answers with the same `{ s, line }` lines and a final `{ exit }` that the client sees. `args` is the
+ * answers with `{ s, line }` output, `{ git }` branch locations and a final `{ exit }`. `args` is the
  * child's command line and `spawnImpl` the spawn, both seams for tests. An aborted `signal` (the client left
  * before the reply ended) sends the child SIGTERM once.
  */
@@ -50,6 +52,7 @@ export function execInChild({ args = WORKER_ARGS, spawnImpl = spawn } = {}) {
         return;
       }
       if (Number.isInteger(msg?.exit)) exit = msg.exit;
+      else if (msg?.git) emit({ git: msg.git });
       else if (typeof msg?.line === "string") emit({ s: msg.s === "out" ? "out" : "err", line: msg.line });
     });
     child.stderr.setEncoding("utf8").on("data", (c) => { stderr = (stderr + c).slice(-STDERR_TAIL); });
@@ -105,7 +108,7 @@ export async function readBody(req, limit = MAX_BODY_BYTES) {
  * rotated token file takes effect without a restart. At startup a throw or a blank result stops the service starting;
  * on a request it refuses that request with 401.
  */
-export function startService({ port, readToken, version, execImpl = defaultExec }) {
+export function startService({ port, readToken, version, cloneRoot, execImpl = defaultExec }) {
   const first = readToken();
   if (typeof first !== "string" || first.trim() === "") {
     throw new Error("swarm: the service token is empty — run swarm service install");
@@ -130,7 +133,7 @@ export function startService({ port, readToken, version, execImpl = defaultExec 
     } catch {
       return refuse(res, 400, "exec body is not JSON");
     }
-    const emit = ({ s, line }) => res.write(JSON.stringify({ s, line }) + "\n");
+    const emit = (message) => res.write(JSON.stringify(message) + "\n");
     let code;
     const controller = new AbortController();
     live += 1;
@@ -147,6 +150,44 @@ export function startService({ port, readToken, version, execImpl = defaultExec 
       live -= 1;
     }
     res.end(JSON.stringify({ exit: code }) + "\n");
+  }
+
+  async function git(req, res, encoded, endpoint) {
+    if (!cloneRoot) return refuse(res, 404, "Git remote is unavailable");
+    const root = expandHome(cloneRoot);
+    let name;
+    let physical;
+    try {
+      name = decodeURIComponent(encoded);
+      physical = clonePath(root, name);
+    } catch (error) {
+      if (error instanceof URIError || error instanceof ForeignClone) return refuse(res, 400, "invalid Git clone name");
+      throw error;
+    }
+    const query = req.url.split("?")[1] ?? "";
+    if (req.method === "PUT" && !endpoint && !query) {
+      const raw = await readBody(req, 8192);
+      if (raw === null) return refuse(res, 413, "Git clone registration is too large");
+      let registration;
+      try {
+        registration = JSON.parse(raw);
+      } catch {
+        return refuse(res, 400, "Git clone registration is not JSON");
+      }
+      try {
+        ensureClone({ name, logical: registration?.logical }, { cloneRoot: root, create: true });
+      } catch (error) {
+        if (error instanceof ForeignClone) return refuse(res, 409, error.message);
+        throw error;
+      }
+      res.writeHead(204).end();
+      return;
+    }
+    const advertisement = req.method === "GET" && endpoint === "info/refs" && /^service=git-(upload|receive)-pack$/.test(query);
+    const pack = req.method === "POST" && /^git-(upload|receive)-pack$/.test(endpoint) &&
+      req.headers["content-type"] === "application/x-" + endpoint + "-request" && !query;
+    if ((!advertisement && !pack) || cloneIdentity(physical) === null) return refuse(res, 404, "no Git endpoint for this clone");
+    return serveGit(req, res, physical, endpoint, query);
   }
 
   function handle(req, res) {
@@ -169,7 +210,9 @@ export function startService({ port, readToken, version, execImpl = defaultExec 
       return sendJson(res, 200, { protocol: PROTOCOL, version, host: hostId(), live });
     }
     if (req.method === "POST" && route === "/exec") return exec(req, res);
-    return refuse(res, 404, `no route ${req.method} ${path}`);
+    const remote = /^\/git\/([^/]+)(?:\/(.*))?$/.exec(route);
+    if (remote) return git(req, res, remote[1], remote[2] ?? "");
+    return refuse(res, 404, "no route " + req.method + " " + path);
   }
 
   const server = http.createServer((req, res) => {

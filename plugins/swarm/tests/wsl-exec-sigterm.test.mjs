@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { EventEmitter } from "node:events";
 import { stopRunOnSigterm } from "../src/wsl/exec.mjs";
 import { stopPath } from "../src/results.mjs";
-import { askFixture, call, fixture, text } from "./helpers/wsl-exec-fixture.mjs";
+import { askFixture, call, fixture, pushFixture, text } from "./helpers/wsl-exec-fixture.mjs";
 import { hostId } from "../src/wsl/paths.mjs";
 import { readWslRecord, writeWslRecord } from "../src/wsl/push-back.mjs";
 
@@ -131,7 +131,6 @@ test("a stop file that keeps failing to write is reported once per failure kind"
 
 test("a run stopped before the engine spawns drops its snapshots and never spawns the engine", async () => {
   const f = fixture();
-  f.repos = [{ ...f.repos[0], snapshot: { diff: "", untracked: [] } }];
   const root = join(homedir(), ".swarm-service", "snapshots");
   const listed = () => (existsSync(root) ? readdirSync(root).flatMap((base) => readdirSync(join(root, base)).map((name) => join(root, base, name))) : []);
   const during = [];
@@ -165,11 +164,11 @@ const SIGNALLED_ASK_WORKER = fileURLToPath(new URL("./helpers/signalled-ask-work
 
 test("a worker whose client leaves while the run is prepared drops the run and never spawns the engine", { skip: process.platform === "win32" && "a signal ends a Windows process outright" }, () => {
   const f = fixture();
-  f.repos = [{ ...f.repos[0], snapshot: { diff: "", untracked: [] } }];
   writeFileSync(join(f.pluginRoot, "scripts", "swarm.mjs"), "");
   const root = join(homedir(), ".swarm-service", "snapshots");
   const listed = () => (existsSync(root) ? readdirSync(root).flatMap((base) => readdirSync(join(root, base)).map((name) => join(root, base, name))) : []);
   const before = new Set(listed());
+  pushFixture(f);
   const spawned = join(f.base, "spawned");
   const req = { cmd: "run", argv: ["m.json"], cwd: f.logical, version: randomUUID(), pluginRoot: f.pluginRoot, configPath: f.configPath, sessionId: null, repos: f.repos };
 

@@ -56,7 +56,6 @@ test("an ask refused for a live engine on another host pushes nothing and leaves
 
 test("a run refused for a live engine leaves wsl.json and the earlier snapshots untouched", async () => {
   const f = fixture();
-  f.repos = [{ ...f.repos[0], snapshot: { diff: "", untracked: [] } }];
   const first = await call(f, { cmd: "run", argv: ["m.json"], stub: `console.log("resultsDir: " + ${JSON.stringify(f.resultsDir)});` });
   equal(first.code, 0, JSON.stringify(first.lines));
   const before = readFileSync(join(f.resultsDir, "wsl.json"), "utf8");
@@ -80,13 +79,14 @@ test("a run refused for a live engine leaves wsl.json and the earlier snapshots 
   ok(created !== earlier && !existsSync(created), "the refused run's snapshot was left behind");
 });
 
-test("an ask that fails for another reason still pushes its commits back", async () => {
+test("an ask that fails for another reason still announces its Git branches", async () => {
   const { f, leaf, stub } = await askFixture("");
   const failing = stub + 'console.error("swarm: ask failed: model unavailable"); process.exit(1);';
 
   const { code, lines } = await call(f, { cmd: "ask", argv: [f.resultsDir, "leaf", "why?"], stub: failing });
 
   equal(code, 1);
-  ok(refOf(f.logical, leaf), JSON.stringify(lines));
-  ok(text(lines, "out").some((l) => l.includes(`pushed ${leaf}`)));
+  ok(refOf(f.clonePath, leaf), JSON.stringify(lines));
+  equal(refOf(f.logical, leaf), null);
+  ok(lines.some((message) => message.git));
 });
