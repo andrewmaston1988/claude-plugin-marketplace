@@ -210,14 +210,14 @@ export function defaultProbes(cfg, { wsl = (distro, script) => runInDistro(distr
       const ok = sh("test -d /mnt/c && echo yes").stdout.trim() === "yes";
       return { ok, detail: ok ? "/mnt/c is mounted" : "/mnt/c is missing — Windows drives are not mounted in the distro" };
     },
-    // Sandbox report: informational only, so ok is always true.
+    // Informational only, so ok is always true; mount-root is the check that fails when drives are gone.
     automountOff: () => {
       const off = automountDisabled(sh("cat /etc/wsl.conf 2>/dev/null").stdout);
       return {
         ok: true,
         detail: off
-          ? "automount is off in /etc/wsl.conf — Windows drives are not mounted in the distro, so the sandbox holds"
-          : "automount is on (the default unless /etc/wsl.conf sets [automount] enabled=false) — Windows drives are visible to the distro; informational, not a refusal",
+          ? "automount is off in /etc/wsl.conf — the service reads its config, token and plugin source through /mnt/c, so re-enable it"
+          : "automount is on (the default unless /etc/wsl.conf sets [automount] enabled=false) — the service needs it for its config, token and plugin source",
       };
     },
     overridesResolve: () => {

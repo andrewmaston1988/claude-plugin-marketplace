@@ -441,10 +441,9 @@ Windows" (nothing written).
    `~/.swarm/wsl-token`.
 4. `swarm service doctor`. Every check must print `ok`. For each `FAIL`, quote its detail line — if it
    names a fix, show that fix; either way, stop there and do not run anything unasked.
-5. Optional sandbox, only when the operator asks for it (not part of the one question above): turn
-   automount off. Hand the operator the `sudo` edit that sets `enabled = false` under `[automount]`
-   in `/etc/wsl.conf`, and copy it to the clipboard; then `wsl --shutdown` from Windows, and re-run
-   `swarm service doctor`. It reports `automount-off` as informational, never as a `FAIL`.
+5. Leave automount on. The service reads its config, token and plugin source through `/mnt/c`,
+   so turning automount off in `/etc/wsl.conf` stops it. Doctor's `automount-off` line is
+   informational, never a `FAIL`.
 
 ### Stage 8 — advanced, only on request
 

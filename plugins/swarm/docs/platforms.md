@@ -116,19 +116,20 @@ commit under `refs/swarm/snapshot/<run>` in your repo, and pushes that ref to th
 service cuts the leaves' detached worktree from it. Swarm's own branches come back the same way:
 the client fetches `swarm/<run>/…` from the service. Both directions use the service's git
 endpoint, which needs the bearer token in `~/.swarm/wsl-token`; an unauthenticated request is
-refused. The distro never opens a Windows drive, so there is no `/mnt` copy of your repo.
+refused. The repo itself never crosses `/mnt`, so there is no `/mnt` copy of it. The service
+still reads `~/.swarm/config.json` through `/mnt/c` on each forward (small and bounded), and
+re-copies the plugin source from there only when the client's plugin hash changes.
 
 Run dirs stay on the distro's ext4, under `~/.swarm-service/runs`. `status`, `wait`, `report`,
 stop and the dashboard read a WSL run through the service's `/runs` endpoints. The requester
 mirrors it at its own spelling of the results dir, so the run reads as a local one.
 
-### Sandboxing the distro (optional)
+### Automount stays on
 
-Turning automount off is the sandbox step. Set `enabled = false` under `[automount]` in the
-distro's `/etc/wsl.conf` (a `sudo` edit, which the operator makes), then run `wsl --shutdown`
-from Windows. With automount off the distro cannot see any Windows drive, which the transport
-above already allows. `swarm service doctor` reports the setting as `automount-off`. That report
-is informational: automount on is not refused.
+Do not turn automount off in the distro's `/etc/wsl.conf`. The service reads its config, token
+and plugin source through `/mnt/c`, so with automount off it cannot start or re-sync.
+`swarm service doctor` reports the setting as `automount-off`. That report is informational:
+neither state is refused.
 
 ### What is forwarded to the distro
 
@@ -183,7 +184,7 @@ For each `FAIL`, read the detail line, which names the fix when there is one. Th
 | `clone-root-ext4` | `cloneRoot` is on ext4 |
 | `tree-root-ext4` | `treeRoot` is on ext4 |
 | `mount-root` | Windows drives are mounted in the distro (`/mnt/c` exists) |
-| `automount-off` | (informational, never a `FAIL`) whether `/etc/wsl.conf` turns automount off, the sandbox step above |
+| `automount-off` | (informational, never a `FAIL`) whether `/etc/wsl.conf` turns automount off, which the service cannot run under (see above) |
 | `overrides-resolve` | the `claudePath` and `notifyCmd` commands in `wsl.overrides` exist in the distro |
 
 ## Linux
