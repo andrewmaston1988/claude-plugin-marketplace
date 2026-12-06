@@ -278,6 +278,16 @@ unknown, not zero. Cursor's cost meter estimates each model's cost by fitting po
 against its token use, so models without enough measurements show as unmeasured. The
 account pool is shared with your editor use.
 
+A usage-limit error (`PRO_USER_USAGE_LIMIT`, `FREE_USER_USAGE_LIMIT`, "usage limit") ends
+a Cursor leaf as `quota`, and `resource_exhausted` ends it as `rate-limited`, so
+`fallbackModel` applies as it does for other providers. Reasoning keeps a leaf live on the
+dashboard; the reasoning text is never shown.
+
+Cursor leaves don't load the plugin's hooks, so while a leaf runs, swarm writes
+`<tree>/.cursor/hooks.json`. Its `beforeShellExecution` entry runs the leaf guard. Any
+entries the repo already had come first. The file is removed before collect, or a tracked
+one is restored byte for byte, so it never shows in the diff.
+
 ## Antigravity
 
 Antigravity is a provider. The repo documents no way to drive swarm from an Antigravity

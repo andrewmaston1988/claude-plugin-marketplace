@@ -11,7 +11,7 @@ import { createRunnerParser, emptyTokens } from "../stream.mjs";
 import { createLogLineFilter } from "../log-line-filter.mjs";
 import { createSnapshotWriter, liveViewLines, out } from "../ui.mjs";
 import { TEMPLATE_RE } from "../coverage.mjs";
-import { matchQuota, DEFAULT_QUOTA_PATTERNS } from "../quota.mjs";
+import { matchQuota, matchRateLimit, DEFAULT_QUOTA_PATTERNS } from "../quota.mjs";
 import { normalizeForCompare } from "../roots.mjs";
 import { hasWriteTools, resolveWorktreeName, leafWriteGuardRoots } from "../manifest-task-policy.mjs";
 import { loopStallMs, nextStallCredit } from "./loop-stall.mjs";
@@ -20,8 +20,8 @@ import { reapAndLog, reapLeaves } from "../reap.mjs";
 import { listProcessesAsync } from "../process-listing.mjs";
 import { hostId } from "../wsl/paths.mjs";
 
-const RATE_LIMIT_RE = /rate.?limit|429|too many requests/i;
 const EXIT_DRAIN_MS = 2000;
+const GIT_LOCATION_VARS = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"];
 const TRANSIENT_STARTUP_RETRIES = 3;
 const TRANSIENT_STARTUP_BASE_MS = 250;
 
@@ -101,7 +101,7 @@ export function classifyFailure({ timedOut, output, stopped, provider }, quotaPa
   if (stopped) return "failed:stopped";
   if (timedOut) return "failed:timeout";
   if (matchQuota(output, { patterns: quotaPatterns, provider })) return "quota";
-  if (RATE_LIMIT_RE.test(output || "")) return "rate-limited";
+  if (matchRateLimit(output, { provider })) return "rate-limited";
   return "failed";
 }
 
@@ -153,7 +153,14 @@ function withWriteGuardRoots(task, resultsDir, cfg) {
 
 // Exported for src/ask.mjs — interrogation reuses the exact dispatch path.
 export function runTask(task, prompt, cfg, io, leafLog, { onTokens, onActivity, onChild, onSession } = {}, runtime = {}) {
-  return new Promise((resolve) => {
+  return new Promise((settleTask) => {
+    // A runner's tree prep (Cursor's per-tree hooks file) is undone on every exit
+    // path, before the caller collects the tree.
+    let restoreTree = null;
+    const resolve = (value) => {
+      try { restoreTree?.(); } catch { /* best-effort: never lose the result */ }
+      settleTask(value);
+    };
     // Codex only accepts a schema in strict form, and the builders stay pure — so the
     // strict copy is written here, where resultsDir already is.
     const schemaPath = task.returns && runtime.resultsDir
@@ -191,6 +198,8 @@ export function runTask(task, prompt, cfg, io, leafLog, { onTokens, onActivity, 
       SWARM_LEAF: "1",
       ...(task.leafGuard && { SWARM_LEAF_GUARD: task.leafGuard.command, SWARM_LEAF_GUARD_PROJECT: task.leafGuard.name }),
     };
+    // A git `!` alias exports these; a leaf inheriting them runs its git against the wrong repo.
+    for (const v of GIT_LOCATION_VARS) delete leafEnv[v];
     const flushLog = () => new Promise((res) => {
       if (!leafLog || leafLog.writableFinished) return res();
       leafLog.end(res);
@@ -371,6 +380,11 @@ export function runTask(task, prompt, cfg, io, leafLog, { onTokens, onActivity, 
     child.on("error", (e) => settle(null, `spawn error: ${e.message}`, e.code));
     child.on("close", (code) => settle(code));
     };
+    try {
+      restoreTree = dispatch.prepare?.(task.cwd) ?? null;
+    } catch (e) {
+      leafLog?.write(`[swarm] runner tree prep failed: ${e.message}\n`);
+    }
     runAttempt(0);
   });
 }

@@ -140,6 +140,12 @@ cleanly.
   (`swarm:<run id>:<task id>` unless the caller set one), which its child processes
   inherit. A process born during the leaf's lifetime that carries both is killed, so a Git
   Bash `node … &` that the process listing never saw still dies.
+- **No git location variables.** `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`,
+  `GIT_COMMON_DIR` and `GIT_OBJECT_DIRECTORY` are removed from every leaf's environment,
+  so a test that runs `git init` in a temp dir can't write into the real repo. For the
+  same reason the leaf guard refuses a git `!` alias (`git -c alias.t='!…'`,
+  `git config alias.t '!…'`) in every leaf, whether or not the project has its own guard.
+  Git exports those variables to a `!` alias's shell.
 - **What is left alone.** A process whose environment can't be read, and a leaf that clears
   its environment, are judged by the parent/child rules alone. A process left behind with
   neither a record nor the marker is not touched.
@@ -308,7 +314,7 @@ run reads the reset time.
 
 - The first leaf to hit its provider's limit marks every leaf still waiting in that same
   scope as `quota`, ahead of time, unless the leaf has a fallback. This works for any
-  provider (Anthropic, Ollama, Codex). On Claude, it applies only to the model family the
+  provider (Anthropic, Ollama, Codex, Cursor). On Claude, it applies only to the model family the
   transcript names.
 - A provider's limit message counts only on that provider's own leaves, so a leaf that
   quotes another provider's message cannot mark the others.
