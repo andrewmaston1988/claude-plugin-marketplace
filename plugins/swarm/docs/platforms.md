@@ -286,7 +286,9 @@ dashboard; the reasoning text is never shown.
 Cursor leaves don't load the plugin's hooks, so while a leaf runs, swarm writes
 `<tree>/.cursor/hooks.json`. Its `beforeShellExecution` entry runs the leaf guard. Any
 entries the repo already had come first. The file is removed before collect, or a tracked
-one is restored byte for byte, so it never shows in the diff.
+one is restored byte for byte, so it never shows in the diff. That Cursor actually runs
+this hook has not yet been checked against a live Cursor leaf. Until it has, the leaf's
+cleared `GIT_*` variables are the only leak protection known to work on Cursor.
 
 ## Antigravity
 

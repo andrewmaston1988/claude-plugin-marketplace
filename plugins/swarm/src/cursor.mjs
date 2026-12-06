@@ -13,7 +13,7 @@ const CURSOR_HOOK = new URL("../hooks/cursor-hook.mjs", import.meta.url);
 // Cursor leaves never load the plugin's hooks.json, so the leaf guard reaches them
 // through `<tree>/.cursor/hooks.json`. Written before spawn; the returned restore puts
 // back the exact prior bytes (or removes what swarm created) before collect.
-export function installCursorHooks(tree, { fs = nodeFs, node = process.execPath } = {}) {
+export function installCursorHooks(tree, { fs = nodeFs, node = process.execPath, platform = process.platform } = {}) {
   const dir = join(tree, ".cursor");
   const file = join(dir, "hooks.json");
   const hadDir = fs.existsSync(dir);
@@ -25,7 +25,10 @@ export function installCursorHooks(tree, { fs = nodeFs, node = process.execPath 
   const hooks = config.hooks && typeof config.hooks === "object" ? config.hooks : {};
   const existing = Array.isArray(hooks.beforeShellExecution) ? hooks.beforeShellExecution : [];
   const script = new URL(CURSOR_HOOK).pathname.replace(/^\/([A-Za-z]:)/, "$1");
-  const command = `"${node.replace(/\\/g, "/")}" "${decodeURIComponent(script)}"`;
+  // Cursor runs Windows hooks under PowerShell, which rejects two bare quoted strings
+  // as an unexpected token; the call operator makes the first one a command.
+  const call = platform === "win32" ? "& " : "";
+  const command = `${call}"${node.replace(/\\/g, "/")}" "${decodeURIComponent(script)}"`;
   const merged = { ...config, version: config.version ?? 1, hooks: { ...hooks, beforeShellExecution: [...existing, { command }] } };
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(file, JSON.stringify(merged, null, 2));
@@ -205,7 +208,7 @@ function cursorRunner(options = {}) {
       return {
         argv: [exe.node, exe.script, ...argv],
         env: { ...(cfg.env || {}), ...shellEnv },
-        prepare: (tree) => installCursorHooks(tree),
+        prepare: (tree) => installCursorHooks(tree, { platform: options.platform ?? process.platform }),
       };
     },
     classifyExit(exit = {}, parsed = {}, task = {}, streams = {}) {

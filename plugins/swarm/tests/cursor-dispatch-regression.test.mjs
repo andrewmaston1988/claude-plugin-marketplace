@@ -211,6 +211,21 @@ test("a quota fallback onto Cursor dispatches without the source leaf's effort",
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("a Cursor leaf that hits its usage limit switches to its fallbackModel", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cursor-quota-fallback-"));
+  try {
+    const run = join(dir, "run");
+    const task = normalized({ fallbackProvider: "claude", fallbackModel: "claude-haiku-4-5-20251001" });
+    const quota = "ConnectError: [resource_exhausted] You've hit your usage limit (FREE_USER_USAGE_LIMIT)";
+    const spawn = fakeSpawnFactory((_call, index) => (index === 0 ? { exit: 1, output: quota } : { output: "done" }));
+    const io = makeIo(spawn, { worktree: fakeWorktree([]) });
+    await runPlan({ cwd: root, resultsDir: run, concurrency: 1, goal: "", tasks: [task] }, cfg, io, { providerRegistry, runnerRegistry });
+    const fallback = readFileSync(join(run, "run.log"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).find((l) => l.event === "fallback");
+    deepEqual({ from: fallback?.fromProvider, to: fallback?.toProvider }, { from: "cursor", to: "claude" });
+    equal(spawn.calls.length, 2);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 // The leaf guard reaches a Cursor leaf through a per-tree hooks file; it must be gone
 // before collect, and a hooks file the repo already had must come back byte-for-byte.
 function treeRun(dir, seen) {

@@ -26,7 +26,10 @@ async function main() {
     let cursor = null;
     try { cursor = JSON.parse(stdin); } catch { /* null payload fails closed in decide */ }
     const payload = cursor && typeof cursor === "object" ? toLeafGuardPayload(cursor) : null;
-    response = toCursorResponse(decide({ env: process.env, payload, run: realRun, cwd: cursor?.cwd || process.cwd() }));
+    // Swarm writes this hook only into leaf trees, so it is a leaf whether or not
+    // Cursor passes the leaf's env through to hook processes.
+    const env = { ...process.env, SWARM_LEAF: "1" };
+    response = toCursorResponse(decide({ env, payload, run: realRun, cwd: cursor?.cwd || process.cwd() }));
   } catch (err) {
     // Fail closed on our own bug, as leaf-guard does.
     response = toCursorResponse({ hookSpecificOutput: { permissionDecision: "deny", permissionDecisionReason: `swarm cursor hook crashed: ${err?.message ?? String(err)}` } });

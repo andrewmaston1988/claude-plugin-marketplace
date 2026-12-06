@@ -71,6 +71,11 @@ test("matchRateLimit: generic wording on any leaf; resource_exhausted only on a 
   ok(!matchRateLimit("segfault", { provider: "cursor" }));
 });
 
+test("matchRateLimit: 429 counts only as a whole number, never inside a token count", () => {
+  ok(matchRateLimit("HTTP 429: slow down"));
+  ok(!matchRateLimit('{"usage":{"inputTokens":14290,"outputTokens":4291}}', { provider: "cursor" }));
+});
+
 // The raw line ends `PM."}`, so only the unanchored fallback regex can read it; the
 // bare sentence ends `PM.` and matches the anchored one. Both must give the same time.
 test("parseQuotaReset: reads Codex's 'try again at' reset from the raw JSONL and the bare sentence", () => {
