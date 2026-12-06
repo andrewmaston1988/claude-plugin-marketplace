@@ -4,6 +4,7 @@ import { deepEqual, equal, match, ok } from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { lockRefusal } from "../src/engine-lock.mjs";
+import { spawnEngine } from "../src/wsl/exec.mjs";
 import { readWslRecord } from "../src/wsl/push-back.mjs";
 import { runScopeKey } from "../src/worktree.mjs";
 import { askFixture, call, fixture, refOf, text } from "./helpers/wsl-exec-fixture.mjs";
@@ -62,18 +63,20 @@ test("a run refused for a live engine leaves wsl.json and the earlier snapshots 
   const earlier = JSON.parse(before).pathMap[0].snapshot;
   const refusal = lockRefusal(f.resultsDir, 4242, "re-running");
   const refusing = `
-    console.log("snapshot: " + JSON.parse(process.env.SWARM_PATH_MAP).entries[0].snapshot);
     console.error(${JSON.stringify(`swarm: ${refusal}`)});
     process.exit(1);
   `;
 
-  const { code, lines } = await call(f, { cmd: "run", argv: ["m.json"], stub: refusing });
+  let created;
+  const { code, lines } = await call(f, {
+    cmd: "run", argv: ["m.json"], stub: refusing,
+    seams: { spawnEngine: (spec, onLine) => { created = spec.cwd; return spawnEngine(spec, onLine); } },
+  });
 
   equal(code, 1);
   match(text(lines, "err").join("\n"), /already has a live engine/);
   equal(readFileSync(join(f.resultsDir, "wsl.json"), "utf8"), before);
   ok(existsSync(earlier), "the earlier snapshot was removed");
-  const created = text(lines, "out").find((l) => l.startsWith("snapshot: ")).slice("snapshot: ".length);
   ok(created !== earlier && !existsSync(created), "the refused run's snapshot was left behind");
 });
 

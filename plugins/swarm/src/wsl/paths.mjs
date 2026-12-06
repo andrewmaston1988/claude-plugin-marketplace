@@ -15,6 +15,23 @@ export function winToWsl(p, mountRoot = "/mnt") {
   return `${mountRoot}/${p[0].toLowerCase()}/${p.slice(3).replace(/\\/g, "/")}`;
 }
 
+const escapeRegex = (text) => text.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&");
+
+export function rewritePathText(text, rewrite = winToWsl, roots = []) {
+  // Bare paths with spaces need a known prefix. Quoted paths can contain spaces anywhere.
+  const prefixes = [...new Set(roots.map((root) => root.replace(/\\/g, "/")))].sort((a, b) => b.length - a.length)
+    .map((root) => root.split("/").map(escapeRegex).join("[/\\\\]"));
+  const known = prefixes.length ? "(?:" + prefixes.join("|") + ")" + /(?=[/\\]|$|[\s"'\x60),:;])[/\\]?[^\s"'\x60),:;<>]*|/.source : "";
+  const quotedPath = /(?<![\w/\\])(["'\x60])((?:[a-z]:[/\\]|[/\\]{2}|\/)(?!\/).*?)\1/.source;
+  const barePath = /(?:[a-z]:[/\\]|[/\\]{2}|\/)(?!\/)[^\s"'\x60),:;<>]+/.source;
+  const paths = new RegExp(quotedPath + /|(?<![\w/\\:])/.source + "(" + known + barePath + ")", "gi");
+  return text.replace(paths, (whole, quote, quoted, bare, offset) => {
+    if (bare?.startsWith("/") && text[offset - 1] === ".") return whole;
+    const translated = rewrite(bare ?? quoted);
+    return quote ? quote + translated + quote : translated;
+  });
+}
+
 export function wslToWin(p, mountRoot = "/mnt") {
   const prefix = `${mountRoot}/`;
   if (!p.startsWith(prefix)) return null;

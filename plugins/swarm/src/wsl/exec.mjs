@@ -2,12 +2,12 @@
 // the engine inside the distro against them, streams its output, and moves branches back.
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { loadConfig, swarmHome, wslSettings } from "../config.mjs";
-import { toPhysical } from "../path-map.mjs";
-import { isPathRef } from "../registry.mjs";
+import { clearValidated, markValidated, unvalidatedRefusal } from "../validated.mjs";
+import { isPathRef, resolveRef } from "../registry.mjs";
 import { pruneRefusal } from "../prune.mjs";
 import { stopPath } from "../results.mjs";
 import { isUnderRoot } from "../roots.mjs";
@@ -15,23 +15,26 @@ import { runScopeKey } from "../worktree.mjs";
 import { lockRefusal } from "../engine-lock.mjs";
 import { deriveConfig, writeDerivedConfig } from "./derived-config.mjs";
 import { hostId, winToWsl } from "./paths.mjs";
+import { outboundRunPayload } from "./service.mjs";
+import { createPathTranslator, resolveRequester, stageManifest } from "./translate.mjs";
 import { ensurePluginCopy, pluginIdentity } from "./plugin-copy.mjs";
 import { pushBack, prunePushed, readWslRecord, writeWslRecord } from "./push-back.mjs";
 import { runGit } from "./repos.mjs";
-import { SERVICE_DIR, allowedRoots, checkRecordedPaths, dropSnapshots, isExt4Path, isInPlace, preparePathMap, recordedPathMap } from "./request-repos.mjs";
+import { SERVICE_DIR, allowedRoots, checkRecordedPaths, dropSnapshots, isExt4Path, isInPlace, preparePathMap, recordedPathMap, retireSnapshots } from "./request-repos.mjs";
 
 const PLUGIN_ROOT = "~/.swarm/plugin";
 
 const SERVED_COMMANDS = new Set(["validate", "run", "ask", "prune", "models", "quota", "usage", "mcp", "plugins"]);
 
 const RESULTS_DIR_LINE = /^resultsDir: (.+)$/;
+const WATCH_LINE = /^(watch:\s+node )(.+?) status (.+) --watch$/;
 
 const STOP_REWRITE_MS = 2000;
 
 // A config's file is named by its content, so concurrent requests with different configs never share
 // one and identical configs share one. Nothing removes it: a detached engine may read it later.
 function writeDerivedConfigByContent(cfg) {
-  const hash = createHash("sha256").update(JSON.stringify(deriveConfig(cfg))).digest("hex").slice(0, 16);
+  const hash = createHash("sha256").update(JSON.stringify(cfg)).digest("hex").slice(0, 16);
   const path = join(homedir(), SERVICE_DIR, `config-${hash}.json`);
   const staged = writeDerivedConfig(cfg, `${path}.${randomUUID().slice(0, 8)}.tmp`);
   renameSync(staged, path);
@@ -87,7 +90,7 @@ export function spawnEngine({ file, args, cwd, env }, onLine) {
 
 // The index of the one argument of `cmd` that names a path, or -1: the manifest of validate <manifest | name>
 // and run <manifest | name> when it is a path rather than a registry name, the run directory of
-// ask <dir> <task> <question> and prune <dir>. No other argument is a path; a question or `--args` value never is.
+// ask <dir> <task> <question> and prune <dir>. Other arguments can carry paths inside text or JSON.
 function pathArgIndex(cmd, argv) {
   if (!["validate", "run", "ask", "prune"].includes(cmd)) return -1;
   for (let i = 0; i < argv.length; i++) {
@@ -95,6 +98,21 @@ function pathArgIndex(cmd, argv) {
     else if (!argv[i].startsWith("--")) return cmd === "ask" || cmd === "prune" || isPathRef(argv[i]) ? i : -1;
   }
   return -1;
+}
+
+function engineConfig(cfg, entries, paths) {
+  const engineCfg = deriveConfig(cfg, paths.sourcePath);
+  const translateRoots = (roots) => roots && [...new Set(roots.flatMap((root) => [
+    paths.sourcePath(root),
+    ...entries.filter((entry) => isUnderRoot(entry.logical, root)).flatMap(({ physical, snapshot }) =>
+      snapshot ? [physical, snapshot] : [physical]),
+  ]))];
+  engineCfg.allowedRoots = translateRoots(engineCfg.allowedRoots);
+  for (const provider of Object.values(engineCfg.providers ?? {})) {
+    provider.allowedRoots = translateRoots(provider.allowedRoots);
+  }
+  engineCfg.treeRoot = paths.sourcePath(engineCfg.treeRoot);
+  return engineCfg;
 }
 
 function withNodeFirst(env) {
@@ -128,7 +146,8 @@ function recordRunStart(resultsDir, entries, say) {
   if (!resultsDir) return null;
   try {
     const previous = readWslRecord(resultsDir);
-    writeWslRecord(resultsDir, { ...previous, host: hostId(), pathMap: entries, pushed: previous?.pushed ?? {}, failures: previous?.failures ?? [] });
+    const older = (previous?.pathMap ?? []).filter((entry) => entry.snapshot && !entries.some((e) => e.snapshot === entry.snapshot));
+    writeWslRecord(resultsDir, { ...previous, host: hostId(), pathMap: [...entries, ...older], pushed: previous?.pushed ?? {}, failures: previous?.failures ?? [] });
     return { previous };
   } catch (e) {
     say("err", `swarm: could not record the run in ${resultsDir}: ${e.message}`);
@@ -143,14 +162,23 @@ function recordRunStart(resultsDir, entries, say) {
  * stands rather than cloned, `stopped` says whether the client has left (a run that is stopped before the engine
  * spawns is dropped).
  */
-export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine, git = runGit, toLocal = winToWsl, inPlace = isExt4Path, stopped = () => false } = {}) {
-  const say = (s, line) => emit({ s, line });
+export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine, git = runGit, toLocal = winToWsl, inPlace = isExt4Path, stopped = () => false, onEngineLine = () => {} } = {}) {
+  let paths;
+  const say = (s, line) => {
+    const result = RESULTS_DIR_LINE.exec(line);
+    const watch = WATCH_LINE.exec(line);
+    if (result && paths) line = "resultsDir: " + paths.outboundPath(result[1]);
+    else if (watch && paths) line = watch[1] + paths.outboundPath(watch[2]) + " status " + paths.outboundPath(watch[3]) + " --watch";
+    else line = outboundRunPayload(line, paths);
+    emit({ s, line });
+  };
   const { cmd, argv, sessionId } = req;
   if (!SERVED_COMMANDS.has(cmd)) {
     say("err", `swarm: the service does not run '${cmd}'`);
     return 1;
   }
   let created = [];
+  let staged;
   try {
     const home = swarmHome();
     const configPath = join(home, "config.json");
@@ -161,7 +189,10 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
       return 1;
     }
 
-    const pluginSrc = toLocal(req.pluginRoot);
+    const source = createPathTranslator([], { toLocal, distro: settings.distro });
+    paths = source;
+    source.inboundPath(req.cwd);
+    const pluginSrc = source.sourcePath(req.pluginRoot);
     const pluginsDir = join(dirname(home), ".claude", "plugins");
     const trusted = [pluginsDir, ...allowedRoots(cfg)];
     if (![pluginSrc, req.pluginRoot].some((path) => trusted.some((root) => isUnderRoot(path, root)))) {
@@ -179,7 +210,7 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
         say("err", `swarm: ${cmd} needs a results directory`);
         return 1;
       }
-      resultsDir = toLocal(argv[pathAt]);
+      resultsDir = source.sourcePath(resolveRequester(req.cwd, argv[pathAt]));
       // Refused before the clones are synced, so a live run's clones and record are left alone.
       const refusal = cmd === "prune" ? pruneRefusal(resultsDir, cfg) : null;
       if (refusal) {
@@ -188,20 +219,63 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
       }
       ({ rec, entries } = recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace }));
     } else if (cmd === "validate" || cmd === "run") {
-      entries = preparePathMap(req, { settings, cfg, snapshots: cmd === "run", toLocal, git, inPlace });
+      entries = preparePathMap(req, { settings, cfg, snapshots: cmd === "run", toLocal: source.sourcePath, git, inPlace });
       created = entries;
     } else {
       entries = [];
     }
 
-    const derivedPath = writeDerivedConfigByContent(cfg);
+    paths = createPathTranslator(entries, { toLocal, distro: settings.distro });
+    const cwd = paths.inboundPath(req.cwd, { snapshot: cmd === "run" });
+    const translatedArgv = [...argv];
+    const argsAt = cmd === "run" || cmd === "validate" ? argv.indexOf("--args") : -1;
+    let args;
+    let translatedArgs;
+    let manifests;
+    if (argsAt !== -1) {
+      try {
+        args = JSON.parse(argv[argsAt + 1]);
+        translatedArgs = paths.inbound(args);
+        translatedArgv[argsAt + 1] = JSON.stringify(translatedArgs);
+      } catch {
+        // Let the engine report its normal argument validation error.
+      }
+    }
+
+    if (cmd === "run" || cmd === "validate") {
+      const registry = pathAt === -1 && argv[0] && !argv[0].startsWith("--");
+      if (pathAt >= 0 || registry) {
+        const ref = registry ? resolveRef(argv[0], cwd) : { path: resolveRequester(req.cwd, argv[pathAt]) };
+        const dir = join(homedir(), SERVICE_DIR);
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        staged = mkdtempSync(join(dir, "manifest-"));
+        manifests = stageManifest({
+          manifestPath: ref.path, cwd: req.cwd, fromRegistry: registry, entries, args, paths, dir: staged,
+        });
+        translatedArgv[registry ? 0 : pathAt] = manifests.destination;
+      }
+    } else if (resultsDir) {
+      translatedArgv[pathAt] = resultsDir;
+      paths.sourcePath(resolveRequester(req.cwd, argv[pathAt]));
+      if (cmd === "ask") {
+        const positional = [];
+        for (let i = 0; i < argv.length; i++) {
+          if (argv[i] === "--model") i++;
+          else positional.push(i);
+        }
+        const questionAt = positional[2];
+        if (questionAt !== undefined) translatedArgv[questionAt] = paths.inbound(argv[questionAt]);
+      }
+    }
+
+    const derivedPath = writeDerivedConfigByContent(engineConfig(cfg, entries, paths));
     const env = withNodeFirst({
       ...process.env,
       SWARM_HOME: home,
       SWARM_CONFIG: derivedPath,
-      SWARM_PATH_MAP: JSON.stringify({ entries }),
       SWARM_LEAF_PLUGIN_DIR: copy,
     });
+    delete env.SWARM_PATH_MAP;
     if (sessionId) env.CLAUDE_CODE_SESSION_ID = sessionId;
     else delete env.CLAUDE_CODE_SESSION_ID;
 
@@ -217,19 +291,44 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
       return 1;
     }
 
+    if (cmd === "run" && manifests) {
+      const refusal = unvalidatedRefusal(manifests.original, args, argv[pathAt < 0 ? 0 : pathAt]);
+      if (refusal) {
+        dropSnapshots(created, () => {});
+        emit({ s: "err", line: refusal });
+        return 1;
+      }
+      markValidated(manifests.staged, translatedArgs);
+    }
+
     const stdout = [];
     const stderr = [];
+    const resolved = [];
+    let collectingResolved = false;
     let started = null;
     const code = await engine(
-      { file: process.execPath, args: [join(copy, "scripts", "swarm.mjs"), cmd, ...argv.map((a, i) => (i === pathAt ? toPhysical(entries, a) : a))], cwd: toPhysical(entries, req.cwd), env },
+      { file: process.execPath, args: [join(copy, "scripts", "swarm.mjs"), cmd, ...translatedArgv], cwd, env },
       (s, line) => {
+        onEngineLine(s, line);
         if (s === "out") {
           stdout.push(line);
           if (cmd === "run" && started === null) started = recordRunStart(RESULTS_DIR_LINE.exec(line)?.[1], entries, say);
         } else stderr.push(line);
+        if (s === "out" && cmd === "validate" && argv.includes("--resolved")) {
+          if (collectingResolved) { resolved.push(line); return; }
+          if (line === "resolved manifest:") collectingResolved = true;
+        }
         say(s, line);
       }
     );
+    if (collectingResolved) {
+      const payload = outboundRunPayload(JSON.parse(resolved.join("\n")), paths);
+      for (const line of JSON.stringify(payload, null, 2).split("\n")) emit({ s: "out", line });
+    }
+    if (cmd === "validate" && manifests) {
+      if (code === 0) markValidated(manifests.original, args);
+      else clearValidated(manifests.original, args);
+    }
 
     if ((cmd === "ask" || cmd === "run") && code !== 0 && refusedForLiveEngine(stderr)) {
       dropSnapshots(created, () => {});
@@ -254,13 +353,19 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
           return false;
         }
       });
-      dropSnapshots(trusted, (e) => say("err", `swarm: ${e.message}`));
+      retireSnapshots(resultsDir, entries, trusted, (e) => say("err", `swarm: ${e.message}`));
       created = [];
     }
     if (cmd === "run" || cmd === "ask") {
       rec.host = hostId();
       const runPrefix = `${cfg.worktreeBranchPrefix || "swarm/"}${runScopeKey(resultsDir)}/`;
-      const { pushed, failed } = onClones(rec, (clones) => pushBack(resultsDir, clones, { runPrefix, inPlace: rec.pathMap.filter(isInPlace) }));
+      const { pushed, failed } = onClones(rec, (clones) => {
+        // New records can name the snapshot as the repo; old records can name the clone.
+        const aliases = clones.pathMap.filter((entry) => entry.snapshot)
+          .map((entry) => ({ ...entry, physical: entry.snapshot }));
+        clones.pathMap = [...clones.pathMap, ...aliases];
+        return pushBack(resultsDir, clones, { runPrefix, inPlace: rec.pathMap.filter(isInPlace) });
+      });
       for (const { branch, sha } of pushed) say("out", `swarm: pushed ${branch} (${sha.slice(0, 12)}) back to the logical repo`);
       for (const { branch, reason } of failed) say("err", `swarm: could not push ${branch}: ${reason}`);
       writeWslRecord(resultsDir, rec);
@@ -276,6 +381,14 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
     dropSnapshots(created, () => {});
     say("err", e.message);
     return 1;
+  } finally {
+    if (staged) {
+      try {
+        rmSync(staged, { recursive: true, force: true });
+      } catch (error) {
+        say("err", "swarm: could not remove the staged manifest: " + error.message);
+      }
+    }
   }
 }
 
@@ -342,7 +455,6 @@ export async function workerMain(seams = {}) {
   let stopOnLine = null;
   let terminated = false;
   const emit = (msg) => {
-    if (msg.s === "out") stopOnLine?.(msg.line);
     pending = pending.then(() => write(msg));
   };
   let code;
@@ -365,7 +477,10 @@ export async function workerMain(seams = {}) {
         stopOnLine?.end();
       }
     };
-    code = await handleExec(req, { ...seams, emit, stopped: () => terminated, spawnEngine: spawnThenEnd });
+    code = await handleExec(req, {
+      ...seams, emit, stopped: () => terminated, spawnEngine: spawnThenEnd,
+      onEngineLine: (s, line) => { if (s === "out") stopOnLine?.(line); },
+    });
   } catch (e) {
     emit({ s: "err", line: e.message });
     code = 1;

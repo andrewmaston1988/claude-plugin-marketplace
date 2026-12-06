@@ -29,7 +29,7 @@ test("prune deletes from the logical repo the branches the engine pruned", async
     import { spawnSync } from "node:child_process";
     import { mkdirSync, writeFileSync } from "node:fs";
     const run = (...args) => { const r = spawnSync("git", args, { encoding: "utf8" }); if (r.status !== 0) throw new Error(r.stderr); };
-    const physical = JSON.parse(process.env.SWARM_PATH_MAP).entries[0].physical;
+    const physical = process.cwd();
     run("checkout", "-q", "-B", ${JSON.stringify(leaf)});
     run("commit", "-q", "--allow-empty", "-m", "leaf work");
     mkdirSync(${JSON.stringify(join(f.resultsDir, "trees"))}, { recursive: true });
@@ -39,6 +39,13 @@ test("prune deletes from the logical repo the branches the engine pruned", async
   const first = await call(f, { cmd: "run", argv: ["m.json"], stub: runStub });
   equal(first.code, 0, JSON.stringify(first.lines));
   ok(refOf(f.logical, leaf));
+  const earlier = readWslRecord(f.resultsDir).pathMap[0].snapshot;
+  const resumed = await call(f, {
+    cmd: "run", argv: ["m.json"], stub: `console.log("resultsDir: " + ${JSON.stringify(f.resultsDir)});`,
+  });
+  equal(resumed.code, 0, JSON.stringify(resumed.lines));
+  ok(existsSync(earlier), "the recorded leaf still uses the earlier snapshot");
+  equal(text(resumed.lines, "err").length, 0, JSON.stringify(resumed.lines));
 
   const pruneStub = `console.log("  /somewhere/tree  0.00 GB  ${leaf}"); console.log("freed 0.00 GB across 1 worktree");`;
   const { code, lines } = await call(f, { cmd: "prune", argv: [f.resultsDir], stub: pruneStub });
@@ -147,12 +154,11 @@ test("a prune of a live run is refused before any clone is synced, and leaves it
 test("a prune the engine fails leaves the run's snapshots in place", async () => {
   const f = fixture();
   const runStub = `
-    console.log("snapshot: " + JSON.parse(process.env.SWARM_PATH_MAP).entries[0].snapshot);
     console.log("resultsDir: " + ${JSON.stringify(f.resultsDir)});
   `;
   const run = await call(f, { cmd: "run", argv: ["m.json"], stub: runStub });
   equal(run.code, 0, JSON.stringify(run.lines));
-  const snapshot = text(run.lines, "out").find((l) => l.startsWith("snapshot: ")).slice("snapshot: ".length);
+  const snapshot = readWslRecord(f.resultsDir).pathMap[0].snapshot;
   ok(existsSync(snapshot));
 
   const pruned = await call(f, { cmd: "prune", argv: [f.resultsDir], stub: "process.exit(1);" });

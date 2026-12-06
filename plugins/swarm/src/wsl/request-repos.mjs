@@ -7,6 +7,7 @@ import { basename, join, posix, win32 } from "node:path";
 import { allowedRootsFor, enabledProviderIds } from "../providers.mjs";
 import { defaultProviderRegistry } from "../default-providers.mjs";
 import { isUnderRoot } from "../roots.mjs";
+import { listTreeRecords } from "../worktree.mjs";
 import { isWindowsPath } from "./paths.mjs";
 import { readWslRecord } from "./push-back.mjs";
 import { buildSnapshot, ensureClone, removeSnapshot, syncClone } from "./repos.mjs";
@@ -42,6 +43,18 @@ export function dropSnapshots(entries, onError) {
   }
 }
 
+// A retained worktree may still name a snapshot as its repo on a resumed run.
+export function retireSnapshots(resultsDir, current, older, onError) {
+  const repos = listTreeRecords(resultsDir).map((tree) => tree.repo).filter((repo) => typeof repo === "string");
+  for (const entry of older) {
+    if (entry.snapshot && repos.some((repo) => isUnderRoot(repo, entry.snapshot))) {
+      current.push(entry);
+    } else {
+      dropSnapshots([entry], onError);
+    }
+  }
+}
+
 // The spelling a repo is keyed by: forward slashes, one separator style, no trailing separator. A dot
 // segment is refused rather than resolved, so `C:/code/x/..` cannot name a directory the requester did not.
 function logicalRepoPath(logical) {
@@ -50,14 +63,14 @@ function logicalRepoPath(logical) {
   if (slashed.split("/").some((seg) => seg === "." || seg === "..")) {
     throw new Error(`swarm: refusing ${logical}: its path has a . or .. segment`);
   }
-  const normal = (isWindowsPath(slashed) ? win32 : posix).normalize(slashed).replace(/\\/g, "/");
+  const normal = (isWindowsPath(slashed) || slashed.startsWith("//") ? win32 : posix).normalize(slashed).replace(/\\/g, "/");
   const trimmed = normal.length > 3 && normal.endsWith("/") ? normal.slice(0, -1) : normal;
   if (["", ".", ".."].includes(basename(trimmed))) throw new Error(`swarm: refusing ${logical}: it has no repo directory name`);
   return trimmed;
 }
 
 // A requester on the distro's own filesystem: its logical path is already where this process reads it.
-export const isExt4Path = (logical) => logical.startsWith("/") && !isWindowsPath(logical) && logical !== "/mnt" && !logical.startsWith("/mnt/");
+export const isExt4Path = (logical) => logical.startsWith("/") && !logical.startsWith("//") && logical !== "/mnt" && !logical.startsWith("/mnt/");
 
 // A repo used where it stands has the same logical and physical path; it is not a clone of anything.
 export const isInPlace = (entry) => entry.physical === entry.logical;
@@ -77,7 +90,9 @@ function checkRoots(repos, cfg) {
 // A run's readers in a cloned repo read a snapshot, cut at the repo's head, with the requester's uncommitted
 // changes applied when the request carries them; a repo used in place is read as it stands.
 export function preparePathMap(req, { settings, cfg, snapshots, toLocal, git, inPlace }) {
-  const repos = req.repos.map((repo) => ({ ...repo, logical: logicalRepoPath(repo.logical) }));
+  const repos = req.repos.map((repo) => ({
+    ...repo, requester: repo.logical, logical: logicalRepoPath(repo.logical),
+  }));
   checkRepoRefs(repos, git);
   checkRoots(repos, cfg);
   const cloneRoot = expandHome(settings.cloneRoot);
@@ -94,7 +109,10 @@ export function preparePathMap(req, { settings, cfg, snapshots, toLocal, git, in
       const snapshot = snapshots
         ? buildSnapshot(physical, repo.head, repo.snapshot ?? null, join(snapshotBase, basename(physical)), { git })
         : null;
-      entries.push({ logical: repo.logical, physical, head: repo.head, snapshot });
+      entries.push({
+        logical: repo.logical, physical, head: repo.head, snapshot,
+        ...(repo.requester !== repo.logical && { requester: repo.requester }),
+      });
     }
   } catch (e) {
     dropSnapshots(entries, () => {});

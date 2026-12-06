@@ -8,6 +8,7 @@ import { basename, dirname, join } from "node:path";
 import { handleExec } from "../../src/wsl/exec.mjs";
 import { hostId } from "../../src/wsl/paths.mjs";
 import { writeWslRecord } from "../../src/wsl/push-back.mjs";
+import { markValidated } from "../../src/validated.mjs";
 import { runScopeKey } from "../../src/worktree.mjs";
 
 export const git = (cwd, args) => {
@@ -46,6 +47,9 @@ export function fixture({ allowedRoots } = {}) {
     wsl: { distro: "test", cloneRoot: "~/clones" },
   }));
 
+  for (const name of ["m.json", "manifest.json"]) {
+    writeFileSync(join(logical, name), JSON.stringify({ tasks: [{ id: "one", prompt: "Test" }] }));
+  }
   const logicalPath = logical.replace(/\\/g, "/");
   return {
     base, logical: logicalPath, head, branch, pluginRoot, configPath,
@@ -69,6 +73,7 @@ export async function call(f, { cmd, argv = [], cwd = f.logical, sessionId = nul
   if (cmd === "prune" && !live && argv[0] && !existsSync(join(argv[0], "run.log"))) finishedRun(argv[0]);
   writeFileSync(join(f.pluginRoot, "scripts", "swarm.mjs"), stub);
   writeFileSync(join(f.pluginRoot, "package.json"), JSON.stringify({ version: randomUUID() }));
+  if (cmd === "run" && argv[0] === "m.json") markValidated({ manifestFiles: [join(f.logical, "m.json")] });
   const lines = [];
   const code = await handleExec(
     { cmd, argv, cwd, version, pluginRoot: f.pluginRoot, configPath, sessionId, repos: f.repos },
@@ -95,7 +100,7 @@ export async function askFixture(stubTail) {
     import { spawnSync } from "node:child_process";
     import { mkdirSync, writeFileSync } from "node:fs";
     const run = (...args) => { const r = spawnSync("git", args, { encoding: "utf8" }); if (r.status !== 0) throw new Error(r.stderr); };
-    const physical = JSON.parse(process.env.SWARM_PATH_MAP).entries[0].physical;
+    const physical = process.cwd();
     run("checkout", "-q", "-B", ${JSON.stringify(leaf)});
     run("commit", "-q", "--allow-empty", "-m", "leaf work");
     mkdirSync(${JSON.stringify(join(f.resultsDir, "trees"))}, { recursive: true });

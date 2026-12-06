@@ -2,7 +2,7 @@ import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { deepEqual, equal, match, ok } from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { handleExec } from "../src/wsl/exec.mjs";
@@ -115,8 +115,8 @@ test("different Windows configs derive to different files, each holding its own 
   const [a, b] = [configPathOf(first), configPathOf(second)];
   ok(a !== b, "two configs share one derived file");
   match(basename(a), /^config-[0-9a-f]{16}\.json$/);
-  deepEqual(JSON.parse(readFileSync(a, "utf8")).allowedRoots, [f.base]);
-  deepEqual(JSON.parse(readFileSync(b, "utf8")).allowedRoots, [f.base, "/another/root"]);
+  deepEqual(JSON.parse(readFileSync(a, "utf8")).allowedRoots, [f.base, realpathSync(f.clonePath)]);
+  deepEqual(JSON.parse(readFileSync(b, "utf8")).allowedRoots, [f.base, realpathSync(f.clonePath), "/another/root"]);
 });
 
 test("a command the service does not forward is refused without spawning an engine", async () => {

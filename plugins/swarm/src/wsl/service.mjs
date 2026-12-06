@@ -8,6 +8,11 @@ import { hostId } from "./paths.mjs";
 
 export const PROTOCOL = "v1";
 
+// Apply to results, digest text, status and worktree records when sending a run's data.
+export function outboundRunPayload(payload, paths) {
+  return paths ? paths.outbound(payload) : payload;
+}
+
 const WORKER_ARGS = [
   "--input-type=module",
   "-e",
