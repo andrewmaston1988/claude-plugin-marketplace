@@ -33,6 +33,26 @@ const unitPathOf = (text) => {
   return line ? line[1].replace(/\\(.)/g, "$1").replace(/%%/g, "%") : null;
 };
 
+// wsl.conf is INI. Automount is on unless [automount] sets enabled=false; the last such line wins.
+export function automountDisabled(text) {
+  let section = "";
+  let off = false;
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#") || line.startsWith(";")) continue;
+    const head = /^\[(.+)\]$/.exec(line);
+    if (head) {
+      section = head[1].trim().toLowerCase();
+      continue;
+    }
+    const kv = /^([^=]+?)\s*=\s*(.*?)\s*$/.exec(line);
+    if (section === "automount" && kv && kv[1].toLowerCase() === "enabled") {
+      off = kv[2].replace(/\s+[#;].*$/, "").toLowerCase() === "false";
+    }
+  }
+  return off;
+}
+
 export async function runDoctor(probes) {
   const checks = [
     ["unit-active", probes.unitActive],
@@ -48,6 +68,7 @@ export async function runDoctor(probes) {
     ["clone-root-ext4", probes.cloneRootExt4],
     ["tree-root-ext4", probes.treeRootExt4],
     ["mount-root", probes.mountRoot],
+    ["automount-off", probes.automountOff],
     ["overrides-resolve", probes.overridesResolve],
   ];
   const results = [];
@@ -198,6 +219,16 @@ export function defaultProbes(cfg, { wsl = runInDistro, fetchImpl = globalThis.f
     mountRoot: () => {
       const ok = sh("test -d /mnt/c && echo yes").stdout.trim() === "yes";
       return { ok, detail: ok ? "/mnt/c is mounted" : "/mnt/c is missing — Windows drives are not mounted in the distro" };
+    },
+    // Sandbox report: informational only, so ok is always true.
+    automountOff: () => {
+      const off = automountDisabled(sh("cat /etc/wsl.conf 2>/dev/null").stdout);
+      return {
+        ok: true,
+        detail: off
+          ? "automount is off in /etc/wsl.conf — Windows drives are not mounted in the distro, so the sandbox holds"
+          : "automount is on (the default unless /etc/wsl.conf sets [automount] enabled=false) — Windows drives are visible to the distro; informational, not a refusal",
+      };
     },
     overridesResolve: () => {
       const words = ["claudePath", "notifyCmd"]
