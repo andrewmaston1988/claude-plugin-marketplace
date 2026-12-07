@@ -14,7 +14,7 @@ import { substituteTemplates } from "./run-task.mjs";
 import { runCheck, CHECK_PASS, CHECK_BROKEN, CHECK_CANCELLED, CHECK_DEADLINE_MS } from "./check-run.mjs";
 import {
   parseJsonDetailed, reaskFilePath, reaskFileInTree, writeReaskFile, readReaskFile, removeReaskFile,
-  fileReaskText, FILE_REASK_CLOSING, submissionReceivedText,
+  fileReaskText, readReaskText, FILE_REASK_CLOSING, submissionReceivedText,
 } from "./reask-file.mjs";
 
 export const tryParseJson = (output) => parseJsonDetailed(output).value;
@@ -78,13 +78,16 @@ function schemaReaskIo(io, { prompt, schemaErrors, closing, returns, schemaPath,
       if (promptIndex < 0) throw new Error("schema re-ask prompt is missing from runner argv");
       const bound = args.includes("--json-schema") || args.includes("--output-schema");
       let rest = prompt.slice(schemaErrors.length);
-      // Only a leaf that can write its own tree is told to fix the file in place.
-      if (!bound && file?.inTree) {
+      // Every leaf is told where its answer is saved; only one that can write its own
+      // tree and has no native schema flag is told to fix the file in place.
+      if (file) {
         writeReaskFile(file.path, file.raw);
-        file.state.used = true;
-        rest = "\n" + fileReaskText(file.path) + rest.replace(closing, FILE_REASK_CLOSING);
+        const edit = !bound && file.inTree;
+        if (edit) file.state.used = true;
+        rest = "\n" + (edit ? fileReaskText(file.path) : readReaskText(file.path))
+          + (edit ? rest.replace(closing, FILE_REASK_CLOSING) : rest);
       }
-      let correction = bound ? prompt : schemaErrors + "\nThe required schema is:\n" + JSON.stringify(returns) + rest;
+      let correction = schemaErrors + (bound ? "" : "\nThe required schema is:\n" + JSON.stringify(returns)) + rest;
       const argv = [cmd, ...args];
       argv[promptIndex + 1] = "";
       const platform = io.platform ?? process.platform;
@@ -278,8 +281,12 @@ async function contractLoop(task, r, taskCwd, resultsDir, cfg, io, hooks, runtim
   // re-assessed, so every gate that rejected it still has its say.
   const valid = (as) => Boolean(task.returns) && as.parsed !== undefined && !as.schemaErrs?.length;
   let lastValid = valid(a) ? cur.output : null;
+  // The latest reply that parsed as JSON, valid or not: what a schema re-ask saves, so a
+  // prose refusal never overwrites the answer the leaf has to fix.
+  let lastJson = a.parsed !== undefined ? cur.output : null;
   const adopt = (nextCur, nextA) => {
     if (valid(nextA)) lastValid = nextCur.output;
+    if (nextA.parsed !== undefined) lastJson = nextCur.output;
     if (valid(nextA) || lastValid === null || !nextA.schemaErrs?.length) return { cur: nextCur, a: nextA };
     appendRunLog(resultsDir, { ts: new Date().toISOString(), event: "kept-valid-submission", id: task.id });
     return { cur: { ...nextCur, output: lastValid }, a: assess(lastValid) };
@@ -382,7 +389,7 @@ async function contractLoop(task, r, taskCwd, resultsDir, cfg, io, hooks, runtim
     const retryIo = schemaErrors ? schemaReaskIo(io, {
       prompt: retryPrompt, schemaErrors, closing, returns: task.returns,
       schemaPath: join(resultsDir, `${task.id}.schema.json`),
-      file: { path: reaskPath, inTree: reaskFileInTree(task, taskCwd), raw: cur.output, state: fileState },
+      file: { path: reaskPath, inTree: reaskFileInTree(task, taskCwd), raw: lastJson ?? cur.output, state: fileState },
     }) : io;
     const { next, combined } = await reaskLeaf(task, cur, retryPrompt, {
       taskCwd, resultsDir, cfg, io: retryIo, hooks, runtime, runTask,

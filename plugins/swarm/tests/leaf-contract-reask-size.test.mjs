@@ -132,7 +132,7 @@ test("A small unbound re-ask still provides the field errors and the schema", as
   equal(result.ok, true, result.output);
   const prompt = sentPrompt(call);
   match(prompt, fieldError);
-  const schemaBlock = prompt.split(schemaHeading)[1].split("\nReply with")[0];
+  const schemaBlock = prompt.split(schemaHeading)[1].split("\nYour last answer is saved at")[0];
   deepEqual(JSON.parse(schemaBlock), returns);
   // A read-only leaf with no tree of its own cannot edit a file, so it is never told to.
   doesNotMatch(prompt, /Your output is saved/);
@@ -161,6 +161,7 @@ test("An oversized re-ask keeps the coverage block beside the schema path", asyn
   const prompt = sentPrompt(call);
   ok(prompt.includes(schemaPath), "the correction needs the schema path");
   ok(prompt.includes("needed-file.md"), "the coverage block must survive the overflow");
+  match(prompt, /Your last answer is saved at: /, "the saved-answer pointer must survive the overflow");
   ok(argvLength(call) <= dispatchBudget.WIN_CMDLINE_MAX);
 });
 
