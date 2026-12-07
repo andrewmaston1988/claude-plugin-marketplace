@@ -242,3 +242,41 @@ test("a provider chip leads with the chip disc, flush left of the name", () => {
   ok(/class="plogo pdisc" aria-hidden="true"/.test(html), "the disc is decorative: the name text follows it");
   ok(!/class="plogo pdisc"[^>]*aria-label/.test(html), "the disc does not repeat the name for the screen reader");
 });
+
+// Plan swarm-perf-recency-decay: an elder leaves when ANY later generation is ready
+// (5 grades) and shown — not only its nearest successor.
+const gen = (model, n, g = 8, extra = {}) => Array.from({ length: n }, (_, i) => graded({ leaf: `${model}-${i}`, provider: "ollama", model, grades: { adherence: g, handoff: g, truthfulness: g, depth: g, ...extra } }));
+const hiddenIn = (cells) => rankCells(cells).filter((c) => c.supersededBy && !c.pendingSuccessor).map((c) => c.model);
+
+test("rankCells: A→B→C with a thin B and a ready C — A is hidden by C, labelled with B", () => {
+  const cells = rankCells(overall([...gen("glm-5.1:cloud", 10), ...gen("glm-5.2:cloud", 2), ...gen("glm-5.3:cloud", 6)], { combineProviders: true }).cells);
+  equal(cells.find((c) => c.model === "glm-5.1:cloud").supersededBy, "glm-5.2:cloud");
+  deepEqual(hiddenIn(overall([...gen("glm-5.1:cloud", 10), ...gen("glm-5.2:cloud", 2), ...gen("glm-5.3:cloud", 6)], { combineProviders: true }).cells).sort(), ["glm-5.1:cloud", "glm-5.2:cloud"]);
+});
+
+test("rankCells (guard): A→B→C with B and C both ready — A and B hidden, C shown", () => {
+  deepEqual(hiddenIn(overall([...gen("glm-5.1:cloud", 10), ...gen("glm-5.2:cloud", 6), ...gen("glm-5.3:cloud", 6)], { combineProviders: true }).cells).sort(), ["glm-5.1:cloud", "glm-5.2:cloud"]);
+});
+
+test("rankedHiding: a held-out C retires nobody — B (ready, shown) hides A, and B stays", async () => {
+  const { rankedHiding } = await import("../src/supersession.mjs");
+  const { soleProvider } = await import("../src/cost-view.mjs");
+  const cells = overall([...gen("glm-5.1:cloud", 10), ...gen("glm-5.2:cloud", 6), ...gen("glm-5.3:cloud", 6)], { combineProviders: true }).cells;
+  const { superseded, pending } = rankedHiding(cells, { providerOf: soleProvider, shown: (_p, m) => m !== "glm-5.3:cloud" });
+  deepEqual([...superseded.values()], ["glm-5.2:cloud"], "only A is hidden, by B");
+  deepEqual([...pending.values()], ["glm-5.3:cloud"], "B waits on the held-out C, labelled");
+});
+
+test("leaders: given the overall cells, an elder whose successor is graded on that aspect leaves the top", () => {
+  const rows = [...gen("glm-5.1:cloud", 10, 9), ...gen("glm-5.2:cloud", 6, 7)];
+  const report = aggregate(rows, { combineProviders: true });
+  const top = leaders(report, 3, { overallCells: overall(rows, { combineProviders: true }).cells }).find((l) => l.aspect === "adherence").top;
+  deepEqual(top.map((t) => t.model), ["glm-5.2:cloud"]);
+  ok(report.aspects.find((a) => a.aspect === "adherence").cells.some((c) => c.model === "glm-5.1:cloud"), "guard: report cells keep every generation");
+});
+
+test("leaders (guard): a successor with no grade on a capability aspect leaves the elder leading it", () => {
+  const rows = [...gen("glm-5.1:cloud", 10, 9, { vision: 8 }), ...gen("glm-5.2:cloud", 6, 7)];
+  const top = leaders(aggregate(rows, { combineProviders: true }), 3, { overallCells: overall(rows, { combineProviders: true }).cells }).find((l) => l.aspect === "vision").top;
+  deepEqual(top.map((t) => t.model), ["glm-5.1:cloud"]);
+});

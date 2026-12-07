@@ -9,12 +9,17 @@ import { dim, out } from "../src/ui.mjs";
 import { getFlag } from "../src/flags.mjs";
 import { identityOf } from "../src/contracts.mjs";
 
+// A row's age, where models read: `wtd` is the decayed score, this is why it sank.
+const lastOf = (c) => (c.lastGraded ? String(c.lastGraded).slice(0, 10) : "—");
+const hiddenNote = (n) => `    ${n} superseded hidden — swarm perf --all shows them`;
+
 export async function cmdPerf(rest) {
   const { readRows, hideDisabledRows, aggregate, overall, dedupe, scoresPath, frontier, PRIOR_WEIGHT } = await import("../src/scores.mjs");
   const { outcomeTail, infraFooter } = await import("../src/perf-tail.mjs");
   const aspect = getFlag("aspect", rest);
   const model = getFlag("model", rest);
   const domain = getFlag("domain", rest);
+  const all = rest.includes("--all");
   const cfg = getConfig();
   const path = scoresPath();
   const registry = defaultProviderRegistry(), rows = hideDisabledRows(readRows(path), cfg, registry, modelRoster({ config: cfg, registry }).models);
@@ -51,10 +56,10 @@ export async function cmdPerf(rest) {
   if (filters) out(`filters: ${filters}`);
   out("");
   if (rest.includes("--overall")) {
-    const o = (await import("../src/perf-overall.mjs")).perfOverall({ cfg, roster, rows, costRows: costs, ...settings, model, domain, out });
+    const o = (await import("../src/perf-overall.mjs")).perfOverall({ cfg, roster, rows, costRows: costs, ...settings, model, domain, all, out });
     const costByModel = byModel(frontier(rows, costs, { model, domain, bands }));
     const w = Math.max(5, ...o.cells.map((c) => c.model.length));
-    out(`    ${"model".padEnd(w)}    n  overall  ${o.universals.map((a) => a.slice(0, 5).padStart(5)).join("  ")}  cost  frontier`);
+    out(`    ${"model".padEnd(w)}    n  last graded  overall  ${o.universals.map((a) => a.slice(0, 5).padStart(5)).join("  ")}  cost  frontier`);
     for (const c of o.cells) {
       const cols = o.universals.map((a) => (c.wtds[a] == null ? "—" : c.wtds[a].toFixed(2)).padStart(5)).join("  ");
       const candidate = costByModel.get(c.model);
@@ -64,15 +69,23 @@ export async function cmdPerf(rest) {
       const flag = (c.combined == null ? dim("  [no grades — outcomes only]") : c.provisional ? dim("  [provisional n<5]") : "")
         + (c.supersededBy ? dim(`  [superseded by ${c.supersededBy}]`) : "");
       const tail = outcomeTail(c, report);
-      out(`    ${c.model.padEnd(w)}  ${String(c.n).padStart(3)}  ${(c.combined == null ? "—" : c.combined.toFixed(2)).padStart(7)}  ${cols}  ${cost.padEnd(4)}${fm}${flag}${tail ? dim(tail) : ""}`);
+      out(`    ${c.model.padEnd(w)}  ${String(c.n).padStart(3)}  ${lastOf(c).padEnd(11)}  ${(c.combined == null ? "—" : c.combined.toFixed(2)).padStart(7)}  ${cols}  ${cost.padEnd(4)}${fm}${flag}${tail ? dim(tail) : ""}`);
     }
+    if (o.hidden) out(dim(hiddenNote(o.hidden)));
     out(dim("    overall = mean of the four universal weighted scores; capability aspects excluded"));
     out(dim(LEGEND));
     return 0;
   }
   // A column's n is not the model's n: one `search` row on a model with 25
   // overall reads as a gap seat until the overall n sits beside it.
-  const overallN = new Map(overall(rows, { model, domain, combineProviders: true }).cells.map((c) => [c.model, c.n]));
+  const overallCells = overall(rows, { model, domain, combineProviders: true }).cells;
+  const overallN = new Map(overallCells.map((c) => [c.model, c.n]));
+  // The same hiding as --overall: its held-out set, so an elder hidden there is
+  // hidden here — but only by a successor graded on THIS aspect.
+  const { heldOut } = await import("../src/perf-overall.mjs");
+  const { rankedHiding, supersessionKey } = await import("../src/supersession.mjs");
+  const { soleProvider } = await import("../src/cost-view.mjs");
+  const held = new Set(heldOut({ cfg, roster, rows, costRows: costs, ...settings }).map((g) => g.model).filter((m) => m !== model));
   for (const a of report.aspects) {
     out(`${a.aspect}${a.universal ? dim("  (universal)") : ""}`);
     if (!a.cells.length) {
@@ -82,23 +95,30 @@ export async function cmdPerf(rest) {
       continue;
     }
     const costByModel = byModel(frontier(rows, costs, { aspect: a.aspect, model, domain, bands }));
-    const w = Math.max(...a.cells.map((c) => c.model.length));
-    for (const c of a.cells) {
+    const { superseded, pending } = rankedHiding(overallCells, { providerOf: soleProvider, cloudSuffix: settings.cloudSuffix, shown: (_p, m) => !held.has(m), aspectCells: a.cells });
+    const keyOf = (c) => supersessionKey(soleProvider(c), c.model);
+    const shownCells = all ? a.cells : a.cells.filter((c) => !superseded.has(keyOf(c)));
+    const w = Math.max(...shownCells.map((c) => c.model.length));
+    for (const c of shownCells) {
       const mean = c.mean == null ? "—" : c.mean.toFixed(2);
       const wtd = c.weighted == null ? "—" : c.weighted.toFixed(2);
       const candidate = costByModel.get(c.model);
       const { cost, frontier: fm } = candidate?.providerLocal
         ? { cost: "—", frontier: "provider-local" }
         : costCols(candidate);
-      const flag = c.n === 0 ? dim("  [no grades — outcomes only]") : c.provisional ? dim("  [provisional n<5]") : "";
+      const by = superseded.get(keyOf(c)) ?? pending.get(keyOf(c));
+      const flag = (c.n === 0 ? dim("  [no grades — outcomes only]") : c.provisional ? dim("  [provisional n<5]") : "")
+        + (by ? dim(`  [superseded by ${by}]`) : "");
       const tail = outcomeTail(c, report, { includeInfra: false });
       const total = overallN.get(c.model);
       const totalPart = Number.isFinite(total) ? `  overall n=${total}` : "";
-      out(`    ${c.model.padEnd(w)}  n=${String(c.n).padStart(3)}${totalPart}  mean ${mean.padStart(5)}  wtd ${wtd.padStart(5)}  cost ${cost.padEnd(3)}  ${fm}${flag}${tail ? dim(tail) : ""}`);
+      out(`    ${c.model.padEnd(w)}  n=${String(c.n).padStart(3)}${totalPart}  last ${lastOf(c)}  mean ${mean.padStart(5)}  wtd ${wtd.padStart(5)}  cost ${cost.padEnd(3)}  ${fm}${flag}${tail ? dim(tail) : ""}`);
     }
     // Both columns show, ranked on wtd: the raw mean is the evidence, the
     // weighted score is what it is worth given how much of it there is.
-    if (a.prior != null) out(dim(`    prior ${a.prior.toFixed(2)} (mean of per-model means; k=${PRIOR_WEIGHT})`));
+    const hiddenHere = a.cells.length - shownCells.length;
+    if (hiddenHere) out(dim(hiddenNote(hiddenHere)));
+    if (a.prior != null) out(dim(`    prior ${a.prior.toFixed(2)} (mean of per-model decayed means; k=${PRIOR_WEIGHT})`));
   }
   for (const line of infraFooter(report, LEGEND)) out(line);
   return 0;

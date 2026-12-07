@@ -12,7 +12,7 @@ import { band, DEFAULT_COST_BANDS } from "./cost.mjs";
 import { identityOf, identityKey, RETIRED_SHORTHANDS } from "./contracts.mjs";
 import { isSentinelModel } from "./manifest.mjs";
 import { costEntry, costIndex } from "./cost-match.mjs";
-import { PRIOR_WEIGHT, fairPrior, shrink } from "./scores-prior.mjs";
+import { PRIOR_WEIGHT, fairPrior, shrink, decayWeight, laterTs } from "./scores-prior.mjs";
 
 export { PRIOR_WEIGHT, fairPrior, shrink };
 
@@ -254,7 +254,7 @@ export function dedupe(rows) {
 // the n a successor needs before it takes over an elder's family.
 export const PROVISIONAL_N = 5;
 
-export function aggregate(rows, { aspect, model, provider, domain, combineProviders = false } = {}) {
+export function aggregate(rows, { aspect, model, provider, domain, combineProviders = false, now = Date.now() } = {}) {
   if (aspect && !ASPECTS.includes(aspect)) {
     throw new Error(`unknown aspect ${JSON.stringify(aspect)} — use one of ${ASPECTS.join(" | ")}`);
   }
@@ -267,6 +267,8 @@ export function aggregate(rows, { aspect, model, provider, domain, combineProvid
       && (!domain || r.domain === domain);
   });
 
+  // Each row's age weight, once — not once per aspect.
+  const weightOf = new Map(scoped.map((r) => [r, decayWeight(r.ts, now)]));
   const keyFor = (identity) => combineProviders
     ? JSON.stringify([identity.model])
     : identityKey(identity);
@@ -304,6 +306,9 @@ export function aggregate(rows, { aspect, model, provider, domain, combineProvid
             mean: null,
             provisional: true,
             sum: 0,
+            wsum: 0,
+            wgsum: 0,
+            lastGraded: null,
             outcomes: blankOutcomes(),
           });
         }
@@ -332,16 +337,24 @@ export function aggregate(rows, { aspect, model, provider, domain, combineProvid
         if (grade != null) {
           cell.n += 1;
           cell.sum += grade;
+          cell.wsum += weightOf.get(r);
+          cell.wgsum += weightOf.get(r) * grade;
+          cell.lastGraded = laterTs(cell.lastGraded, r.ts ?? null);
         }
       }
-      const raw = [...cells.values()].map(({ sum, ...c }) => ({
+      // `n` and `mean` stay raw — what was graded; `weight` and `decayedMean` are
+      // that evidence aged, and the shrink runs on them: old evidence is thin evidence.
+      const round = (v) => Number(v.toFixed(2));
+      const raw = [...cells.values()].map(({ sum, wsum, wgsum, ...c }) => ({
         ...c,
-        mean: c.n ? Number((sum / c.n).toFixed(2)) : null,
+        mean: c.n ? round(sum / c.n) : null,
+        weight: round(wsum),
+        decayedMean: wsum ? round(wgsum / wsum) : (c.n ? round(sum / c.n) : null),
         provisional: c.n < PROVISIONAL_N,
       }));
-      const prior = fairPrior(raw);
+      const prior = fairPrior(raw.map((c) => ({ ...c, mean: c.decayedMean })));
       const list = raw.filter((c) => !model || c.model === model)
-        .map((c) => ({ ...c, weighted: shrink(c.mean, c.n, prior) }));
+        .map((c) => ({ ...c, weighted: shrink(c.decayedMean, c.weight, prior) }));
       // Ranked on the shrunk score: an unweighted mean lets one lucky sample head
       // the table two points clear of a forty-sample cell, which the provisional
       // tag warns about but the ordering contradicts.
@@ -363,17 +376,13 @@ function blankOutcomes() {
   return Object.fromEntries(OUTCOMES.map((o) => [o, 0]));
 }
 
-// Virtual prior observations every cell starts with. 5 matches the provisional
-// threshold, so one constant governs both: a cell needs roughly that many real
-// samples before its own mean outweighs the field's.
-
 // One combined ranking across models: the mean of the four UNIVERSAL weighted
 // scores. Capability aspects stay out — they are graded only where a leaf
 // stressed them, so averaging them in would punish exactly the models seated
 // on hard capability work. Same definition as the seat-economics chart's
 // quality axis, but owned here.
-export function overall(rows, { model, provider, domain, combineProviders = false } = {}) {
-  const report = aggregate(rows, { model, ...(provider !== undefined && { provider }), domain, combineProviders });
+export function overall(rows, { model, provider, domain, combineProviders = false, now } = {}) {
+  const report = aggregate(rows, { model, ...(provider !== undefined && { provider }), domain, combineProviders, ...(now !== undefined && { now }) });
   const universals = report.aspects.filter((a) => a.universal);
   const keyFor = (v) => (combineProviders ? JSON.stringify([identityOf(v).model]) : identityKey(identityOf(v)));
   const infraByKey = new Map(report.infra.map((e) => [keyFor(e), e.n]));
@@ -391,6 +400,7 @@ export function overall(rows, { model, provider, domain, combineProviders = fals
           combined: null,
           wtds: {},
           provisional: false,
+          lastGraded: null,
           outcomes: c.outcomes,
         });
       }
@@ -404,12 +414,13 @@ export function overall(rows, { model, provider, domain, combineProviders = fals
         cell.provider = identity.provider;
       }
       cell.wtds[a.aspect] = c.weighted;
+      cell.lastGraded = laterTs(cell.lastGraded, c.lastGraded);
       cell.n = Math.max(cell.n, c.n);
       cell.provisional = cell.provisional || (c.n > 0 && c.provisional);
     }
   }
   // An infra-only model has no graded cell: without this row its whole record shows nowhere.
-  const infraOnly = report.infra.filter((e) => !byModel.has(keyFor(e)) && (!model || e.model === model)).map((e) => ({ ...(e.provider ? { provider: e.provider } : {}), model: e.model, n: 0, wtds: {}, outcomes: blankOutcomes() }));
+  const infraOnly = report.infra.filter((e) => !byModel.has(keyFor(e)) && (!model || e.model === model)).map((e) => ({ ...(e.provider ? { provider: e.provider } : {}), model: e.model, n: 0, wtds: {}, lastGraded: null, outcomes: blankOutcomes() }));
   const cells = [...byModel.values(), ...infraOnly].map((c) => {
     const got = universals.map((a) => c.wtds[a.aspect]).filter((v) => v != null);
     return {
@@ -442,11 +453,12 @@ export const dominates = (a, b) => a.wtd >= b.wtd && a.multiplier <= b.multiplie
 // Infinity (dear); absence is not evidence in either direction.
 // `canDominate(entry)` limits which participants may dominate, so the seats
 // block can name only a model the reader can actually seat.
-export function frontier(rows, costs, { aspect, model, provider, domain, costDomain, bands = DEFAULT_COST_BANDS, canDominate } = {}) {
+export function frontier(rows, costs, { aspect, model, provider, domain, costDomain, bands = DEFAULT_COST_BANDS, canDominate, now } = {}) {
   const costOf = costIndex(costs);
+  const at = now !== undefined ? { now } : {};
   const cells = aspect
-    ? aggregate(rows, { aspect, model, ...(provider !== undefined && { provider }), domain }).aspects[0].cells
-    : overall(rows, { model, ...(provider !== undefined && { provider }), domain }).cells;
+    ? aggregate(rows, { aspect, model, ...(provider !== undefined && { provider }), domain, ...at }).aspects[0].cells
+    : overall(rows, { model, ...(provider !== undefined && { provider }), domain, ...at }).cells;
   // The aggregate's own order is the return order: quality-ranked, never
   // re-ranked by cost — the frontier marks rows, it does not reorder them.
   const entries = cells.map((c) => ({

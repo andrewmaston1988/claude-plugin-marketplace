@@ -6,10 +6,11 @@ import { overall, aggregate, frontier } from "../src/scores.mjs";
 import { identityKey } from "../src/contracts.mjs";
 
 // The same baseline store row scores.test.mjs builds — one field mutated per
-// case, so a failure names what it is about.
+// case, so a failure names what it is about. Stamped now, so decay leaves it at weight 1.
+const FRESH = new Date().toISOString();
 function row(over = {}) {
   return {
-    ts: "2026-09-10T10:00:00Z",
+    ts: FRESH,
     resultsDir: "C:/runs/review-1",
     leaf: "icons",
     model: "glm-5.2:cloud",

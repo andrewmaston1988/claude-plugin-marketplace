@@ -217,3 +217,63 @@ test("perf --aspect: a thin column prints the model's overall n beside it", asyn
     ok(line.includes("overall n=25"), line);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// Supersession hiding (plan swarm-perf-recency-decay): one family, glm-5.1 → glm-5.2,
+// with the successor's grade count and capability grades set per case.
+function family(successorN, { elderVision = false } = {}) {
+  const dir = tmp();
+  const home = gateHome(join(dir, "home"), { grading: { enabled: true } });
+  const vision = (line) => JSON.stringify({ ...JSON.parse(line), grades: { ...JSON.parse(line).grades, vision: 8 } });
+  store(home, [
+    ...rowsFor("glm-5.1:cloud", 20, 9).map((l) => (elderVision ? vision(l) : l)),
+    ...rowsFor("glm-5.2:cloud", successorN, 8).map((l) => JSON.stringify({ ...JSON.parse(l), ts: "2026-11-30T00:00:00Z" })),
+    ...rowsFor("deep:cloud", 20, 5),
+  ]);
+  writeFileSync(join(home, "models-cache.json"), JSON.stringify({ updated: "2026-09-10T00:00:00Z",
+    models: ["glm-5.1:cloud", "glm-5.2:cloud", "deep:cloud"].map((model) => ({ provider: "ollama", model })) }));
+  return { dir, home };
+}
+const lineOf = (stdout, model) => stdout.split("\n").find((l) => l.trim().startsWith(`${model} `)) ?? "";
+const runPerf = (w, args) => runCliInProcess(["perf", ...args], { cwd: w.dir, env: { SWARM_HOME: w.home } });
+
+test("perf --overall (guard): a successor with 5–19 grades is held out, so its elder stays, labelled", async () => {
+  const w = family(8);
+  try {
+    const { table } = split((await perf(w)).stdout);
+    ok(lineOf(table, "glm-5.1:cloud").includes("[superseded by glm-5.2:cloud]"), table);
+    equal(lineOf(table, "glm-5.2:cloud"), "", "the held-out successor is not ranked");
+  } finally { rmSync(w.dir, { recursive: true, force: true }); }
+});
+
+test("perf --overall: a shown successor with 20+ grades hides its elder, counted in the footer; --all shows it labelled", async () => {
+  const w = family(20);
+  try {
+    const { table } = split((await perf(w)).stdout);
+    equal(lineOf(table, "glm-5.1:cloud"), "", table);
+    ok(table.includes("1 superseded hidden — swarm perf --all shows them"), table);
+    ok(lineOf(table, "glm-5.2:cloud").includes("2026-11-30"), "last graded prints on the ranked row");
+    const shown = split((await perf(w, ["--all"])).stdout).table;
+    ok(lineOf(shown, "glm-5.1:cloud").includes("[superseded by glm-5.2:cloud]"), shown);
+    ok(!shown.includes("superseded hidden"), "nothing hidden under --all");
+  } finally { rmSync(w.dir, { recursive: true, force: true }); }
+});
+
+test("perf --aspect: an aspect table hides the elder --overall hides, footers it, and --all brings it back", async () => {
+  const w = family(20);
+  try {
+    const out = (await runPerf(w, ["--aspect", "adherence"])).stdout;
+    equal(lineOf(out, "glm-5.1:cloud"), "", out);
+    ok(out.includes("1 superseded hidden — swarm perf --all shows them"), out);
+    ok(lineOf(out, "glm-5.2:cloud").includes("last 2026-11-30"), "last graded prints on aspect rows");
+    ok(lineOf((await runPerf(w, ["--aspect", "adherence", "--all"])).stdout, "glm-5.1:cloud").includes("[superseded by glm-5.2:cloud]"));
+  } finally { rmSync(w.dir, { recursive: true, force: true }); }
+});
+
+test("perf --aspect (guard): a successor with no grade in that aspect hides nobody there", async () => {
+  const w = family(20, { elderVision: true });
+  try {
+    const out = (await runPerf(w, ["--aspect", "vision"])).stdout;
+    ok(lineOf(out, "glm-5.1:cloud").includes("n= 20"), `the only graded vision row stays\n${out}`);
+    ok(!out.includes("superseded hidden"), out);
+  } finally { rmSync(w.dir, { recursive: true, force: true }); }
+});

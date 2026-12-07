@@ -3,7 +3,7 @@
 // imports nothing from `serve/` — the CLI needs the same view the dashboard serves.
 import { overall, dominates } from "./scores.mjs";
 import { identityOf } from "./contracts.mjs";
-import { supersessionReading, supersessionKey, successorPitch, isReady } from "./supersession.mjs";
+import { supersessionReading, supersessionKey, successorPitch, readyFrom, isReady } from "./supersession.mjs";
 import { band, coins, resolveBands, resolveValueMargin, THIN_REQUESTS, DEFAULT_COST_BANDS } from "./cost.mjs";
 
 // The supersession reading, written onto the rows so a screen can filter or mark them.
@@ -35,13 +35,7 @@ export function verdictsIn(section, model) {
   return at.onFrontier ? ["frontier"] : [];
 }
 
-// Readiness from a set of graded cells: the n a model has actually earned, keyed
-// by provider + model like the supersession reading itself. Never `provisional` —
-// an outcome-only cell reads n=0 and provisional=false, which would pass.
-export function readyFrom(cells, providerOf) {
-  const graded = new Map(cells.map((cell) => [supersessionKey(providerOf(cell), cell.model), cell.n || 0]));
-  return (provider, model) => isReady(graded.get(supersessionKey(provider, model)));
-}
+export { readyFrom };
 
 // One cell per model×aspect, including pairs the model was never graded or
 // scored on at all (n=0) — absence is evidence the grid must still draw.
@@ -53,6 +47,13 @@ export function providersOf(value) {
   if (identity.provider) providers.push(identity.provider);
   return [...new Set(providers.filter((p) => typeof p === "string" && p))].sort();
 }
+
+// A combined-provider cell names one provider only when it has exactly one; else it
+// compares bare, as the unqualified rows do. The key every ranked view hides by.
+export const soleProvider = (cell) => {
+  const providers = providersOf(cell);
+  return providers.length === 1 ? providers[0] : "unqualified";
+};
 
 export const displayOf = (identity) => identity.explicit && identity.provider
   ? `${identity.provider}/${identity.model}`
@@ -66,7 +67,8 @@ export const compareIdentity = (a, b) => displayOf(identityOf(a)).localeCompare(
 //
 // It reads no denylist: Cost is a price reference, not a dispatch roster, so a
 // family's newest member supersedes its elders whether or not it is dispatchable.
-export function costView(rows, costRows, { domain, costDomain, bands = DEFAULT_COST_BANDS, valueMargin, cloudSuffix = ":cloud" } = {}) {
+export function costView(rows, costRows, { domain, costDomain, bands = DEFAULT_COST_BANDS, valueMargin, cloudSuffix = ":cloud", now } = {}) {
+  const at = now !== undefined ? { now } : {};
   bands = resolveBands(bands, DEFAULT_COST_BANDS);
   const margin = resolveValueMargin(valueMargin);
   const costs = costRows.filter((row) => costDomain === undefined || row.costDomain === costDomain);
@@ -87,7 +89,7 @@ export function costView(rows, costRows, { domain, costDomain, bands = DEFAULT_C
     ranges.set(k, g ? { lo: Math.min(g.lo, r.mult), hi: Math.max(g.hi, r.mult) } : { lo: r.mult, hi: r.mult });
   }
   const isMeter = (r) => !r?.unit || r.unit === "meter-points" || r.unit === "quota-weight" || r.unit === "meter-points/request";
-  const quality = overall(rows, { domain, combineProviders: true }).cells.filter((c) => c.combined != null);
+  const quality = overall(rows, { domain, combineProviders: true, ...at }).cells.filter((c) => c.combined != null);
   const points = quality.flatMap((cell) => {
     const providers = new Set(providersOf(cell));
     for (const cost of costs) if (cost.model === cell.model) providers.add(providerKey(cost));
@@ -137,7 +139,7 @@ export function costView(rows, costRows, { domain, costDomain, bands = DEFAULT_C
     .sort((a, z) => (a.mult ?? Infinity) - (z.mult ?? Infinity) || compareIdentity(a, z));
   // Readiness is the successor's own graded n, per identity: a model two
   // providers share has one reading each, and the merged cost cell has neither.
-  const ready = readyFrom(overall(rows, { domain }).cells, (cell) => identityOf(cell).provider || "unqualified");
+  const ready = readyFrom(overall(rows, { domain, ...at }).cells, (cell) => identityOf(cell).provider || "unqualified");
   markSuperseded([...points, ...spread], { providerKey, cloudSuffix, ready });
 
   // Verdicts are intentionally local. A single global best/worst would imply
