@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { isAbsoluteish } from "./roots.mjs";
+import { winToWsl } from "./wsl/paths.mjs";
 import { countLines, parseCursorReadCalls } from "./coverage-cursor.mjs";
 import { CODEX_MODEL_OUTPUT_BYTES, codexCoverable, codexRangeLines, parseCodexReadCalls } from "./coverage-codex.mjs";
 import { parseAntigravityReadCalls, antigravityRangeLines } from "./coverage-antigravity.mjs";
@@ -54,11 +55,14 @@ export function parseReadCalls(text, runner, { cwd, readFile } = {}) {
   return reads.filter((r) => resultOk.get(r.id) === true).map(({ file, offset, limit }) => ({ file, offset, limit }));
 }
 
-export function resolveMustRead(entries, { cwd, substitute = (s) => s, readFile = (p) => readFileSync(p, "utf8") } = {}) {
+export function resolveMustRead(entries, { cwd, substitute = (s) => s, readFile = (p) => readFileSync(p, "utf8"), platform = process.platform } = {}) {
   const required = [];
   const missed = [];
   const errors = [];
-  const resolvePath = (p) => (isAbsoluteish(p) ? p : resolve(cwd || ".", p));
+  // An index is read at coverage time, so the service never rewrote its Windows entries;
+  // under WSL the leaf reads them at their mount path.
+  const local = (p) => (platform === "win32" ? p : winToWsl(p));
+  const resolvePath = (p) => (isAbsoluteish(p) ? local(p) : resolve(cwd || ".", p));
 
   const addFileEntry = (rawPath, lines) => {
     const sub = applySubstitute(rawPath, substitute, errors);

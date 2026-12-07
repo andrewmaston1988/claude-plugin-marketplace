@@ -130,7 +130,7 @@ test("resolveMustRead: empty file → no required range", () => {
 });
 
 test("resolveMustRead: {path, lines} → the given ranges, sorted", () => {
-  const { required } = resolveMustRead([{ path: "C:/x.mjs", lines: [[1001, 1830], [1, 1000]] }], { cwd: "C:/w" });
+  const { required } = resolveMustRead([{ path: "C:/x.mjs", lines: [[1001, 1830], [1, 1000]] }], { platform: "win32", cwd: "C:/w" });
   deepEqual(required[0].ranges, [[1, 1000], [1001, 1830]]);
   equal(required[0].whole, false);
 });
@@ -140,50 +140,50 @@ test("resolveMustRead: {index} expands entries; {index, lane:1} expands only tha
     entries: [{ path: "C:/one.mjs", lines: [[1, 5]] }, { path: "C:/two.mjs", lines: [[1, 5]] }, { path: "C:/three.mjs", lines: [[1, 5]] }],
     lanes: [[0], [1, 2]],
   });
-  const all = resolveMustRead([{ index: "C:/i.json" }], { cwd: "C:/w", readFile: rf({ "C:/i.json": doc }) });
+  const all = resolveMustRead([{ index: "C:/i.json" }], { platform: "win32", cwd: "C:/w", readFile: rf({ "C:/i.json": doc }) });
   equal(all.required.length, 3);
-  const lane1 = resolveMustRead([{ index: "C:/i.json", lane: 1 }], { cwd: "C:/w", readFile: rf({ "C:/i.json": doc }) });
+  const lane1 = resolveMustRead([{ index: "C:/i.json", lane: 1 }], { platform: "win32", cwd: "C:/w", readFile: rf({ "C:/i.json": doc }) });
   deepEqual(lane1.required.map((r) => r.path), ["C:/two.mjs", "C:/three.mjs"]);
 });
 
 test("resolveMustRead: lane out of range → error line + missed entry", () => {
   const doc = JSON.stringify({ entries: [{ path: "C:/one.mjs", lines: [[1, 5]] }], lanes: [[0]] });
-  const { missed, errors } = resolveMustRead([{ index: "C:/i.json", lane: 7 }], { cwd: "C:/w", readFile: rf({ "C:/i.json": doc }) });
+  const { missed, errors } = resolveMustRead([{ index: "C:/i.json", lane: 7 }], { platform: "win32", cwd: "C:/w", readFile: rf({ "C:/i.json": doc }) });
   ok(errors.some((e) => /lane 7 is out of range/.test(e)));
   ok(missed.some((m) => /lane 7 out of range/.test(m)));
 });
 
 test("resolveMustRead: an index may not nest an index", () => {
   const doc = JSON.stringify({ entries: [{ index: "C:/inner.json" }] });
-  const { errors, missed } = resolveMustRead([{ index: "C:/i.json" }], { cwd: "C:/w", readFile: rf({ "C:/i.json": doc }) });
+  const { errors, missed } = resolveMustRead([{ index: "C:/i.json" }], { platform: "win32", cwd: "C:/w", readFile: rf({ "C:/i.json": doc }) });
   ok(errors.some((e) => /nests another index/.test(e)));
   ok(missed.some((m) => /nested index/.test(m)));
 });
 
 test("resolveMustRead: unreadable file → error line + missed '<path> (unreadable: ENOENT)' (fail closed)", () => {
-  const { missed, errors } = resolveMustRead(["C:/gone.md"], { cwd: "C:/w", readFile: rf({}) });
+  const { missed, errors } = resolveMustRead(["C:/gone.md"], { platform: "win32", cwd: "C:/w", readFile: rf({}) });
   ok(errors.length > 0);
   ok(missed.some((m) => /gone\.md \(unreadable: ENOENT\)/.test(m))); // mutation: skip silently → missed empty
 });
 
 test("resolveMustRead: {{resultPath:x}} substituted; any other template → error", () => {
   const sub = (s) => s.replace("{{resultPath:rv-x}}", "C:/results/rv-x.json");
-  const good = resolveMustRead([{ path: "{{resultPath:rv-x}}", lines: [[1, 5]] }], { cwd: "C:/w", substitute: sub });
+  const good = resolveMustRead([{ path: "{{resultPath:rv-x}}", lines: [[1, 5]] }], { platform: "win32", cwd: "C:/w", substitute: sub });
   equal(good.required[0].path, "C:/results/rv-x.json");
-  const bad = resolveMustRead([{ path: "{{result:rv-x}}", lines: [[1, 5]] }], { cwd: "C:/w", substitute: sub });
+  const bad = resolveMustRead([{ path: "{{result:rv-x}}", lines: [[1, 5]] }], { platform: "win32", cwd: "C:/w", substitute: sub });
   ok(bad.errors.some((e) => /only \{\{resultPath:<id>\}\} is substituted/.test(e)));
   equal(bad.required.length, 0);
 });
 
 test("resolveMustRead: relative path resolves against cwd; absolute stands as given", () => {
-  const { required } = resolveMustRead([{ path: "sub/x.mjs", lines: [[1, 1]] }, { path: "C:/abs/y.mjs", lines: [[1, 1]] }], { cwd: "C:/w" });
+  const { required } = resolveMustRead([{ path: "sub/x.mjs", lines: [[1, 1]] }, { path: "C:/abs/y.mjs", lines: [[1, 1]] }], { platform: "win32", cwd: "C:/w" });
   ok(/w[\\/]sub[\\/]x\.mjs$/.test(required[0].path));
   equal(required[1].path, "C:/abs/y.mjs");
 });
 
 test("resolveMustRead: an absolute index entry path stands as given even when cwd does not contain it", () => {
   const doc = JSON.stringify({ entries: [{ path: "C:/elsewhere/z.mjs", lines: [[1, 3]] }] });
-  const { required } = resolveMustRead([{ index: "C:/idx/i.json" }], { cwd: "C:/totally/other", readFile: rf({ "C:/idx/i.json": doc }) });
+  const { required } = resolveMustRead([{ index: "C:/idx/i.json" }], { platform: "win32", cwd: "C:/totally/other", readFile: rf({ "C:/idx/i.json": doc }) });
   equal(required[0].path, "C:/elsewhere/z.mjs");
 });
 
@@ -246,7 +246,7 @@ const INDEX = () => JSON.parse(fixture("stage4-index.json")).entries;
 
 test("RED anchor: rv-maintainability × stage4-index → incomplete, read 1 (cross-cutting), shards + principles_maintainability missed", () => {
   const reads = parseReadCalls(fixture("rv-maintainability.assistant.jsonl"), "claude");
-  const { required } = resolveMustRead(INDEX(), { cwd: "C:/code/claude-plugin-marketplace" });
+  const { required } = resolveMustRead(INDEX(), { platform: "win32", cwd: "C:/code/claude-plugin-marketplace" });
   const cov = checkCoverage(required, reads);
   equal(cov.status, "incomplete");
   equal(cov.read, 1); // only principles_cross_cutting.md (read with limit 80 ⊇ [1,71])
@@ -257,7 +257,7 @@ test("RED anchor: rv-maintainability × stage4-index → incomplete, read 1 (cro
 test("RED anchor: rv-architecture × stage4-index → incomplete; principle reads parse; persisted tool-results read satisfies no shard", () => {
   const reads = parseReadCalls(fixture("rv-architecture.assistant.jsonl"), "claude");
   equal(reads.length, 3); // two principle reads + the harness-persisted tool-results file
-  const { required } = resolveMustRead(INDEX(), { cwd: "C:/code/claude-plugin-marketplace" });
+  const { required } = resolveMustRead(INDEX(), { platform: "win32", cwd: "C:/code/claude-plugin-marketplace" });
   const cov = checkCoverage(required, reads);
   equal(cov.status, "incomplete");
   ok(cov.missed.some((m) => /scheduler\.mjs/.test(m))); // mutation: match on basename → tool-results .txt would not help anyway; the shards stay missed
@@ -265,7 +265,7 @@ test("RED anchor: rv-architecture × stage4-index → incomplete; principle read
 
 test("RED anchor GREEN control: synthetic paged reads covering every index entry → complete", () => {
   const entries = INDEX();
-  const { required } = resolveMustRead(entries, { cwd: "C:/code/claude-plugin-marketplace" });
+  const { required } = resolveMustRead(entries, { platform: "win32", cwd: "C:/code/claude-plugin-marketplace" });
   const reads = required.flatMap((r) => r.ranges.map(([a, b]) => ({ file: r.path, offset: a, limit: b - a + 1 })));
   const cov = checkCoverage(required, reads);
   equal(cov.status, "complete"); // proves the checker CAN go green — the RED rows aren't an always-fail
@@ -274,7 +274,7 @@ test("RED anchor GREEN control: synthetic paged reads covering every index entry
 // ── computeCoverage + coverageErrorLines ──────────────────────────────────────
 
 test("computeCoverage: reads===null (unparseable/unsupported) → every entry missed, status unparseable", () => {
-  const cov = computeCoverage([{ path: "C:/a.mjs", lines: [[1, 10]] }], null, { cwd: "C:/w" });
+  const cov = computeCoverage([{ path: "C:/a.mjs", lines: [[1, 10]] }], null, { platform: "win32", cwd: "C:/w" });
   equal(cov.status, "unparseable");
   equal(cov.required, 1);
   equal(cov.read, 0);
@@ -282,7 +282,7 @@ test("computeCoverage: reads===null (unparseable/unsupported) → every entry mi
 });
 
 test("computeCoverage: resolve errors (unreadable) merge into missed and force incomplete", () => {
-  const cov = computeCoverage(["C:/gone.md"], [], { cwd: "C:/w", readFile: rf({}) });
+  const cov = computeCoverage(["C:/gone.md"], [], { platform: "win32", cwd: "C:/w", readFile: rf({}) });
   equal(cov.status, "incomplete");
   ok(cov.missed.some((m) => /unreadable: ENOENT/.test(m)));
 });
