@@ -6,7 +6,8 @@ import { dirname, join } from "node:path";
 
 const REASK_DIR = ".swarm-reask";
 
-// Like tryParseJson, but keeps the parser's own message: it names the position.
+// Parses a leaf's output, or its first fenced block, keeping the parser's own message on
+// failure: it names the position. `tryParseJson` is its value-only form.
 export function parseJsonDetailed(output) {
   const trimmed = String(output || "").trim();
   if (!trimmed) return { error: "empty output" };
@@ -21,9 +22,14 @@ export function parseJsonDetailed(output) {
 
 // Inside the leaf's own tree when it has one, so a sandboxed leaf can write it; never
 // the operator's live checkout, so a tree-less leaf reads it from the results dir.
+// A leaf with its own tree can write it: Codex runs `workspace-write` there and Cursor
+// always writes. A tree-less leaf may be read-only, so it is never asked to edit a file.
+export const reaskFileInTree = (task, taskCwd) =>
+  Boolean(taskCwd && task.originalCwd && taskCwd !== task.originalCwd);
+
 export function reaskFilePath(task, taskCwd, resultsDir) {
   const name = `${String(task.id).replace(/[^\w.-]/g, "_")}.json`;
-  return taskCwd && task.originalCwd && taskCwd !== task.originalCwd
+  return reaskFileInTree(task, taskCwd)
     ? join(taskCwd, REASK_DIR, name)
     : join(resultsDir, "reask", name);
 }

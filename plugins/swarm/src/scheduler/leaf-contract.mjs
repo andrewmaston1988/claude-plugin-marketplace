@@ -13,30 +13,18 @@ import { addTokens, emptyTokens } from "../stream.mjs";
 import { substituteTemplates } from "./run-task.mjs";
 import { runCheck, CHECK_PASS, CHECK_BROKEN, CHECK_CANCELLED, CHECK_DEADLINE_MS } from "./check-run.mjs";
 import {
-  parseJsonDetailed, reaskFilePath, writeReaskFile, readReaskFile, removeReaskFile,
+  parseJsonDetailed, reaskFilePath, reaskFileInTree, writeReaskFile, readReaskFile, removeReaskFile,
   fileReaskText, FILE_REASK_CLOSING, submissionReceivedText,
 } from "./reask-file.mjs";
 
-export function tryParseJson(output) {
-  const trimmed = String(output || "").trim();
-  if (!trimmed) return undefined;
-  try {
-    return JSON.parse(trimmed);
-  } catch { /* fall through */ }
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/);
-  if (fenced) {
-    try {
-      return JSON.parse(fenced[1].trim());
-    } catch { /* not JSON */ }
-  }
-  return undefined;
-}
+export const tryParseJson = (output) => parseJsonDetailed(output).value;
 
 // A schema miss is the leaf's own output being wrong and the validator's errors are
 // field-precise, so it earns up to three corrective re-asks, from its own budget.
 // A coverage shortfall gets its own four, so neither class starves the other; a
-// refuted citation gets one (the checker may be wrong). Afterwards a schema miss is
-// fatal; refutations and shortfalls only annotate. Runs before worktree collection.
+// refuted citation gets one (the checker may be wrong). Once the schema budget is spent
+// a miss is fatal, unless a valid submission is held: then the miss is set aside and the
+// held one stands. Refutations and shortfalls only annotate. Runs before worktree collection.
 const CONTRACT_SCHEMA_REASKS = 3;
 // Coverage is chased only while the leaf is closing lines: `read` counts whole
 // items, so a leaf paging a large file looks identical to one that never opened it.
@@ -90,7 +78,8 @@ function schemaReaskIo(io, { prompt, schemaErrors, closing, returns, schemaPath,
       if (promptIndex < 0) throw new Error("schema re-ask prompt is missing from runner argv");
       const bound = args.includes("--json-schema") || args.includes("--output-schema");
       let rest = prompt.slice(schemaErrors.length);
-      if (!bound && file) {
+      // Only a leaf that can write its own tree is told to fix the file in place.
+      if (!bound && file?.inTree) {
         writeReaskFile(file.path, file.raw);
         file.state.used = true;
         rest = "\n" + fileReaskText(file.path) + rest.replace(closing, FILE_REASK_CLOSING);
@@ -285,7 +274,7 @@ async function contractLoop(task, r, taskCwd, resultsDir, cfg, io, hooks, runtim
   let turns = 0;           // schema/coverage/citation re-asks, for the retry log
   let uncoveredAtAsk = null; // the gap when the last coverage re-ask was granted
   // The last submission that parsed and matched the schema. A later reply replaces it
-  // only by being valid itself; prose is set aside, and the kept submission is
+  // only by being valid itself; any reply that misses the schema is set aside, and the kept submission is
   // re-assessed, so every gate that rejected it still has its say.
   const valid = (as) => Boolean(task.returns) && as.parsed !== undefined && !as.schemaErrs?.length;
   let lastValid = valid(a) ? cur.output : null;
@@ -393,7 +382,7 @@ async function contractLoop(task, r, taskCwd, resultsDir, cfg, io, hooks, runtim
     const retryIo = schemaErrors ? schemaReaskIo(io, {
       prompt: retryPrompt, schemaErrors, closing, returns: task.returns,
       schemaPath: join(resultsDir, `${task.id}.schema.json`),
-      file: { path: reaskPath, raw: cur.output, state: fileState },
+      file: { path: reaskPath, inTree: reaskFileInTree(task, taskCwd), raw: cur.output, state: fileState },
     }) : io;
     const { next, combined } = await reaskLeaf(task, cur, retryPrompt, {
       taskCwd, resultsDir, cfg, io: retryIo, hooks, runtime, runTask,

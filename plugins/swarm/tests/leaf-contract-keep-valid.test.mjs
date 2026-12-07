@@ -1,6 +1,5 @@
-// A valid submission is never lost to a later prose reply. In run
-// review-swarm-wsl-service-66b2665-9516680-1, walk-2 submitted valid JSON, then
-// answered the citation re-ask with a question, and that prose replaced the answer.
+// A valid submission is never lost to a later prose reply: a bound leaf that answers
+// the citation re-ask with a question keeps the answer it already submitted.
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { equal, match, ok } from "node:assert/strict";
