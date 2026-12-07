@@ -31,20 +31,17 @@ function canonical(v) {
   return v;
 }
 
-// A WSL-mode task's paths sit under a snapshot cut fresh on every dispatch
-// (~/.swarm-service/snapshots/<id>/<n>-<repo>), so the id is keyed as `*`: left raw, every
-// resume would re-run finished leaves. The <n>-<repo> part stays, so repos still key apart.
-const SNAPSHOT_ID = new RegExp(`(/${SERVICE_DIR}/snapshots/)([^/]+)(?=/)`);
-const PATH_FIELDS = new Set(["cwd", "outputDir", "workspace"]);
-const withSnapshotId = (v, id) => (typeof v === "string" ? v.replace(SNAPSHOT_ID, `$1${id}`) : v);
+// A WSL-mode task's paths, in any field (the service rewrites prompts and mustRead too),
+// sit under a snapshot cut fresh on every dispatch (~/.swarm-service/snapshots/<id>/<n>-<repo>),
+// so the id is keyed as `*`: left raw, every resume would re-run finished leaves. The
+// <n>-<repo> part stays, so repos still key apart.
+const SNAPSHOT_ID = new RegExp(`(/${SERVICE_DIR}/snapshots/)([^/"]+)(?=/)`, "g");
 
 function hashKey(task, snapshotId) {
   const def = {};
-  for (const k of KEY_FIELDS) {
-    if (task?.[k] === undefined) continue;
-    def[k] = canonical(PATH_FIELDS.has(k) ? withSnapshotId(task[k], snapshotId) : task[k]);
-  }
-  return createHash("sha256").update(JSON.stringify(def)).digest("hex").slice(0, 16);
+  for (const k of KEY_FIELDS) if (task?.[k] !== undefined) def[k] = canonical(task[k]);
+  const text = JSON.stringify(def).replace(SNAPSHOT_ID, `$1${snapshotId}`);
+  return createHash("sha256").update(text).digest("hex").slice(0, 16);
 }
 
 export function taskKey(task) {
@@ -56,7 +53,7 @@ export function taskKey(task) {
 // re-runs a finished WSL leaf.
 export function sameDefinition(prior, task) {
   if (prior.key === taskKey(task)) return true;
-  const id = String(prior.originalCwd ?? prior.cwd ?? "").match(SNAPSHOT_ID)?.[2];
+  const id = [...String(prior.originalCwd ?? prior.cwd ?? "").matchAll(SNAPSHOT_ID)][0]?.[2];
   return id !== undefined && prior.key === hashKey(task, id);
 }
 

@@ -19,6 +19,16 @@ test("the same task under two snapshot ids has one key", () => {
   equal(taskKey(leaf(snap("9b5391d8"))), taskKey(leaf(snap("1f2e3d4c"))));
 });
 
+test("a snapshot path inside the prompt or mustRead does not drift the key", () => {
+  const at = (id) => leaf(snap(id), { prompt: `read ${snap(id)}/plan.md`, mustRead: [`${snap(id)}/plan.md`] });
+  equal(taskKey(at("9b5391d8")), taskKey(at("1f2e3d4c")));
+});
+
+test("a prior that records only cwd is still matched under its old id", () => {
+  const before = leaf(snap("9b5391d8"));
+  ok(sameDefinition({ ok: true, key: rawKey(before), cwd: snap("9b5391d8") }, leaf(snap("1f2e3d4c"))));
+});
+
 test("two repos under one snapshot still key apart", () => {
   notEqual(taskKey(leaf(snap("9b5391d8", "0-a"))), taskKey(leaf(snap("9b5391d8", "1-b"))));
 });
