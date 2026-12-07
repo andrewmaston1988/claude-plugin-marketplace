@@ -20,7 +20,7 @@ when a stage reaches it or the operator names it.
 | `providers.ollama.cloud.ollama.enabled` | `false` | Stage 1b. Gates the whole meter: off, `models`/`validate`/`modeFor` never read the cache and the feature is invisible. |
 | `providers.ollama.cloud.ollama.cookiePath` | `null` | Stage 1b. Where `ollama-usage --cookie` writes the browser token; falls back to `~/.swarm/ollama-cookie.json` when unset. Never `config.json` itself. |
 | `providers.ollama.cloud.ollama.settingsUrl` | `https://ollama.com/settings` | Where the usage fetch reads the meter; a test hook like `quotaUsageUrl`. |
-| `providers.ollama.cloud.ollama.costBands` / `valueMargin` | `[2, 5]` / `0.5` | Band edges for `swarm cost`'s 1/2/3 cost band, and the "near the top" margin `perf --overall` allows a gap candidate. Malformed values fall back to the defaults. |
+| `providers.ollama.cloud.ollama.costBands` / `valueMargin` | `[2, 5]` / `0.5` | Band edges for `swarm cost`'s 1/2/3 cost band, and the "near the top" margin `swarm perf` allows a gap candidate. Malformed values fall back to the defaults. |
 | `providers.ollama.usageTimeoutMs` | `5000` | Bound on the usage fetch; a hung ollama.com times out into the cached reading (banner: `/!\ Fetch Timed Out`) instead of wedging `validate`. |
 | `providers.codex.enabled` / `path` / `sandbox` | `false` / `codex` / `workspace-write` | Opt-in Codex app-server provider; model discovery uses `model/list`, and live usage is explicit. |
 | `providers.antigravity.enabled` / `path` | `false` / *(unset)* | Opt-in Antigravity CLI (`agy`) provider; unset `path` checks `PATH` then `%LOCALAPPDATA%\agy\bin\agy.exe` on Windows. Native `agy usage --json` quota and Gemini API rate card. |

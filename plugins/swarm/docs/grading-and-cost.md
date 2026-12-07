@@ -23,7 +23,7 @@ what each leaf was *asked* to do.
 
 ```bash
 swarm grade --init <resultsDir>   # → <resultsDir>/grades.json, one row per model leaf, keyed by leaf id
-# fill in session, and per row: domain, outcome, note, grades
+# fill in session, and per row: domain, task, outcome, note, grades
 swarm grade --file <resultsDir>/grades.json   # reads each leaf's model and provider from its result
 swarm grade --waive <resultsDir> --reason "<why>"   # excuse a run instead — no store row
 swarm perf --aspect search --domain godot
@@ -54,8 +54,31 @@ number of them can apply to one leaf.
 
 ### Domain and outcome
 
-**`domain`** is one lowercase word naming the leaf's language or ecosystem: `godot`,
-`rust`, `node`, `python`, `docs`. It never names the repo or the task.
+**`domain`** is one lowercase word naming the leaf's language or ecosystem. It never names
+the repo or the task. There are eleven: `python`, `node`, `web`, `rust`, `android`, `godot`,
+`csharp`, `shell`, `docs`, `visual`, `research`. `research` is for no-code work — reading,
+web research, judgement. A domain outside the eleven is refused when it is in neither the
+list nor the stored rows: the error names the eleven and the nearest value already in use,
+and the batch goes through only when it is re-run with `--new-domain <name>`, once per new
+domain. Once stored, the value is in use and passes — if it still meets today's token rules. A
+stored value that does not (an old filler such as `this-repo`) is refused by validation, and
+`--new-domain` cannot confirm it.
+
+**`task`** is optional. It names the kind of work beside the language: `plan`, `review`,
+`implementation`, `research`, `test`. Image work names its own (`upscale`, `describe`,
+`audit`, `map`, `probe`). A new task value is not refused for being new — it is appended
+with a warning naming the nearest value already in use. It still follows the domain's token
+rules: one lowercase word, no padding, no `+` or `/`, and none of the filler words
+(`code`, `general`, `misc` and the like).
+
+**The nearest value** is named when its edit distance is one for a token of four characters
+or fewer, and two above that. Otherwise no suggestion is printed. Nothing is ever rewritten:
+the warning shows the convention, the grader makes the call.
+
+**What is in use.** `grade --init` writes the domains and tasks already stored into
+`grades.json` as a top-level `inUse`, most-used first, and prints the top entries under the
+path line. It also writes a `task` placeholder on every row. An untouched placeholder is
+refused with "fill it in or delete the field"; a deleted field is stored as absent.
 
 **`outcome`** is recorded separately from the grades. It is one of:
 
@@ -84,8 +107,22 @@ line at a time. Grading a run again replaces its rows, so the model isn't counte
 
 ### Reading `perf`
 
-`swarm perf [--aspect X] [--model Y] [--domain D] [--overall] [--all]` prints a table of
-aspect × model. Each cell shows:
+`swarm perf [--aspect X | --aspects] [--model Y] [--domain D] [--task T] [--all]` prints
+the ranked table. That is the default view: the `needs grades` block, then one row per
+model. `--overall` is an alias of it, so existing habits keep working. `--aspect X` prints
+one aspect's table instead, and `--aspects` prints every aspect table. `--domain D` and
+`--task T` filter the ranked and aspect tables; a row without a `task` never matches a
+`--task` filter.
+
+**The default view** needs grading on and a stored model list. It opens with a `needs
+grades` block: every launchable model with fewer than 20 graded rows. That block is read
+from the whole store, so `--model`, `--domain` and `--task` never add to it, and those models are left
+out of the ranked table below. Newer generations of an older model come first: first the
+best-value models, then the frontier ones. Each is labelled `newer generation of <elder>
+(#rank, verdicts)`, and models with no predecessor follow. The older model's own row reads
+`[superseded by <successor>]`.
+
+Each aspect cell shows:
 
 - the sample count `n` and the raw `mean`: what was graded
 - `last`: the date of the newest grade
@@ -102,8 +139,8 @@ never past it. The `prior` line under each table is the mean of every model's de
 one vote per model. `swarm validate`'s seat gates still count raw rows, so a refusal there
 can start or stop as grades age, with no new grade written.
 
-**Superseded models are hidden** from every ranked table: `--overall`, each aspect table,
-and the dashboard's overall list and leaders. An older model is hidden once any later
+**Superseded models are hidden** from every ranked table: the default view, each aspect
+table, and the dashboard's overall list and leaders. An older model is hidden once any later
 generation in its family has 5 graded rows and is itself shown in that table; the hidden
 row is labelled with its nearest successor. In the CLI tables, shown means out of the
 `needs grades` hold, which keeps a model until it has 20 graded rows. A newer model in that
@@ -113,14 +150,6 @@ has a grade in that aspect. A table that hid rows ends with
 `N superseded hidden — swarm perf --all shows them`, and `--all` shows them with their
 label. Hiding is a display rule: the frontier column still compares every graded model, so
 a shown row can read `dom <model>` naming a hidden one.
-
-**`swarm perf --overall`** needs grading on and a stored model list. It opens with a
-`needs grades` block: every launchable model with fewer than 20 graded rows. That block is
-read from the whole store, so `--model` and `--domain` never add to it, and those models are
-left out of the ranked table below. Newer generations of an older model come first: first
-the best-value models, then the frontier ones. Each is labelled
-`newer generation of <elder> (#rank, verdicts)`, and models with no predecessor follow. The
-older model's own row reads `[superseded by <successor>]`.
 
 `swarm scores backfill-realmodel [--dry-run]` rewrites rows stored under an alias name to
 the real model name, read from the transcripts.

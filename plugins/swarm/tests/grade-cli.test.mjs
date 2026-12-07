@@ -1,35 +1,13 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { deepEqual, equal, ok } from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from "node:fs";
+import { rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from "node:fs";
 import { join, resolve, isAbsolute, basename } from "node:path";
-import { tmpdir } from "node:os";
 import { runCliInProcess } from "./helpers/cli.mjs";
 import { ASPECTS } from "../src/aspects.mjs";
 import { writeRosterEntry } from "../src/roster.mjs";
 import { formatClosing } from "../src/results.mjs";
-
-function tmp() {
-  return mkdtempSync(join(tmpdir(), "swarm-grade-cli-"));
-}
-
-// A finished run on disk: two :cloud leaves and one Claude leaf — all three
-// gradeable since grade-claude-tiers.
-function fakeRun(dir) {
-  const run = join(dir, "run-1");
-  mkdirSync(join(run, "results"), { recursive: true });
-  const write = (id, obj) => writeFileSync(join(run, "results", `${id}.json`), JSON.stringify(obj, null, 2));
-  write("icons", { id: "icons", provider: "ollama", model: "glm-5.2:cloud", ok: true, exit: 0, durationMs: 41000, numTurns: 6, output: "…" });
-  write("pack", { id: "pack", provider: "ollama", model: "kimi-k2.7-code:cloud", ok: true, exit: 0, durationMs: 90000, numTurns: 12, output: "…" });
-  write("verdict", { id: "verdict", provider: "claude", model: "claude-sonnet-5", ok: true, exit: 0, durationMs: 5000, output: "…" });
-  writeManifest(run, ["icons", "pack", "verdict"]);
-  return run;
-}
-
-// grade --init lists only leaves the run's manifest names, so a fixture adding results names them too.
-function writeManifest(run, ids) {
-  writeFileSync(join(run, "manifest.json"), JSON.stringify({ tasks: ids.map((id) => ({ id, effort: null })) }));
-}
+import { tmp, fakeRun, writeManifest } from "./helpers/grade-fixtures.mjs";
 
 test("grade --init: one row per model leaf, Claude leaves included", async () => {
   const dir = tmp();
@@ -200,9 +178,8 @@ test("grade --file records declared capabilities from the roster the reader serv
   }
 });
 
-// The closing block is the only mechanical prompt to grade — a SKILL.md step is
-// trust, and the store only fills if something asks. It must be printed by the
-// engine, last, and carry a runnable command.
+// ── the task field ───────────────────────────────────────────────────────────
+
 test("formatClosing: a run with :cloud leaves ends by asking for a grade", () => {
   const out = formatClosing({
     summaryPath: "C:/runs/r1/summary.json",
@@ -232,7 +209,8 @@ test("formatClosing: a run with no gradeable leaves is not asked to grade", () =
 test("perf: an empty store prints all eleven aspects at n=0", async () => {
   const dir = tmp();
   try {
-    const r = await runCliInProcess(["perf"], { cwd: dir, env: { SWARM_HOME: join(dir, "home") } });
+    // Bare `perf` is now the ranked overall table; --aspects is the aspect view.
+    const r = await runCliInProcess(["perf", "--aspects"], { cwd: dir, env: { SWARM_HOME: join(dir, "home") } });
     equal(r.status, 0, r.stderr);
     for (const a of ASPECTS) ok(r.stdout.includes(a), `${a} missing from an empty-store table`);
     ok(r.stdout.includes("n=0"), r.stdout);

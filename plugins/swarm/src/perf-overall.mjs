@@ -1,5 +1,5 @@
-// The `swarm perf --overall` view: the ranked table, opened by the needs-grades
-// block. Lives beside gapCandidates, which decides the block.
+// The `swarm perf` ranked table (the default, and the --overall alias), opened by
+// the needs-grades block. Lives beside gapCandidates, which decides the block.
 import { overall } from "./scores.mjs";
 import { DEFAULT_COST_BANDS } from "./cost.mjs";
 import { gapCandidates } from "./seats.mjs";
@@ -22,10 +22,10 @@ export function heldOut({ cfg, roster = [], rows = [], costRows = [], bands = DE
 // held-out successor retires nobody, so its family stays visible and labelled.
 // `all` keeps hidden rows; `hidden` counts them. `out` is injected — the module
 // decides the lines, the caller owns the destination.
-export function perfOverall({ cfg, roster = [], rows = [], costRows = [], bands = DEFAULT_COST_BANDS, valueMargin, cloudSuffix, model, domain, all = false, now, out = () => {} } = {}) {
+export function perfOverall({ cfg, roster = [], rows = [], costRows = [], bands = DEFAULT_COST_BANDS, valueMargin, cloudSuffix, model, domain, task, all = false, now, out = () => {} } = {}) {
   // One table: models ranked on the mean of the four universal weighted scores;
   // per-aspect columns beside it so the average cannot hide a hole.
-  const table = overall(rows, { model, domain, combineProviders: true, now });
+  const table = overall(rows, { model, domain, task, combineProviders: true, now });
   const gaps = heldOut({ cfg, roster, rows, costRows, bands, valueMargin, cloudSuffix, now });
   if (gaps.length) {
     out(NEEDS_GRADES);

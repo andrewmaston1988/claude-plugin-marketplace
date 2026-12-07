@@ -8,7 +8,7 @@ import {
 import { transcriptModels, backfillRealmodel } from "../src/scores-backfill.mjs";
 import { ASPECTS, OUTCOMES } from "../src/aspects.mjs";
 import { runCliInProcess } from "./helpers/cli.mjs";
-import { row, tmp } from "./helpers/score-fixtures.mjs";
+import { row, tmp, graded } from "./helpers/score-fixtures.mjs";
 
 
 // ── dedupeKey / re-grading ────────────────────────────────────────────────────
@@ -30,7 +30,6 @@ test("re-grading a run replaces its rows: aggregate reports n=1, newest wins", (
 
 // ── aggregate ─────────────────────────────────────────────────────────────────
 
-const graded = (over) => row({ note: "x", ...over });
 
 test("aggregate: a null capability grade is not counted in n", () => {
   const rows = Array.from({ length: 10 }, (_, i) => graded({

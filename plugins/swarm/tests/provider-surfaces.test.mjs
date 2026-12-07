@@ -137,6 +137,9 @@ test("a fourth provider crosses discovery, usage, manifest, scheduler, persisten
     for (const row of grades.rows) {
       row.domain = "node";
       row.outcome = "completed";
+      // The skeleton's task placeholder is refused untouched (grade-fields.checkTask);
+      // deleting the field is the decision the refusal names.
+      delete row.task;
       row.grades = Object.fromEntries(Object.keys(row.grades).map((key) => [key, 8]));
     }
     writeFileSync(gradesPath, JSON.stringify(grades, null, 2) + "\n");

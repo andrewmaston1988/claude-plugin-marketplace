@@ -26,10 +26,10 @@ swarm quota                # Anthropic plus cached cloud-provider utilization [w
 swarm usage [--provider X] # live usage from enabled provider capabilities [wsl]
 swarm ollama-usage [--cookie '<value>']  # ollama.com session/weekly usage
 swarm cursor-usage [--cookie '<value>']  # Cursor account-wide usage pool
-swarm grade --init <resultsDir>   # write grades.json — one skeleton row per model leaf, no model names on it
-swarm grade --file <grades.json>  # validate the filled batch and append it to the score store
+swarm grade --init <resultsDir>   # write grades.json — one skeleton row per model leaf, with the domains and tasks in use; no model names on it
+swarm grade --file <grades.json> [--new-domain <name>]  # validate the filled batch and append it to the score store; each --new-domain accepts one domain outside the eleven
 swarm grade --waive <resultsDir> --reason "<text>"  # excuse a run from grading
-swarm perf [--aspect X] [--model Y] [--domain D] [--overall] [--all]   # aspect x model table with sample counts; --all shows superseded rows
+swarm perf [--aspect X | --aspects] [--model Y] [--domain D] [--task T] [--overall] [--all]   # ranked table by default, --overall is its alias; aspect tables with --aspect/--aspects; --all shows superseded rows
 swarm scores backfill-realmodel [--dry-run]  # rewrite alias-named score rows from transcripts
 swarm cost                 # list costs per provider
 swarm refresh-prices [--dry-run]  # refresh published provider price tables
