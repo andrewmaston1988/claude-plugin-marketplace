@@ -504,9 +504,3 @@ test("substituteTemplates never truncates a {{resultPath:}} reference", () => {
 // AND digest.md rewritten from the previous run's body. The run then reported success
 // and handed the session a verdict that predated everything the resume produced.
 // A cached result is only valid if every input that produced it is unchanged.
-
-test("classifyFailure: a Cursor leaf's usage limit is quota, resource_exhausted is rate-limited", () => {
-  equal(classifyFailure({ output: "PRO_USER_USAGE_LIMIT", provider: "cursor" }), "quota");
-  equal(classifyFailure({ output: "[resource_exhausted]", provider: "cursor" }), "rate-limited");
-  equal(classifyFailure({ output: "[resource_exhausted]", provider: "claude" }), "failed");
-});

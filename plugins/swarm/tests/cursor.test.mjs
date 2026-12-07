@@ -14,6 +14,7 @@ import {
   resolveCursorExecutable,
   validateCursorTask,
 } from "../src/cursor.mjs";
+import { classifyFailure } from "../src/scheduler/run-task.mjs";
 
 // Captures from the Cursor CLI.
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "cursor");
@@ -260,4 +261,10 @@ test("a live 100% pool still dispatches tasks that carry a fallbackModel", async
 test("with no reader wired, preflight dispatches and reads nothing", async () => {
   const result = await createCursorProviderAdapter({}).capabilities.preflight({ tasks: LEAF });
   equal(result.ok, true);
+});
+
+test("classifyFailure: a Cursor leaf's usage limit is quota, resource_exhausted is rate-limited", () => {
+  equal(classifyFailure({ output: "PRO_USER_USAGE_LIMIT", provider: "cursor" }), "quota");
+  equal(classifyFailure({ output: "[resource_exhausted]", provider: "cursor" }), "rate-limited");
+  equal(classifyFailure({ output: "[resource_exhausted]", provider: "claude" }), "failed");
 });
