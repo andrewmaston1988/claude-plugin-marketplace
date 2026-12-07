@@ -6,7 +6,6 @@ import { getConfig } from "../src/config.mjs";
 import { modelRoster } from "../src/roster.mjs";
 import { defaultProviderRegistry } from "../src/default-providers.mjs";
 import { identityKey } from "../src/contracts.mjs";
-import { getFlag } from "../src/flags.mjs";
 import { dim, out, err } from "../src/ui.mjs";
 
 // `grade --init` — one skeleton row per model leaf. It is deliberately
@@ -28,14 +27,11 @@ export async function cmdGradeInit(dir) {
 
 // `grade --file` — the batch carries only judgement. model, mechanical and
 // declared are resolved from disk here, so they cannot be fabricated.
-//
-// `newDomain` is the operator's one-value confirmation for a domain outside the
-// eleven (`--new-domain <name>`). The dispatch layer passes only the path, so a
-// spawned CLI is read from argv here; an in-process caller can pass it directly.
-export async function cmdGradeFile(path, { newDomain } = {}) {
+// `newDomains`: the values `--new-domain` confirmed, one per occurrence.
+export async function cmdGradeFile(path, { newDomains = [] } = {}) {
   const { readFileSync, existsSync } = await import("node:fs");
   const { readResult, mechanicalOf } = await import("../src/results.mjs");
-  const { appendRows, readRows, dedupe, scoresPath } = await import("../src/scores.mjs");
+  const { appendRows, readRows, scoresPath } = await import("../src/scores.mjs");
   const { DOMAINS, checkDomain, fieldsInUse, nearestInUse } = await import("../src/grade-fields.mjs");
   if (!existsSync(path)) { err(`swarm: no grades file at ${path}`); return 1; }
   let batch;
@@ -65,12 +61,12 @@ export async function cmdGradeFile(path, { newDomain } = {}) {
   // so nothing is appended: the store is append-only and a new language is a
   // deliberate act. A value with a shape problem (placeholder, padding,
   // composite) is left to validateRow, whose message teaches that rule better.
-  const confirmed = newDomain ?? getFlag("new-domain", process.argv.slice(2));
-  const inUse = fieldsInUse(dedupe(readRows(scoresPath())));
+  // Every stored row counts, superseded ones too: a value once stored stays in use.
+  const inUse = fieldsInUse(readRows(scoresPath()));
   const refused = [];
   for (const r of batch.rows) {
     if (typeof r?.domain !== "string" || checkDomain({ domain: r.domain }).length) continue;
-    if (DOMAINS.includes(r.domain) || Object.hasOwn(inUse.domains, r.domain) || r.domain === confirmed) continue;
+    if (DOMAINS.includes(r.domain) || Object.hasOwn(inUse.domains, r.domain) || newDomains.includes(r.domain)) continue;
     if (!refused.includes(r.domain)) refused.push(r.domain);
   }
   if (refused.length) {
@@ -79,7 +75,7 @@ export async function cmdGradeFile(path, { newDomain } = {}) {
       const near = nearestInUse(d, inUse.domains);
       err(`  domain ${JSON.stringify(d)} is not one of DOMAINS (${DOMAINS.join(", ")}) and is not already in use.`);
       if (near) err(`  did you mean ${JSON.stringify(near)}?`);
-      err(`  to accept ${JSON.stringify(d)} for this batch, re-run with --new-domain ${d} — the flag accepts exactly that one value.`);
+      err(`  to accept ${JSON.stringify(d)} for this batch, re-run with --new-domain ${d} — the flag accepts exactly that one value; repeat it for each new domain.`);
     }
     return 1;
   }

@@ -47,12 +47,8 @@ export function checkDomain(row) {
   return [];
 }
 
-// `task` is optional — rows written before the field have none, and requiring it
-// would refuse a grader who has not heard of it. So absent (deleted, null or
-// blank) is valid and means no task; a placeholder left as written is a grader
-// who skipped the field without deciding to — deleting it is the decision the
-// message asks for; everything else must be as lowercase and as single as a
-// domain.
+// `task` is optional: absent, null or blank means no task. An untouched
+// placeholder is refused; anything else follows the domain's token rules.
 export function checkTask(row) {
   const task = row?.task;
   if (task === undefined || task === null) return [];
@@ -79,16 +75,18 @@ export function checkTask(row) {
 // as `inUse` is already in reading order.
 export function fieldsInUse(rows) {
   return {
-    domains: countField(rows, (r) => r?.domain),
-    tasks: countField(rows, (r) => r?.task),
+    domains: countField(rows, (r) => r?.domain, checkDomain),
+    tasks: countField(rows, (r) => r?.task, checkTask),
   };
 }
 
-function countField(rows, pick) {
+// Only values that would validate today are counted: a legacy "this-repo" must
+// not be advertised as in use, nor offered as a suggestion.
+function countField(rows, pick, check) {
   const counts = new Map();
   for (const r of rows || []) {
     const v = pick(r);
-    if (typeof v !== "string" || !v) continue;
+    if (typeof v !== "string" || !v || check({ domain: v, task: v }).length) continue;
     counts.set(v, (counts.get(v) || 0) + 1);
   }
   return Object.fromEntries(
@@ -96,12 +94,9 @@ function countField(rows, pick) {
   );
 }
 
-// The value already in use that the caller most plausibly meant, or null: either
-// the value is itself in use (nothing to warn about), or nothing lies within the
-// cap. The cap is 1 edit for a token of 4 characters or fewer, 2 above that — at
-// that range two edits turn a short token into an unrelated one (ruby→rust,
-// go→js, mcp→cpp), so a suggestion there would teach a wrong convention. Equal
-// distances break to the more-used token, then alphabetically.
+// The in-use value the caller most plausibly meant, or null when the value is
+// itself in use or nothing is close. The cap is 1 edit for tokens of 4 characters
+// or fewer, 2 above: two edits reach unrelated short tokens (ruby→rust, mcp→cpp).
 export function nearestInUse(value, inUse) {
   if (typeof value !== "string" || !value.trim()) return null;
   const v = value.trim().toLowerCase();

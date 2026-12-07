@@ -59,13 +59,15 @@ the repo or the task. There are eleven: `python`, `node`, `web`, `rust`, `androi
 `csharp`, `shell`, `docs`, `visual`, `research`. `research` is for no-code work — reading,
 web research, judgement. A domain outside the eleven is refused when it is in neither the
 list nor the stored rows: the error names the eleven and the nearest value already in use,
-and the batch goes through only when it is re-run with `--new-domain <name>`. Once stored,
-the value is in use and passes.
+and the batch goes through only when it is re-run with `--new-domain <name>`, once per new
+domain. Once stored, the value is in use and passes.
 
 **`task`** is optional. It names the kind of work beside the language: `plan`, `review`,
 `implementation`, `research`, `test`. Image work names its own (`upscale`, `describe`,
-`audit`, `map`, `probe`). A new task value is never refused — it is appended with a warning
-naming the nearest value already in use.
+`audit`, `map`, `probe`). A new task value is not refused for being new — it is appended
+with a warning naming the nearest value already in use. It still follows the domain's token
+rules: one lowercase word, no padding, no `+` or `/`, and none of the filler words
+(`code`, `general`, `misc` and the like).
 
 **The nearest value** is named when its edit distance is one for a token of four characters
 or fewer, and two above that. Otherwise no suggestion is printed. Nothing is ever rewritten:
@@ -107,11 +109,12 @@ line at a time. Grading a run again replaces its rows, so the model isn't counte
 the ranked table. That is the default view: the `needs grades` block, then one row per
 model. `--overall` is an alias of it, so existing habits keep working. `--aspect X` prints
 one aspect's table instead, and `--aspects` prints every aspect table. `--domain D` and
-`--task T` filter every view; a row without a `task` never matches a `--task` filter.
+`--task T` filter the ranked and aspect tables; a row without a `task` never matches a
+`--task` filter.
 
 **The default view** needs grading on and a stored model list. It opens with a `needs
 grades` block: every launchable model with fewer than 20 graded rows. That block is read
-from the whole store, so `--model` and `--domain` never add to it, and those models are left
+from the whole store, so `--model`, `--domain` and `--task` never add to it, and those models are left
 out of the ranked table below. Newer generations of an older model come first: first the
 best-value models, then the frontier ones. Each is labelled `newer generation of <elder>
 (#rank, verdicts)`, and models with no predecessor follow. The older model's own row reads

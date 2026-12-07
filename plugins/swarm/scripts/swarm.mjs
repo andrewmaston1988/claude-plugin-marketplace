@@ -31,7 +31,7 @@ import { cmdCost } from "./cmd-cost.mjs";
 import { cmdScoresRealmodel } from "./cmd-scores.mjs";
 import { cmdGradeInit, cmdGradeFile, cmdGradeWaive } from "./cmd-grade.mjs";
 import { cmdPerf } from "./cmd-perf.mjs";
-import { getFlag } from "../src/flags.mjs";
+import { getFlag, getFlags } from "../src/flags.mjs";
 import { modelLine, effortsCell } from "../src/model-row.mjs";
 import { USAGE } from "./usage.mjs";
 import { refreshForReader, routeRequest } from "../src/wsl/client.mjs";
@@ -352,7 +352,7 @@ async function dispatch(argv) {
         const file = getFlag("file", rest);
         const waiveDir = getFlag("waive", rest);
         if (initDir) return await cmdGradeInit(initDir);
-        if (file) return await cmdGradeFile(file);
+        if (file) return await cmdGradeFile(file, { newDomains: getFlags("new-domain", rest) });
         if (waiveDir) return await cmdGradeWaive(waiveDir, getFlag("reason", rest));
         err(USAGE);
         return 1;

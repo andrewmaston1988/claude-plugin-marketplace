@@ -488,3 +488,37 @@ test("grade --file: a corrupt roster does not abort the batch; declared is recor
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("grade --file: two new domains land in one run when --new-domain names each", async () => {
+  const dir = tmp();
+  try {
+    const run = fakeRun(dir);
+    const home = join(dir, "home");
+    const p = join(dir, "grades.json");
+    writeBatch(p, run, [graded("icons", { domain: "elixir" }), graded("pack", { domain: "haskell" })]);
+    const r = await runCliInProcess(["grade", "--file", p, "--new-domain", "elixir", "--new-domain", "haskell"], { cwd: dir, env: { SWARM_HOME: home } });
+    equal(r.status, 0, r.stderr);
+    deepEqual(storedRows(home).map((x) => x.domain).sort(), ["elixir", "haskell"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("grade --file: a confirmed domain stays in use after its only leaf is re-graded under another domain", async () => {
+  const dir = tmp();
+  try {
+    const run = fakeRun(dir);
+    const home = join(dir, "home");
+    // The live view keeps only the re-grade (node); the elixir row is still stored.
+    writeStore(home, [
+      { resultsDir: "/runs/old", leaf: "old", domain: "elixir", ts: "2026-01-01T00:00:00Z" },
+      { resultsDir: "/runs/old", leaf: "old", domain: "node", ts: "2026-01-02T00:00:00Z" },
+    ]);
+    const p = join(dir, "grades.json");
+    writeBatch(p, run, [graded("icons", { domain: "elixir" })]);
+    const r = await runCliInProcess(["grade", "--file", p], { cwd: dir, env: { SWARM_HOME: home } });
+    equal(r.status, 0, r.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

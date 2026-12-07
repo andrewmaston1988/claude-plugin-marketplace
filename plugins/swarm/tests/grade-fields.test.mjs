@@ -9,9 +9,7 @@ import { row } from "./helpers/score-fixtures.mjs";
 
 
 // ── the one wording ──────────────────────────────────────────────────────────
-// The hint used to be worded twice — once for the skeleton, once for errors —
-// and each drifted. Both the skeleton builder and every refusal now quote the
-// text this module exports.
+// The skeleton builder and every refusal quote the hints this module exports.
 
 test("the domain hint is one wording, and every domain error quotes it", () => {
   match(DOMAIN_HINT, /one lowercase token naming the language or ecosystem the leaf worked in/);
@@ -143,4 +141,10 @@ test("nearestInUse: a value already in use suggests nothing", () => {
 test("nearestInUse: equal distances break to the more-used token; closer beats more-used", () => {
   equal(nearestInUse("rusty", { rust: 1, dusty: 9 }), "dusty", "both at distance 1 — the tie goes to the most-used");
   equal(nearestInUse("rusty", { rust: 5, ruby: 50 }), "rust", "closer wins over the more-used neighbour");
+});
+
+test("fieldsInUse counts only values that validate today — a legacy filler domain is not advertised", () => {
+  const inUse = fieldsInUse([{ domain: "this-repo" }, { domain: "rust+plans" }, { domain: "node", task: "code" }, { domain: "node", task: "review" }]);
+  deepEqual(inUse.domains, { node: 2 });
+  deepEqual(inUse.tasks, { review: 1 });
 });
