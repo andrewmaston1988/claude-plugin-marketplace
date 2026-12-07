@@ -56,12 +56,9 @@ export async function cmdGradeFile(path, { newDomains = [] } = {}) {
     return 1;
   }
 
-  // The closed domain list, blocked once then confirmed. A domain that is
-  // neither one of the eleven nor already in the store refuses the WHOLE batch,
-  // so nothing is appended: the store is append-only and a new language is a
-  // deliberate act. A value with a shape problem (placeholder, padding,
-  // composite) is left to validateRow, whose message teaches that rule better.
-  // Every stored row counts, superseded ones too: a value once stored stays in use.
+  // A domain outside the eleven and the raw store refuses the WHOLE batch: the
+  // store is append-only, so a new language must be confirmed. Shape problems
+  // are left to validateRow.
   const inUse = fieldsInUse(readRows(scoresPath()));
   const refused = [];
   for (const r of batch.rows) {

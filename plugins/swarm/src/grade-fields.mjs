@@ -68,11 +68,10 @@ export function checkTask(row) {
   return [];
 }
 
-// Count of each distinct domain/task over the rows GIVEN — callers pass rows
-// already deduped with `dedupe()`, so a re-graded leaf counts once. Missing or
-// blank values count nothing (most rows predate the task field). Ordered
-// most-used first, ties alphabetical, so what `grade --init` prints and stores
-// as `inUse` is already in reading order.
+// Count of each distinct domain/task over the rows GIVEN. `grade --init` passes
+// deduped rows (one count per leaf, for display); the `grade --file` gate passes
+// the raw store, so a value once stored stays in use. Ordered most-used first,
+// ties alphabetical.
 export function fieldsInUse(rows) {
   return {
     domains: countField(rows, (r) => r?.domain, checkDomain),

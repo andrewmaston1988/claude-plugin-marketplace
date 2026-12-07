@@ -60,7 +60,9 @@ the repo or the task. There are eleven: `python`, `node`, `web`, `rust`, `androi
 web research, judgement. A domain outside the eleven is refused when it is in neither the
 list nor the stored rows: the error names the eleven and the nearest value already in use,
 and the batch goes through only when it is re-run with `--new-domain <name>`, once per new
-domain. Once stored, the value is in use and passes.
+domain. Once stored, the value is in use and passes — if it still meets today's token rules. A
+stored value that does not (an old filler such as `this-repo`) is refused by validation, and
+`--new-domain` cannot confirm it.
 
 **`task`** is optional. It names the kind of work beside the language: `plan`, `review`,
 `implementation`, `research`, `test`. Image work names its own (`upscale`, `describe`,
