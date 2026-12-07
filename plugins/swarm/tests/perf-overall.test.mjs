@@ -218,7 +218,7 @@ test("perf --aspect: a thin column prints the model's overall n beside it", asyn
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-// Supersession hiding (plan swarm-perf-recency-decay): one family, glm-5.1 → glm-5.2,
+// Supersession hiding: one family, glm-5.1 → glm-5.2,
 // with the successor's grade count and capability grades set per case.
 function family(successorN, { elderVision = false } = {}) {
   const dir = tmp();

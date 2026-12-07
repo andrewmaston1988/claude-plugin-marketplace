@@ -243,7 +243,7 @@ test("a provider chip leads with the chip disc, flush left of the name", () => {
   ok(!/class="plogo pdisc"[^>]*aria-label/.test(html), "the disc does not repeat the name for the screen reader");
 });
 
-// Plan swarm-perf-recency-decay: an elder leaves when ANY later generation is ready
+// An elder leaves when ANY later generation is ready
 // (5 grades) and shown — not only its nearest successor.
 const gen = (model, n, g = 8, extra = {}) => Array.from({ length: n }, (_, i) => graded({ leaf: `${model}-${i}`, provider: "ollama", model, grades: { adherence: g, handoff: g, truthfulness: g, depth: g, ...extra } }));
 const hiddenIn = (cells) => rankCells(cells).filter((c) => c.supersededBy && !c.pendingSuccessor).map((c) => c.model);

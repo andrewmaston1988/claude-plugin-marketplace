@@ -103,13 +103,16 @@ one vote per model. `swarm validate`'s seat gates still count raw rows, so a ref
 can start or stop as grades age, with no new grade written.
 
 **Superseded models are hidden** from every ranked table: `--overall`, each aspect table,
-and the dashboard's overall list and leaders. An older model is hidden once a later
-generation in its family has 5 graded rows and is itself shown in that table. A newer
-model held in the `needs grades` block hides nothing, so its family stays visible with the
-older row labelled `[superseded by …]`. In an aspect table, a newer model hides only if it
+and the dashboard's overall list and leaders. An older model is hidden once any later
+generation in its family has 5 graded rows and is itself shown in that table; the hidden
+row is labelled with its nearest successor. In the CLI tables, shown means out of the
+`needs grades` hold, which keeps a model until it has 20 graded rows. A newer model in that
+hold hides nothing, so its family stays visible with the older row labelled
+`[superseded by …]`. In an aspect table, a newer model hides only if it
 has a grade in that aspect. A table that hid rows ends with
 `N superseded hidden — swarm perf --all shows them`, and `--all` shows them with their
-label.
+label. Hiding is a display rule: the frontier column still compares every graded model, so
+a shown row can read `dom <model>` naming a hidden one.
 
 **`swarm perf --overall`** needs grading on and a stored model list. It opens with a
 `needs grades` block: every launchable model with fewer than 20 graded rows. That block is
@@ -186,8 +189,8 @@ included weekly figures it could measure. Stored readings add nothing.
 **Newer and older models.** The dashboard's Cost screen shows the newest model in each
 family, whether or not it is denylisted. The Performance screen's coverage grid and
 drill-in keep all generations; its ranked list and leaders hide superseded models by the
-rule under Reading `perf`. On the graded screens, a newer model replaces its older one only
-once it has 5 graded rows.
+rule under Reading `perf`. On the graded screens, an older model is replaced only once a
+later generation in its family has 5 graded rows.
 Until then the older model stays, labelled `[superseded by …]`, and the newer model's card
 reads `needs grades — newer generation of …`.
 

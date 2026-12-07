@@ -229,7 +229,7 @@ export function seatReport({ models = [], seatable, rows = [], costRows = [], ro
   const unseated = (roster || []).filter((m) => !seated.has(identityKey(identityOf(m))));
   // The manifest that already seats a model short of the canon needs no nudge —
   // the seat is taken — so the line only fires when every gap is still open.
-  const gaps = gapCandidates({ roster, rows, costRows, bands, valueMargin, cloudSuffix });
+  const gaps = gapCandidates({ roster, rows, costRows, bands, valueMargin, cloudSuffix, ...at });
   const gap = gaps.some((c) => seated.has(identityKey(identityOf(c)))) ? null : gaps[0] ?? null;
   if (gap) {
     const state = gap.n > 0 ? nPart(gap.n) : "never graded";

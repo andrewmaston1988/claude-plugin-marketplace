@@ -23,7 +23,9 @@ export async function cmdPerf(rest) {
   const cfg = getConfig();
   const path = scoresPath();
   const registry = defaultProviderRegistry(), rows = hideDisabledRows(readRows(path), cfg, registry, modelRoster({ config: cfg, registry }).models);
-  const report = aggregate(rows, { aspect, model, domain, combineProviders: true });
+  // One clock for every call, so decay weights and hiding agree within a run.
+  const now = Date.now();
+  const report = aggregate(rows, { aspect, model, domain, combineProviders: true, now });
   // Every graded model is priced, launchable or not: a superseded model still has a rate card.
   const roster = await launchableRoster(cfg);
   const costs = await seatCostRows({ cfg, registry, models: [...roster, ...rows.map(identityOf)] });
@@ -56,8 +58,8 @@ export async function cmdPerf(rest) {
   if (filters) out(`filters: ${filters}`);
   out("");
   if (rest.includes("--overall")) {
-    const o = (await import("../src/perf-overall.mjs")).perfOverall({ cfg, roster, rows, costRows: costs, ...settings, model, domain, all, out });
-    const costByModel = byModel(frontier(rows, costs, { model, domain, bands }));
+    const o = (await import("../src/perf-overall.mjs")).perfOverall({ cfg, roster, rows, costRows: costs, ...settings, model, domain, all, now, out });
+    const costByModel = byModel(frontier(rows, costs, { model, domain, bands, now }));
     const w = Math.max(5, ...o.cells.map((c) => c.model.length));
     out(`    ${"model".padEnd(w)}    n  last graded  overall  ${o.universals.map((a) => a.slice(0, 5).padStart(5)).join("  ")}  cost  frontier`);
     for (const c of o.cells) {
@@ -78,14 +80,14 @@ export async function cmdPerf(rest) {
   }
   // A column's n is not the model's n: one `search` row on a model with 25
   // overall reads as a gap seat until the overall n sits beside it.
-  const overallCells = overall(rows, { model, domain, combineProviders: true }).cells;
+  const overallCells = overall(rows, { model, domain, combineProviders: true, now }).cells;
   const overallN = new Map(overallCells.map((c) => [c.model, c.n]));
   // The same hiding as --overall: its held-out set, so an elder hidden there is
   // hidden here — but only by a successor graded on THIS aspect.
   const { heldOut } = await import("../src/perf-overall.mjs");
   const { rankedHiding, supersessionKey } = await import("../src/supersession.mjs");
   const { soleProvider } = await import("../src/cost-view.mjs");
-  const held = new Set(heldOut({ cfg, roster, rows, costRows: costs, ...settings }).map((g) => g.model).filter((m) => m !== model));
+  const held = new Set(heldOut({ cfg, roster, rows, costRows: costs, ...settings, now }).map((g) => g.model).filter((m) => m !== model));
   for (const a of report.aspects) {
     out(`${a.aspect}${a.universal ? dim("  (universal)") : ""}`);
     if (!a.cells.length) {
@@ -94,7 +96,7 @@ export async function cmdPerf(rest) {
       out(dim("    n=0 — no rows"));
       continue;
     }
-    const costByModel = byModel(frontier(rows, costs, { aspect: a.aspect, model, domain, bands }));
+    const costByModel = byModel(frontier(rows, costs, { aspect: a.aspect, model, domain, bands, now }));
     const { superseded, pending } = rankedHiding(overallCells, { providerOf: soleProvider, cloudSuffix: settings.cloudSuffix, shown: (_p, m) => !held.has(m), aspectCells: a.cells });
     const keyOf = (c) => supersessionKey(soleProvider(c), c.model);
     const shownCells = all ? a.cells : a.cells.filter((c) => !superseded.has(keyOf(c)));
