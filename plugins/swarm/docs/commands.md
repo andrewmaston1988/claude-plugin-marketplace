@@ -29,7 +29,7 @@ swarm cursor-usage [--cookie '<value>']  # Cursor account-wide usage pool
 swarm grade --init <resultsDir>   # write grades.json — one skeleton row per model leaf, no model names on it
 swarm grade --file <grades.json>  # validate the filled batch and append it to the score store
 swarm grade --waive <resultsDir> --reason "<text>"  # excuse a run from grading
-swarm perf [--aspect X] [--model Y] [--domain D] [--overall]   # aspect x model table with sample counts
+swarm perf [--aspect X] [--model Y] [--domain D] [--overall] [--all]   # aspect x model table with sample counts; --all shows superseded rows
 swarm scores backfill-realmodel [--dry-run]  # rewrite alias-named score rows from transcripts
 swarm cost                 # list costs per provider
 swarm refresh-prices [--dry-run]  # refresh published provider price tables

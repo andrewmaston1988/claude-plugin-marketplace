@@ -321,10 +321,11 @@ export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _
     const i = ranked.findIndex((c) => c.model === model);
     return i < 0 ? null : { position: i + 1, of: ranked.length };
   };
-  const costOf = (rows, domain) => {
+  const costOf = (rows, domain, at) => {
     const ollama = providerConfig(cfg, "ollama");
     return costView(rows, costRows(), {
       domain,
+      ...(at !== undefined && { now: at }),
       bands: resolveBands(ollama?.cloud?.ollama?.costBands),
       valueMargin: ollama?.cloud?.ollama?.valueMargin,
       cloudSuffix,
@@ -338,18 +339,21 @@ export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _
     const rows = scoreRows();
     const live = dedupe(rows);
     const domains = [...new Set(live.map((r) => r.domain).filter(Boolean))].sort();
-    const report = aggregate(rows, { aspect, model, domain, combineProviders: true });
-    const cost = costOf(rows, domain);
+    // One clock for every reading in this response: decay ages rows against it.
+    const at = now();
+    const report = aggregate(rows, { aspect, model, domain, combineProviders: true, now: at });
+    const cost = costOf(rows, domain, at);
+    const overallCells = overall(rows, { model, domain, combineProviders: true, now: at }).cells;
     send(res, 200, {
       grading, path: scoresFile, lines: rows.length, rows: live.length, priorWeight: PRIOR_WEIGHT,
       aspects: ASPECTS, universals: UNIVERSAL, domains,
       filters: report.filters,
-      overall: rankCells(overall(rows, { model, domain, combineProviders: true }).cells, { cloudSuffix, view: cost }),
+      overall: rankCells(overallCells, { cloudSuffix, view: cost }),
       // Drill-in: where this model sits among the models the ranking draws, not every graded one.
-      ...(model ? { rank: rankOf(overall(rows, { domain, combineProviders: true }).cells, model) } : {}),
+      ...(model ? { rank: rankOf(overall(rows, { domain, combineProviders: true, now: at }).cells, model) } : {}),
       report: report.aspects,
       views: {
-        coverage: coverage(report), reliability: reliability(live), leaders: leaders(report),
+        coverage: coverage(report), reliability: reliability(live), leaders: leaders(report, 3, { overallCells, cloudSuffix }),
         cost,
       },
     });

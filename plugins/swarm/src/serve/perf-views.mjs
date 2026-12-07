@@ -1,8 +1,8 @@
 // Read-models over scores.mjs's own aggregate/dedupe output, computed
 // server-side so the page never re-derives a count it could get wrong.
 import { OUTCOMES, INFRA_OUTCOMES } from "../aspects.mjs";
-import { supersessionReading, supersessionKey, successorPitch } from "../supersession.mjs";
-import { readyFrom, providersOf, compareIdentity, verdictsIn } from "../cost-view.mjs";
+import { supersessionReading, supersessionKey, successorPitch, readyFrom, rankedHiding } from "../supersession.mjs";
+import { providersOf, compareIdentity, verdictsIn, soleProvider } from "../cost-view.mjs";
 
 const blankOutcomes = () => Object.fromEntries(OUTCOMES.map((o) => [o, 0]));
 
@@ -14,10 +14,7 @@ const blankOutcomes = () => Object.fromEntries(OUTCOMES.map((o) => [o, 0]));
 // `view` is the costView of the same rows: the elder's verdicts are read from it,
 // so Perf prints the chip Cost prints.
 export function rankCells(cells, { cloudSuffix = ":cloud", view = null } = {}) {
-  const providerOf = (cell) => {
-    const providers = providersOf(cell);
-    return providers.length === 1 ? providers[0] : "unqualified";
-  };
+  const providerOf = soleProvider;
   const { superseded, pending } = supersessionReading(cells, {
     providerKey: providerOf, cloudSuffix, ready: readyFrom(cells, providerOf),
   });
@@ -106,10 +103,16 @@ export function reliability(liveRows) {
 
 // Top k by weighted score per aspect — the same ranking `swarm perf` shows,
 // just capped. A cell with no grade (outcomes only) has nothing to lead with.
-export function leaders(report, k = 3) {
-  return report.aspects.map((a) => ({
+// Given the overall cells, an elder leaves an aspect's leaders on the same rule
+// the ranked tables use — and only for a successor graded on that aspect.
+export function leaders(report, k = 3, { overallCells, cloudSuffix = ":cloud" } = {}) {
+  return report.aspects.map((a) => {
+    const { superseded } = overallCells
+      ? rankedHiding(overallCells, { providerOf: soleProvider, cloudSuffix, aspectCells: a.cells })
+      : { superseded: new Map() };
+    return {
       aspect: a.aspect,
-      top: a.cells.filter((c) => c.weighted != null)
+      top: a.cells.filter((c) => c.weighted != null && !superseded.has(supersessionKey(soleProvider(c), c.model)))
       .slice().sort((x, y) => y.weighted - x.weighted || compareIdentity(x, y))
       .slice(0, k)
       .map((c) => ({
@@ -120,5 +123,6 @@ export function leaders(report, k = 3) {
         n: c.n,
         provisional: c.provisional,
       })),
-  }));
+    };
+  });
 }

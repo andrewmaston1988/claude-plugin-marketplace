@@ -82,9 +82,10 @@ function resolveSeatIdentity(target, byIdentity) {
 // row is scored — the prior is the mean of per-model means, so filtering rows
 // would move every number in the table — but only a model this machine can
 // launch, over canon, may be named as a dominator.
-export function seatableFrontier({ seats = [], rows = [], costRows = [], roster = [], bands = DEFAULT_COST_BANDS } = {}) {
+export function seatableFrontier({ seats = [], rows = [], costRows = [], roster = [], bands = DEFAULT_COST_BANDS, now } = {}) {
+  const at = now !== undefined ? { now } : {};
   if (!rows.length) return new Map();
-  const plain = frontier(rows, costRows, { bands });
+  const plain = frontier(rows, costRows, { bands, ...at });
   const byIdentity = new Map(plain.map((e) => [identityKey(identityOf(e)), { identity: identityOf(e), entry: e }]));
   const admitted = new Set();
   const admit = (modelEntry) => {
@@ -93,7 +94,7 @@ export function seatableFrontier({ seats = [], rows = [], costRows = [], roster 
   };
   for (const m of roster) admit(m);
   for (const s of seats) admit(s.identity ?? s);
-  return new Map(frontier(rows, costRows, { bands, canDominate: (e) => admitted.has(identityKey(identityOf(e))) })
+  return new Map(frontier(rows, costRows, { bands, ...at, canDominate: (e) => admitted.has(identityKey(identityOf(e))) })
     .map((e) => [identityKey(identityOf(e)), e]));
 }
 
@@ -119,9 +120,10 @@ export function seatRefusals({ seats = [], seatable } = {}) {
 // Launchable models short of the canon, each with the elder it would replace (the
 // family member whose successor it is, read backwards) and that elder's record.
 // Sorted best-value elder's successor, frontier elder's, the rest by elder rank, no elder last.
-export function gapCandidates({ roster = [], rows = [], costRows = [], bands = DEFAULT_COST_BANDS, valueMargin, cloudSuffix } = {}) {
+export function gapCandidates({ roster = [], rows = [], costRows = [], bands = DEFAULT_COST_BANDS, valueMargin, cloudSuffix, now } = {}) {
+  const at = now !== undefined ? { now } : {};
   if (!roster.length || !rows.length) return [];
-  const byIdentity = new Map(frontier(rows, costRows, { bands })
+  const byIdentity = new Map(frontier(rows, costRows, { bands, ...at })
     .map((e) => [identityKey(identityOf(e)), { identity: identityOf(e), entry: e }]));
   // Store rows join the roster so an elder that has left it is still found.
   const family = collapseRoster([...roster, ...[...byIdentity.values()].map(({ identity }) => identity)]
@@ -133,8 +135,8 @@ export function gapCandidates({ roster = [], rows = [], costRows = [], bands = D
     && (row.provider || "ollama") === (identity.provider || "ollama"))?.model || null;
   // The rank and verdict words are the table's and the Cost screen's own — the
   // combined-provider ranking and the same costView options the dashboard resolves.
-  const rankOf = new Map(overall(rows, { combineProviders: true }).cells.map((cell, i) => [cell.model, i + 1]));
-  const view = costRows.length ? costView(rows, costRows, { bands, valueMargin, cloudSuffix }) : null;
+  const rankOf = new Map(overall(rows, { combineProviders: true, ...at }).cells.map((cell, i) => [cell.model, i + 1]));
+  const view = costRows.length ? costView(rows, costRows, { bands, valueMargin, cloudSuffix, ...at }) : null;
   const verdictsOf = (provider, model) => verdictsIn(
     view?.sections.find((s) => (s.provider || "unqualified") === (provider || "unqualified")), model);
 
@@ -166,16 +168,17 @@ export function gapCandidates({ roster = [], rows = [], costRows = [], bands = D
 // the seating canon is exactly what a fresh author has not read.
 const GAP_INSTRUCTION = "seat it on one bounded leaf this run; a grade at n<20 is not a verdict";
 
-export function seatReport({ models = [], seatable, rows = [], costRows = [], roster = [], bands = DEFAULT_COST_BANDS, valueMargin, cloudSuffix } = {}) {
+export function seatReport({ models = [], seatable, rows = [], costRows = [], roster = [], bands = DEFAULT_COST_BANDS, valueMargin, cloudSuffix, now } = {}) {
+  const at = now !== undefined ? { now } : {};
   if (!models.length || !rows.length) return [];
 
   // One record per model straight from the source aggregators: frontier's wtd
   // IS overall's combined (it derives from it), plus the cost verdict. Never
   // recompute a copy — the copy is what drifts.
-  const frontierRows = frontier(rows, costRows, { bands });
+  const frontierRows = frontier(rows, costRows, { bands, ...at });
   const byIdentity = new Map(frontierRows.map((e) => [identityKey(identityOf(e)), { identity: identityOf(e), entry: e }]));
-  const implCells = new Map(aggregate(rows, { aspect: "impl" }).aspects[0].cells.map((c) => [identityKey(identityOf(c)), c]));
-  const codeCells = new Map(aggregate(rows, { aspect: "code" }).aspects[0].cells.map((c) => [identityKey(identityOf(c)), c]));
+  const implCells = new Map(aggregate(rows, { aspect: "impl", ...at }).aspects[0].cells.map((c) => [identityKey(identityOf(c)), c]));
+  const codeCells = new Map(aggregate(rows, { aspect: "code", ...at }).aspects[0].cells.map((c) => [identityKey(identityOf(c)), c]));
 
   // Cost is known independently of grades: a never-graded model with a history
   // still shows its band, and a graded model without one shows unmeasured.
@@ -226,7 +229,7 @@ export function seatReport({ models = [], seatable, rows = [], costRows = [], ro
   const unseated = (roster || []).filter((m) => !seated.has(identityKey(identityOf(m))));
   // The manifest that already seats a model short of the canon needs no nudge —
   // the seat is taken — so the line only fires when every gap is still open.
-  const gaps = gapCandidates({ roster, rows, costRows, bands, valueMargin, cloudSuffix });
+  const gaps = gapCandidates({ roster, rows, costRows, bands, valueMargin, cloudSuffix, ...at });
   const gap = gaps.some((c) => seated.has(identityKey(identityOf(c)))) ? null : gaps[0] ?? null;
   if (gap) {
     const state = gap.n > 0 ? nPart(gap.n) : "never graded";

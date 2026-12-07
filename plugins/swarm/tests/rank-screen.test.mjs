@@ -66,10 +66,10 @@ test("a ranking with nothing superseded draws no control", () => {
 
 // The page can only hide what the server marks: a cell reaching /api/perf
 // without `supersededBy` renders beside its replacement however good perf.js is.
-async function getPerf({ models = [["deepseek-v4-flash:cloud", 8], ["deepseek-v4.1-flash:cloud", 9]], query = "" } = {}) {
+async function getPerf({ models = [["deepseek-v4-flash:cloud", 8], ["deepseek-v4.1-flash:cloud", 9]], query = "", ts } = {}) {
   const home = mkdtempSync(join(tmpdir(), "swarm-rank-"));
   const row = (leaf, model, s) => JSON.stringify({
-    resultsDir: "C:/runs/x-1", leaf, model, provider: "ollama", domain: "godot",
+    resultsDir: "C:/runs/x-1", leaf, model, provider: "ollama", domain: "godot", ...(ts && { ts }),
     grades: { adherence: s, handoff: s, truthfulness: s, depth: s },
     outcome: "completed", note: "x", assessedBy: { session: "s" },
   });
@@ -112,4 +112,10 @@ test("/api/perf ranks a model among the visible cells, not the hidden ones", asy
   const mid = await getPerf({ models, query: `?model=${encodeURIComponent(model)}` });
   assert.deepEqual(mid.rank, { position: 2, of: 2 },
     "the visible list is glm-5.1 then deepseek-v4.1-flash");
+});
+
+// The age cue reaches the dashboard: each overall cell says when it was last graded.
+test("/api/perf overall cells carry lastGraded", async () => {
+  const body = await getPerf({ ts: "2026-11-30T00:00:00Z" });
+  assert.equal(body.overall.find((c) => c.model === "deepseek-v4.1-flash:cloud").lastGraded, "2026-11-30T00:00:00Z");
 });

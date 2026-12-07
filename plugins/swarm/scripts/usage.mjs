@@ -25,7 +25,7 @@ export const USAGE = `usage: swarm.mjs <command>
   grade --init <resultsDir>  write grades.json — one skeleton row per model leaf (Claude tiers included), for you to fill in
   grade --file <grades.json>   validate the filled batch and append it to ~/.swarm/model-scores.jsonl
   grade --waive <resultsDir> --reason "<text>"   excuse a run from grading — writes grade-waiver.json, never a store row
-  perf [--aspect X] [--model Y] [--domain D] [--overall]   aspect x model table; --overall = one combined ranking
+  perf [--aspect X] [--model Y] [--domain D] [--overall] [--all]   aspect x model table; --overall = one combined ranking; --all = show superseded rows
   scores backfill-realmodel [--dry-run]   rewrite alias-named score rows to the model their leaf transcript reports
   cost                       one cost list per provider, cheapest to dearest (meter + static rate cards)
   refresh-prices [--dry-run]   re-read both vendors' published price tables and bank them at ~/.swarm/rate-cards.json
