@@ -54,6 +54,12 @@ export const fileReaskText = (path) =>
   `Your output is saved, exactly as you submitted it, at: ${path}\n` +
   "Fix it by editing that file in place. You may write this one file even if the task says not to write files. Do not commit it.";
 
+// For a leaf that must not edit: a compacted session has lost its answer, and this is
+// how it gets it back.
+export const readReaskText = (path) =>
+  `Your last answer is saved at: ${path}\n` +
+  "Read it, fix only the errors above, and resubmit the whole answer — do not start over.";
+
 export const FILE_REASK_CLOSING = "Your reply is not read — the file is.";
 
 export const submissionReceivedText = (path, rejectedBy) =>
