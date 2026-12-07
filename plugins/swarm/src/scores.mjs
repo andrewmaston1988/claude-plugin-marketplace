@@ -13,6 +13,7 @@ import { identityOf, identityKey, RETIRED_SHORTHANDS } from "./contracts.mjs";
 import { isSentinelModel } from "./manifest.mjs";
 import { costEntry, costIndex } from "./cost-match.mjs";
 import { PRIOR_WEIGHT, fairPrior, shrink, decayWeight, laterTs } from "./scores-prior.mjs";
+import { checkDomain, checkTask } from "./grade-fields.mjs";
 
 export { PRIOR_WEIGHT, fairPrior, shrink };
 
@@ -22,18 +23,8 @@ export function scoresPath(env = process.env) {
 
 const isInt1to10 = (v) => Number.isInteger(v) && v >= 1 && v <= 10;
 
-// `grade --init` marks every field to fill with <angle brackets>. An untouched
-// one must never validate: "<lowercase ecosystem — e.g. godot>" is itself
-// lowercase and non-empty, so the domain check alone would pass it.
-const PLACEHOLDER_RE = /^<.*>$/s;
-
-// One lowercase token naming the ecosystem the leaf worked in (rust, godot,
-// node, python, docs); hyphens allowed inside. Composites ("rust+plans") and
-// repo/task words are refused: the store once filled with the hint's own
-// "this-repo" example, and nothing decomposes "rust+plans" back into rust.
-const DOMAIN_RE = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
-const NON_DOMAINS = new Set(["this-repo", "repo", "repository", "project", "codebase", "general", "misc", "mixed", "various", "other", "unknown", "none", "code"]);
-const DOMAIN_HINT = 'one lowercase token naming the language or ecosystem the leaf worked in — e.g. "rust", "godot", "node", "python", "docs"; not the repo, not the task, no "+" or "/"';
+// What a `domain` and a `task` are lives in grade-fields.mjs, with the wordings
+// and the placeholder rule the skeleton builder quotes too.
 
 function explicitProvider(row) {
   return typeof row?.provider === "string" && row.provider.trim() ? row.provider.trim().toLowerCase() : null;
@@ -71,15 +62,8 @@ export function validateRow(row) {
   } else if (typeof row.model !== "string" || !row.model.trim() || isSentinelModel(row.model)) {
     errs.push(`model: must be a real provider model, not a sentinel (got ${JSON.stringify(row.model)})`);
   }
-  if (typeof row.domain !== "string" || !row.domain.trim() || PLACEHOLDER_RE.test(row.domain.trim())) {
-    errs.push(`domain: required, ${DOMAIN_HINT}`);
-  } else if (row.domain !== row.domain.toLowerCase().trim()) {
-    // Padding is rejected, not trimmed away: `aggregate` filters on `===`, so a
-    // stored " godot " would match no query and never raise anything.
-    errs.push(`domain: must be lowercase with no surrounding whitespace (got ${JSON.stringify(row.domain)})`);
-  } else if (!DOMAIN_RE.test(row.domain) || NON_DOMAINS.has(row.domain)) {
-    errs.push(`domain: ${JSON.stringify(row.domain)} is not a domain — ${DOMAIN_HINT}`);
-  }
+  errs.push(...checkDomain(row));
+  errs.push(...checkTask(row));
   const outcomeOk = OUTCOMES.includes(row.outcome);
   if (!outcomeOk) {
     errs.push(`outcome: must be one of ${OUTCOMES.join(" | ")} (got ${JSON.stringify(row.outcome)})`);
@@ -254,7 +238,7 @@ export function dedupe(rows) {
 // the n a successor needs before it takes over an elder's family.
 export const PROVISIONAL_N = 5;
 
-export function aggregate(rows, { aspect, model, provider, domain, combineProviders = false, now = Date.now() } = {}) {
+export function aggregate(rows, { aspect, model, provider, domain, task, combineProviders = false, now = Date.now() } = {}) {
   if (aspect && !ASPECTS.includes(aspect)) {
     throw new Error(`unknown aspect ${JSON.stringify(aspect)} — use one of ${ASPECTS.join(" | ")}`);
   }
@@ -264,7 +248,8 @@ export function aggregate(rows, { aspect, model, provider, domain, combineProvid
   const scoped = dedupe(rows).filter((r) => {
     const identity = identityOf(r);
     return (provider === undefined || identity.provider === String(provider).toLowerCase())
-      && (!domain || r.domain === domain);
+      && (!domain || r.domain === domain)
+      && (!task || r.task === task); // a row with no task never matches a --task filter
   });
 
   // Each row's age weight, once — not once per aspect.
@@ -368,6 +353,9 @@ export function aggregate(rows, { aspect, model, provider, domain, combineProvid
       model: model ?? null,
       domain: domain ?? null,
       ...(provider !== undefined && { provider: String(provider).toLowerCase() }),
+      // Named only when asked for, as `provider` is: the header line the perf
+      // command prints comes straight from this object.
+      ...(task !== undefined && { task: task ?? null }),
     },
   };
 }
@@ -381,8 +369,8 @@ function blankOutcomes() {
 // stressed them, so averaging them in would punish exactly the models seated
 // on hard capability work. Same definition as the seat-economics chart's
 // quality axis, but owned here.
-export function overall(rows, { model, provider, domain, combineProviders = false, now } = {}) {
-  const report = aggregate(rows, { model, ...(provider !== undefined && { provider }), domain, combineProviders, ...(now !== undefined && { now }) });
+export function overall(rows, { model, provider, domain, task, combineProviders = false, now } = {}) {
+  const report = aggregate(rows, { model, ...(provider !== undefined && { provider }), domain, task, combineProviders, ...(now !== undefined && { now }) });
   const universals = report.aspects.filter((a) => a.universal);
   const keyFor = (v) => (combineProviders ? JSON.stringify([identityOf(v).model]) : identityKey(identityOf(v)));
   const infraByKey = new Map(report.infra.map((e) => [keyFor(e), e.n]));
@@ -453,12 +441,12 @@ export const dominates = (a, b) => a.wtd >= b.wtd && a.multiplier <= b.multiplie
 // Infinity (dear); absence is not evidence in either direction.
 // `canDominate(entry)` limits which participants may dominate, so the seats
 // block can name only a model the reader can actually seat.
-export function frontier(rows, costs, { aspect, model, provider, domain, costDomain, bands = DEFAULT_COST_BANDS, canDominate, now } = {}) {
+export function frontier(rows, costs, { aspect, model, provider, domain, task, costDomain, bands = DEFAULT_COST_BANDS, canDominate, now } = {}) {
   const costOf = costIndex(costs);
   const at = now !== undefined ? { now } : {};
   const cells = aspect
-    ? aggregate(rows, { aspect, model, ...(provider !== undefined && { provider }), domain, ...at }).aspects[0].cells
-    : overall(rows, { model, ...(provider !== undefined && { provider }), domain, ...at }).cells;
+    ? aggregate(rows, { aspect, model, ...(provider !== undefined && { provider }), domain, task, ...at }).aspects[0].cells
+    : overall(rows, { model, ...(provider !== undefined && { provider }), domain, task, ...at }).cells;
   // The aggregate's own order is the return order: quality-ranked, never
   // re-ranked by cost — the frontier marks rows, it does not reorder them.
   const entries = cells.map((c) => ({

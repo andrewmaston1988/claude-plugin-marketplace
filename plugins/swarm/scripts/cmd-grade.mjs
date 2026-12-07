@@ -6,6 +6,7 @@ import { getConfig } from "../src/config.mjs";
 import { modelRoster } from "../src/roster.mjs";
 import { defaultProviderRegistry } from "../src/default-providers.mjs";
 import { identityKey } from "../src/contracts.mjs";
+import { getFlag } from "../src/flags.mjs";
 import { dim, out, err } from "../src/ui.mjs";
 
 // `grade --init` — one skeleton row per model leaf. It is deliberately
@@ -13,7 +14,10 @@ import { dim, out, err } from "../src/ui.mjs";
 // skeleton cannot land.
 export async function cmdGradeInit(dir) {
   const { gradeInit } = await import("../src/grade-init.mjs");
-  const { error, lines } = gradeInit(dir);
+  const { readRows, scoresPath } = await import("../src/scores.mjs");
+  // The store is passed in, not read inside the pure skeleton builder: the CLI
+  // is where the file lives, and the builder stays testable without one.
+  const { error, lines } = gradeInit(dir, { rows: readRows(scoresPath()) });
   if (error) {
     err(error);
     return 1;
@@ -24,10 +28,15 @@ export async function cmdGradeInit(dir) {
 
 // `grade --file` — the batch carries only judgement. model, mechanical and
 // declared are resolved from disk here, so they cannot be fabricated.
-export async function cmdGradeFile(path) {
+//
+// `newDomain` is the operator's one-value confirmation for a domain outside the
+// eleven (`--new-domain <name>`). The dispatch layer passes only the path, so a
+// spawned CLI is read from argv here; an in-process caller can pass it directly.
+export async function cmdGradeFile(path, { newDomain } = {}) {
   const { readFileSync, existsSync } = await import("node:fs");
   const { readResult, mechanicalOf } = await import("../src/results.mjs");
-  const { appendRows, scoresPath } = await import("../src/scores.mjs");
+  const { appendRows, readRows, dedupe, scoresPath } = await import("../src/scores.mjs");
+  const { DOMAINS, checkDomain, fieldsInUse, nearestInUse } = await import("../src/grade-fields.mjs");
   if (!existsSync(path)) { err(`swarm: no grades file at ${path}`); return 1; }
   let batch;
   try {
@@ -48,6 +57,30 @@ export async function cmdGradeFile(path) {
   if (!isAbsolute(dir)) dir = dirname(path);
   if (typeof session !== "string" || !session.trim() || session.startsWith("<")) {
     err('swarm: fill in "session" with this session\'s id — every row records who graded it.');
+    return 1;
+  }
+
+  // The closed domain list, blocked once then confirmed. A domain that is
+  // neither one of the eleven nor already in the store refuses the WHOLE batch,
+  // so nothing is appended: the store is append-only and a new language is a
+  // deliberate act. A value with a shape problem (placeholder, padding,
+  // composite) is left to validateRow, whose message teaches that rule better.
+  const confirmed = newDomain ?? getFlag("new-domain", process.argv.slice(2));
+  const inUse = fieldsInUse(dedupe(readRows(scoresPath())));
+  const refused = [];
+  for (const r of batch.rows) {
+    if (typeof r?.domain !== "string" || checkDomain({ domain: r.domain }).length) continue;
+    if (DOMAINS.includes(r.domain) || Object.hasOwn(inUse.domains, r.domain) || r.domain === confirmed) continue;
+    if (!refused.includes(r.domain)) refused.push(r.domain);
+  }
+  if (refused.length) {
+    err("swarm: refusing the batch — nothing was appended.");
+    for (const d of refused) {
+      const near = nearestInUse(d, inUse.domains);
+      err(`  domain ${JSON.stringify(d)} is not one of DOMAINS (${DOMAINS.join(", ")}) and is not already in use.`);
+      if (near) err(`  did you mean ${JSON.stringify(near)}?`);
+      err(`  to accept ${JSON.stringify(d)} for this batch, re-run with --new-domain ${d} — the flag accepts exactly that one value.`);
+    }
     return 1;
   }
 
@@ -87,6 +120,9 @@ export async function cmdGradeFile(path) {
       model: result.model,
       effort: manifestTasks.get(r.leaf)?.effort ?? null,
       domain: r.domain,
+      // A deleted task — absent, null or blank — is stored as absent: the field
+      // is optional, and leaving it out is the decision to record no task.
+      ...(r.task !== undefined && r.task !== null && !(typeof r.task === "string" && !r.task.trim()) && { task: r.task }),
       ...(r.grades !== undefined && { grades: r.grades }),
       outcome: r.outcome,
       note: r.note ?? "",
@@ -102,6 +138,18 @@ export async function cmdGradeFile(path) {
     return 1;
   }
   out(`${rows.length} row(s) appended to ${scoresPath()}`);
+  // Tasks stay open: a value not seen before is appended, then warned about —
+  // naming the nearest in-use value when it is close enough teaches the
+  // convention without the store rewriting the grader's word.
+  const newTasks = [];
+  for (const r of rows) {
+    if (typeof r.task !== "string" || !r.task.trim() || Object.hasOwn(inUse.tasks, r.task) || newTasks.includes(r.task)) continue;
+    newTasks.push(r.task);
+  }
+  for (const t of newTasks) {
+    const near = nearestInUse(t, inUse.tasks);
+    err(dim(`warning: new task ${JSON.stringify(t)} — tasks are an open list, so it was stored${near ? `; did you mean ${JSON.stringify(near)}?` : ""}`));
+  }
   return 0;
 }
 

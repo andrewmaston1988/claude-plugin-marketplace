@@ -6,11 +6,19 @@ import { writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { UNIVERSAL, CAPABILITY, OUTCOMES, INFRA_OUTCOMES } from "./aspects.mjs";
 import { listLeaves as defaultListLeaves } from "./results.mjs";
+import { DOMAIN_HINT, TASK_HINT, fieldsInUse } from "./grade-fields.mjs";
+import { dedupe } from "./scores.mjs";
 
 // The placeholder a row keeps when the leaf's own record does not settle it.
 export const OUTCOME_CHOICES = `<${OUTCOMES.join(" | ")}>`;
 
-const DOMAIN_HINT = "<one lowercase token: the language or ecosystem the leaf worked in — rust, godot, node, python, docs. Not the repo, not the task>";
+// The same wording `validateRow` quotes — one word for the form and the error.
+const DOMAIN_CHOICES = `<${DOMAIN_HINT}>`;
+const TASK_CHOICES = `<${TASK_HINT}>`;
+
+// How many in-use values the printed line names before it counts the rest.
+// The skeleton keeps the full map; this line is a prompt, not the store.
+const IN_USE_SHOWN = 8;
 
 // A note is a prompt to the grader, not an essay.
 const NOTE_MAX = 200;
@@ -62,18 +70,24 @@ export function noteFor(result) {
 // skeleton, hand back the lines to print. It lives here rather than in the CLI
 // so the argv layer stays argv: `{ error }` on refusal, `{ path, lines }` on a
 // skeleton written.
-export function gradeInit(dir, { listLeaves = defaultListLeaves } = {}) {
+// `rows` is the whole scores store, injected (the CLI reads it) so the
+// in-use list is visible where the grader is about to write a value. It is
+// deduped first: a re-graded leaf must count once, not once per re-grade.
+export function gradeInit(dir, { listLeaves = defaultListLeaves, rows = [] } = {}) {
   const resultsDir = resolve(dir);
   const leaves = listLeaves(resultsDir, { gradeable: true });
   if (!leaves.length) {
     return { error: `swarm: no gradeable leaves with results in ${resultsDir} — agentless nodes carry no model, so there is nothing to grade.` };
   }
+  const inUse = fieldsInUse(dedupe(rows));
   const path = join(resultsDir, "grades.json");
-  writeFileSync(path, JSON.stringify(buildSkeleton(leaves, { resultsDir }), null, 2) + "\n");
+  writeFileSync(path, JSON.stringify(buildSkeleton(leaves, { resultsDir, rows }), null, 2) + "\n");
   return {
     path,
     lines: [
       path,
+      inUseLine("domains", inUse.domains),
+      inUseLine("tasks", inUse.tasks),
       `${leaves.length} gradeable leaf/leaves. Grade the four universal aspects 1-10 on every row; leave a`,
       "capability aspect null unless the leaf stressed it. Drop `grades` entirely on a row whose leaf",
       "produced no output (failed / timeout / session-died / not-capable / quota / rate-limited / harness), then:",
@@ -82,16 +96,32 @@ export function gradeInit(dir, { listLeaves = defaultListLeaves } = {}) {
   };
 }
 
-export function buildSkeleton(leaves, { resultsDir }) {
+// Most-used first, as `fieldsInUse` orders them; the tail is counted, not
+// dropped silently, so the grader knows the list is longer than one line.
+function inUseLine(label, counts) {
+  const entries = Object.entries(counts || {});
+  if (!entries.length) return `in use — ${label}: (nothing stored yet)`;
+  const shown = entries.slice(0, IN_USE_SHOWN).map(([name, n]) => `${name} ${n}`);
+  const rest = entries.length - shown.length;
+  return `in use — ${label}: ${shown.join(", ")}${rest ? `, +${rest} more` : ""}`;
+}
+
+export function buildSkeleton(leaves, { resultsDir, rows = [] }) {
   return {
     resultsDir,
     session: "<this session's id>",
+    // What is already in use, so a new value is a deliberate act. Most-used
+    // first; `grade --file` ignores this block, it is for the reader.
+    inUse: fieldsInUse(dedupe(rows)),
     rows: leaves.map((l) => ({
       // No model or provider beside the grades: rows from different vendors sit side by side,
       // and grade --file reads the identity from the result on disk.
       leaf: l.id,
       read: { result: l.resultPath, transcript: l.transcriptPath },
-      domain: DOMAIN_HINT,
+      domain: DOMAIN_CHOICES,
+      // A task is the kind of work, not the ecosystem. Optional on stored rows,
+      // but the skeleton asks every grader to decide it explicitly.
+      task: TASK_CHOICES,
       outcome: outcomeFor(l.result),
       note: noteFor(l.result),
       grades: {

@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { runCliInProcess } from "./helpers/cli.mjs";
 import { gateHome, tmp } from "./helpers/cli-fixture.mjs";
 import { snap, seg } from "./helpers/cost-snapshots.mjs";
+import { ASPECTS } from "../src/aspects.mjs";
 
 const HEADING = "seat one of these on a bounded leaf in your next run — they cannot rank until graded";
 
@@ -49,13 +50,64 @@ const infraRow = (leaf, model = "glm-5.2:cloud", outcome = "quota") => JSON.stri
 const store = (home, lines) => writeFileSync(join(home, "model-scores.jsonl"), lines.join("\n") + "\n");
 
 const perf = async (w, extra = []) => runCliInProcess(["perf", "--overall", ...extra], { cwd: w.dir, env: { SWARM_HOME: w.home } });
-const perfAspects = async (w) => runCliInProcess(["perf"], { cwd: w.dir, env: { SWARM_HOME: w.home } });
+const perfBare = async (w, extra = []) => runCliInProcess(["perf", ...extra], { cwd: w.dir, env: { SWARM_HOME: w.home } });
+const perfAspects = async (w) => runCliInProcess(["perf", "--aspects"], { cwd: w.dir, env: { SWARM_HOME: w.home } });
 const split = (stdout) => {
   const at = stdout.indexOf(HEADING);
   const tableAt = stdout.indexOf("overall  ");
   const lines = stdout.slice(Math.max(at, 0)).split("\n").map((l) => l.trimEnd());
   return { block: at < 0 ? "" : lines.slice(0, lines.indexOf("")).join("\n"), table: stdout.slice(tableAt) };
 };
+
+// ── the default view: bare `perf` is the ranked table, --aspects is the old one ─
+
+test("perf: bare perf prints the ranked table, byte-identical to perf --overall", async () => {
+  const w = world();
+  try {
+    const bare = await perfBare(w);
+    const overall = await perf(w);
+    equal(bare.status, 0, bare.stderr);
+    equal(overall.status, 0, overall.stderr);
+    ok(bare.stdout.includes("overall = mean of the four universal weighted scores"), bare.stdout);
+    equal(bare.stdout, overall.stdout, "--overall is an alias of the default");
+  } finally { rmSync(w.dir, { recursive: true, force: true }); }
+});
+
+test("perf --aspects: prints every aspect table (the old bare perf output)", async () => {
+  const w = world();
+  try {
+    const r = await perfAspects(w);
+    equal(r.status, 0, r.stderr);
+    for (const aspect of ASPECTS) {
+      ok(new RegExp(`^${aspect}(\\s|\\(|$)`, "m").test(r.stdout), `${aspect} table missing:\n${r.stdout}`);
+    }
+    ok(!r.stdout.includes("overall = mean of the four universal weighted scores"), r.stdout);
+  } finally { rmSync(w.dir, { recursive: true, force: true }); }
+});
+
+const taskRow = (leaf, model, score, task) => JSON.stringify({
+  resultsDir: `C:/runs/${leaf}`, leaf, model, domain: "node", ...(task ? { task } : {}), outcome: "completed",
+  grades: { adherence: score, handoff: score, truthfulness: score, depth: score },
+  note: "", assessedBy: { session: "s1", date: "2026-09-10" },
+});
+
+test("perf --task: ranks only rows carrying that task, and the filters header names it", async () => {
+  const dir = tmp();
+  try {
+    const home = gateHome(join(dir, "home"), { grading: { enabled: false } });
+    store(home, [
+      ...Array.from({ length: 6 }, (_, i) => taskRow(`rev-${i}`, "reviewer:cloud", 9, "review")),
+      ...Array.from({ length: 6 }, (_, i) => taskRow(`impl-${i}`, "impl:cloud", 5, "implementation")),
+      ...Array.from({ length: 6 }, (_, i) => taskRow(`none-${i}`, "untagged:cloud", 8)),
+    ]);
+    const r = await perfBare({ dir, home }, ["--task", "review"]);
+    equal(r.status, 0, r.stderr);
+    ok(r.stdout.includes("filters: task=review"), r.stdout);
+    ok(/^\s+reviewer:cloud\s/m.test(r.stdout), r.stdout);
+    ok(!/^\s+impl:cloud\s/m.test(r.stdout), `another task's model must not rank:\n${r.stdout}`);
+    ok(!/^\s+untagged:cloud\s/m.test(r.stdout), `a row with no task never matches --task:\n${r.stdout}`);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 
 test("perf --overall: the needs-grades block leads, sorted by the elder's standing, chipped, under the seating instruction", async () => {
   const w = world();

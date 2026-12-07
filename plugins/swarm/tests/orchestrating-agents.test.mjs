@@ -169,7 +169,7 @@ test("T10 — resume carve-out is in swarm gate, three branches, and absent from
 test("T11 — tier partition defers to swarm's graded tools with both asymmetry directions", () => {
   const content = read(NEW_SKILL);
   // arm (a) — tier judgement uses swarm's graded tools, not a cross-plugin pointer
-  ok(content.includes("swarm perf --overall") && content.includes("swarm cost"), "defers tier judgement to swarm's graded tools");
+  ok(content.includes("swarm perf") && content.includes("swarm cost"), "defers tier judgement to swarm's graded tools");
   ok(!content.includes("model-selection.md"), "does not link the retired model-selection reference");
   ok(!content.includes("pipeline:model-selection"), "no pointer into the pipeline plugin");
   match(content, /one pin|single model|one model pin/i);
@@ -179,6 +179,14 @@ test("T11 — tier partition defers to swarm's graded tools with both asymmetry 
   const prose = stripFences(content);
   ok(!/\b(Haiku|Sonnet|Opus)\b/.test(prose), "no model-family name in prose");
   ok(!/:cloud/.test(prose), "no :cloud token in prose");
+});
+
+test("T11 — `swarm perf` is the default and no skill still asks for `--overall`", () => {
+  const files = [NEW_SKILL, SWARM_SKILL, join(SKILLS_DIR, "executing-swarms", "SKILL.md")];
+  for (const p of files) {
+    const norm = p.replace(/\\/g, "/");
+    ok(!read(p).includes("swarm perf --overall"), `${norm} must not name the deprecated --overall flag`);
+  }
 });
 
 // ---- T15: under swarm.always the gate is GONE, not restated more quietly ----

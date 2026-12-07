@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { runCliInProcess } from "./helpers/cli.mjs";
 import { ASPECTS } from "../src/aspects.mjs";
+import { DOMAIN_HINT, TASK_HINT } from "../src/grade-fields.mjs";
+import { validateRow } from "../src/scores.mjs";
 import { OUTCOME_CHOICES, buildSkeleton, noteFor, outcomeFor, tldrLine } from "../src/grade-init.mjs";
 
 const PLACEHOLDER = OUTCOME_CHOICES;
@@ -148,4 +150,55 @@ test("noteFor says an UNCOMMITTED_WORK tree could not be measured when git could
     output: "UNCOMMITTED_WORK: the tree could not be measured",
   });
   ok(note.includes("could not be measured") && !note.includes("null"), note);
+});
+
+// ── task field and in-use visibility ─────────────────────────────────────────
+
+test("buildSkeleton marks every row's task and domain with the shared placeholders", () => {
+  const skeleton = buildSkeleton([leaf("a", { ok: true, output: "x" })], { resultsDir: "/r" });
+  equal(skeleton.rows[0].task, `<${TASK_HINT}>`, "the skeleton asks for a task on every row");
+  equal(skeleton.rows[0].domain, `<${DOMAIN_HINT}>`, "the domain placeholder is built from the one hint");
+});
+
+test("the skeleton's domain placeholder is refused with the shared DOMAIN_HINT wording", () => {
+  const [row] = buildSkeleton([leaf("a", { ok: true, output: "x" })], { resultsDir: "/r" }).rows;
+  const errs = validateRow(row);
+  const domainErr = errs.find((e) => e.startsWith("domain:"));
+  ok(domainErr && domainErr.includes(DOMAIN_HINT), `domain error must quote the skeleton's own hint:\n${errs.join("\n")}`);
+  ok(errs.some((e) => e.startsWith("task:") && e.includes("delete the field")), "an untouched task placeholder must be refused:\n" + errs.join("\n"));
+});
+
+test("buildSkeleton carries inUse from the injected rows, most-used first and deduped", () => {
+  const first = { resultsDir: "/r", leaf: "a", domain: "rust", task: "review" };
+  const regrade = { resultsDir: "/r", leaf: "a", domain: "rust", task: "implementation" }; // newest wins
+  const other = { resultsDir: "/r", leaf: "b", domain: "node", task: "review" };
+  const skeleton = buildSkeleton([leaf("a", { ok: true, output: "x" })], { resultsDir: "/r", rows: [first, regrade, other] });
+  // A re-graded leaf counts once, so both domains are at 1 and the tie is
+  // alphabetical; the surviving task is the re-grade's, not the first row's.
+  deepEqual(skeleton.inUse, { domains: { node: 1, rust: 1 }, tasks: { implementation: 1, review: 1 } });
+});
+
+test("grade --init writes inUse from the store and prints the in-use values", async () => {
+  const dir = tmp();
+  try {
+    const run = fakeRun(dir);
+    const home = join(dir, "home");
+    mkdirSync(home, { recursive: true });
+    const stored = [
+      { resultsDir: "/runs/a", leaf: "x", domain: "rust", task: "review" },
+      { resultsDir: "/runs/a", leaf: "y", domain: "rust", task: "review" },
+      { resultsDir: "/runs/a", leaf: "z", domain: "node", task: "plan" },
+    ];
+    writeFileSync(join(home, "model-scores.jsonl"), stored.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    const r = await runCliInProcess(["grade", "--init", run], { cwd: dir, env: { SWARM_HOME: home } });
+    equal(r.status, 0, r.stderr);
+    const batch = JSON.parse(readFileSync(join(run, "grades.json"), "utf8"));
+    deepEqual(batch.inUse, { domains: { rust: 2, node: 1 }, tasks: { review: 2, plan: 1 } }, "most-used first");
+    ok(r.stdout.includes("in use — domains:"), r.stdout);
+    ok(r.stdout.includes("rust 2") && r.stdout.includes("node 1"), r.stdout);
+    ok(r.stdout.includes("in use — tasks:"), r.stdout);
+    ok(r.stdout.includes("review 2") && r.stdout.includes("plan 1"), r.stdout);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
