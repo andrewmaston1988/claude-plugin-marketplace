@@ -124,13 +124,14 @@ function manifestSource(requesterPath, paths) {
 }
 
 // The run dir in the requester's spelling: the manifest's own, else the newest default run of this
-// manifest, numbered from the service's dirs, since those are the ones that hold the runs.
+// manifest, numbered from the service's dirs, since those are the ones that hold the runs. A run from a
+// worktree is filed under the repo's main checkout (`home`), as a Windows-local run is.
 function runDirOf(raw, { file, requesterCwd, entries, args }) {
   if (typeof raw.resultsDir === "string" && raw.resultsDir) return resolveRequester(requesterCwd, raw.resultsDir);
   if (raw.resultsDir !== undefined) return null;
   const repo = entries.find(({ logical }) => isUnderRoot(wslToWin(requesterCwd) ?? requesterCwd, logical));
   if (!repo) return null;
-  const base = join(swarmHome(), "runs", runsKeyFor(repo.logical));
+  const base = join(swarmHome(), "runs", runsKeyFor(repo.home ?? repo.logical));
   return join(base, basename(latestRunDir(serviceRunsBase(base, serviceRunsRoot()), file, argsFingerprint(args))));
 }
 

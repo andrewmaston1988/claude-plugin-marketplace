@@ -5,7 +5,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { call, fixture } from "./helpers/wsl-exec-fixture.mjs";
+import { call, fixture, git } from "./helpers/wsl-exec-fixture.mjs";
+import { runsKeyFor, swarmHome } from "../src/config.mjs";
+import { realRepoToplevel } from "../src/manifest-leaf-guard.mjs";
+import { markValidated } from "../src/validated.mjs";
 import { stopPath } from "../src/results.mjs";
 import { readRun } from "../src/runlog.mjs";
 import { readWslRecord, writeWslRecord } from "../src/wsl-record.mjs";
@@ -102,6 +105,31 @@ test("a forwarded run is filed on the service's disk and reaches the requester o
   const run = readRun(requester);
   ok(run.finishedMs, "the mirrored run does not read as finished");
   deepEqual(run.tasks.map((t) => t.id), ["one"]);
+});
+
+test("a run forwarded from a git worktree is filed under the repo's main checkout, as on Windows", async () => {
+  const f = fixture();
+  const worktree = join(f.base, "wt").replace(/\\/g, "/");
+  git(f.logical, ["worktree", "add", "-q", "--detach", worktree]);
+  writeFileSync(join(worktree, "m.json"), JSON.stringify({ tasks: [{ id: "one", prompt: "Test" }] }));
+  markValidated({ manifestFiles: [join(worktree, "m.json")] });
+  // The requester names the worktree as the repo and the main checkout as its origin (client.mjs pushRepos).
+  f.repos = [{ ...f.repos[0], logical: worktree }];
+  const stub = `
+    import { mkdirSync, readFileSync } from "node:fs";
+    const dir = JSON.parse(readFileSync(process.argv[3], "utf8")).resultsDir;
+    mkdirSync(dir, { recursive: true });
+    console.log("resultsDir: " + dir);
+  `;
+  const { code, lines } = await call(f, { cmd: "run", argv: ["m.json"], cwd: worktree, stub });
+  equal(code, 0, JSON.stringify(lines));
+
+  // The key a Windows-local run of this manifest gets: the main worktree, via `git worktree list`.
+  const expected = join(swarmHome(), "runs", runsKeyFor(realRepoToplevel(worktree)), "m-1");
+  // Looked up by name: the runs root also holds the earlier tests' runs.
+  const serviceDir = serviceRunDir(expected, serviceRunsRoot());
+  ok(existsSync(serviceDir), `the run was not filed under the main checkout: ${JSON.stringify(lines)}`);
+  equal(readWslRecord(serviceDir).requester, expected);
 });
 
 test("the mirror fetches only files that changed, and drops files the service no longer lists", async () => {

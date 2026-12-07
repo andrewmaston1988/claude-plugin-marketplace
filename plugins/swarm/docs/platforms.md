@@ -150,6 +150,9 @@ in WSL stays in WSL. A `host` that contradicts the run is refused; to get past t
 new `resultsDir`. `wsl --shutdown` stops the service and every live engine, so re-run the
 same manifest once the service is back.
 
+On either host, a run started from a git worktree is filed under the repo's main checkout,
+`~/.swarm/runs/<main checkout>/`, not under the worktree's own path.
+
 ### Choosing the host per run
 
 `host` is a top-level manifest key: `"host": "windows"` or `"wsl"`. Without it, the config

@@ -96,8 +96,10 @@ export function preparePathMap(req, { settings, cfg, git, inPlace }) {
   const entries = [];
   try {
     for (const [index, repo] of repos.entries()) {
+      // The main checkout (cloneOrigin), which a run from a worktree is filed under.
+      const home = repo.remote?.logical ? { home: logicalRepoPath(repo.remote.logical) } : {};
       if (inPlace(repo.logical)) {
-        entries.push({ logical: repo.logical, physical: repo.logical, head: repo.head, snapshot: null });
+        entries.push({ logical: repo.logical, physical: repo.logical, head: repo.head, snapshot: null, ...home });
         continue;
       }
       if (!repo.remote) throw new Error("swarm: missing Git remote for " + repo.logical);
@@ -106,6 +108,7 @@ export function preparePathMap(req, { settings, cfg, git, inPlace }) {
       entries.push({
         logical: repo.logical, physical, head: repo.head, snapshot,
         ...(repo.requester !== repo.logical && { requester: repo.requester }),
+        ...home,
       });
     }
   } catch (e) {
