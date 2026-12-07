@@ -132,12 +132,12 @@ test("coverage: the re-ask cap holds at four — a leaf still closing lines is s
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("coverage: the schema and coverage budgets are independent — coverage turns never spend a schema re-ask", async () => {
+test("coverage: a schema miss after coverage turns keeps the last valid answer instead of failing", async () => {
   const dir = tmp();
   try {
     const F = writeLines(dir, "big.mjs", 12000);
-    // call 1: schema miss AND a coverage shortfall. calls 2-3: schema clean, gap
-    // closing. call 4: schema miss again — the schema budget is untouched by then.
+    // call 0: valid, coverage short. Calls 1 and 4 miss the schema: each is set aside
+    // and the valid answer stands, while coverage keeps being chased.
     const body = (i) => (i === 1 || i === 4 ? "{}" : JSON.stringify({ answer: "x" }));
     const spawn = fakeSpawnFactory((call, i) => ({
       output: leafOut([readPage(F, i)], { sid: `s-${i + 1}`, result: body(i) }),
@@ -145,8 +145,9 @@ test("coverage: the schema and coverage budgets are independent — coverage tur
     const io = makeIo(spawn);
     const p = plan(dir, [task("a", dir, { mustRead: [F], returns: ANSWER_SCHEMA })]);
     await runPlan(p, CFG, io); // must resolve — a coverage-only turn may not reach failSchema(cur, null)
-    ok(spawn.calls.length >= 6, `call 4's schema miss must still re-ask; got ${spawn.calls.length} calls`);
-    ok(sentPrompt(spawn.calls[5]).includes(SCHEMA_BLOCK), sentPrompt(spawn.calls[5]));
+    const res = readResult(p.resultsDir, "a");
+    equal(res.ok, true, res.output);
+    deepEqual(JSON.parse(res.output), { answer: "x" });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

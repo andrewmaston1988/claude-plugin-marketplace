@@ -2,7 +2,7 @@
 // contract of its own — its re-asks spend a budget the schema's and coverage's never touch.
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
-import { equal, ok } from "node:assert/strict";
+import { deepEqual, equal, ok } from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -235,16 +235,13 @@ test("row 7: a results path with a space reaches the checker as one argument", a
 
 // ── budgets and ordering ──────────────────────────────────────────────────────
 
-test("row 8: a check rejection does not spend the returns budget", async () => {
+test("row 8: a non-JSON reply to a check re-ask is set aside and the kept answer is re-checked", async () => {
   const dir = dirOf();
   try {
     const h = harness(
       [
         { output: streamOut('{"findings":[]}', "s-1") },
         { output: streamOut("not json", "s-2") },
-        { output: streamOut("not json", "s-3") },
-        { output: streamOut("not json", "s-4") },
-        { output: streamOut('{"findings":["done"]}', "s-5") },
       ],
       (i) => (i === 0 ? { exit: 1, output: "empty findings" } : { exit: 0 }),
     );
@@ -252,7 +249,9 @@ test("row 8: a check rejection does not spend the returns budget", async () => {
     await runPlan(p, CFG, makeIo(h.spawn));
     const res = readResult(p.resultsDir, "a");
     equal(res.ok, true, res.output);
-    equal(schemaCorrections(h), 3, "all three schema re-asks survive a check re-ask");
+    deepEqual(JSON.parse(res.output), { findings: [] });
+    equal(schemaCorrections(h), 0, "prose after a valid answer is never chased as a schema miss");
+    equal(h.checks(), 2, "the kept answer goes back through the check");
   } finally { cleanup(dir); }
 });
 
