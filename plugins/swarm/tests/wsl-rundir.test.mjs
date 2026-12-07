@@ -124,11 +124,12 @@ test("a run forwarded from a git worktree is filed under the repo's main checkou
   const { code, lines } = await call(f, { cmd: "run", argv: ["m.json"], cwd: worktree, stub });
   equal(code, 0, JSON.stringify(lines));
 
-  const [key] = readdirSync(serviceRunsRoot());
-  const [name] = readdirSync(join(serviceRunsRoot(), key));
-  const { requester } = readWslRecord(join(serviceRunsRoot(), key, name));
   // The key a Windows-local run of this manifest gets: the main worktree, via `git worktree list`.
-  equal(requester, join(swarmHome(), "runs", runsKeyFor(realRepoToplevel(worktree)), "m-1"));
+  const expected = join(swarmHome(), "runs", runsKeyFor(realRepoToplevel(worktree)), "m-1");
+  // Looked up by name: the runs root also holds the earlier tests' runs.
+  const serviceDir = serviceRunDir(expected, serviceRunsRoot());
+  ok(existsSync(serviceDir), `the run was not filed under the main checkout: ${JSON.stringify(lines)}`);
+  equal(readWslRecord(serviceDir).requester, expected);
 });
 
 test("the mirror fetches only files that changed, and drops files the service no longer lists", async () => {
