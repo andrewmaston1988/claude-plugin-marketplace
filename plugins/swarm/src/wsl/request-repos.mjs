@@ -106,6 +106,8 @@ export function preparePathMap(req, { settings, cfg, git, inPlace }) {
       entries.push({
         logical: repo.logical, physical, head: repo.head, snapshot,
         ...(repo.requester !== repo.logical && { requester: repo.requester }),
+        // The main checkout (cloneOrigin), which a run from a worktree is filed under.
+        ...(repo.remote.logical && { home: logicalRepoPath(repo.remote.logical) }),
       });
     }
   } catch (e) {
