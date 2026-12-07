@@ -5,6 +5,7 @@
 // therefore cached only against the hash of the definition that produced it.
 import { createHash } from "node:crypto";
 import { writeResult, appendRunLog } from "./results.mjs";
+import { SERVICE_DIR } from "./wsl/paths.mjs";
 
 // Everything that changes what the leaf does. Deliberately NOT keyed: `id` (it
 // already names the file the key lives in), `after`/`when` (graph and gating —
@@ -30,10 +31,30 @@ function canonical(v) {
   return v;
 }
 
-export function taskKey(task) {
+// A WSL-mode task's paths, in any field (the service rewrites prompts and mustRead too),
+// sit under a snapshot cut fresh on every dispatch (~/.swarm-service/snapshots/<id>/<n>-<repo>),
+// so the id is keyed as `*`: left raw, every resume would re-run finished leaves. The
+// <n>-<repo> part stays, so repos still key apart.
+const SNAPSHOT_ID = new RegExp(`(/${SERVICE_DIR}/snapshots/)([^/"]+)(?=/)`, "g");
+
+function hashKey(task, snapshotId) {
   const def = {};
   for (const k of KEY_FIELDS) if (task?.[k] !== undefined) def[k] = canonical(task[k]);
-  return createHash("sha256").update(JSON.stringify(def)).digest("hex").slice(0, 16);
+  const text = JSON.stringify(def).replace(SNAPSHOT_ID, `$1${snapshotId}`);
+  return createHash("sha256").update(text).digest("hex").slice(0, 16);
+}
+
+export function taskKey(task) {
+  return hashKey(task, "*");
+}
+
+// True when `prior` was made by this definition. A result keyed before ids were masked
+// carries its raw snapshot id; re-keying with that id matches it, so an upgrade never
+// re-runs a finished WSL leaf.
+export function sameDefinition(prior, task) {
+  if (prior.key === taskKey(task)) return true;
+  const id = [...String(prior.originalCwd ?? prior.cwd ?? "").matchAll(SNAPSHOT_ID)][0]?.[2];
+  return id !== undefined && prior.key === hashKey(task, id);
 }
 
 // Expansion strips forEach/childPlan off a parent before its aggregate is written;
@@ -57,7 +78,7 @@ export function writeTaskResult(resultsDir, task, result) {
 export function reusable(prior, task) {
   if (!prior || prior.ok !== true) return false;
   if (prior.key === undefined) return !task?.check?.length;
-  return prior.key === taskKey(task);
+  return sameDefinition(prior, task);
 }
 
 // Ids of the tasks that stay cached: a cached task whose dependency re-executes is
