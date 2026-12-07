@@ -7,7 +7,7 @@ import { withLeafNotices, READS_PART_CEILING } from "../leaf-notices.mjs";
 import { resolveMustRead, codexCoverable, codexReadPlan, splitReadPlan } from "../coverage.mjs";
 import { scratchPath as digestScratchPath } from "../digest.mjs";
 import { readResult, writeResult, appendRunLog, writeDigestMd, formatTokens } from "../results.mjs";
-import { taskKey, writeTaskResult } from "../task-key.mjs";
+import { sameDefinition, writeTaskResult } from "../task-key.mjs";
 import { addTokens, emptyTokens, tokenTotal, workTokens } from "../stream.mjs";
 import { parseQuotaReset } from "../quota.mjs";
 import { removeCachedModel, ENTITLEMENT_RE } from "../discovery.mjs";
@@ -166,7 +166,7 @@ export function createLaunch(ctx) {
       // tree is dirty, and the commit gate below asks the resumed session to commit.
       const corrective = Boolean((prior?.schemaErrors?.length || prior?.coverageFailed || prior?.checkFailed
         || prior?.errorCode === UNCOMMITTED_WORK) && prior.rawOutput != null
-        && prior.key === taskKey(task) && resumeId);
+        && sameDefinition(prior, task) && resumeId);
       // A stop must not leave a hung checker holding the run open.
       const contractRuntime = { ...ctx.runtime, isCancelled: () => ctx.stopRequested === true };
       let r;

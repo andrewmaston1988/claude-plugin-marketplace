@@ -90,6 +90,9 @@ than `quietWarnSecs` (default 60) shows `⚠ quiet Ns` instead.
   preflight or the exhausted-usage check, even when its definition changed. If it re-runs
   and ends `quota` or `rate-limited`, it keeps its `ok` result (run.log `kept-ok-on-quota`)
   and does not switch to its `fallbackModel`. `--force` redoes it cold as before.
+- In WSL mode a task's paths sit under a snapshot cut fresh on every dispatch. The key
+  ignores that snapshot's id, so a resume reuses finished leaves. A result keyed before
+  this change still matches.
 
 `swarm status <resultsDir>` shows the same roster without changing anything; add `--watch`
 for a live redraw (`--interval <secs>`). If the engine has been silent past the staleness
