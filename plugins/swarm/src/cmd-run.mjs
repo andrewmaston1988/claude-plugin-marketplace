@@ -34,6 +34,17 @@ export function refuseLiveEngine(dir, cfg, verb) {
   return false;
 }
 
+/** `--redo a,b` (repeatable): leaf ids to re-run cold, or null after printing why not. */
+export function parseRedo(rest, plan, force) {
+  const ids = rest.flatMap((a, i) => (a === "--redo" ? String(rest[i + 1] ?? "").split(",") : [])).map((s) => s.trim()).filter(Boolean);
+  if (rest.includes("--redo") && !ids.length) { err("swarm: --redo needs leaf ids, e.g. --redo find-correctness,verify-correctness"); return null; }
+  if (ids.length && force) { err("swarm: --redo and --force contradict each other — --force already redoes every leaf"); return null; }
+  const known = new Set(plan.tasks.map((t) => t.id));
+  const unknown = ids.filter((id) => !known.has(id));
+  if (unknown.length) { err(`swarm: --redo names no such task: ${unknown.join(", ")} — this manifest has: ${[...known].join(", ")}`); return null; }
+  return new Set(ids);
+}
+
 export async function cmdRun(rest, { parseArgsFlag, resolveManifestRef, usageHeadroom }) {
   const cfg = getConfig();
   const force = rest.includes("--force");
@@ -48,6 +59,8 @@ export async function cmdRun(rest, { parseArgsFlag, resolveManifestRef, usageHea
   // Engine-side, so it holds on hosts the hook gates never reach. Both refusals below
   // are synchronous reads that return before the claim, which is what keeps a refused
   // run from creating its run dir: only `claimEngine` may do that.
+  const redo = parseRedo(rest, plan, force);
+  if (redo === null) return 1;
   if (refuseLiveEngine(plan.resultsDir, cfg, "re-running")) return 1;
   const refusal = unvalidatedRefusal(plan, args, rest[0]);
   if (refusal) {
@@ -88,7 +101,7 @@ export async function cmdRun(rest, { parseArgsFlag, resolveManifestRef, usageHea
 
   const io = makeDefaultIo();
   io.notify = (status) => { notify(status); };
-  const r = await runPlan(plan, cfg, io, { force });
+  const r = await runPlan(plan, cfg, io, { force, redo });
 
   // A cache replay IS a success: the results are valid and the resume workflow
   // depends on it, so the exit code stays 0 and the caching is untouched. What must

@@ -43,6 +43,8 @@ export { classifyFailure, pickNewestRunning, runTask, substituteItems, substitut
 // Returns { summary, summaryPath, digestPath, digestFailed, worktreesKept }.
 export async function runPlan(plan, cfg, io = makeDefaultIo(), {
   force = false,
+  // Leaf ids to redo cold inside an otherwise resumed run; their dependents follow via the closure.
+  redo = new Set(),
   ask = null,
   _writeSummary = writeSummary,
   providerRegistry: suppliedProviderRegistry,
@@ -60,7 +62,8 @@ export async function runPlan(plan, cfg, io = makeDefaultIo(), {
   // a createX(ctx) factory in src/scheduler/, created in the order below; a
   // later group reaches an earlier one's function through here.
   const ctx = {
-    plan, cfg, io, runtime, worktree, tasks, force, ask,
+    plan, cfg, io, runtime, worktree, tasks, force, redo, ask,
+    cold: (id) => force || redo.has(id),
     providerRegistry,
     // normalizeTasks derives worktreeName, but runPlan also accepts hand-built
     // plans — resolveWorktreeName covers both rather than silently skipping isolation.
@@ -151,7 +154,7 @@ export async function runPlan(plan, cfg, io = makeDefaultIo(), {
   try {
     for (const task of leafView) {
       if (isAgentless(task) || task.model === "manifest") continue;
-      if (resuming && priorOk(plan.resultsDir, task.id)) continue;
+      if (resuming && !redo.has(task.id) && priorOk(plan.resultsDir, task.id)) continue;
       const identity = providerRegistry.resolve(task, {
         cache: cfg.modelCache || cfg.models || [],
         config: cfg,
@@ -268,7 +271,7 @@ export async function runPlan(plan, cfg, io = makeDefaultIo(), {
   } else if (!force) {
     // Validation rejects a {{result:}} or forEach.from/when.from reference to a
     // non-dependency, so `after` is the whole graph the closure runs over.
-    cachedIds = cachedClosure(tasks, (t) => cacheHit(plan.resultsDir, t, readResult(plan.resultsDir, t.id)));
+    cachedIds = cachedClosure(tasks, (t) => !redo.has(t.id) && cacheHit(plan.resultsDir, t, readResult(plan.resultsDir, t.id)));
     for (const t of tasks) {
       if (!cachedIds.has(t.id)) continue;
       const prior = readResult(plan.resultsDir, t.id);

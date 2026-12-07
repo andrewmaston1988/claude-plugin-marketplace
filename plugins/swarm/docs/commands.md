@@ -9,7 +9,7 @@ swarm service install | start | stop | restart | status | doctor  # WSL service;
 swarm models [--all]       # discover launchable rows from enabled providers — run first [wsl]
 swarm list                # saved manifests (<cwd>/.swarm/manifests + ~/.swarm/manifests)
 swarm validate <plan.json | name> [--args '<json>'] [--resolved]  # lint ids, deps, template refs, governance roots, effort pairs, context fit, forEach/when/compute shapes + expressions [wsl]
-swarm run <plan.json | name> [--args '<json>'] [--force]    # execute; designed for Bash run_in_background. Refuses unless `validate` passed on the same bytes + args (markers in ~/.swarm/validated/) [wsl]
+swarm run <plan.json | name> [--args '<json>'] [--force | --redo <id,...>]    # execute; designed for Bash run_in_background. Refuses unless `validate` passed on the same bytes + args (markers in ~/.swarm/validated/) [wsl]
 swarm status <resultsDir> [--watch [--interval <secs>]]  # progress view; --mine lists this session's kept runs
 swarm status --mine       # list this session's finished runs still holding kept worktrees
 swarm wait <resultsDir> [--timeout <secs>]  # wait for settlement (exit 0 clean, 1 leaf not ok, 2 engine died, 3 timed out)

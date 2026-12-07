@@ -34,7 +34,7 @@ By hand:
 
 ```bash
 swarm validate <plan.json | name> [--args '<json>'] [--resolved]
-swarm run <plan.json | name> [--args '<json>'] [--force]
+swarm run <plan.json | name> [--args '<json>'] [--force | --redo <id,...>]
 ```
 
 `validate` checks:
