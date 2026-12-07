@@ -12,7 +12,7 @@ import {
   renderProvenance, stopPath, recordedSessionRecords,
 } from "./results.mjs";
 import { formatEstimate } from "./estimate.mjs";
-import { cacheHit, cachedClosure } from "./task-key.mjs";
+import { cacheHit, cachedClosure, dependentsClosure } from "./task-key.mjs";
 import { childId } from "./leaf-ids.mjs";
 import { addTokens, emptyTokens } from "./stream.mjs";
 import { defaultProviderRegistry } from "./default-providers.mjs";
@@ -63,7 +63,8 @@ export async function runPlan(plan, cfg, io = makeDefaultIo(), {
   // later group reaches an earlier one's function through here.
   const ctx = {
     plan, cfg, io, runtime, worktree, tasks, force, redo, ask,
-    cold: (id) => force || redo.has(id),
+    // A redo's dependents run cold too: their prior ok results came from the output being redone.
+    cold: ((coldIds) => (id) => force || coldIds.has(id))(dependentsClosure(tasks, redo)),
     providerRegistry,
     // normalizeTasks derives worktreeName, but runPlan also accepts hand-built
     // plans — resolveWorktreeName covers both rather than silently skipping isolation.

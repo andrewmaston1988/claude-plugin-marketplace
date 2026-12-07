@@ -83,6 +83,18 @@ export function reusable(prior, task) {
 
 // Ids of the tasks that stay cached: a cached task whose dependency re-executes is
 // invalidated too, transitively. `after` is the complete dependency graph.
+/** `ids` plus every task downstream of them, transitively — what a redo of `ids` re-runs. */
+export function dependentsClosure(tasks, ids) {
+  const out = new Set(ids);
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const t of tasks) {
+      if (!out.has(t.id) && t.after.some((d) => out.has(d))) { out.add(t.id); changed = true; }
+    }
+  }
+  return out;
+}
+
 export function cachedClosure(tasks, isCached) {
   const cached = new Set(tasks.filter(isCached).map((t) => t.id));
   for (let changed = true; changed;) {

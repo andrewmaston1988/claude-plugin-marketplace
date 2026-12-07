@@ -1,5 +1,5 @@
 import "./helpers/isolate-home.mjs"; import { test } from "node:test";
-import { equal, deepEqual } from "node:assert/strict";
+import { equal, deepEqual, ok } from "node:assert/strict";
 import { rmSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { runPlan } from "../src/scheduler.mjs";
@@ -130,5 +130,21 @@ test("quota: --force redoes a finished leaf cold, so a quota failure overwrites 
     const r = await runPlan(p, codexCfg(dir), makeIo(spawn), { force: true });
     equal(r.summary.tasks.find((t) => t.id === "done").state, "quota");
     equal(readResult(p.resultsDir, "done").ok, false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("quota: a redo leaf and its dependent never keep or report their old ok results", async () => {
+  const dir = tmp();
+  try {
+    const spawn = fakeSpawnFactory(() => ({ exit: 1, output: CODEX_QUOTA_JSONL }));
+    const up = onCodex("up", dir), down = onCodex("down", dir, { after: ["up"] });
+    const p = plan(dir, [up, down]);
+    initResultsDir(p.resultsDir);
+    for (const def of [up, down]) writeTaskResult(p.resultsDir, def, { ok: true, output: "done before" });
+    const r = await runPlan(p, codexCfg(dir), makeIo(spawn), { redo: new Set(["up"]) });
+    const state = Object.fromEntries(r.summary.tasks.map((t) => [t.id, t.state]));
+    equal(spawn.calls.length, 1, JSON.stringify(state));
+    equal(runLog(p).filter((l) => l.event === "kept-ok-on-quota").length, 0, "a redo leaf keeps nothing");
+    ok(state.up !== "ok" && state.down !== "ok", JSON.stringify(state));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

@@ -3,7 +3,7 @@ export const USAGE = `usage: swarm.mjs <command>
   models [--all]             list launchable models from enabled providers (+ Claude aliases)
   list                       saved manifests (<cwd>/.swarm/manifests + ~/.swarm/manifests)
   validate <manifest.json | name> [--args '<json>'] [--resolved]   lint; exit 1 with readable errors
-  run <manifest.json | name> [--args '<json>'] [--force]   execute the plan (use Bash run_in_background)
+  run <manifest.json | name> [--args '<json>'] [--force | --redo <id,...>]   execute the plan (use Bash run_in_background)
   status <resultsDir>        one-shot progress view of a run (reads run.log)
   status <resultsDir> --watch [--interval <secs>]   live repaint until Ctrl-C
   status --mine              this session's finished runs still holding kept worktrees, each with its prune command
