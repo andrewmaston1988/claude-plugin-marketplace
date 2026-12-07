@@ -29,3 +29,6 @@ export function row(over = {}) {
     ...over,
   };
 }
+
+// A graded row with a note, the shape the aggregate tests build on.
+export const graded = (over) => row({ note: "x", ...over });

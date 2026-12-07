@@ -1,52 +1,13 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { deepEqual, equal, ok } from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from "node:fs";
+import { rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from "node:fs";
 import { join, resolve, isAbsolute, basename } from "node:path";
-import { tmpdir } from "node:os";
-import { runCli, runCliInProcess } from "./helpers/cli.mjs";
+import { runCliInProcess } from "./helpers/cli.mjs";
 import { ASPECTS } from "../src/aspects.mjs";
 import { writeRosterEntry } from "../src/roster.mjs";
 import { formatClosing } from "../src/results.mjs";
-
-function tmp() {
-  return mkdtempSync(join(tmpdir(), "swarm-grade-cli-"));
-}
-
-// A finished run on disk: two :cloud leaves and one Claude leaf — all three
-// gradeable since grade-claude-tiers.
-function fakeRun(dir) {
-  const run = join(dir, "run-1");
-  mkdirSync(join(run, "results"), { recursive: true });
-  const write = (id, obj) => writeFileSync(join(run, "results", `${id}.json`), JSON.stringify(obj, null, 2));
-  write("icons", { id: "icons", provider: "ollama", model: "glm-5.2:cloud", ok: true, exit: 0, durationMs: 41000, numTurns: 6, output: "…" });
-  write("pack", { id: "pack", provider: "ollama", model: "kimi-k2.7-code:cloud", ok: true, exit: 0, durationMs: 90000, numTurns: 12, output: "…" });
-  write("verdict", { id: "verdict", provider: "claude", model: "claude-sonnet-5", ok: true, exit: 0, durationMs: 5000, output: "…" });
-  writeManifest(run, ["icons", "pack", "verdict"]);
-  return run;
-}
-
-// grade --init lists only leaves the run's manifest names, so a fixture adding results names them too.
-function writeManifest(run, ids) {
-  writeFileSync(join(run, "manifest.json"), JSON.stringify({ tasks: ids.map((id) => ({ id, effort: null })) }));
-}
-
-// A store already carrying rows, so "in use" means something before the batch.
-function writeStore(home, rows) {
-  mkdirSync(home, { recursive: true });
-  writeFileSync(join(home, "model-scores.jsonl"), rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
-}
-
-const storedRows = (home) => readFileSync(join(home, "model-scores.jsonl"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
-
-// One fully graded row per leaf, so appendRows' unrelated rules stay quiet.
-function graded(leaf, extra) {
-  return { leaf, outcome: "completed", note: "", grades: { adherence: 8, handoff: 8, truthfulness: 8, depth: 8 }, ...extra };
-}
-
-function writeBatch(path, run, rows) {
-  writeFileSync(path, JSON.stringify({ resultsDir: run, session: "abc123", rows }));
-}
+import { tmp, fakeRun, writeManifest } from "./helpers/grade-fixtures.mjs";
 
 test("grade --init: one row per model leaf, Claude leaves included", async () => {
   const dir = tmp();
@@ -219,130 +180,6 @@ test("grade --file records declared capabilities from the roster the reader serv
 
 // ── the task field ───────────────────────────────────────────────────────────
 
-test("grade --file: stores task when given and leaves it out when deleted", async () => {
-  const dir = tmp();
-  try {
-    const run = fakeRun(dir);
-    const home = join(dir, "home");
-    const p = join(dir, "grades.json");
-    writeBatch(p, run, [
-      graded("icons", { domain: "node", task: "review" }),
-      graded("pack", { domain: "node" }),
-    ]);
-    const r = await runCliInProcess(["grade", "--file", p], { cwd: dir, env: { SWARM_HOME: home } });
-    equal(r.status, 0, r.stderr);
-    const rows = storedRows(home);
-    equal(rows[0].task, "review", "a given task is stored");
-    ok(!("task" in rows[1]), "an absent task stays absent — the field is optional");
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("grade --file: a new task is appended with a warning naming the nearest in-use task, never refused", async () => {
-  const dir = tmp();
-  try {
-    const run = fakeRun(dir);
-    const home = join(dir, "home");
-    writeStore(home, [{ resultsDir: "/runs/old", leaf: "old", domain: "rust", task: "review" }]);
-    const p = join(dir, "grades.json");
-    // A transposition of "review": distance 2, within the cap for a 6-char token.
-    writeBatch(p, run, [graded("icons", { domain: "node", task: "reveiw" })]);
-    const r = await runCliInProcess(["grade", "--file", p], { cwd: dir, env: { SWARM_HOME: home } });
-    equal(r.status, 0, r.stderr);
-    equal(storedRows(home).find((x) => x.leaf === "icons").task, "reveiw", "the new task was stored as written");
-    ok(r.stderr.includes("new task"), r.stderr);
-    ok(r.stderr.includes("review"), `the warning names the nearest task in use: ${r.stderr}`);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-// ── the closed domain list: block once, confirm, then it is in use ──────────
-
-const ELEVEN = ["python", "node", "web", "rust", "android", "godot", "csharp", "shell", "docs", "visual", "research"];
-
-test("grade --file: an unknown domain refuses the whole batch — nothing appended — and teaches the eleven, the nearest and --new-domain", async () => {
-  const dir = tmp();
-  try {
-    const run = fakeRun(dir);
-    const home = join(dir, "home");
-    // javascript predates the closed list, so it is in use; the batch's
-    // misspelling is not, and is within one edit of it.
-    writeStore(home, [{ resultsDir: "/runs/old", leaf: "old", domain: "javascript", task: "review" }]);
-    const p = join(dir, "grades.json");
-    writeBatch(p, run, [
-      graded("icons", { domain: "javscript" }),
-      graded("pack", { domain: "node" }), // a legal row in the same batch must not land either
-    ]);
-    const r = await runCliInProcess(["grade", "--file", p], { cwd: dir, env: { SWARM_HOME: home } });
-    equal(r.status, 1);
-    for (const d of ELEVEN) ok(r.stderr.includes(d), `${d} missing from the refusal:\n${r.stderr}`);
-    ok(r.stderr.includes("javascript"), `the nearest in-use value is named:\n${r.stderr}`);
-    ok(r.stderr.includes("--new-domain"), r.stderr);
-    deepEqual(storedRows(home).map((x) => x.leaf), ["old"], "the refused batch was not partially appended");
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("grade --file: --new-domain accepts exactly that value for the batch, and once stored it passes without the flag", async () => {
-  const dir = tmp();
-  try {
-    const run = fakeRun(dir);
-    const home = join(dir, "home");
-    const first = join(dir, "grades-first.json");
-    writeBatch(first, run, [graded("icons", { domain: "javscript" })]);
-    const refused = await runCliInProcess(["grade", "--file", first], { cwd: dir, env: { SWARM_HOME: home } });
-    equal(refused.status, 1, "the first run is refused (block once)");
-    // Spawned: the flag reaches the command through argv.
-    const confirmed = await runCli(["grade", "--file", first, "--new-domain", "javscript"], { cwd: dir, env: { SWARM_HOME: home } });
-    equal(confirmed.status, 0, confirmed.stderr);
-    equal(storedRows(home)[0].domain, "javscript");
-
-    const second = join(dir, "grades-second.json");
-    writeBatch(second, run, [graded("pack", { domain: "javscript" })]);
-    const pass = await runCliInProcess(["grade", "--file", second], { cwd: dir, env: { SWARM_HOME: home } });
-    equal(pass.status, 0, pass.stderr);
-    deepEqual(storedRows(home).map((x) => x.domain), ["javscript", "javscript"], "a stored value is in use for good");
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("grade --file: --new-domain naming a different value does not unblock the refused one", async () => {
-  const dir = tmp();
-  try {
-    const run = fakeRun(dir);
-    const home = join(dir, "home");
-    const p = join(dir, "grades.json");
-    writeBatch(p, run, [graded("icons", { domain: "javscript" })]);
-    const r = await runCli(["grade", "--file", p, "--new-domain", "javascript"], { cwd: dir, env: { SWARM_HOME: home } });
-    equal(r.status, 1, "one confirmation confirms exactly one value");
-    ok(!existsSync(join(home, "model-scores.jsonl")), "nothing was appended");
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("grade --file: a domain in DOMAINS with no stored rows passes without a domain warning", async () => {
-  const dir = tmp();
-  try {
-    const run = fakeRun(dir);
-    const home = join(dir, "home");
-    const p = join(dir, "grades.json");
-    writeBatch(p, run, [graded("icons", { domain: "godot" })]);
-    const r = await runCliInProcess(["grade", "--file", p], { cwd: dir, env: { SWARM_HOME: home } });
-    equal(r.status, 0, r.stderr);
-    ok(!r.stderr.includes("DOMAINS") && !r.stderr.includes("--new-domain"), `an ordinary domain is not warned about:\n${r.stderr}`);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-// The closing block is the only mechanical prompt to grade — a SKILL.md step is
-// trust, and the store only fills if something asks. It must be printed by the
-// engine, last, and carry a runnable command.
 test("formatClosing: a run with :cloud leaves ends by asking for a grade", () => {
   const out = formatClosing({
     summaryPath: "C:/runs/r1/summary.json",
@@ -484,40 +321,6 @@ test("grade --file: a corrupt roster does not abort the batch; declared is recor
     const rows = readFileSync(join(home, "model-scores.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
     equal(rows[0].declared, null);
     equal(readFileSync(join(home, "models-cache.json"), "utf8"), corrupt);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("grade --file: two new domains land in one run when --new-domain names each", async () => {
-  const dir = tmp();
-  try {
-    const run = fakeRun(dir);
-    const home = join(dir, "home");
-    const p = join(dir, "grades.json");
-    writeBatch(p, run, [graded("icons", { domain: "elixir" }), graded("pack", { domain: "haskell" })]);
-    const r = await runCliInProcess(["grade", "--file", p, "--new-domain", "elixir", "--new-domain", "haskell"], { cwd: dir, env: { SWARM_HOME: home } });
-    equal(r.status, 0, r.stderr);
-    deepEqual(storedRows(home).map((x) => x.domain).sort(), ["elixir", "haskell"]);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("grade --file: a confirmed domain stays in use after its only leaf is re-graded under another domain", async () => {
-  const dir = tmp();
-  try {
-    const run = fakeRun(dir);
-    const home = join(dir, "home");
-    // The live view keeps only the re-grade (node); the elixir row is still stored.
-    writeStore(home, [
-      { resultsDir: "/runs/old", leaf: "old", domain: "elixir", ts: "2026-01-01T00:00:00Z" },
-      { resultsDir: "/runs/old", leaf: "old", domain: "node", ts: "2026-01-02T00:00:00Z" },
-    ]);
-    const p = join(dir, "grades.json");
-    writeBatch(p, run, [graded("icons", { domain: "elixir" })]);
-    const r = await runCliInProcess(["grade", "--file", p], { cwd: dir, env: { SWARM_HOME: home } });
-    equal(r.status, 0, r.stderr);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
