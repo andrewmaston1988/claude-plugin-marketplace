@@ -134,6 +134,8 @@ test("A small unbound re-ask still provides the field errors and the schema", as
   match(prompt, fieldError);
   const schemaBlock = prompt.split(schemaHeading)[1].split("\nReply with")[0];
   deepEqual(JSON.parse(schemaBlock), returns);
+  // A read-only leaf with no tree of its own cannot edit a file, so it is never told to.
+  doesNotMatch(prompt, /Your output is saved/);
 });
 
 test("Codex omits inline JSON when the strict file is passed via the native flag", async (t) => {
