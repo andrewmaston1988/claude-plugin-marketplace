@@ -3,9 +3,40 @@ import * as nodeFs from "node:fs";
 import { homedir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { runResult } from "./contracts.mjs";
+import { matchQuota, matchRateLimit } from "./quota.mjs";
 import { providerConfig } from "./providers.mjs";
 import { normalizeForCompare } from "./roots.mjs";
 import "./cursor-stream.mjs"; // registers the "cursor" runner parser
+
+const CURSOR_HOOK = new URL("../hooks/cursor-hook.mjs", import.meta.url);
+
+// Cursor leaves never load the plugin's hooks.json, so the leaf guard reaches them
+// through `<tree>/.cursor/hooks.json`. Written before spawn; the returned restore puts
+// back the exact prior bytes (or removes what swarm created) before collect.
+export function installCursorHooks(tree, { fs = nodeFs, node = process.execPath, platform = process.platform } = {}) {
+  const dir = join(tree, ".cursor");
+  const file = join(dir, "hooks.json");
+  const hadDir = fs.existsSync(dir);
+  const original = fs.existsSync(file) ? fs.readFileSync(file) : null;
+  let config = { version: 1, hooks: {} };
+  if (original) {
+    try { config = JSON.parse(original.toString("utf8")); } catch { /* unreadable: replaced, then restored */ }
+  }
+  const hooks = config.hooks && typeof config.hooks === "object" ? config.hooks : {};
+  const existing = Array.isArray(hooks.beforeShellExecution) ? hooks.beforeShellExecution : [];
+  const script = new URL(CURSOR_HOOK).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+  // Cursor runs Windows hooks under PowerShell, which rejects two bare quoted strings
+  // as an unexpected token; the call operator makes the first one a command.
+  const call = platform === "win32" ? "& " : "";
+  const command = `${call}"${node.replace(/\\/g, "/")}" "${decodeURIComponent(script)}"`;
+  const merged = { ...config, version: config.version ?? 1, hooks: { ...hooks, beforeShellExecution: [...existing, { command }] } };
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(merged, null, 2));
+  return () => {
+    if (original) return fs.writeFileSync(file, original);
+    fs.rmSync(hadDir ? file : dir, { recursive: true, force: true });
+  };
+}
 
 // The included Grok / Composer set; -fast, 500k, auto and
 // third-party rows are never seated, so the catalog is filtered by this list.
@@ -133,6 +164,10 @@ export function classifyCursorExit({ code, stdout = "", stderr = "" } = {}) {
     return { kind: "transient-startup", message: `Cursor agent exited with code ${code}: ${tail}` };
   }
   if (code === 0 && !streamErrored(stdout)) return null;
+  const text = `${err}\n${stdout}`;
+  const line = (re) => text.split(/\r?\n/).find((l) => re.test(l))?.trim().slice(0, 300) || `Cursor agent exited with code ${code}`;
+  if (matchQuota(text, { patterns: [], provider: "cursor" })) return { kind: "quota", message: line(/usage.?limit/i) };
+  if (matchRateLimit(text, { provider: "cursor" })) return { kind: "rate-limited", message: line(/rate.?limit|resource_exhausted|429/i) };
   const tail = err.trim().split(/\r?\n/)[0] || "";
   return {
     kind: "runner",
@@ -170,7 +205,11 @@ function cursorRunner(options = {}) {
       const argv = buildCursorArgs(task, { tree: task.cwd, sessionId: task.resume || task.sessionId, prompt });
       // Cursor otherwise selects Git Bash to execute its Windows PowerShell hooks.
       const shellEnv = (options.platform ?? process.platform) === "win32" ? { SHELL: undefined, MSYSTEM: undefined } : {};
-      return { argv: [exe.node, exe.script, ...argv], env: { ...(cfg.env || {}), ...shellEnv } };
+      return {
+        argv: [exe.node, exe.script, ...argv],
+        env: { ...(cfg.env || {}), ...shellEnv },
+        prepare: (tree) => installCursorHooks(tree, { platform: options.platform ?? process.platform }),
+      };
     },
     classifyExit(exit = {}, parsed = {}, task = {}, streams = {}) {
       const code = exit?.code ?? exit?.status ?? exit;

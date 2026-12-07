@@ -72,6 +72,9 @@ export function createCursorStreamParser({ emit: emitCallback, onEvent } = {}) {
       endedOnTool = true;
       const name = toolName(evt);
       if (name && evt.subtype === "started") send({ type: "activity", ...(sessionId ? { sessionId } : {}), activity: { tool: name.replace(/ToolCall$/, "") } });
+    } else if (evt.type === "thinking") {
+      // Liveness only — the reasoning text never leaves the parser.
+      send({ type: "activity", ...(sessionId ? { sessionId } : {}), activity: { kind: "thinking", label: "thinking" } });
     } else if (evt.type === "result") {
       resultSeen = true;
       usage = mapCursorUsage(evt.usage);

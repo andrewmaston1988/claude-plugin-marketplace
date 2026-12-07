@@ -14,6 +14,7 @@ import {
   resolveCursorExecutable,
   validateCursorTask,
 } from "../src/cursor.mjs";
+import { classifyFailure } from "../src/scheduler/run-task.mjs";
 
 // Captures from the Cursor CLI.
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "cursor");
@@ -182,6 +183,17 @@ test("cli-config.json EPERM rename race classifies as transient-startup", () => 
   match(res.message, /EPERM/);
 });
 
+test("a Cursor usage limit classifies as quota, a rate limit as rate-limited", () => {
+  for (const stderr of ["ConnectError: [resource_exhausted] PRO_USER_USAGE_LIMIT", "FREE_USER_USAGE_LIMIT", "You have hit your usage limit"]) {
+    equal(classifyCursorExit({ code: 1, stdout: "", stderr })?.kind, "quota", stderr);
+  }
+  for (const stderr of ["FREE_USER_RATE_LIMIT_EXCEEDED", "ConnectError: [resource_exhausted] try later"]) {
+    equal(classifyCursorExit({ code: 1, stdout: "", stderr })?.kind, "rate-limited", stderr);
+  }
+  // A clean exit is never re-read for limit wording, even if the answer mentions one.
+  equal(classifyCursorExit({ code: 0, stdout: read("print", "stdout"), stderr: "usage limit" }), null);
+});
+
 test("a missing login fails with the login fix named", () => {
   const problem = classifyCursorExit({ code: 1, stdout: "", stderr: "Authentication required" });
   ok(problem, "missing login is an error");
@@ -249,4 +261,10 @@ test("a live 100% pool still dispatches tasks that carry a fallbackModel", async
 test("with no reader wired, preflight dispatches and reads nothing", async () => {
   const result = await createCursorProviderAdapter({}).capabilities.preflight({ tasks: LEAF });
   equal(result.ok, true);
+});
+
+test("classifyFailure: a Cursor leaf's usage limit is quota, resource_exhausted is rate-limited", () => {
+  equal(classifyFailure({ output: "PRO_USER_USAGE_LIMIT", provider: "cursor" }), "quota");
+  equal(classifyFailure({ output: "[resource_exhausted]", provider: "cursor" }), "rate-limited");
+  equal(classifyFailure({ output: "[resource_exhausted]", provider: "claude" }), "failed");
 });

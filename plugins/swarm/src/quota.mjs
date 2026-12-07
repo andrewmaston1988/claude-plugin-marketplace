@@ -22,9 +22,19 @@ export const DEFAULT_USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 // ollama.com/settings" and Codex's "You've hit your usage limit. Upgrade to Pro…".
 // Deliberately NOT in `quotaPatterns`: that list is the operator's to narrow, and
 // `config init` never adds to an already-set key.
+// Cursor's are its error-kind names (FREE_/PRO_USER_USAGE_LIMIT) — no human-readable
+// limit message has been captured yet, so revisit when a real one is.
 const PROVIDER_QUOTA_PATTERNS = {
   ollama: ["usage limit, add extra usage"],
   codex: ["hit your usage limit"],
+  cursor: ["free_user_usage_limit", "pro_user_usage_limit", "usage limit"],
+};
+
+// 429 as a whole number only: a token count like 14290 in a usage blob is not a rate limit.
+const RATE_LIMIT_RE = /rate.?limit|\b429\b|too many requests/i;
+// gRPC RESOURCE_EXHAUSTED is Cursor's HTTP 429; on another provider it can mean anything.
+const PROVIDER_RATE_LIMIT_PATTERNS = {
+  cursor: ["resource_exhausted"],
 };
 
 // Only the leaf's OWN provider's wordings count. The text classified is a whole
@@ -33,6 +43,14 @@ const PROVIDER_QUOTA_PATTERNS = {
 export function matchQuota(text, { patterns = DEFAULT_QUOTA_PATTERNS, provider } = {}) {
   const t = String(text || "").toLowerCase();
   return [...patterns, ...(PROVIDER_QUOTA_PATTERNS[provider] || [])].some((p) => t.includes(p.toLowerCase()));
+}
+
+// Rate limits clear in seconds (retry first); same own-provider rule as matchQuota.
+export function matchRateLimit(text, { provider } = {}) {
+  const t = String(text || "");
+  if (RATE_LIMIT_RE.test(t)) return true;
+  const lower = t.toLowerCase();
+  return (PROVIDER_RATE_LIMIT_PATTERNS[provider] || []).some((p) => lower.includes(p));
 }
 
 // The phrasings that introduce a reset time. One constant, so the anchored and the

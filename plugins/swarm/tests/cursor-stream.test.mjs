@@ -56,6 +56,17 @@ test("thinking deltas never reach the answer", () => {
   ok(!r.answer.includes("probe.txt"), "thinking text leaked into the answer");
 });
 
+// Liveness, not content: a leaf reasoning for minutes must still move the dashboard.
+test("thinking deltas emit a thinking activity and never carry their text", () => {
+  const events = [];
+  const parser = createCursorStreamParser({ emit: (event) => events.push(event) });
+  parser.feed(fixture("print"));
+  parser.end();
+  const thinking = events.filter((e) => e.type === "activity" && e.activity?.kind === "thinking");
+  ok(thinking.length > 0, "no thinking activity emitted");
+  ok(!JSON.stringify(events).includes(" user wants me to"), "thinking text leaked into an event");
+});
+
 test("an empty stdout (the unknown-model and untrusted exits) is a runner error with no answer", () => {
   const r = parseCursorStream("");
   ok(r.error, "empty stdout must carry an error");

@@ -2,6 +2,8 @@ import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { equal, ok, match } from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { decide } from "../hooks/leaf-guard.mjs";
 
 const leaf = { SWARM_LEAF: "1", SWARM_LEAF_GUARD: "node scripts/guard.mjs" };
@@ -88,4 +90,38 @@ test("the no-matcher PreToolUse entry runs leaf-guard.mjs before the Bash-matche
   ok(guardIndex !== -1, "leaf-guard.mjs must be wired on a no-matcher PreToolUse entry");
   const bashIndex = entries.findIndex((e) => e.matcher === "Bash");
   ok(bashIndex === -1 || guardIndex < bashIndex, "leaf-guard entry must come before the Bash-matched entries");
+});
+
+// A `!` alias runs its shell with GIT_DIR/GIT_WORK_TREE exported, so anything it
+// starts writes into the repo the alias ran in. Swarm refuses it for every leaf.
+const bash = (command) => ({ tool_name: "Bash", tool_input: { command } });
+test("a ! git alias is denied for a leaf with no project guard", () => {
+  for (const command of ["git -c alias.t='!cargo test' t", "git -c \"alias.t=!echo hi\" t", "git config alias.t '!x'", "git config --global alias.t \"!x\""]) {
+    const out = decide({ env: { SWARM_LEAF: "1" }, payload: bash(command), run: neverCalled });
+    equal(out?.hookSpecificOutput?.permissionDecision, "deny", command);
+    match(out.hookSpecificOutput.permissionDecisionReason, /directly/);
+  }
+});
+
+test("a ! git alias is denied even when the project guard would allow it", () => {
+  const out = decide({ env: leaf, payload: bash("git -c alias.t='!cargo test' t"), run: () => ({ status: 0 }) });
+  equal(out?.hookSpecificOutput?.permissionDecision, "deny");
+});
+
+test("ordinary git config and plain aliases are allowed", () => {
+  for (const command of ["git -c core.autocrlf=false status", "git config alias.st status", "echo hi!"]) {
+    equal(decide({ env: { SWARM_LEAF: "1" }, payload: bash(command), run: neverCalled }), null, command);
+  }
+});
+
+test("a non-leaf session is never denied a ! alias", () => {
+  equal(decide({ env: {}, payload: bash("git -c alias.t='!x' t"), run: neverCalled }), null);
+});
+
+test("the hook process denies a ! alias for a leaf with no project guard", () => {
+  const hook = new URL("../hooks/leaf-guard.mjs", import.meta.url);
+  const env = { ...process.env, SWARM_LEAF: "1" };
+  delete env.SWARM_LEAF_GUARD;
+  const r = spawnSync(process.execPath, [fileURLToPath(hook)], { input: JSON.stringify(bash("git -c alias.t='!x' t")), env, encoding: "utf8" });
+  equal(JSON.parse(r.stdout || "{}").hookSpecificOutput?.permissionDecision, "deny", r.stdout + r.stderr);
 });

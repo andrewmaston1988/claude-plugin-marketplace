@@ -21,9 +21,9 @@
 // which is the point: silent allow is exactly the bug this hook was written to stop.
 //
 // Runs on every tool (no matcher), because a guard may need to inspect any
-// tool_input, not just Bash's -- but exits before touching stdin unless both
-// SWARM_LEAF=1 and SWARM_LEAF_GUARD are set, so a non-leaf session (and a leaf
-// whose project has no configured guard) never spawns the extra process.
+// tool_input, not just Bash's -- but exits before touching stdin unless
+// SWARM_LEAF=1, so a non-leaf session never reads it. Every leaf also gets the
+// built-in `!`-alias refusal, project guard or not.
 
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
@@ -38,11 +38,24 @@ function deny(reason) {
   };
 }
 
+// A git `!` alias runs a shell with GIT_DIR/GIT_WORK_TREE exported, so anything it
+// starts (a test fixture that `git init`s a temp dir) writes into the leaf's repo.
+// Matches `git -c alias.x=!…` and `git config [opts] alias.x '!…'`, any quoting.
+const BANG_ALIAS_RE = /\bgit\b[^\n;&|]*?(?:-c\s+["']?alias\.[\w.-]+=["']?!|\bconfig\b[^\n;&|]*?\balias\.[\w.-]+\s+["']?!)/;
+
+export function bangAliasDenial(payload) {
+  const command = payload?.tool_input?.command;
+  if (typeof command !== "string" || !BANG_ALIAS_RE.test(command)) return null;
+  return deny("swarm leaf guard: a git `!` alias leaks GIT_DIR/GIT_WORK_TREE into everything it runs -- run the command directly instead of through an alias");
+}
+
 // Pure over (env, payload, an injected run) so it is testable without a real
 // subprocess. null = allow. Every path that is not an explicit exit-0 from the
 // guard returns a deny -- fail-closed is the contract here, not a fallback.
 export function decide({ env = process.env, payload, run, cwd = process.cwd() } = {}) {
   if (env?.SWARM_LEAF !== "1") return null; // not a leaf -- allow
+  const builtIn = bangAliasDenial(payload);
+  if (builtIn) return builtIn;
   const command = env?.SWARM_LEAF_GUARD;
   if (!command) return null; // leaf has no configured guard -- allow
 
@@ -64,7 +77,7 @@ export function decide({ env = process.env, payload, run, cwd = process.cwd() } 
   return deny(`leaf guard "${command}" exited ${result?.status}: ${stderr || "(no stderr)"}`);
 }
 
-function realRun({ command, input, cwd }) {
+export function realRun({ command, input, cwd }) {
   const result = spawnSync(command, { shell: true, cwd, input, timeout: 5000, encoding: "utf8" });
   if (result.error) return { error: result.error.code || result.error.message };
   return { status: result.status, stderr: result.stderr ?? "" };
@@ -72,9 +85,8 @@ function realRun({ command, input, cwd }) {
 
 async function main() {
   try {
-    // Checked before stdin so a non-leaf session, or a leaf with no configured
-    // guard, never blocks on a read it will ignore.
-    if (process.env.SWARM_LEAF !== "1" || !process.env.SWARM_LEAF_GUARD) {
+    // Checked before stdin so a non-leaf session never blocks on a read it will ignore.
+    if (process.env.SWARM_LEAF !== "1") {
       process.exit(0);
       return;
     }

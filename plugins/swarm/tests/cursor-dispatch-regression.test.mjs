@@ -15,6 +15,7 @@ import { runTask } from "../src/scheduler/run-task.mjs";
 import { runPlan } from "../src/scheduler.mjs";
 import { fakeSpawnFactory, makeIo } from "./helpers/fake-io.mjs";
 import { fakeWorktree } from "./helpers/scheduler-fixtures.mjs";
+import { existsSync } from "node:fs";
 
 const root = process.cwd();
 const resultsDir = join(root, "run");
@@ -190,3 +191,78 @@ test("manifest validation reports Cursor MCP overlap", () => mcpFixture(({ home,
   writeFileSync(manifest, JSON.stringify({ resultsDir: join(dir, "run"), tasks: [raw] }));
   throws(() => loadManifest(manifest, cfg, repo, { io, providerRegistry }), (error) => error.message.includes(file) && error.message.includes("blender"));
 }));
+
+// launch.mjs drops effort when the fallback target folds effort into its model id;
+// without that, Cursor refuses the authored effort and the fallback is rejected.
+test("a quota fallback onto Cursor dispatches without the source leaf's effort", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cursor-fallback-"));
+  try {
+    const run = join(dir, "run");
+    const task = normalized({ provider: "claude", model: "claude-haiku-4-5-20251001", effort: "high", allowedTools: "Read,Write", fallbackProvider: "cursor", fallbackModel: "grok-4.7-low" });
+    const spawn = fakeSpawnFactory((_call, index) => (index === 0 ? { exit: 1, output: "Claude AI usage limit reached|1751210400" } : { output: fixture("print", "stdout") }));
+    const io = makeIo(spawn, { worktree: fakeWorktree([]) });
+    await runPlan({ cwd: root, resultsDir: run, concurrency: 1, goal: "", tasks: [task] }, cfg, io, { providerRegistry, runnerRegistry });
+    const log = readFileSync(join(run, "run.log"), "utf8");
+    match(log, /"event":"fallback"/);
+    equal(spawn.calls.length, 2);
+    const result = JSON.parse(readFileSync(join(run, "results", "leaf.json"), "utf8"));
+    equal(result.ok, true, result.output);
+    equal(result.provider, "cursor");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a Cursor leaf that hits its usage limit switches to its fallbackModel", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cursor-quota-fallback-"));
+  try {
+    const run = join(dir, "run");
+    const task = normalized({ fallbackProvider: "claude", fallbackModel: "claude-haiku-4-5-20251001" });
+    const quota = "ConnectError: [resource_exhausted] You've hit your usage limit (FREE_USER_USAGE_LIMIT)";
+    const spawn = fakeSpawnFactory((_call, index) => (index === 0 ? { exit: 1, output: quota } : { output: "done" }));
+    const io = makeIo(spawn, { worktree: fakeWorktree([]) });
+    await runPlan({ cwd: root, resultsDir: run, concurrency: 1, goal: "", tasks: [task] }, cfg, io, { providerRegistry, runnerRegistry });
+    const fallback = readFileSync(join(run, "run.log"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).find((l) => l.event === "fallback");
+    deepEqual({ from: fallback?.fromProvider, to: fallback?.toProvider }, { from: "cursor", to: "claude" });
+    equal(spawn.calls.length, 2);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// The leaf guard reaches a Cursor leaf through a per-tree hooks file; it must be gone
+// before collect, and a hooks file the repo already had must come back byte-for-byte.
+function treeRun(dir, seen) {
+  const tree = { allowedRoots: [dir], providers: { cursor: { enabled: true, allowedRoots: [dir] } } };
+  const task = { ...normalized(), cwd: dir, originalCwd: dir };
+  const hooks = join(dir, ".cursor", "hooks.json");
+  const io = { env: {}, now: Date.now, spawn() {
+    seen.during = existsSync(hooks) ? readFileSync(hooks, "utf8") : null;
+    const child = new EventEmitter(); child.stdout = new EventEmitter(); child.stderr = new EventEmitter();
+    setTimeout(() => { child.stdout.emit("data", fixture("print", "stdout")); child.emit("close", 0); }, 0);
+    return child;
+  } };
+  return runTask(task, task.prompt, tree, io, null, {}, { resultsDir: join(dir, "run"), providerRegistry, runnerRegistry });
+}
+
+test("a Cursor leaf runs with a per-tree hooks file that is gone after the run", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cursor-hooks-"));
+  try {
+    const seen = {};
+    const result = await treeRun(dir, seen);
+    equal(result.ok, true, result.output);
+    match(JSON.parse(seen.during).hooks.beforeShellExecution[0].command, /cursor-hook.mjs/);
+    equal(existsSync(join(dir, ".cursor")), false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a tracked .cursor/hooks.json keeps its entries during the run and is restored byte-for-byte", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cursor-hooks-"));
+  try {
+    mkdirSync(join(dir, ".cursor"));
+    const original = '{ "version": 1, "hooks": { "beforeShellExecution": [ { "command": "./mine.sh" } ] } }\r\n';
+    writeFileSync(join(dir, ".cursor", "hooks.json"), original);
+    const seen = {};
+    await treeRun(dir, seen);
+    const during = JSON.parse(seen.during).hooks.beforeShellExecution.map((h) => h.command);
+    equal(during[0], "./mine.sh");
+    match(during[1], /cursor-hook.mjs/);
+    equal(readFileSync(join(dir, ".cursor", "hooks.json"), "utf8"), original);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
