@@ -17,7 +17,7 @@ Swarm runs work in headless provider sessions on models this session isn't using
 
 **Core principle:** the smarts live in the plan and the leaves; the plumbing has none. A manifest you could not defend line by line is a manifest you should not dispatch.
 
-Run via `swarm <subcommand>` on PATH. Subcommands include `models`, `usage [--provider X]`, `list`, `validate <manifest | name> [--args '<json>'] [--resolved]`, and `run <manifest | name> [--args '<json>'] [--force]`.
+Run via `swarm <subcommand>` on PATH. Subcommands include `models`, `usage [--provider X]`, `list`, `validate <manifest | name> [--args '<json>'] [--resolved]`, and `run <manifest | name> [--args '<json>'] [--force | --redo <id,...>]`.
 
 ## When to use
 
@@ -103,7 +103,7 @@ For a **saved (named) manifest**, the preview shown at the gate is the output of
 
 **A gate that was rejected, cancelled, dismissed, interrupted, or left unanswered is a NO.** Nothing runs — not a reduced "compromise" subset, not a quiet retry, not `--force` (that flag re-runs already-`ok` leaves on resume; it is not a consent instrument). Re-offer only when the user reopens the topic — "ok, where were we?" reopens the topic; it does not answer the question.
 
-**Carve-out — a resume is not a new spend.** Re-running an incomplete run against the **same** manifest does not need a fresh gate; the operator already consented to this work. **Mechanically a resume is a `claude --resume <sessionId>` per *incomplete* leaf** — each such leaf continues its own kept session in its kept worktree, context and partial work intact, so it **does not re-onboard**; and **every already-`ok` leaf is skipped, never re-run**. Cost is only the leaves that had not finished, from where they stopped — not the roster. (`--force` is the opposite — it resets the worktree, drops the sessions, and redoes every leaf cold; never reach for it to continue a run.) Route by how the leaf ended:
+**Carve-out — a resume is not a new spend.** Re-running an incomplete run against the **same** manifest does not need a fresh gate; the operator already consented to this work. **Mechanically a resume is a `claude --resume <sessionId>` per *incomplete* leaf** — each such leaf continues its own kept session in its kept worktree, context and partial work intact, so it **does not re-onboard**; and **every already-`ok` leaf is skipped, never re-run**. Cost is only the leaves that had not finished, from where they stopped — not the roster. (`--force` is the opposite — it resets the worktree, drops the sessions, and redoes every leaf cold; never reach for it to continue a run. `--redo <id,...>` redoes only the named leaves cold, plus everything downstream of them — that is new spend on those leaves, not a resume.) Route by how the leaf ended:
 - **Timed out** → re-run it. No gate. A timeout is self-diagnosing, and waiting on a confirmation with no decision content in it is how an unattended run stalls overnight.
 - **Failed with an error** → ONE automatic retry, then stop and ask. An error may be transient or structural; one retry is the cheapest way to tell them apart.
 - **Timed out a second time having committed nothing new** → stop and ask. Auto-resume at the same `timeoutMs` converges for a leaf that made progress and loops for one that did not; commits-since-last-attempt is the discriminator, not attempt count alone.

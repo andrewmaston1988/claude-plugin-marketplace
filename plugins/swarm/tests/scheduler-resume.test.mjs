@@ -4,7 +4,8 @@
 // scheduler cannot pass these.
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
-import { equal, ok } from "node:assert/strict";
+import { deepEqual, equal, ok } from "node:assert/strict";
+import { parseRedo } from "../src/cmd-run.mjs";
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -415,3 +416,50 @@ test("U2: a turn count in the field wins over a zero in the output text", async 
   }
 });
 
+
+test("R7: --redo re-runs the named leaf and its dependents, and skips everything else", async () => {
+  const dir = tmp();
+  try {
+    const p = plan(dir, [task("a"), task("b", { after: ["a"] }), task("c", { after: ["b"] }), task("d")]);
+    initResultsDir(p.resultsDir);
+    for (const id of ["a", "b", "c", "d"]) {
+      writeResult(p.resultsDir, id, priorAttempt(id, { ok: true, exit: 0, tokens: TURNS, sessionId: OLLAMA_SID, output: "done" }));
+    }
+    const spawn = fakeSpawnFactory(() => ({ output: "redone" }));
+    const r = await runPlan(p, CFG, makeIo(spawn), { redo: new Set(["b"]) });
+    const state = Object.fromEntries(r.summary.tasks.map((t) => [t.id, t.state]));
+    equal(spawn.calls.length, 2, JSON.stringify(state));
+    equal(state.a, "skipped");
+    equal(state.d, "skipped");
+    equal(state.b, "ok");
+    equal(state.c, "ok");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("R8: a redo leaf starts cold — its finished session is not resumed", async () => {
+  const dir = tmp();
+  try {
+    const p = plan(dir, [task("impl")]);
+    initResultsDir(p.resultsDir);
+    writeResult(p.resultsDir, "impl", priorAttempt("impl", { ok: true, exit: 0, tokens: TURNS, sessionId: OLLAMA_SID, output: "done" }));
+    appendRunLog(p.resultsDir, { ts: new Date().toISOString(), id: "impl", event: "session", sessionId: OLLAMA_SID, provider: "ollama", runner: "claude" });
+    const spawn = fakeSpawnFactory(() => ({ output: "redone" }));
+    await runPlan(p, CFG, makeIo(spawn), { redo: new Set(["impl"]) });
+    equal(spawn.calls.length, 1);
+    equal(resumeOf(spawn.calls[0]), null, argvOf(spawn.calls[0]));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("R9: --redo refuses unknown ids, a missing list and --force", () => {
+  const p = { tasks: [{ id: "find-a" }, { id: "verify-a" }] };
+  deepEqual([...parseRedo(["m.json", "--redo", "find-a,verify-a"], p, false)], ["find-a", "verify-a"]);
+  deepEqual([...parseRedo(["m.json", "--redo", "find-a", "--redo", "verify-a"], p, false)], ["find-a", "verify-a"]);
+  equal(parseRedo(["m.json", "--redo", "nope"], p, false), null);
+  equal(parseRedo(["m.json", "--redo"], p, false), null);
+  equal(parseRedo(["m.json", "--redo", "find-a"], p, true), null);
+  equal(parseRedo(["m.json"], p, false).size, 0);
+});

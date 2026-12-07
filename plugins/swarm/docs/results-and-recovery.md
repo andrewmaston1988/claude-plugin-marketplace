@@ -90,6 +90,9 @@ than `quietWarnSecs` (default 60) shows `⚠ quiet Ns` instead.
   preflight or the exhausted-usage check, even when its definition changed. If it re-runs
   and ends `quota` or `rate-limited`, it keeps its `ok` result (run.log `kept-ok-on-quota`)
   and does not switch to its `fallbackModel`. `--force` redoes it cold as before.
+- `--redo <id>[,<id>...]` (repeatable) redoes only the named leaves cold — no session resume,
+  no kept-ok result — and every task downstream of them; all other `ok` work is reused. An id
+  the manifest does not have, or `--redo` with `--force`, is refused before anything runs.
 - In WSL mode a task's paths sit under a snapshot cut fresh on every dispatch. The key
   ignores that snapshot's id, so a resume reuses finished leaves. A result keyed before
   this change still matches.

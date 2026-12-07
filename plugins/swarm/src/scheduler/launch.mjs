@@ -96,8 +96,8 @@ export function createLaunch(ctx) {
       if (task.isDigest && plan.digest?.report) mkdirSync(digestScratchPath(plan.resultsDir), { recursive: true });
 
       // Resume a previously-failed leaf in place: an id rides to its own provider, past a turn.
-      const prior = ctx.force ? null : readResult(plan.resultsDir, task.id);
-      const recorded = ctx.recordedSessions.get(task.id);
+      const prior = ctx.cold(task.id) ? null : readResult(plan.resultsDir, task.id);
+      const recorded = ctx.cold(task.id) ? null : ctx.recordedSessions.get(task.id);
       const resumeProvider = task.provider || prior?.provider || recorded?.provider;
       const minted = prior?.sessionId ? prior : recorded;
       const declined = minted?.provider && resumeProvider && minted.provider !== resumeProvider ? "provider-changed"
@@ -335,7 +335,7 @@ export function createLaunch(ctx) {
       }
 
       // A finished leaf that ran out of usage keeps its ok result, with no fallback spent redoing it.
-      if (keepPriorOnQuota({ prior, st, force: ctx.force })) {
+      if (keepPriorOnQuota({ prior, st, force: ctx.cold(task.id) })) {
         appendRunLog(plan.resultsDir, { ts: new Date().toISOString(), event: "kept-ok-on-quota", id: task.id, state: st });
         if (task.isDigest) ctx.digestPath = writeDigestMd(plan.resultsDir, prior.output);
         ctx.record(task, "ok", r.durationMs, r.tokens);
@@ -437,7 +437,7 @@ export function createLaunch(ctx) {
               current.provider !== "claude" || !quotaFamily || quotaFamily === familyOf(t.model)
             );
             if (sameScope) {
-              ctx.record(t, !ctx.force && priorOk(plan.resultsDir, t.id) ? "ok" : "quota");
+              ctx.record(t, !ctx.cold(t.id) && priorOk(plan.resultsDir, t.id) ? "ok" : "quota");
             }
           }
         }
