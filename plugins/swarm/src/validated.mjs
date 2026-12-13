@@ -1,7 +1,9 @@
-// The dispatch gate's marker store: `run` refuses a manifest unless `validate`
-// has passed on the very bytes and args it is being given.
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// The confirm token store: `validate` issues a one-shot token for the exact bytes and
+// args it checked, and `run` must present it back to dispatch. The token lives under the
+// swarm home keyed by the same hash that covers the bytes, so a preview replaces the
+// previous token for those bytes and a successful confirm consumes it.
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { swarmHome } from "./config.mjs";
 import { canonicalize } from "./manifest.mjs";
@@ -10,7 +12,7 @@ function validatedDir(env = process.env) {
   return join(swarmHome(env), "validated");
 }
 
-function validationMarkerPath(key, env = process.env) {
+function tokenPath(key, env = process.env) {
   return join(validatedDir(env), key);
 }
 
@@ -31,31 +33,51 @@ export function validationKey(files, args = null) {
   return h.digest("hex");
 }
 
-export function isValidated(key, env = process.env) {
-  return existsSync(validationMarkerPath(key, env));
+// 12 hex chars (48 bits) is enough to stop a stale or guessed token being replayed by
+// accident; it is not a secret, the store file itself is the gate.
+function mintToken() {
+  return randomBytes(6).toString("hex");
 }
 
-// `validate`'s success path. Returns 0 so the verb can `return markValidated(...)`
-// and the write cannot be dropped from a later edit to cmdValidate's tail.
-export function markValidated(plan, args) {
-  const key = validationKey(plan.manifestFiles, args);
-  mkdirSync(validatedDir(), { recursive: true });
-  writeFileSync(validationMarkerPath(key), JSON.stringify({ validatedAt: new Date().toISOString() }) + "\n");
-  return 0;
+// Written tmp-then-rename so a reader never sees a half-written token, and a crash
+// mid-preview leaves the previous token intact rather than a truncated file.
+function writeAtomic(path, text) {
+  mkdirSync(join(path, ".."), { recursive: true });
+  const tmp = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  writeFileSync(tmp, text);
+  renameSync(tmp, path);
 }
 
-// A refused re-validate's revocation: the marker is per bytes+args, so removing
-// it makes these bytes unvalidated again. Absent is not an error.
-export function clearValidated(plan, args) {
-  rmSync(validationMarkerPath(validationKey(plan.manifestFiles, args)), { force: true });
+// The preview path. The caller owns the key (cmd-run uses SWARM_CONFIRM_KEY under WSL, the
+// engine's own validationKey otherwise). Each preview overwrites the token for that key,
+// so only the most recent preview's token can confirm.
+export function issueToken(key, env = process.env) {
+  const token = mintToken();
+  writeAtomic(tokenPath(key, env), JSON.stringify({ token, issuedAt: new Date().toISOString() }) + "\n");
+  return token;
 }
 
-// The refusal `run` prints when the marker is missing, or null when it is there.
-// The key that decides and the line that teaches live together: a run refused
-// here must name the exact command — args included — that would have covered it.
-export function unvalidatedRefusal(plan, args, ref) {
-  if (isValidated(validationKey(plan.manifestFiles, args))) return null;
-  // POSIX single-quote escaping, so an apostrophe in an args value survives the paste.
+// The confirm path. True only when the presented token matches the stored one; a
+// successful match consumes it, so the same confirm cannot dispatch twice. A mismatch
+// leaves the stored token in place.
+export function consumeToken(key, token, env = process.env) {
+  const path = tokenPath(key, env);
+  if (!existsSync(path)) return false;
+  let stored;
+  try {
+    stored = JSON.parse(readFileSync(path, "utf8")).token;
+  } catch {
+    return false;
+  }
+  if (typeof token !== "string" || token !== stored) return false;
+  rmSync(path, { force: true });
+  return true;
+}
+
+// The line `run` prints after a preview. Args are included so the pasted command
+// re-derives the same key. POSIX single-quote escaping, so an apostrophe in an args
+// value survives the paste.
+export function confirmLine(ref, args, token) {
   const shown = args ? `${ref} --args '${JSON.stringify(args).replace(/'/g, "'\\''")}'` : ref;
-  return `swarm: ${shown} has not been validated as written — run \`swarm validate ${shown}\` and read what it prints (the seats block, when grading is on), then run again.`;
+  return `confirm: swarm run ${shown} --confirm ${token}`;
 }
