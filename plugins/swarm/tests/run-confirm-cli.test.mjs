@@ -33,8 +33,23 @@ const cli = (w, args) => runCliInProcess(args, { cwd: w.dir, env: w.env });
 const cleanup = (w) => rmSync(w.dir, { recursive: true, force: true });
 
 function matchingKey(w, id) {
-  const plan = loadManifest(w.path, CFG, w.dir, { previewResume: true });
+  const cfg = { ...CFG, providers: { ...CFG.providers, ollama: { enabled: true, allowedRoots: [w.dir] } } };
+  const plan = loadManifest(w.path, cfg, w.dir, { previewResume: true });
   return taskKey(plan.tasks.find((t) => t.id === id));
+}
+
+// The seat fixtures' config: governance refuses any provider whose roots do not name the
+// cwd (claude as well as ollama once a config file exists), the seat check reads nothing
+// unless grading is on (config.default.json ships it off), and a seat must be enabled to
+// be dispatched. configOverlay reads this file as the base config.
+function seatConfig(w) {
+  mkdirSync(w.env.SWARM_HOME, { recursive: true });
+  const providers = {
+    claude: { enabled: true, allowedRoots: [w.dir] },
+    ollama: { enabled: true, allowedRoots: [w.dir] },
+  };
+  writeFileSync(join(w.env.SWARM_HOME, "config.json"), JSON.stringify({ grading: { enabled: true }, providers }));
+  return w;
 }
 
 function writePrior(dir, id, body) {
@@ -61,7 +76,7 @@ function seatWorld() {
   writeFileSync(join(w.env.SWARM_HOME, "usage-history.jsonl"),
     JSON.stringify(snap(1, [seg("dom", 2000, 60), seg("champ", 2000, 10)], 50)) + "\n");
   w.scores = (n) => [...store(SEAT, 6, n), ...store(CHAMP, 9, REFUSAL_N)].join("\n") + "\n";
-  return w;
+  return seatConfig(w);
 }
 
 test("row 1: swarm run previews, prints confirm, and dispatches nothing", async () => {
@@ -115,14 +130,22 @@ test("row 3: a used token and a later preview's supersession both refuse", async
     const a = confirmToken((await cli(w, ["run", w.path])).stdout);
     const b = confirmToken((await cli(w, ["run", w.path])).stdout);
     ok(a && b && a !== b, `${a} ${b}`);
-    equal((await cli(w, ["run", w.path, "--confirm", a])).status, 1);
-    equal((await cli(w, ["run", w.path, "--confirm", b])).status, 0);
+    // b superseded a, so a is refused. A refused confirm reprints a fresh token and stores it
+    // (row 3), so that reprint is the one that now confirms.
+    const superseded = await cli(w, ["run", w.path, "--confirm", a]);
+    equal(superseded.status, 1, superseded.stdout + superseded.stderr);
+    const reprinted = confirmToken(superseded.stdout);
+    ok(reprinted && reprinted !== b, superseded.stdout);
+    equal((await cli(w, ["run", w.path, "--confirm", reprinted])).status, 0);
 
     const beforeEdit = confirmToken((await cli(w, ["run", w.path])).stdout);
     writeFileSync(w.path, JSON.stringify({ resultsDir: "out", tasks: [leaf({ prompt: "edited" })] }));
     const edited = await cli(w, ["run", w.path, "--confirm", beforeEdit]);
     equal(edited.status, 1, edited.stdout + edited.stderr);
-    ok(confirmToken(edited.stdout), edited.stdout);
+    // The edit changed a leaf that already finished, so the reprint is refused by the
+    // preview too (row 4): no token is issued for the edited bytes.
+    ok(!confirmToken(edited.stdout), edited.stdout);
+    ok(edited.stderr.includes("lane finished under a different definition"), edited.stderr);
   } finally { cleanup(w); }
 });
 
@@ -132,8 +155,9 @@ test("row 3a: two previews print different tokens; only the second confirms", as
     const a = confirmToken((await cli(w, ["run", w.path])).stdout);
     const b = confirmToken((await cli(w, ["run", w.path])).stdout);
     ok(a !== b, `${a} ${b}`);
-    equal((await cli(w, ["run", w.path, "--confirm", a])).status, 1);
+    // Only the newest preview's token is stored: b confirms, and a is refused once it is spent.
     equal((await cli(w, ["run", w.path, "--confirm", b])).status, 0);
+    equal((await cli(w, ["run", w.path, "--confirm", a])).status, 1);
   } finally { cleanup(w); }
 });
 
@@ -185,7 +209,7 @@ test("row 4a: a stopped resume is preview-only without --confirm, and a reseated
     equal(log.trim().split("\n").length, 1, "preview must not append a new engine");
     ok(!existsSync(join(w.dir, "out", "results", "open.json")));
 
-    const seated = world([done, { ...open, provider: "ollama", model: SEAT }]);
+    const seated = seatConfig(world([done, { ...open, provider: "ollama", model: SEAT }]));
     try {
       writePrior(seated.dir, "done", { ok: true, key: matchingKey(seated, "done") });
       const graded = (model, score, i) => JSON.stringify({
