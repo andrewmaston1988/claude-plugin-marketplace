@@ -12,6 +12,8 @@ sessions.json
 bridge.pid
 pipeline.db
 sessions/
+# Local npm settings; may carry a registry token.
+/.npmrc
 
 # Editor
 .vscode/
