@@ -136,10 +136,10 @@ function leaks(outputs, provider) {
 test("control: with every provider enabled the seeds ARE read — each provider shows up on some surface", () => {
   const { outputs } = scan(IDS);
   for (const id of IDS) ok(leaks(outputs, id).length > 0, `${id} seeded and enabled, but nothing printed names it — the scan below would be vacuous`);
-  for (const key of ["hook SessionStart", "hook UserPromptSubmit", "swarm validate plan.json"]) {
+  for (const key of ["hook SessionStart", "hook UserPromptSubmit", "swarm run plan.json"]) {
     ok(outputs[key].trim().length > 0, `${key} printed nothing — a silent surface proves nothing`);
   }
-  ok(outputs["swarm validate plan.json"].includes("seats:"), "no seats block — the validate leg of the scan would be vacuous");
+  ok(outputs["swarm run plan.json"].includes("seats:"), "no seats block — the validate leg of the scan would be vacuous");
 });
 
 const CASES = [
@@ -153,7 +153,7 @@ const CASES = [
 for (const { name, enabled } of CASES) {
   test(`transcript scan, ${name}: nothing printed names a disabled provider`, () => {
     const { outputs, urls } = scan(enabled);
-    ok(outputs["swarm validate plan.json"].includes("seats:"), "no seats block — the validate leg is vacuous");
+    ok(outputs["swarm run plan.json"].includes("seats:"), "no seats block — the validate leg is vacuous");
     const found = IDS.filter((id) => !enabled.includes(id)).flatMap((id) => leaks(outputs, id).map((l) => `[${id}] ${l}`));
     equal(found.length, 0, `disabled providers named:\n${found.join("\n")}`);
     const vendors = { codex: /openai\.com/, claude: /anthropic\.com|claude\.com/, ollama: /ollama\.com|11434/ };
