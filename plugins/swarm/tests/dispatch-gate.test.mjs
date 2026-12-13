@@ -11,6 +11,7 @@ import { shouldAck, ackTargets } from "../hooks/skill-ack.mjs";
 // Each case below pins a violation observed on 2026-07-12 (long-night P5 review).
 
 const RUN = 'node "C:/p/swarm/scripts/swarm.mjs" run p5-review';
+const CONFIRM = `${RUN} --confirm abc123`;
 
 test("gate ignores the free subcommands — they spend nothing", () => {
   for (const command of [
@@ -58,15 +59,31 @@ test("gate BLOCKS a decorated dispatch and names the offence", () => {
 });
 
 // A foreground dispatch buries the live frames in a tool result — same harm as a pipe.
-test("gate BLOCKS a foreground dispatch even with a marker", () => {
-  const r = gateDispatch({ command: RUN, runInBackground: false, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true });
+test("gate BLOCKS a foreground confirm even with a marker", () => {
+  const r = gateDispatch({ command: CONFIRM, runInBackground: false, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true });
   equal(r.block, true);
   ok(/run_in_background/.test(r.reason), r.reason);
 });
 
+
+test("row 3c: foreground preview passes and keeps the skill marker", () => {
+  const r = gateDispatch({ command: RUN, runInBackground: false, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true });
+  equal(r.block, false);
+  equal(r.consumeMarker, false);
+});
+
+test("row 3c: foreground confirm is blocked and background confirm consumes the marker", () => {
+  const foreground = gateDispatch({ command: CONFIRM, runInBackground: false, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true });
+  equal(foreground.block, true);
+  ok(/run_in_background/.test(foreground.reason), foreground.reason);
+  const background = gateDispatch({ command: CONFIRM, runInBackground: true, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true });
+  equal(background.block, false);
+  equal(background.consumeMarker, true);
+});
+
 // The happy path must actually pass, or the gate is just a wall.
-test("gate PASSES a bare backgrounded dispatch with all three markers, and consumes only the swarm marker", () => {
-  const r = gateDispatch({ command: RUN, runInBackground: true, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true });
+test("gate PASSES a bare backgrounded confirm with all three markers, and consumes only the swarm marker", () => {
+  const r = gateDispatch({ command: CONFIRM, runInBackground: true, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true });
   equal(r.block, false);
   equal(r.consumeMarker, true, "one skill invocation authorises one dispatch");
 });
@@ -74,8 +91,8 @@ test("gate PASSES a bare backgrounded dispatch with all three markers, and consu
 // Under standing mode (swarm.always) the swarm skill is invoked once and stays
 // invoked: re-reading ~10k tokens of skill before every dispatch buys nothing, and
 // consuming the marker forces exactly that.
-test("standing mode KEEPS the swarm marker after a passing dispatch", () => {
-  const r = gateDispatch({ command: RUN, runInBackground: true, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true, standingMode: true });
+test("standing mode KEEPS the swarm marker after a passing confirm", () => {
+  const r = gateDispatch({ command: CONFIRM, runInBackground: true, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true, standingMode: true });
   equal(r.block, false);
   equal(r.consumeMarker, false, "standing mode must not consume the marker");
 });
@@ -83,7 +100,7 @@ test("standing mode KEEPS the swarm marker after a passing dispatch", () => {
 // Standing off or absent is unchanged: one invocation authorises one dispatch.
 test("with standing mode off or absent the marker is consumed per dispatch", () => {
   for (const standingMode of [false, undefined]) {
-    const r = gateDispatch({ command: RUN, runInBackground: true, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true, standingMode });
+    const r = gateDispatch({ command: CONFIRM, runInBackground: true, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true, standingMode });
     equal(r.block, false, `standingMode=${standingMode}`);
     equal(r.consumeMarker, true, `standingMode=${standingMode}`);
   }
@@ -94,7 +111,7 @@ test("with standing mode off or absent the marker is consumed per dispatch", () 
 test("a blocked dispatch never consumes the marker", () => {
   for (const args of [
     { command: `${RUN} | tail -5`, runInBackground: true, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true },
-    { command: RUN, runInBackground: false, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true },
+    { command: CONFIRM, runInBackground: false, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true },
     { command: RUN, runInBackground: true, markerExists: false, groupingMarkerExists: true, shapeMarkerExists: true },
   ]) {
     const r = gateDispatch(args);

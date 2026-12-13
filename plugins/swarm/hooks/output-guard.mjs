@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// PreToolUse hook on Bash and PowerShell: deny a PIPED `swarm validate` or `swarm perf` —
+// PreToolUse hook on Bash and PowerShell: deny a PIPED `swarm run` or `swarm perf` —
 // they print the seating record, and a filter can hide the one line that matters.
 // A redirect is allowed; quoted spans are blanked first so a mention is no match.
 // Silent inside a swarm leaf. Fail-open everywhere.
@@ -8,9 +8,9 @@ import { pathToFileURL } from "node:url";
 import { swarmSubcommandRe } from "./swarm-command.mjs";
 
 const DENY_REASON =
-  "swarm validate/perf output is the seating record — run it bare and read all of it; to keep it, redirect to a file (> out.txt) and Read the file whole";
+  "swarm run/perf output is the seating record — run it bare and read all of it; to keep it, redirect to a file (> out.txt) and Read the file whole";
 
-const GUARDED = ["validate", "perf"];
+const GUARDED = ["run", "perf"];
 
 // Replace every quoted span with spaces, keeping indices. Here-strings are matched
 // first: their `@'` / `@"` opener would otherwise read as an empty single/double quote
