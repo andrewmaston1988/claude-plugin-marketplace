@@ -139,13 +139,14 @@ test("row 3: a used token and a later preview's supersession both refuse", async
     equal((await cli(w, ["run", w.path, "--confirm", reprinted])).status, 0);
 
     const beforeEdit = confirmToken((await cli(w, ["run", w.path])).stdout);
-    writeFileSync(w.path, JSON.stringify({ resultsDir: "out", tasks: [leaf({ prompt: "edited" })] }));
+    // Add a task rather than touch "lane": lane already finished, so changing its definition
+    // would be a row 4 refusal and no fresh token. This edit stays a stale-bytes case only.
+    writeFileSync(w.path, JSON.stringify({ resultsDir: "out", tasks: [leaf(), leaf({ id: "extra" })] }));
     const edited = await cli(w, ["run", w.path, "--confirm", beforeEdit]);
     equal(edited.status, 1, edited.stdout + edited.stderr);
-    // The edit changed a leaf that already finished, so the reprint is refused by the
-    // preview too (row 4): no token is issued for the edited bytes.
-    ok(!confirmToken(edited.stdout), edited.stdout);
-    ok(edited.stderr.includes("lane finished under a different definition"), edited.stderr);
+    const fresh = confirmToken(edited.stdout);
+    ok(fresh && fresh !== beforeEdit, edited.stdout);
+    equal((await cli(w, ["run", w.path, "--confirm", fresh])).status, 0);
   } finally { cleanup(w); }
 });
 
