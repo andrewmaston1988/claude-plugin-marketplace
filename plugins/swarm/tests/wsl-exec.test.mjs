@@ -84,7 +84,9 @@ test("a run's wsl.json holds its path map, snapshot and host while the engine st
   `;
   writeWslRecord(f.resultsDir, { host: "earlier", pathMap: [], pushed: { "swarm/x/leaf": "abc" }, failures: [] });
 
-  const { code, lines } = await call(f, { cmd: "run", argv: ["m.json"], stub });
+  // Only a confirmed run records a start; a preview dispatches nothing.
+  const token = issueToken(validationKey([join(f.logical, "m.json")]));
+  const { code, lines } = await call(f, { cmd: "run", argv: ["m.json", "--confirm", token], stub });
 
   equal(code, 0, JSON.stringify(lines));
   ok(text(lines, "out").includes("read snapshot record"));

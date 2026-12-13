@@ -297,6 +297,8 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
     // under SWARM_CONFIRM_KEY, and a confirm is consumed here against the original files.
     delete env.SWARM_CONFIRM_KEY;
     delete env.SWARM_CONFIRMED;
+    // A preview prints `resultsDir:` too, but dispatches nothing — no run start to record.
+    const confirming = argv.includes("--confirm");
     if (cmd === "run" && manifests) {
       const key = validationKey(manifests.original.manifestFiles, args ?? null);
       if (!argv.includes("--confirm")) env.SWARM_CONFIRM_KEY = key;
@@ -320,9 +322,9 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
         if (s === "out") {
           const dir = RESULTS_DIR_LINE.exec(line)?.[1];
           engineResultsDir ??= dir ?? null;
-          if (cmd === "run" && started === null) started = recordRunStart(dir, entries, paths, say);
+          if (cmd === "run" && confirming && started === null) started = recordRunStart(dir, entries, paths, say);
         } else if (refusedForLiveEngine(line)) liveEngineRefused = true;
-        if (s === "out" && cmd === "validate" && argv.includes("--resolved")) {
+        if (s === "out" && cmd === "run" && argv.includes("--resolved")) {
           if (collectingResolved) { resolved.push(line); return; }
           if (line === "resolved manifest:") collectingResolved = true;
         }
