@@ -40,7 +40,10 @@ function world() {
   return { dir, home, manifest, badManifest, env: { SWARM_HOME: home } };
 }
 
-const shape = (r) => ({ status: r.status, stdout: r.stdout, stderr: r.stderr });
+// A preview mints a fresh confirm token on every call, so the two paths can never print the
+// same one. Only the token is blanked; any other byte that differs still fails the row.
+const TOKEN = /--confirm [0-9a-f]{12}\b/g;
+const shape = (r) => ({ status: r.status, stdout: r.stdout.replace(TOKEN, "--confirm <token>"), stderr: r.stderr });
 
 test("C1: in-process and spawned return equal status/stdout/stderr", async () => {
   const w = world();
