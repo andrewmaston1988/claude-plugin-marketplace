@@ -107,7 +107,9 @@ test("resume: a crashed engine's claim is cleared by the next run, with no manua
     writeFileSync(join(out, "engine.lock"), `${new Date().toISOString()} 999999\n`);
     rmSync(join(out, "heartbeat"), { force: true });
 
-    const r2 = runCli(["run", manifest], { cwd: dir, env });
+    // Preview then confirm: only the confirm claims the dir, so a bare preview would
+    // leave the dead owner's lock untouched and prove nothing about the takeover.
+    const r2 = runValidated(["run", manifest], { cwd: dir, env });
     equal(r2.status, 0, `a dead owner's claim must not refuse the resume: ${r2.stdout}${r2.stderr}`);
     ok(!/already has a live engine/.test(r2.stderr), r2.stderr);
     equal(existsSync(join(out, "engine.lock")), false, "the takeover must release on exit too");
