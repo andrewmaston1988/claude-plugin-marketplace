@@ -62,6 +62,12 @@ export const readReaskText = (path) =>
 
 export const FILE_REASK_CLOSING = "Your reply is not read — the file is.";
 
+// The edit-in-place form of `submissionReceivedText`, for a leaf that can write its own tree.
+export const submissionEditText = (path, rejectedBy) =>
+  `Your previous submission was received and matched the schema; it is saved at: ${path}\n` +
+  `It was rejected by ${rejectedBy}. Fix it by editing that file in place — do not start over. ` +
+  "You may write this one file even if the task says not to write files. Do not commit it.";
+
 export const submissionReceivedText = (path, rejectedBy) =>
   `Your previous submission was received and matched the schema; it is saved at: ${path}\n` +
   `It was rejected by ${rejectedBy}. Re-submit it with that corrected — do not start over.`;
