@@ -136,7 +136,7 @@ score is shrunk toward that average by the aged evidence, not the raw count: a m
 40 grades, all from three months ago, counts as thin. `n` and `mean` stay raw. `last` says
 why a `wtd` sank. The fade works both ways: a stale low score rises toward the average,
 never past it. The `prior` line under each table is the mean of every model's decayed mean,
-one vote per model. `swarm validate`'s seat gates still count raw rows, so a refusal there
+one vote per model. `swarm run`'s seat gates still count raw rows, so a refusal there
 can start or stop as grades age, with no new grade written.
 
 **Superseded models are hidden** from every ranked table: the default view, each aspect
@@ -154,9 +154,9 @@ a shown row can read `dom <model>` naming a hidden one.
 `swarm scores backfill-realmodel [--dry-run]` rewrites rows stored under an alias name to
 the real model name, read from the transcripts.
 
-### What `validate` does with the scores
+### What `run` does with the scores
 
-When grading is on, **`swarm validate`** prints the record it uses to choose each model:
+When grading is on, **`swarm run`** prints the record it uses to choose each model:
 
 - a `seats:` block for each model in the manifest, with its leaf ids, scores, cost band and
   seatable-frontier verdict (whether it is on the frontier of models worth using)
@@ -170,20 +170,19 @@ says why. When the manifest uses no launchable model with fewer than 20 graded r
 `gap seat available:` line names the strongest candidate. Try it on one bounded leaf; a
 grade from fewer than 20 rows is not a verdict.
 
-**`validate` refuses a dominated model.** That is a model with an overall record of at least
+**`run` refuses a dominated model.** That is a model with an overall record of at least
 40 rows that some other model this machine can launch, over canon, beats on both quality
 and cost. You can override this by giving the task
 `"seatReason": "<why this seat>"` (`digest.seatReason` for the digest). `dominated by`
 therefore only ever names a model you can launch, and a single column's count never
-decides it: the verdict comes from the overall record. When `validate` exits 1 it writes no
-validated marker, so `run` refuses the same bytes.
+decides it: the verdict comes from the overall record.
 
-**Read `validate` and `perf` output in full.** It IS the record your choice of model rests
+**Read `run` and `perf` output in full.** It IS the record your choice of model rests
 on, so it **MUST NOT** be piped through `grep`, `head`, `tail`, `Select-String` or any
 other filter. To keep it, redirect it to a file with `> out.txt` and read the whole file. A
 PreToolUse hook blocks the pipe, and the output itself warns you first.
 
-**Context fit.** `swarm validate` refuses a model when the leaf's `mustRead` files (bytes/4,
+**Context fit.** `swarm run` refuses a model when the leaf's `mustRead` files (bytes/4,
 plus the prompt) would take more than 50% of that model's declared `contextLength`. The
 other half is kept for tool framing, output and a schema re-ask.
 
@@ -192,7 +191,7 @@ other half is kept for tool framing, output and a schema re-ask.
 - A `:cloud` model runs through the claude CLI, so its window is the CLI default (200k)
   unless the task sets `"contextWindow": "1m"`.
 - A model whose list entry gives no `contextLength` is not checked. When its `mustRead`
-  estimate is at least 100k tokens, `validate` warns with the model and the estimate, but
+  estimate is at least 100k tokens, `run` warns with the model and the estimate, but
   never refuses it.
 - When some reads can't be sized (a `{{resultPath:…}}` entry, or a worktree leaf whose tree
   is only cut at dispatch), the estimate prints as a `≥` minimum. A task with nothing that

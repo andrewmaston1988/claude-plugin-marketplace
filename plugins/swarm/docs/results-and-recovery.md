@@ -83,13 +83,16 @@ than `quietWarnSecs` (default 60) shows `⚠ quiet Ns` instead.
 **Failures and resume.**
 
 - A failed task blocks its dependents, but independent branches carry on.
-- Running `run` again resumes: `ok` work is skipped and `rate-limited` work retries.
+- Running `run` again resumes (preview, then `--confirm`): `ok` work is skipped and
+  `rate-limited` work retries.
 - A Claude leaf that runs out of StructuredOutput retries is recorded as `failed`. It gets
   no retry within the run and no switch to its `fallbackModel`.
 - A leaf whose saved result is `ok` has finished. On resume it never feeds its provider's
-  preflight or the exhausted-usage check, even when its definition changed. If it re-runs
-  and ends `quota` or `rate-limited`, it keeps its `ok` result (run.log `kept-ok-on-quota`)
-  and does not switch to its `fallbackModel`. `--force` redoes it cold as before.
+  preflight or the exhausted-usage check. If its definition changed, `run` refuses — no
+  `--force` or `--redo` past it. `swarm ask` for a wrong answer; a new `resultsDir` or
+  renamed manifest for a new definition. If an unchanged finished leaf re-runs and ends
+  `quota` or `rate-limited`, it keeps its `ok` result (run.log `kept-ok-on-quota`) and does
+  not switch to its `fallbackModel`. `--force` redoes an unchanged finished leaf cold.
 - `--redo <id>[,<id>...]` (repeatable) redoes only the named leaves cold — no session resume,
   no kept-ok result — and every task downstream of them; all other `ok` work is reused. An id
   the manifest does not have, or `--redo` with `--force`, is refused before anything runs.

@@ -27,33 +27,31 @@ In a session, the **swarm** skill does all of this for you:
 2. It shows the manifest in an `AskUserQuestion` box. That preview is your approval: every
    model and leaf is visible before anything runs. With `swarm.always` on, it states the
    manifest and runs it.
-3. It runs the manifest in the background.
+3. It runs the manifest in the background (`swarm run … --confirm …`).
 4. It reads only `digest.md` when the run finishes.
 
 By hand:
 
 ```bash
-swarm validate <plan.json | name> [--args '<json>'] [--resolved]
-swarm run <plan.json | name> [--args '<json>'] [--force | --redo <id,...>]
+swarm run <plan.json | name> [--args '<json>'] [--resolved]
+swarm run <plan.json | name> [--args '<json>'] --confirm <token> [--force | --redo <id,...>]
 ```
 
-`validate` checks:
-
-- ids, dependencies and template references
-- governance roots
-- effort pairs and context fit
-- `forEach`/`when`/`compute` shapes and expressions
-
-`run` refuses unless `validate` passed on the same bytes and the same args. The markers for
-this are kept in `~/.swarm/validated/`.
+`swarm run` (no `--confirm`) checks ids, dependencies, template refs, governance roots,
+effort pairs, context fit, and `forEach`/`when`/`compute` shapes; prints the preview plus a
+`confirm:` line; and dispatches nothing. Run it in the foreground and read it whole, never
+piped. `--confirm <token>` re-checks and dispatches. Every preview issues a new token; only
+the latest confirms. A resume is the same two calls. A finished leaf whose definition
+changed is refused — no `--force`/`--redo` past it (`swarm ask` for a wrong answer; a new
+`resultsDir` or renamed manifest for a new definition).
 
 **Saved manifests.** A bare name is looked up first in `<cwd>/.swarm/manifests/<name>.json`,
 then in `~/.swarm/manifests/`, and swarm always tells you which file it used. `swarm list`
 shows the saved manifests.
 
-**Args.** `--args` fills `{{args.*}}` placeholders. `validate --resolved` prints the
-filled-in document as the approval preview. Each distinct args value gets its own results
-dir, named by a fingerprint of the args.
+**Args.** `--args` fills `{{args.*}}` placeholders. `run --resolved` prints the filled-in
+document as the approval preview. Each distinct args value gets its own results dir, named
+by a fingerprint of the args.
 
 ## Example manifest
 
@@ -91,7 +89,7 @@ dir, named by a fingerprint of the args.
 
 Some glue between agent calls never needed a model. These steps handle it without turning
 the manifest into a programming language. Every leaf can still be listed at approval time:
-`validate` prints the worst-case leaf count.
+`run` prints the worst-case leaf count.
 
 ```json
 { "tasks": [
@@ -188,7 +186,7 @@ actually ran is merged, in index order:
 The branches belong to `fix[0]`…`fix[n-1]`, not to `fix` itself. `from: ["fix"]` means those
 copies' branches, in the same way `{{result:fix}}` means their outputs. A capped or empty
 source array, or a failed copy, behaves exactly as it does when you list `from` by hand.
-`validate`'s preview reuses the `forEach`'s own cap: `join ≤ 30 branches (fix forEach)`.
+`run`'s preview reuses the `forEach`'s own cap: `join ≤ 30 branches (fix forEach)`.
 
 ### Where a leaf runs
 
@@ -227,7 +225,7 @@ When the same model id exists under more than one provider, you must use the lab
 includes the provider.
 
 **Removed shorthand names.** `haiku`, `sonnet`, `opus` and `fable` no longer work anywhere;
-they are not just refused. They count as unknown models: `validate` fails them and lists
+they are not just refused. They count as unknown models: `run` fails them and lists
 that provider's closest catalog ids, so one fix corrects a manifest, a config seat or a
 `swarm.always` default that still uses one. Grade rows stored under those names stay as they
 are until `swarm scores backfill-realmodel` rewrites them.
@@ -245,7 +243,7 @@ are until `swarm scores backfill-realmodel` rewrites them.
 - Claude's entry is rebuilt whenever the catalog it was read from changes.
 - Each network provider refreshes every 12 hours.
 
-`validate`, `run`, `cost`, `grade` and the dashboard's Cost screen all read the stored list
+`run`, `cost`, `grade` and the dashboard's Cost screen all read the stored list
 and never wait for a refresh. The dashboard starts a refresh from its own Cost requests.
 `swarm models` is the one command that forces a refresh, and it is also how the first run
 fills in the network providers. One consequence: a model released between refreshes can't
