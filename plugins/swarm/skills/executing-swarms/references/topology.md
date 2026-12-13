@@ -37,7 +37,7 @@ This is one mechanism instead of two, and it is why the old `isolation.from` gua
 ## A task only owns a branch if it COMMITS
 
 A leaf that changes no files has its worktree reaped, and `from` naming it fails at runtime with
-`cannot resolve base`. `validate` rejects the provable case — a source with no write tools at
+`cannot resolve base`. `run` rejects the provable case — a source with no write tools at
 all. It cannot catch a reviewer holding `Bash` to run a test suite: that reads as write-capable
 but still commits nothing. **Judge by what the task DOES, not by its tool list.** If a task
 exists to report rather than to change code, it is never a `from` target — and a consolidator
@@ -99,7 +99,7 @@ markers with the node `ok` — it stops the merge there, and the clones after it
   no-change clone's branch survives `collect()` until the merge — same reasoning as "An
   `integrate.from` source is the exception" above.
 
-`validate`'s preview line names the fan-in's cap: `join-fixes ≤ 30 branches (fix-sites forEach)`.
+`run`'s preview line names the fan-in's cap: `join-fixes ≤ 30 branches (fix-sites forEach)`.
 
 ## Worktree names do not carry across manifests
 
@@ -111,7 +111,7 @@ commits HEAD does not have, so a previous run's phases cannot be silently discar
 
 ## How a verifier link works
 
-Set `"role": "verifier"` on a reporting leaf so `swarm validate` enforces the verifier
+Set `"role": "verifier"` on a reporting leaf so `swarm run` enforces the verifier
 contract: it cannot hold `Edit`, `Write` or `NotebookEdit`, and it cannot name a `workspace`
 that a writer also occupies — including the tree a writer derives from its own id. `Bash` is
 allowed for inspecting commits, and a verifier holding it runs in its own private tree; a
@@ -129,7 +129,7 @@ a writer's is — it is the one `workspace` the contract allows, because no writ
 ```
 
 `into` is the verifier's workspace and `from` is the task whose commits it must see. List the
-seed in `after` too: `validate` refuses a verifier that may run before its tree is seeded.
+seed in `after` too: `run` refuses a verifier that may run before its tree is seeded.
 Naming the source's tree (`"workspace": "build"`) is still refused: that is a tree the writer
 uses.
 
@@ -147,7 +147,7 @@ through files:
 - **It never ends the chain's tree.** Collection is deferred to the group's last link, so a
   reviewer changing nothing cannot trigger the empty-tree cleanup that would delete the work its
   successor needs.
-- **Giving a verifier edit tools breaks the contract.** `swarm validate` refuses `Edit`,
+- **Giving a verifier edit tools breaks the contract.** `swarm run` refuses `Edit`,
   `Write` and `NotebookEdit` on a task marked `"role": "verifier"`; `Bash` remains allowed
   for reading commits, though it can write outside the worktree. A verifier without the role
   whose id starts `verify-`, `review-` or `judge-` warns when it holds edit tools or shares a
