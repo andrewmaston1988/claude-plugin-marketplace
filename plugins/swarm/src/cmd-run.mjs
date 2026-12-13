@@ -17,12 +17,6 @@ import { validatePlan } from "./validate-plan.mjs";
 import { issueToken, consumeToken, confirmLine, validationKey } from "./validated.mjs";
 import { out, err } from "./ui.mjs";
 
-// Same shape as swarm.mjs: validatePlan needs a writer, and this verb owns the
-// call so a missing inject cannot skip the roster errors.
-function writeRosterErrors(errors, write) {
-  for (const [provider, message] of Object.entries(errors)) write(`roster: ${provider} — ${message}`);
-}
-
 // A second engine on the same resultsDir resumes each leaf's recorded session
 // alongside the first — two processes driving one Claude session. Only a real
 // heartbeat file makes a dir "live"; a brand-new or never-run dir has none, and
@@ -50,14 +44,14 @@ export function parseRedo(rest, plan, force) {
   return new Set(ids);
 }
 
-export async function cmdRun(rest, { parseArgsFlag, resolveManifestRef, usageHeadroom, writeRosterErrors: writeRoster = writeRosterErrors } = {}) {
+export async function cmdRun(rest, { parseArgsFlag, resolveManifestRef, usageHeadroom, writeRosterErrors }) {
   const cfg = getConfig();
   const force = rest.includes("--force");
   const wantConfirm = rest.includes("--confirm");
   const token = getFlag("confirm", rest);
   // Preview and confirm share one path so a seat or changedFinished refusal
   // cannot be skipped by presenting a token. Token check waits until this passes.
-  const prelude = { parseArgsFlag, resolveManifestRef, usageHeadroom, writeRosterErrors: writeRoster };
+  const prelude = { parseArgsFlag, resolveManifestRef, usageHeadroom, writeRosterErrors };
   const validated = await validatePlan(rest, { ...prelude, quiet: wantConfirm });
   if (validated.code !== 0) return validated.code;
   const { plan, args } = validated;

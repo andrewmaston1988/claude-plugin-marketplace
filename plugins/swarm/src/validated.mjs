@@ -1,5 +1,5 @@
-// The confirm token store: `validate` issues a one-shot token for the exact bytes and
-// args it checked, and `run` must present it back to dispatch. The token lives under the
+// The confirm token store: a `run` preview issues a one-shot token for the exact bytes
+// and args it checked, and `run --confirm` must present it back to dispatch. The token lives under the
 // swarm home keyed by the same hash that covers the bytes, so a preview replaces the
 // previous token for those bytes and a successful confirm consumes it.
 import { createHash, randomBytes } from "node:crypto";

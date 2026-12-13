@@ -237,7 +237,7 @@ async function dispatch(argv) {
       }
       case "run": {
         if (!rest[0]) { err(USAGE); return 1; }
-        return await cmdRun(rest, { parseArgsFlag, resolveManifestRef, usageHeadroom });
+        return await cmdRun(rest, { parseArgsFlag, resolveManifestRef, usageHeadroom, writeRosterErrors });
       }
       case "stop": {
         if (!rest[0]) { err(USAGE); return 1; }
