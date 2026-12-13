@@ -7,7 +7,7 @@ import { deepEqual, equal, ok } from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { rerunIds, resumePreview } from "../src/resume-preview.mjs";
+import { changedFinished, changedFinishedRefusal, rerunIds, resumePreview } from "../src/resume-preview.mjs";
 import { initResultsDir, writeResult } from "../src/results.mjs";
 import { taskKey } from "../src/task-key.mjs";
 
@@ -181,4 +181,36 @@ test("rerunIds: null with no earlier run; otherwise the ids that re-execute, dep
     rmSync(bare, { recursive: true, force: true });
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("changedFinished: ids of an ok, keyed result whose definition changed", () => {
+  const bare = tmpDir();
+  const dir = runDir();
+  try {
+    deepEqual(changedFinished({ resultsDir: bare, tasks: [task("a")] }), [], "no earlier run");
+    deepEqual(changedFinished({ resultsDir: dir, tasks: [task("a")] }), [], "no results");
+
+    const same = task("same");
+    stored(dir, same);
+    writeResult(dir, "changed", { id: "changed", ok: true, key: "0000000000000000" });
+    writeResult(dir, "legacy", { id: "legacy", ok: true });
+    writeResult(dir, "failed", { id: "failed", ok: false, key: "3333333333333333" });
+    writeFileSync(join(dir, "results", "torn.json"), "{ not json");
+    const tasks = [same, task("changed"), task("legacy"), task("failed"), task("torn"), task("added")];
+    deepEqual(changedFinished({ resultsDir: dir, tasks }), ["changed"],
+      "only the keyed ok mismatch: legacy, failed, unreadable, new and matching are not refused");
+    deepEqual(changedFinished({ resultsDir: dir, tasks: [same] }), [], "matching results: nothing refused");
+  } finally {
+    rmSync(bare, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("changedFinishedRefusal names the task and the three ways out, with no flag escape", () => {
+  const text = changedFinishedRefusal("/runs/x", ["changed", "other"]);
+  ok(text.includes("changed, other"), text);
+  ok(text.includes("/runs/x"), text);
+  ok(text.includes("swarm ask"), "a wrong answer is asked, not re-run");
+  ok(text.includes("resultsDir"), "a new definition gets its own run");
+  ok(!/--force|--redo/.test(text), `no override is named: ${text}`);
 });

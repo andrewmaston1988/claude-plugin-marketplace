@@ -5,7 +5,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { readResult, resultPath } from "./results.mjs";
 import { runLiveness } from "./runlog.mjs";
-import { reusable } from "./task-key.mjs";
+import { reusable, sameDefinition } from "./task-key.mjs";
 
 // A result file that exists but does not parse (a live engine mid-write) is not
 // a missing one — "new" would understate what resume does.
@@ -88,4 +88,26 @@ export function resumePreview(plan, { readResult: read = readPreviewResult, live
   ]);
   const tail = expanded.length ? ` — ${expanded.join("; ")}` : "";
   return [`results dir ${dir} holds an earlier run (${state}); on resume these re-execute: ${listed}${tail}`];
+}
+
+// The ids of finished results a changed definition would silently re-run: ok and
+// keyed, but no longer matching the task they sit under. A keyless result is legacy
+// and kept as today; failed, unreadable and new tasks may change freely, so none is refused.
+export function changedFinished(plan, { readResult: read = readPreviewResult } = {}) {
+  const dir = plan.resultsDir;
+  if (!dir || !holdsResults(dir)) return [];
+  return (plan.tasks || [])
+    .filter((t) => {
+      const prior = read(dir, t.id);
+      return prior?.ok === true && prior.key !== undefined && !sameDefinition(prior, t);
+    })
+    .map((t) => t.id);
+}
+
+// The refusal for changedFinished's ids. It names the three ways out, and no flag
+// (--force, --redo) gets past it: a wrong answer is `swarm ask`, a new definition is a new run.
+export function changedFinishedRefusal(dir, ids) {
+  return `refusing to run: ${ids.join(", ")} finished under a different definition in ${dir}. `
+    + "Put the task back as it was to resume; or ask the finished leaf to correct its answer with `swarm ask`; "
+    + "or give the new definition its own run (rename the manifest or set `resultsDir`).";
 }
