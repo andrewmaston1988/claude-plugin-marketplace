@@ -31,7 +31,7 @@ test("validate: bad manifest exits 1 with readable errors", async () => {
         { id: "b", prompt: "{{result:ghost}}", provider: "claude", model: "claude-haiku-4-5-20251001" },
       ],
     }));
-    const r = await runCliInProcess(["validate", p], { cwd: dir, env: { SWARM_HOME: home } });
+    const r = await runCliInProcess(["run", p], { cwd: dir, env: { SWARM_HOME: home } });
     equal(r.status, 1);
     ok(r.stderr.includes("duplicate id"), r.stderr);
     ok(r.stderr.includes("effort 'max'"), r.stderr);
@@ -49,7 +49,7 @@ test("validate: good manifest exits 0 and reports task count", async () => {
       tasks: [{ id: "a", prompt: "x", provider: "claude", model: "claude-haiku-4-5-20251001" }],
       digest: { provider: "claude", model: "claude-haiku-4-5-20251001" },
     }));
-    const r = await runCliInProcess(["validate", p], { cwd: dir, env: { SWARM_HOME: join(dir, "home") } });
+    const r = await runCliInProcess(["run", p], { cwd: dir, env: { SWARM_HOME: join(dir, "home") } });
     equal(r.status, 0, r.stderr);
     ok(r.stdout.includes("manifest OK: 1 task(s) + digest"), r.stdout);
   } finally {
@@ -107,17 +107,18 @@ function seatsWorld({ enabled, store = "rows", corpus = false } = {}) {
 const assertBaselineOutput = (r, label) => {
   equal(r.status, 0, r.stderr);
   const lines = r.stdout.trim().split("\n");
-  equal(lines.length, 3, `${label}: ${JSON.stringify(lines)}`);
+  equal(lines.length, 4, `${label}: ${JSON.stringify(lines)}`);
   equal(lines[0], "manifest OK: 2 task(s) + digest", label);
   equal(lines[1], "estimate: none (no run history yet)", label);
   ok(lines[2].startsWith("resultsDir: "), label);
+  ok(/^confirm: swarm run /.test(lines[3]), `${label}: ${lines[3]}`);
   ok(!r.stdout.includes("seats:"), label);
 };
 
 test("validate: grading.enabled false means no seats block, even with a full store (row 7a)", async () => {
   const w = seatsWorld({ enabled: false });
   try {
-    assertBaselineOutput(await runCliInProcess(["validate", w.manifest], { cwd: w.dir, env: { SWARM_HOME: w.home } }), "gate off");
+    assertBaselineOutput(await runCliInProcess(["run", w.manifest], { cwd: w.dir, env: { SWARM_HOME: w.home } }), "gate off");
   } finally {
     rmSync(w.dir, { recursive: true, force: true });
   }
@@ -127,7 +128,7 @@ test("validate: grading on but an empty store stays silent, file or no file (row
   for (const store of ["empty", "none"]) {
     const w = seatsWorld({ enabled: true, store });
     try {
-      assertBaselineOutput(await runCliInProcess(["validate", w.manifest], { cwd: w.dir, env: { SWARM_HOME: w.home } }), `store=${store}`);
+      assertBaselineOutput(await runCliInProcess(["run", w.manifest], { cwd: w.dir, env: { SWARM_HOME: w.home } }), `store=${store}`);
     } finally {
       rmSync(w.dir, { recursive: true, force: true });
     }
@@ -137,7 +138,7 @@ test("validate: grading on but an empty store stays silent, file or no file (row
 test("validate: the seats block sits between the existing lines and never disturbs them; a bad manifest still fails (row 8)", async () => {
   const w = seatsWorld({ enabled: true, corpus: true });
   try {
-    const r = await runCliInProcess(["validate", w.manifest], { cwd: w.dir, env: { SWARM_HOME: w.home } });
+    const r = await runCliInProcess(["run", w.manifest], { cwd: w.dir, env: { SWARM_HOME: w.home } });
     equal(r.status, 0, r.stderr);
     ok(r.stdout.includes("manifest OK: 2 task(s) + digest"), r.stdout);
     ok(r.stdout.includes("estimated ~"), r.stdout);
@@ -163,7 +164,7 @@ test("validate: the seats block sits between the existing lines and never distur
         { id: "a", prompt: "y", provider: "claude", model: "claude-haiku-4-5-20251001" },
       ],
     }));
-    const b = await runCliInProcess(["validate", bad], { cwd: w.dir, env: { SWARM_HOME: w.home } });
+    const b = await runCliInProcess(["run", bad], { cwd: w.dir, env: { SWARM_HOME: w.home } });
     equal(b.status, 1);
     ok(b.stderr.includes("duplicate id"), b.stderr);
     ok(!b.stdout.includes("seats:"), b.stdout);
@@ -174,7 +175,7 @@ test("validate: the seats block sits between the existing lines and never distur
 
 test("validate: the store is read once for the block, and not at all while silent (row 9)", () => {
   const register = new URL("./fixtures/store-read-register.mjs", import.meta.url).href;
-  const instrumented = (w) => spawnSync(process.execPath, ["--import", register, CLI, "validate", w.manifest], {
+  const instrumented = (w) => spawnSync(process.execPath, ["--import", register, CLI, "run", w.manifest], {
     cwd: w.dir,
     encoding: "utf8",
     timeout: 60000,
@@ -1080,7 +1081,7 @@ test("run: forEach expands end-to-end via the shim; validate previews worst-case
       ],
     }));
 
-    const v = await runCliInProcess(["validate", manifest], { cwd: dir, env: { SWARM_HOME: join(dir, "home") } });
+    const v = await runCliInProcess(["run", manifest], { cwd: dir, env: { SWARM_HOME: join(dir, "home") } });
     equal(v.status, 0, v.stderr);
     ok(v.stdout.includes("worst case: up to 2 leaves"), v.stdout);
     ok(v.stdout.includes("fix ≤ 1"), v.stdout);
@@ -1144,7 +1145,7 @@ test("validate: mustRead tasks are announced, gated on mustRead not returns", as
         { id: "plain", prompt: "z", provider: "claude", model: "claude-haiku-4-5-20251001" },
       ],
     }));
-    const v = await runCliInProcess(["validate", p], { cwd: dir, env: { SWARM_HOME: join(dir, "home") } });
+    const v = await runCliInProcess(["run", p], { cwd: dir, env: { SWARM_HOME: join(dir, "home") } });
     equal(v.status, 0, v.stderr);
     const line = v.stdout.split("\n").find((l) => l.includes("must-read enforced"));
     ok(line, v.stdout);
@@ -1167,7 +1168,7 @@ test("validate: returns schemas join the approval preview; malformed ones exit 1
         { id: "sum", prompt: "y {{result:scan}}", provider: "claude", model: "claude-haiku-4-5-20251001", after: ["scan"] },
       ],
     }));
-    const v = await runCliInProcess(["validate", p], { cwd: dir, env: { SWARM_HOME: join(dir, "home") } });
+    const v = await runCliInProcess(["run", p], { cwd: dir, env: { SWARM_HOME: join(dir, "home") } });
     equal(v.status, 0, v.stderr);
     ok(v.stdout.includes("returns validated: scan"), v.stdout);
     ok(v.stdout.includes("up to 3 corrective re-asks"), v.stdout);
@@ -1176,7 +1177,7 @@ test("validate: returns schemas join the approval preview; malformed ones exit 1
     writeFileSync(bad, JSON.stringify({
       tasks: [{ id: "a", prompt: "x", provider: "claude", model: "claude-haiku-4-5-20251001", returns: { type: "list" } }],
     }));
-    const b = await runCliInProcess(["validate", bad], { cwd: dir, env: { SWARM_HOME: join(dir, "home") } });
+    const b = await runCliInProcess(["run", bad], { cwd: dir, env: { SWARM_HOME: join(dir, "home") } });
     equal(b.status, 1);
     ok(b.stderr.includes("type 'list' is not supported"), b.stderr);
   } finally {
@@ -1204,11 +1205,11 @@ test("validate: estimate line from a seeded corpus; cold start says none", async
         { id: "y", prompt: "b", provider: "claude", model: "claude-haiku-4-5-20251001" },
       ],
     }));
-    const v = await runCliInProcess(["validate", p], { cwd: dir, env: { SWARM_HOME: home } });
+    const v = await runCliInProcess(["run", p], { cwd: dir, env: { SWARM_HOME: home } });
     equal(v.status, 0, v.stderr);
     ok(v.stdout.includes("estimated ~4k tokens"), v.stdout); // median 2000 × 2 leaves
 
-    const cold = await runCliInProcess(["validate", p], { cwd: dir, env: { SWARM_HOME: gateHome(join(dir, "empty-home")) } });
+    const cold = await runCliInProcess(["run", p], { cwd: dir, env: { SWARM_HOME: gateHome(join(dir, "empty-home")) } });
     equal(cold.status, 0, cold.stderr);
     ok(cold.stdout.includes("estimate: none (no run history yet)"), cold.stdout);
   } finally {
@@ -1265,7 +1266,7 @@ test("validate: composed leaves multiply into the worst case; child errors exit 
         { id: "audit", manifest: "child.json", after: ["seed"], forEach: { from: "seed", path: "", maxItems: 3 } },
       ],
     }));
-    const v = await runCliInProcess(["validate", p], { cwd: dir, env: { SWARM_HOME: join(dir, "home") } });
+    const v = await runCliInProcess(["run", p], { cwd: dir, env: { SWARM_HOME: join(dir, "home") } });
     equal(v.status, 0, v.stderr);
     ok(v.stdout.includes("up to 7 leaves"), v.stdout);               // 1 + 3×2
     ok(v.stdout.includes("audit ≤ 3 × 2 child leaves"), v.stdout);   // composition detail
@@ -1273,7 +1274,7 @@ test("validate: composed leaves multiply into the worst case; child errors exit 
     writeFileSync(join(dir, "bad-child.json"), JSON.stringify({ tasks: [{ id: "scan", provider: "claude", model: "claude-haiku-4-5-20251001" }] }));
     const bad = join(dir, "bad-parent.json");
     writeFileSync(bad, JSON.stringify({ tasks: [{ id: "audit", manifest: "bad-child.json" }] }));
-    const b = await runCliInProcess(["validate", bad], { cwd: dir, env: { SWARM_HOME: join(dir, "home") } });
+    const b = await runCliInProcess(["run", bad], { cwd: dir, env: { SWARM_HOME: join(dir, "home") } });
     equal(b.status, 1);
     ok(b.stderr.includes("task 'audit' -> child 'scan'"), b.stderr);
   } finally {
@@ -1292,7 +1293,7 @@ test("validate: registry name resolves and announces the lookup; --resolved prin
     writeFileSync(saved, JSON.stringify({
       tasks: [{ id: "a", prompt: "say {{args.word}}", provider: "claude", model: "claude-haiku-4-5-20251001" }],
     }));
-    const r = await runCliInProcess(["validate", "w1-smoke", "--args", '{"word":"hello"}', "--resolved"], {
+    const r = await runCliInProcess(["run", "w1-smoke", "--args", '{"word":"hello"}', "--resolved"], {
       cwd: dir, env: { SWARM_HOME: home },
     });
     equal(r.status, 0, `stderr: ${r.stderr}\nstdout: ${r.stdout}`);
@@ -1300,7 +1301,9 @@ test("validate: registry name resolves and announces the lookup; --resolved prin
     const marker = "resolved manifest:";
     const at = r.stdout.indexOf(marker);
     ok(at >= 0, r.stdout);
-    const doc = JSON.parse(r.stdout.slice(at + marker.length));
+    const rest = r.stdout.slice(at + marker.length);
+    const cut = rest.lastIndexOf("\nconfirm:");
+    const doc = JSON.parse(cut >= 0 ? rest.slice(0, cut) : rest);
     equal(doc.tasks[0].prompt, "say hello");
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -1312,7 +1315,7 @@ test("validate: path invocation prints no resolved line (byte-compatible with to
   try {
     const p = join(dir, "plain.json");
     writeFileSync(p, JSON.stringify({ tasks: [{ id: "a", prompt: "x", provider: "claude", model: "claude-haiku-4-5-20251001" }] }));
-    const r = await runCliInProcess(["validate", p], { cwd: dir, env: { SWARM_HOME: join(dir, "home") } });
+    const r = await runCliInProcess(["run", p], { cwd: dir, env: { SWARM_HOME: join(dir, "home") } });
     equal(r.status, 0, r.stderr);
     ok(!r.stdout.includes("resolved:"), r.stdout);
   } finally {
@@ -1326,7 +1329,7 @@ test("--args must be a JSON object — teaching error with example", async () =>
     const p = join(dir, "plain.json");
     writeFileSync(p, JSON.stringify({ tasks: [{ id: "a", prompt: "x", provider: "claude", model: "claude-haiku-4-5-20251001" }] }));
     for (const bad of ["notjson", "[1]", '"str"']) {
-      const r = await runCliInProcess(["validate", p, "--args", bad], { cwd: dir, env: { SWARM_HOME: join(dir, "home") } });
+      const r = await runCliInProcess(["run", p, "--args", bad], { cwd: dir, env: { SWARM_HOME: join(dir, "home") } });
       equal(r.status, 1, `--args ${bad} should fail`);
       ok(r.stderr.includes('{"base":"master"}'), r.stderr);
     }

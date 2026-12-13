@@ -16,7 +16,7 @@ import { REFUSAL_N } from "../src/seats.mjs";
 
 const SEAT = "dom:cloud"; // a poor record on the meter's dearest band
 const CHAMP = "champ:cloud"; // strictly better and cheaper, and launchable
-const REFUSAL = "has not been validated as written";
+const REFUSAL = "dominated by";
 const EXAMPLE = '"seatReason": "cross-family verifier';
 
 const gradedRow = (model, score, i) => JSON.stringify({
@@ -57,7 +57,7 @@ function world({ tasks, grading = true, seed = true, digest, resultsDir = "out" 
 
 const task = (over = {}) => ({ id: "lane", prompt: "x", provider: "ollama", model: SEAT, ...over });
 const envOf = (w) => ({ SWARM_HOME: w.home, SWARM_SHIM_LOG: join(w.dir, "shim.log"), SWARM_SHIM_OUTPUT: "done" });
-const validate = async (w) => runCliInProcess(["validate", w.path], { cwd: w.dir, env: envOf(w) });
+const validate = async (w) => runCliInProcess(["run", w.path], { cwd: w.dir, env: envOf(w) });
 const run = async (w) => runCliInProcess(["run", w.path], { cwd: w.dir, env: envOf(w) });
 const markers = (w) => {
   const dir = join(w.home, "validated");
@@ -146,10 +146,9 @@ test("validate: grading off, or an empty store, refuses nothing and prints no bl
   }
 });
 
-test("run: after a refused validate the same bytes are refused as unvalidated, and nothing launches", async () => {
+test("run: a dominated seat is refused on preview, and nothing launches", async () => {
   const w = world();
   try {
-    equal((await validate(w)).status, 1);
     const r = await run(w);
     equal(r.status, 1, r.stdout + r.stderr);
     ok(r.stderr.includes(REFUSAL), r.stderr);
@@ -158,19 +157,17 @@ test("run: after a refused validate the same bytes are refused as unvalidated, a
   } finally { cleanup(w); }
 });
 
-test("validate: a refused re-validate revokes the earlier marker, so run refuses the same bytes", async () => {
+test("run: a seat that becomes dominated after a passing preview is refused on confirm", async () => {
   const w = world();
   const scores = (n) => [...store(SEAT, 6, n), ...store(CHAMP, 9, REFUSAL_N)].join("\n") + "\n";
   try {
-    // n=39 sits in the fair-shot band, so this pass is approved and marks the bytes.
     writeFileSync(join(w.home, "model-scores.jsonl"), scores(REFUSAL_N - 1));
-    equal((await validate(w)).status, 0);
+    const preview = await validate(w);
+    equal(preview.status, 0);
     equal(markers(w).length, 1);
-    // More grades land: the same seat is now over the refusal canon and dominated.
     writeFileSync(join(w.home, "model-scores.jsonl"), scores(REFUSAL_N));
     const refused = await validate(w);
     equal(refused.status, 1, refused.stdout + refused.stderr);
-    deepEqual(markers(w), [], "a refused re-validate revokes the earlier marker");
     const r = await run(w);
     equal(r.status, 1, r.stdout + r.stderr);
     ok(r.stderr.includes(REFUSAL), r.stderr);

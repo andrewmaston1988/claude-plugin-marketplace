@@ -5,10 +5,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { isOnPath, providerProblems, refuseUnplaceableProviders } from "../src/provider-host-check.mjs";
-import { isValidated, markValidated, validationKey } from "../src/validated.mjs";
 import { resultPath } from "../src/results.mjs";
 import { taskKey } from "../src/task-key.mjs";
-import { runCliInProcess } from "./helpers/cli.mjs";
+import { confirmToken, runCliInProcess } from "./helpers/cli.mjs";
 import { tmp } from "./helpers/cli-fixture.mjs";
 
 const cfg = {};
@@ -99,37 +98,29 @@ test("isOnPath finds a file in a directory on PATH", () => {
   }
 });
 
-test("outside a distro the refusal is skipped and an existing validated marker stays", async () => {
+test("outside a distro the refusal is skipped", async () => {
   const dir = mkdtempSync(join(tmpdir(), "swarm-refuse-"));
   try {
-    const manifest = join(dir, "manifest.json");
-    writeFileSync(manifest, "{}");
-    const plan = { manifestFiles: [manifest], tasks: [{ id: "t", provider: "codex" }] };
-    markValidated(plan, null);
+    const plan = { manifestFiles: [join(dir, "manifest.json")], tasks: [{ id: "t", provider: "codex" }] };
     const errs = [];
     const refused = await withEnv({ WSL_DISTRO_NAME: undefined, PATH: dir }, () =>
       refuseUnplaceableProviders(plan, cfg, (msg) => errs.push(msg), null));
     equal(refused, false);
     deepEqual(errs, []);
-    equal(isValidated(validationKey(plan.manifestFiles, null)), true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("in a distro a seated provider off PATH is reported and clears the validated marker", async () => {
+test("in a distro a seated provider off PATH is reported", async () => {
   const dir = mkdtempSync(join(tmpdir(), "swarm-refuse-"));
   try {
-    const manifest = join(dir, "manifest.json");
-    writeFileSync(manifest, "{}");
-    const plan = { manifestFiles: [manifest], tasks: [{ id: "t", provider: "codex" }] };
-    markValidated(plan, null);
+    const plan = { manifestFiles: [join(dir, "manifest.json")], tasks: [{ id: "t", provider: "codex" }] };
     const errs = [];
     const refused = await withEnv({ WSL_DISTRO_NAME: "my-distro", PATH: dir }, () =>
       refuseUnplaceableProviders(plan, cfg, (msg) => errs.push(msg), null));
     equal(refused, true);
     match(errs.join("\n"), /provider 'codex' cannot dispatch on this machine .*'codex' is not on PATH/);
-    equal(isValidated(validationKey(plan.manifestFiles, null)), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -165,21 +156,24 @@ test("in a distro a resume that re-runs the unplaceable leaf is refused", async 
   match(errs.join("\n"), /provider 'codex' cannot dispatch on this machine/);
 });
 
-test("validate in a distro refuses an unplaceable provider, exits 1, and revokes the earlier pass", async () => {
+test("run in a distro refuses an unplaceable provider, including --confirm", async () => {
   const dir = tmp();
   try {
     const manifest = join(dir, "plan.json");
     writeFileSync(manifest, JSON.stringify({ resultsDir: "out", tasks: [{ id: "a", prompt: "x", provider: "codex", model: "gpt-6-luna" }] }));
     const env = { SWARM_HOME: join(dir, "home") };
     const config = { providers: { codex: { enabled: true, path: join(dir, "no-such-codex"), allowedRoots: [dir] } } };
-    const passed = await runCliInProcess(["validate", manifest], { cwd: dir, env: { ...env, WSL_DISTRO_NAME: undefined }, config });
+    const passed = await runCliInProcess(["run", manifest], { cwd: dir, env: { ...env, WSL_DISTRO_NAME: undefined }, config });
     equal(passed.status, 0, passed.stdout + passed.stderr);
-    const refused = await runCliInProcess(["validate", manifest], { cwd: dir, env: { ...env, WSL_DISTRO_NAME: "my-distro" }, config });
+    const refused = await runCliInProcess(["run", manifest], { cwd: dir, env: { ...env, WSL_DISTRO_NAME: "my-distro" }, config });
     equal(refused.status, 1, refused.stdout + refused.stderr);
     match(refused.stderr, /manifest validation failed:\r?\n {2}- provider 'codex' cannot dispatch/);
-    const run = await runCliInProcess(["run", manifest], { cwd: dir, env: { ...env, WSL_DISTRO_NAME: undefined }, config });
-    equal(run.status, 1, run.stdout + run.stderr);
-    match(run.stderr, /validate/);
+    const token = confirmToken(passed.stdout);
+    const confirm = await runCliInProcess(["run", manifest, "--confirm", token], {
+      cwd: dir, env: { ...env, WSL_DISTRO_NAME: "my-distro" }, config,
+    });
+    equal(confirm.status, 1, confirm.stdout + confirm.stderr);
+    match(confirm.stderr, /provider 'codex' cannot dispatch/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

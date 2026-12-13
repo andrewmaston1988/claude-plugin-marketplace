@@ -29,7 +29,7 @@ test("a request's configPath is ignored: the service's own config gates the repo
   writeFileSync(requested, JSON.stringify({ allowedRoots: [elsewhere], wsl: { distro: "test", cloneRoot: "~/clones" } }));
   const stub = 'console.log("home: " + process.env.SWARM_HOME);';
 
-  const { code, lines } = await call(f, { cmd: "validate", stub, configPath: requested });
+  const { code, lines } = await call(f, { cmd: "run", stub, configPath: requested });
 
   equal(code, 0, JSON.stringify(lines));
   equal(text(lines, "out").find((l) => l.startsWith("home: ")), `home: ${dirname(f.configPath)}`);
@@ -43,7 +43,7 @@ test("a plugin root outside the plugin cache and allowedRoots is refused before 
   f.pluginRoot = join(elsewhere, "plugin");
   mkdirSync(join(f.pluginRoot, "scripts"), { recursive: true });
 
-  const { code, lines } = await call(f, { cmd: "validate", stub: 'console.log("must not run");', pushed: false });
+  const { code, lines } = await call(f, { cmd: "run", stub: 'console.log("must not run");', pushed: false });
 
   equal(code, 1);
   match(text(lines, "err").join("\n"), new RegExp(`plugin root .*${basename(elsewhere)}.* is not under`));
@@ -60,7 +60,7 @@ test("a plugin root under the Windows plugin cache is accepted without an allowe
   f.pluginRoot = join(f.base, ".claude", "plugins", "swarm");
   mkdirSync(join(f.pluginRoot, "scripts"), { recursive: true });
 
-  const { code, lines } = await call(f, { cmd: "validate", stub: 'console.log("ran");' });
+  const { code, lines } = await call(f, { cmd: "run", stub: 'console.log("ran");' });
 
   equal(code, 0, JSON.stringify(lines));
   deepEqual(text(lines, "out"), ["ran"]);
@@ -70,7 +70,7 @@ test("the plugin copy is keyed by the identity the service computes, never by th
   const f = fixture();
   const stub = 'console.log("plugin: " + process.env.SWARM_LEAF_PLUGIN_DIR);';
 
-  const { code, lines } = await call(f, { cmd: "validate", stub, version: "caller-chosen" });
+  const { code, lines } = await call(f, { cmd: "run", stub, version: "caller-chosen" });
 
   equal(code, 0, JSON.stringify(lines));
   const copy = text(lines, "out").find((l) => l.startsWith("plugin: ")).slice("plugin: ".length);

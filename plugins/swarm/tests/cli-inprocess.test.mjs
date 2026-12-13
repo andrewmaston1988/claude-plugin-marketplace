@@ -47,8 +47,8 @@ test("C1: in-process and spawned return equal status/stdout/stderr", async () =>
   try {
     const opts = { cwd: w.dir, env: w.env, config: NO_DISCOVERY };
     const cases = [
-      ["validate", w.manifest],
-      ["validate", w.badManifest],
+      ["run", w.manifest],
+      ["run", w.badManifest],
       ["status", join(w.dir, "no-such-run")],
       ["models"],
     ];
@@ -92,10 +92,11 @@ test("C2: a timed-out call holds the queue until the abandoned main settles, the
   const releaseFile = join(w.dir, "leaf.release");
   try {
     const env = { ...w.env, SWARM_SHIM_WAIT_FILE: releaseFile, SWARM_SHIM_WAIT_MS: "5000" };
-    const v = runCli(["validate", w.manifest], { cwd: w.dir, env });
+    const v = runCli(["run", w.manifest], { cwd: w.dir, env });
     equal(v.status, 0, v.stderr);
+    const token = (v.stdout.match(/ --confirm ([0-9a-f]{12})\s*$/m) || [])[1];
 
-    const hung = runCliInProcess(["run", w.manifest], { cwd: w.dir, env, timeoutMs: 200 });
+    const hung = runCliInProcess(["run", w.manifest, "--confirm", token], { cwd: w.dir, env, timeoutMs: 200 });
     await hung.then(
       () => { throw new Error("a hung run must time out"); },
       (e) => ok(/timed out after 200 ms/.test(e.message), e.message),
@@ -206,7 +207,7 @@ test("C3: the bin prints the same output and exit code as before", () => {
 
     const badManifest = join(dir, "bad.json");
     writeFileSync(badManifest, JSON.stringify({ resultsDir: "out", tasks: [] }));
-    const bad = runBin(["validate", badManifest]);
+    const bad = runBin(["run", badManifest]);
     equal(bad.status, 1);
     equal(bad.stdout, "");
     equal(bad.stderr.startsWith("manifest validation failed:"), true, bad.stderr);

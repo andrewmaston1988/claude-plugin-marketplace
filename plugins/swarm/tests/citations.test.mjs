@@ -515,7 +515,7 @@ test("validate CLI: announces mechanical citation verification; opt-out omits th
     mkdirSync(home, { recursive: true });
     writeFileSync(join(home, "config.json"),
       JSON.stringify({ providers: { claude: { enabled: true, allowedRoots: [dir] } } }));
-    const r = await runCliInProcess(["validate", p], { cwd: dir, env: { SWARM_HOME: home } });
+    const r = await runCliInProcess(["run", p], { cwd: dir, env: { SWARM_HOME: home } });
     equal(r.status, 0, r.stderr);
     const line = r.stdout.split("\n").find((l) => l.includes("citations verified mechanically"));
     ok(line, r.stdout);

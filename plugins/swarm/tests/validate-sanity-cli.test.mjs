@@ -1,16 +1,14 @@
 // Row 13 of the validate-sanity test plan: the torrent-hub incident shapes end to
-// end through `swarm validate`. Each refusal is one round-trip from green, and the
+// end through `swarm run`'s preview. Each refusal is one round-trip from green, and the
 // two warnings still approve the manifest.
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { equal, ok } from "node:assert/strict";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { runCliInProcess } from "./helpers/cli.mjs";
 import { tmp } from "./helpers/cli-fixture.mjs";
-import { loadManifest } from "./helpers/repo-io.mjs";
-import { CFG } from "./helpers/manifest-fixtures.mjs";
 import { writeRosterEntry } from "../src/roster.mjs";
 
 const CLAUDE = "claude-haiku-4-5-20251001";
@@ -39,7 +37,7 @@ test("row 13: the verifier incident shape is refused, naming the edit tools and 
     leaf({ id: "verify-a", role: "verifier", allowedTools: "Read,Edit,Write,Bash", workspace: "feat", after: ["build"] }),
   ]);
   try {
-    const r = await cli(w, ["validate", w.path]);
+    const r = await cli(w, ["run", w.path]);
     equal(r.status, 1, r.stdout + r.stderr);
     ok(!r.stdout.includes("manifest OK"), `a refusal is never approved above it:\n${r.stdout}`);
     ok(r.stderr.includes("manifest validation failed:"), r.stderr);
@@ -61,7 +59,7 @@ test("row 1: a private seeded verifier tree validates with no role error and no 
     }),
   ]);
   try {
-    const r = await cli(w, ["validate", w.path]);
+    const r = await cli(w, ["run", w.path]);
     equal(r.status, 0, r.stdout + r.stderr);
     ok(r.stdout.includes("manifest OK"), r.stdout);
     ok(!r.stdout.includes("looks like a verifier"), `no role warning:\n${r.stdout}`);
@@ -74,7 +72,7 @@ test("row 1: a private seeded verifier tree validates with no role error and no 
 test("row 13: role on an agentless node is refused, not approved by --resolved", async () => {
   const w = world([leaf({ id: "a" }), { id: "agg", compute: "1 + 1", role: "verifier" }]);
   try {
-    const r = await cli(w, ["validate", w.path, "--resolved"]);
+    const r = await cli(w, ["run", w.path, "--resolved"]);
     equal(r.status, 1, r.stdout + r.stderr);
     ok(r.stderr.includes("compute tasks are agentless") && r.stderr.includes("role"), r.stderr);
     ok(!r.stdout.includes("resolved manifest:"), `nothing is approved:\n${r.stdout}`);
@@ -88,7 +86,7 @@ test("row 13: a 3 KB prompt in \"model\" is refused, and the 3 KB is not echoed 
   ok(prompt.length > 2000, `fixture is the incident's size: ${prompt.length}`);
   const w = world([leaf({ model: prompt })]);
   try {
-    const r = await cli(w, ["validate", w.path]);
+    const r = await cli(w, ["run", w.path]);
     equal(r.status, 1, r.stdout + r.stderr);
     ok(r.stderr.includes("not a model id"), r.stderr);
     ok(r.stderr.includes('prompt text belongs in "prompt"'), `the fix rides the message: ${r.stderr}`);
@@ -102,7 +100,7 @@ test("row 13: a 3 KB prompt in \"model\" is refused, and the 3 KB is not echoed 
 test("row 13: a Codex seat on an Ollama-tagged model is refused", async () => {
   const w = world([leaf({ provider: "codex", model: "deepseek-v4.1-flash:1017-cloud" })]);
   try {
-    const r = await cli(w, ["validate", w.path]);
+    const r = await cli(w, ["run", w.path]);
     equal(r.status, 1, r.stdout + r.stderr);
     ok(r.stderr.includes("Ollama tag"), r.stderr);
     ok(r.stderr.includes('provider "codex" takes a Codex model id'), r.stderr);
@@ -112,8 +110,6 @@ test("row 13: a Codex seat on an Ollama-tagged model is refused", async () => {
   }
 });
 
-// A finished run under a manifest edited since: the warning names exactly what a
-// resume would re-run, and the manifest is still approved.
 function finishedRun(dir) {
   mkdirSync(join(dir, "out", "results"), { recursive: true });
   writeFileSync(join(dir, "out", "results", "a.json"), JSON.stringify({ id: "a", ok: true, key: "0000000000000000" }));
@@ -121,36 +117,16 @@ function finishedRun(dir) {
   writeFileSync(join(dir, "out", "summary.json"), JSON.stringify({ finished: "2026-11-15T10:05:00.000Z" }));
 }
 
-test("row 13: an edited manifest over a finished run exits 0 and prints the resume warning", async () => {
+test("row 13: an edited manifest over a finished run is refused, naming the task", async () => {
   const w = world([leaf({ id: "a" })], { resultsDir: "out" });
-  try {
-    finishedRun(w.dir);
-    const r = await cli(w, ["validate", w.path]);
-    equal(r.status, 0, r.stdout + r.stderr);
-    ok(r.stdout.includes("manifest OK"), r.stdout);
-    const line = r.stdout.split("\n").find((l) => l.startsWith("warning:") && l.includes("holds an earlier run"));
-    ok(line, r.stdout);
-    ok(line.includes("(finished)"), line);
-    ok(line.includes("a (definition changed)"), line);
-  } finally {
-    cleanup(w);
-  }
-});
-
-test("row 13: `swarm run` loads the same manifest and says nothing about a resume", async () => {
-  // A second manifest over the same finished run: `run` has never validated these
-  // bytes, so it refuses — after the load that would have printed the warning.
-  const w = world([leaf({ id: "a" })], { resultsDir: "out" }, "other.json");
   try {
     finishedRun(w.dir);
     const r = await cli(w, ["run", w.path]);
     equal(r.status, 1, r.stdout + r.stderr);
-    ok(r.stderr.includes("has not been validated as written"), `the load happened: ${r.stderr}`);
-    ok(!`${r.stdout}${r.stderr}`.includes("holds an earlier run"), "the preview is validate's alone");
-    // `run` prints plan.warnings, so a computed preview would reach its output:
-    // pin the boundary it relies on — the preview is opt-in.
-    const loaded = loadManifest(w.path, CFG, w.dir);
-    ok(!(loaded.warnings || []).some((x) => x.includes("holds an earlier run")), "a plain load computes no preview");
+    ok(r.stderr.includes("manifest validation failed:"), r.stderr);
+    ok(r.stderr.includes("a finished under a different definition"), r.stderr);
+    ok(r.stderr.includes("swarm ask"), r.stderr);
+    ok(!existsSync(join(w.dir, "out", "heartbeat")), "a refusal does not dispatch");
   } finally {
     cleanup(w);
   }
@@ -161,7 +137,7 @@ test("row 4: a `verify-` leaf with Edit and no role is warned through validate, 
   // own channel, not just the helper's return value.
   const w = world([leaf({ id: "verify-x", allowedTools: "Read,Edit,Bash" })]);
   try {
-    const r = await cli(w, ["validate", w.path]);
+    const r = await cli(w, ["run", w.path]);
     equal(r.status, 0, r.stdout + r.stderr);
     ok(r.stdout.includes("manifest OK"), r.stdout);
     const line = r.stdout.split("\n").find((l) => l.startsWith("warning:") && l.includes("looks like a verifier"));
@@ -179,7 +155,7 @@ test("row 13: an Ollama model missing from a non-empty banked roster warns and s
     writeRosterEntry("ollama", {
       hydratedAt: Date.now(), source: null, models: [{ provider: "ollama", model: "real-model" }],
     }, { SWARM_HOME: w.env.SWARM_HOME });
-    const r = await cli(w, ["validate", w.path]);
+    const r = await cli(w, ["run", w.path]);
     equal(r.status, 0, r.stdout + r.stderr);
     ok(r.stdout.includes("manifest OK"), r.stdout);
     const line = r.stdout.split("\n").find((l) => l.startsWith("warning:") && l.includes("swarm models"));
@@ -190,8 +166,7 @@ test("row 13: an Ollama model missing from a non-empty banked roster warns and s
   }
 });
 
-// Red input: `run` loading a manifest that carries a warning. The unvalidated-bytes
-// refusal fires after the load, so the warning is the only thing proving the print.
+// Red input: `run` loading a manifest that carries a warning.
 test("run: prints each manifest warning as `warning: …` before any refusal", async () => {
   const w = world([leaf({ id: "verify-x", allowedTools: "Read,Edit,Bash" })]);
   try {

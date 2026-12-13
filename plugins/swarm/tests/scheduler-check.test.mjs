@@ -367,7 +367,7 @@ test("row 11: validate rejects a bad check shape and check on agentless nodes, n
     { id: "int", integrate: { into: "feat", from: ["w"] }, after: ["w"], check: CHECK },
   ]);
   try {
-    const r = await runCliInProcess(["validate", w.path], { cwd: w.dir, env: w.env });
+    const r = await runCliInProcess(["run", w.path], { cwd: w.dir, env: w.env });
     equal(r.status, 1, r.stdout + r.stderr);
     ok(/check must be a non-empty array of strings/.test(r.stderr), r.stderr);
     ok(/\{output\}/.test(r.stderr) && /e\.g\./.test(r.stderr), `the error teaches the fix:\n${r.stderr}`);
@@ -380,7 +380,7 @@ test("row 11: validate rejects a bad check shape and check on agentless nodes, n
 test("row 12: validate names a task carrying check alone", async () => {
   const w = repo([leafTask({ id: "rev", check: CHECK })]);
   try {
-    const r = await runCliInProcess(["validate", w.path], { cwd: w.dir, env: w.env });
+    const r = await runCliInProcess(["run", w.path], { cwd: w.dir, env: w.env });
     equal(r.status, 0, r.stderr);
     const line = r.stdout.split("\n").find((l) => l.includes("output check"));
     ok(line, r.stdout);

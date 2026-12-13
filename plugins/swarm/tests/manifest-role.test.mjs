@@ -165,9 +165,11 @@ test("row 2b: the authored role reaches the resolved preview and the run's own s
     writeFileSync(path, JSON.stringify({ tasks: [
       { id: "verify-x", prompt: "report", provider: "claude", model: "claude-haiku-4-5-20251001", allowedTools: "Read,Grep,Glob,Bash", role: "verifier" },
     ] }));
-    const r = await runCliInProcess(["validate", path, "--resolved"], { cwd: repo, env: { SWARM_HOME: join(repo, "home") } });
+    const r = await runCliInProcess(["run", path, "--resolved"], { cwd: repo, env: { SWARM_HOME: join(repo, "home") } });
     equal(r.status, 0, r.stdout + r.stderr);
-    const resolved = JSON.parse(r.stdout.slice(r.stdout.indexOf("resolved manifest:") + "resolved manifest:".length));
+    const rest = r.stdout.slice(r.stdout.indexOf("resolved manifest:") + "resolved manifest:".length);
+    const cut = rest.lastIndexOf("\nconfirm:");
+    const resolved = JSON.parse(cut >= 0 ? rest.slice(0, cut) : rest);
     equal(resolved.tasks[0].role, "verifier", r.stdout);
   } finally {
     rmSync(repo, { recursive: true, force: true });
