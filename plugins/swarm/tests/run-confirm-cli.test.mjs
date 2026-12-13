@@ -9,7 +9,9 @@ import { confirmToken, runCliInProcess, runValidated } from "./helpers/cli.mjs";
 import { tmp } from "./helpers/cli-fixture.mjs";
 import { snap, seg } from "./helpers/cost-snapshots.mjs";
 import { call, fixture, text } from "./helpers/wsl-exec-fixture.mjs";
+import { CFG } from "./helpers/manifest-fixtures.mjs";
 import { consumeToken, issueToken, validationKey } from "../src/validated.mjs";
+import { loadManifest } from "../src/manifest.mjs";
 import { writeRosterEntry } from "../src/roster.mjs";
 import { taskKey } from "../src/task-key.mjs";
 import { REFUSAL_N } from "../src/seats.mjs";
@@ -29,6 +31,11 @@ function world(tasks, extra = {}) {
 
 const cli = (w, args) => runCliInProcess(args, { cwd: w.dir, env: w.env });
 const cleanup = (w) => rmSync(w.dir, { recursive: true, force: true });
+
+function matchingKey(w, id) {
+  const plan = loadManifest(w.path, CFG, w.dir, { previewResume: true });
+  return taskKey(plan.tasks.find((t) => t.id === id));
+}
 
 function writePrior(dir, id, body) {
   mkdirSync(join(dir, "out", "results"), { recursive: true });
@@ -170,7 +177,7 @@ test("row 4a: a stopped resume is preview-only without --confirm, and a reseated
   const open = leaf({ id: "open", prompt: "still going", after: ["done"] });
   const w = world([done, open]);
   try {
-    writePrior(w.dir, "done", { ok: true, key: taskKey(done) });
+    writePrior(w.dir, "done", { ok: true, key: matchingKey(w, "done") });
     const preview = await cli(w, ["run", w.path]);
     equal(preview.status, 0, preview.stdout + preview.stderr);
     ok(confirmToken(preview.stdout), preview.stdout);
@@ -180,7 +187,7 @@ test("row 4a: a stopped resume is preview-only without --confirm, and a reseated
 
     const seated = world([done, { ...open, provider: "ollama", model: SEAT }]);
     try {
-      writePrior(seated.dir, "done", { ok: true, key: taskKey(done) });
+      writePrior(seated.dir, "done", { ok: true, key: matchingKey(seated, "done") });
       const graded = (model, score, i) => JSON.stringify({
         resultsDir: `C:/runs/${model}-${i}`, leaf: `l${i}`, model, domain: "node", outcome: "completed",
         grades: { adherence: score, handoff: score, truthfulness: score, depth: score },
