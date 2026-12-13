@@ -48,20 +48,20 @@ function writeAtomic(path, text) {
   renameSync(tmp, path);
 }
 
-// `validate`'s preview path. Each preview overwrites the token for these bytes+args, so
-// only the most recent preview's token can confirm.
-export function issueToken(plan, args = null, env = process.env) {
-  const key = validationKey(plan.manifestFiles, args);
+// The preview path. The caller owns the key (cmd-run uses SWARM_CONFIRM_KEY under WSL, the
+// engine's own validationKey otherwise). Each preview overwrites the token for that key,
+// so only the most recent preview's token can confirm.
+export function issueToken(key, env = process.env) {
   const token = mintToken();
   writeAtomic(tokenPath(key, env), JSON.stringify({ token, issuedAt: new Date().toISOString() }) + "\n");
   return token;
 }
 
-// `run`'s confirm path. True only when the presented token matches the stored one; a
+// The confirm path. True only when the presented token matches the stored one; a
 // successful match consumes it, so the same confirm cannot dispatch twice. A mismatch
 // leaves the stored token in place.
-export function consumeToken(plan, args, token, env = process.env) {
-  const path = tokenPath(validationKey(plan.manifestFiles, args), env);
+export function consumeToken(key, token, env = process.env) {
+  const path = tokenPath(key, env);
   if (!existsSync(path)) return false;
   let stored;
   try {
@@ -74,10 +74,10 @@ export function consumeToken(plan, args, token, env = process.env) {
   return true;
 }
 
-// The line `validate` prints to tell the operator the exact command that confirms
-// these bytes. Args are included so the pasted command re-derives the same key.
+// The line `run` prints after a preview. Args are included so the pasted command
+// re-derives the same key. POSIX single-quote escaping, so an apostrophe in an args
+// value survives the paste.
 export function confirmLine(ref, args, token) {
-  // POSIX single-quote escaping, so an apostrophe in an args value survives the paste.
   const shown = args ? `${ref} --args '${JSON.stringify(args).replace(/'/g, "'\\''")}'` : ref;
-  return `swarm: confirm with \`swarm run ${shown} --confirm ${token}\``;
+  return `confirm: swarm run ${shown} --confirm ${token}`;
 }
