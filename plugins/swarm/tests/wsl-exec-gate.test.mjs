@@ -81,7 +81,7 @@ test("a repo under an enabled provider's allowedRoots passes with no top-level l
   const f = fixture();
   writeFileSync(f.configPath, JSON.stringify({ providers: { claude: { allowedRoots: [f.base] } }, wsl: { distro: "test", cloneRoot: "~/clones" } }));
 
-  const { code, lines } = await call(f, { cmd: "validate", stub: 'console.log("ok");' });
+  const { code, lines } = await call(f, { cmd: "run", argv: ["m.json"], stub: 'console.log("ok");' });
 
   equal(code, 0, JSON.stringify(lines));
 });
@@ -94,7 +94,7 @@ test("a disabled provider's allowedRoots do not admit a repo", async () => {
     wsl: { distro: "test", cloneRoot: "~/clones" },
   }));
 
-  const { code, lines } = await call(f, { cmd: "validate", stub: 'console.log("must not run");', pushed: false });
+  const { code, lines } = await call(f, { cmd: "run", argv: ["m.json"], stub: 'console.log("must not run");', pushed: false });
 
   equal(code, 1);
   match(text(lines, "err").join("\n"), /not under any allowedRoots entry/);
@@ -106,9 +106,9 @@ test("different Windows configs derive to different files, each holding its own 
   const stub = `console.log("cfg: " + process.env.SWARM_CONFIG);`;
   const configPathOf = (r) => text(r.lines, "out").find((l) => l.startsWith("cfg: ")).slice(5);
 
-  const first = await call(f, { cmd: "validate", stub });
+  const first = await call(f, { cmd: "run", argv: ["m.json"], stub });
   writeFileSync(f.configPath, JSON.stringify({ allowedRoots: [f.base, "/another/root"], wsl: { distro: "test", cloneRoot: "~/clones" } }));
-  const second = await call(f, { cmd: "validate", stub });
+  const second = await call(f, { cmd: "run", argv: ["m.json"], stub });
 
   equal(first.code, 0, JSON.stringify(first.lines));
   equal(second.code, 0, JSON.stringify(second.lines));
@@ -137,7 +137,7 @@ test("a request sweeps derived configs untouched for over a week and keeps newer
   const recent = aged("config-00000000000000bb.json", 6);
   const unrelated = aged("manifest-notes.json", 30);
 
-  const r = await call(f, { cmd: "validate", stub: 'console.log("ok");' });
+  const r = await call(f, { cmd: "run", argv: ["m.json"], stub: 'console.log("ok");' });
 
   equal(r.code, 0, JSON.stringify(r.lines));
   ok(!existsSync(stale), "a config untouched for 8 days survived the sweep");

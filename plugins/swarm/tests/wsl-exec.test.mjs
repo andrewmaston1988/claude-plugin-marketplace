@@ -1,6 +1,6 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
-import { deepEqual, equal, ok } from "node:assert/strict";
+import { deepEqual, equal, match, ok } from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -9,13 +9,14 @@ import { handleExec } from "../src/wsl/exec.mjs";
 import { hostId } from "../src/wsl/paths.mjs";
 import { readWslRecord, writeWslRecord } from "../src/wsl-record.mjs";
 import { runScopeKey } from "../src/worktree.mjs";
+import { consumeToken, issueToken, validationKey } from "../src/validated.mjs";
 import { askFixture, call, fixture, git, refOf, same, text, toLocal } from "./helpers/wsl-exec-fixture.mjs";
 
 test("the engine child gets a staged manifest, plugin dir, session id and physical cwd", async () => {
   const f = fixture();
   let seen;
   const { code, lines } = await call(f, {
-    cmd: "validate", argv: ["--flag", f.logical + "/manifest.json"], sessionId: "sess-1", stub: "",
+    cmd: "run", argv: ["--flag", f.logical + "/manifest.json"], sessionId: "sess-1", stub: "",
     seams: { spawnEngine: async ({ cwd, args, env }) => {
       seen = { ...env, cwd, argv: args.slice(1), firstPath: env.PATH.split(delimiter)[0] };
       equal(git(cwd, ["rev-parse", "HEAD^"]), f.head);
@@ -26,10 +27,10 @@ test("the engine child gets a staged manifest, plugin dir, session id and physic
 
   equal(code, 0, JSON.stringify(lines));
   equal(seen.SWARM_PATH_MAP, undefined);
-  ok(!existsSync(seen.cwd), "the validation checkout was left behind");
+  ok(!existsSync(seen.cwd), "the preview checkout was left behind");
   equal(basename(seen.argv[2]), "manifest.json");
   ok(!existsSync(seen.argv[2]));
-  equal(seen.argv[0], "validate");
+  equal(seen.argv[0], "run");
   equal(seen.argv[1], "--flag");
   equal(seen.CLAUDE_CODE_SESSION_ID, "sess-1");
   ok(same(seen.SWARM_HOME, dirname(f.configPath)));
@@ -114,7 +115,7 @@ test("a clone under a symlinked cloneRoot is recorded by its real path", { skip:
   writeFileSync(f.configPath, JSON.stringify({ allowedRoots: [f.base], wsl: { distro: "test", cloneRoot: `~/${name}` } }));
   let physical;
   const { code, lines } = await call(f, {
-    cmd: "validate", cloneRoot: join(homedir(), name), stub: "",
+    cmd: "run", argv: ["m.json"], cloneRoot: join(homedir(), name), stub: "",
     seams: { spawnEngine: async ({ cwd }) => { physical = git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]); return 0; } },
   });
 
@@ -133,10 +134,10 @@ test("the boundary stages manifests and translates paths in arguments", async ()
   equal(ask.code, 0, JSON.stringify(ask.lines));
   deepEqual(engineArgs.slice(2), ["leaf", f.clonePath + join("/src", "x.mjs") + " is wrong, why?", "--model", f.logical]);
 
-  const validate = await call(f, {
-    cmd: "validate", argv: [f.logical + "/m.json", "--args", JSON.stringify({ base: f.logical })], stub: "", seams,
+  const preview = await call(f, {
+    cmd: "run", argv: [f.logical + "/m.json", "--args", JSON.stringify({ base: f.logical })], stub: "", seams,
   });
-  equal(validate.code, 0, JSON.stringify(validate.lines));
+  equal(preview.code, 0, JSON.stringify(preview.lines));
   const [, manifest, flag, value] = engineArgs;
   equal(basename(manifest), "m.json");
   equal(flag, "--args");
@@ -226,4 +227,55 @@ test("a repo used in place is never pushed back to or pruned", async () => {
 
   equal(prune.code, 0, JSON.stringify(prune.lines));
   ok(refOf(f.logical, leaf), "prune deleted a branch from the requester's own repo");
+});
+
+test("a preview hands the engine SWARM_CONFIRM_KEY for the original authored bytes", async () => {
+  const f = fixture();
+  const manifest = join(f.logical, "m.json");
+  let seen;
+  const { code, lines } = await call(f, {
+    cmd: "run", argv: ["m.json"], stub: "",
+    seams: { spawnEngine: async ({ env }) => { seen = env; return 0; } },
+  });
+
+  equal(code, 0, JSON.stringify(lines));
+  equal(seen.SWARM_CONFIRM_KEY, validationKey([manifest]));
+  equal(seen.SWARM_CONFIRMED, undefined);
+});
+
+test("a matching --confirm is consumed on the service and the engine is told SWARM_CONFIRMED=1", async () => {
+  const f = fixture();
+  const manifest = join(f.logical, "m.json");
+  const key = validationKey([manifest]);
+  const token = issueToken(key);
+  let seen;
+  const { code, lines } = await call(f, {
+    cmd: "run", argv: ["m.json", "--confirm", token], stub: `console.log("resultsDir: " + ${JSON.stringify(f.resultsDir)});`,
+    seams: { spawnEngine: async ({ env }) => { seen = env; return 0; } },
+  });
+
+  equal(code, 0, JSON.stringify(lines));
+  equal(seen.SWARM_CONFIRMED, "1");
+  equal(seen.SWARM_CONFIRM_KEY, undefined);
+  equal(consumeToken(key, token), false);
+});
+
+test("a mismatched --confirm reprints a confirm line and does not spawn the engine", async () => {
+  const f = fixture();
+  const manifest = join(f.logical, "m.json");
+  const key = validationKey([manifest]);
+  const token = issueToken(key);
+  let spawned = 0;
+  const { code, lines } = await call(f, {
+    cmd: "run", argv: ["m.json", "--confirm", "not-the-token"], stub: 'console.log("must not run");',
+    seams: { spawnEngine: async () => { spawned++; return 0; } },
+  });
+
+  equal(code, 1);
+  equal(spawned, 0);
+  const line = text(lines, "out").find((l) => l.startsWith("confirm: "));
+  match(line, /^confirm: swarm run m.json --confirm [0-9a-f]{12}$/);
+  const next = line.slice("confirm: swarm run m.json --confirm ".length);
+  equal(consumeToken(key, token), false);
+  equal(consumeToken(key, next), true);
 });
