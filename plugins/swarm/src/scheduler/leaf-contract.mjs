@@ -14,7 +14,7 @@ import { substituteTemplates } from "./run-task.mjs";
 import { runCheck, CHECK_PASS, CHECK_BROKEN, CHECK_CANCELLED, CHECK_DEADLINE_MS } from "./check-run.mjs";
 import {
   parseJsonDetailed, reaskFilePath, reaskFileInTree, writeReaskFile, readReaskFile, removeReaskFile,
-  fileReaskText, readReaskText, FILE_REASK_CLOSING, submissionReceivedText,
+  fileReaskText, readReaskText, FILE_REASK_CLOSING, submissionReceivedText, submissionEditText,
 } from "./reask-file.mjs";
 
 export const tryParseJson = (output) => parseJsonDetailed(output).value;
@@ -67,6 +67,9 @@ export async function reaskLeaf(task, cur, retryPrompt, { taskCwd, resultsDir, c
 // Executable lookups spawn `where` on win32; a re-ask must not pay that each time.
 const resolveCache = new Map();
 
+// A runner bound to the schema natively answers in its reply; only an unbound one edits the file.
+const nativeSchemaBound = (args) => args.includes("--json-schema") || args.includes("--output-schema");
+
 // `file` is the re-ask file for a runner with no native schema flag: its output is saved
 // there for an in-place fix, and `file.state.used` tells the caller to re-read it.
 function schemaReaskIo(io, { prompt, schemaErrors, closing, returns, schemaPath, file }) {
@@ -76,7 +79,7 @@ function schemaReaskIo(io, { prompt, schemaErrors, closing, returns, schemaPath,
     spawn(cmd, args, opts) {
       const promptIndex = args.indexOf(prompt);
       if (promptIndex < 0) throw new Error("schema re-ask prompt is missing from runner argv");
-      const bound = args.includes("--json-schema") || args.includes("--output-schema");
+      const bound = nativeSchemaBound(args);
       let rest = prompt.slice(schemaErrors.length);
       // Every leaf is told where its answer is saved; only one that can write its own
       // tree and has no native schema flag is told to fix the file in place.
@@ -117,6 +120,25 @@ function schemaReaskIo(io, { prompt, schemaErrors, closing, returns, schemaPath,
         }
       }
       args[promptIndex] = correction;
+      return io.spawn(cmd, args, opts);
+    },
+  };
+}
+
+// A re-ask after a valid submission (check, coverage, citations). The submission is saved
+// for every leaf; one that can write its own tree and has no native schema flag is told to
+// fix the file, and `file.state.used` tells the caller to judge the file, not the reply.
+function receivedReaskIo(io, { prompt, note, editNote, closing, file }) {
+  return {
+    ...io,
+    spawn(cmd, args, opts) {
+      const promptIndex = args.indexOf(prompt);
+      if (promptIndex < 0) throw new Error("re-ask prompt is missing from runner argv");
+      writeReaskFile(file.path, file.raw);
+      if (!nativeSchemaBound(args) && file.inTree) {
+        file.state.used = true;
+        args[promptIndex] = prompt.replace(note, editNote).replace(closing, FILE_REASK_CLOSING);
+      }
       return io.spawn(cmd, args, opts);
     },
   };
@@ -293,10 +315,24 @@ async function contractLoop(task, r, taskCwd, resultsDir, cfg, io, hooks, runtim
   };
   // A re-ask after a valid submission says it arrived and what rejected it, and saves it
   // where the leaf can read it: a leaf that cannot tell "re-submit" from "start over" stalls.
+  // `receivedReaskIo` writes the file and picks the wording once it sees the runner's argv.
   const received = (rejectedBy) => {
     if (lastValid === null) return null;
-    writeReaskFile(reaskPath, lastValid);
-    return submissionReceivedText(reaskPath, rejectedBy);
+    return {
+      note: submissionReceivedText(reaskPath, rejectedBy),
+      editNote: submissionEditText(reaskPath, rejectedBy),
+      file: { path: reaskPath, inTree: reaskFileInTree(task, taskCwd), raw: lastValid, state: { used: false } },
+    };
+  };
+  const receivedIo = (got, prompt) => (got ? receivedReaskIo(io, { prompt, closing, ...got }) : io);
+  // A file re-ask is answered by the file, but only once the leaf has changed it: an
+  // untouched seed is the very answer being corrected, and must not beat a valid reply.
+  const answerOf = (reply, file) => {
+    if (!file?.state.used) return reply;
+    const fromFile = readReaskFile(file.path);
+    if (fromFile === undefined) return reply;
+    const replyValid = valid(assess(reply));
+    return (fromFile !== file.raw && valid(assess(fromFile))) || !replyValid ? fromFile : reply;
   };
   // Every otherwise-successful exit passes through here: an author-named check is
   // the last word, so an answer that never ran it must not be recorded ok. Returns
@@ -317,17 +353,18 @@ async function contractLoop(task, r, taskCwd, resultsDir, cfg, io, hooks, runtim
     if (!canReask) return { done: failCheck(at, assessment, `${verdict.text}\n(previous re-ask failed — not re-asked again)`, retried) };
     if (checkAttempt >= CONTRACT_CHECK_REASKS) return { done: failCheck(at, assessment, verdict.text, retried) };
     checkAttempt += 1;
-    const note = received("the task's output check");
-    const retryPrompt = (note ? `${note}\n\n` : "") + `The task's output check rejected your answer:\n${verdict.text}\n` +
+    const got = received("the task's output check");
+    const retryPrompt = (got ? `${got.note}\n\n` : "") + `The task's output check rejected your answer:\n${verdict.text}\n` +
       `The command is authoritative, not your own reading of it.\n${closing}`;
     const { next, combined } = await reaskLeaf(task, at, retryPrompt, {
-      taskCwd, resultsDir, cfg, io, hooks, runtime, runTask,
+      taskCwd, resultsDir, cfg, io: receivedIo(got, retryPrompt), hooks, runtime, runTask,
       log: { attempt: turns + checkAttempt, reason: "check" },
     });
     if (!next.ok) {
       return { done: failCheck(combined, assessment, `${verdict.text}\n(re-ask failed (exit ${next.exit}): ${next.output.slice(0, 200)})`, retried) };
     }
-    return { next: adopt({ ...combined, ok: true, output: next.output }, assess(next.output)) };
+    const output = answerOf(next.output, got?.file);
+    return { next: adopt({ ...combined, ok: true, output }, assess(output)) };
   };
   for (;;) {
     const schemaErrs = a.schemaErrs?.length ? a.schemaErrs : null;
@@ -378,19 +415,21 @@ async function contractLoop(task, r, taskCwd, resultsDir, cfg, io, hooks, runtim
       refuted && turns === 1 && `${refuted} refuted citation${refuted === 1 ? "" : "s"}`,
       covAllowed && "the read-coverage check",
     ].filter(Boolean).join(" and ");
-    const note = !schemaErrors && rejectedBy ? received(rejectedBy) : null;
-    if (note) blocks.unshift(note);
+    const got = !schemaErrors && rejectedBy ? received(rejectedBy) : null;
+    if (got) blocks.unshift(got.note);
     if (refuted && turns === 1) blocks.push(
       `Some citations in your output could not be verified against the actual files:\n  - ${citationErrorLines(a.cite.refuted).join("\n  - ")}`,
     );
     if (covAllowed) blocks.push(coverageRetryBlock(a.cov.gaps, { indexErrors: a.cov.errors, runner }));
     const retryPrompt = `${blocks.join("\n\n")}\n${closing}`;
-    const fileState = { used: false };
+    // The schema re-ask seeds the reply that missed (lastJson); the others seed lastValid.
+    const file = schemaErrors
+      ? { path: reaskPath, inTree: reaskFileInTree(task, taskCwd), raw: lastJson ?? cur.output, state: { used: false } }
+      : got?.file;
     const retryIo = schemaErrors ? schemaReaskIo(io, {
       prompt: retryPrompt, schemaErrors, closing, returns: task.returns,
-      schemaPath: join(resultsDir, `${task.id}.schema.json`),
-      file: { path: reaskPath, inTree: reaskFileInTree(task, taskCwd), raw: lastJson ?? cur.output, state: fileState },
-    }) : io;
+      schemaPath: join(resultsDir, `${task.id}.schema.json`), file,
+    }) : receivedIo(got, retryPrompt);
     const { next, combined } = await reaskLeaf(task, cur, retryPrompt, {
       taskCwd, resultsDir, cfg, io: retryIo, hooks, runtime, runTask,
       log: {
@@ -417,11 +456,7 @@ async function contractLoop(task, r, taskCwd, resultsDir, cfg, io, hooks, runtim
     }
     // A file re-ask is answered by the file. A reply that is itself a valid answer
     // still counts, so a leaf that retyped the JSON is not failed for it.
-    let output = next.output;
-    if (fileState.used) {
-      const fromFile = readReaskFile(reaskPath);
-      if (fromFile !== undefined && (valid(assess(fromFile)) || !valid(assess(next.output)))) output = fromFile;
-    }
+    const output = answerOf(next.output, file);
     ({ cur, a } = adopt({ ...combined, ok: true, output }, assess(output)));
   }
 }
