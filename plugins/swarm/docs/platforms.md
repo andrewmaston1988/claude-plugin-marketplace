@@ -264,7 +264,12 @@ into Cursor.
    {"permissions":{"allow":["Shell(git)"]}}
    ```
 
-   Swarm never passes `--force`.
+   Any other program a leaf runs needs its own entry too (for example `Shell(cargo)`
+   or `Shell(npm)`). A program Cursor refuses that never runs in an accepted call
+   fails the leaf with `shell-refused`, naming the programs and the entries to add;
+   a refused call the leaf retries successfully does not fail it. The `run` preview
+   prints the current `Shell(…)` allowlist before you confirm. Swarm never passes
+   `--force`.
 4. For the account-wide usage pool, copy the grok.com Cookie header that contains
    `cursor-csrf-token` and run `swarm cursor-usage --cookie '<value>'`. It is saved to
    `~/.swarm/cursor-cookie.txt`. Never paste credentials into chat.

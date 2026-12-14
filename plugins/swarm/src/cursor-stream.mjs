@@ -32,6 +32,16 @@ function toolName(evt) {
   return call && typeof call === "object" ? Object.keys(call).find((k) => k.endsWith("ToolCall")) : undefined;
 }
 
+// A rejected shell call never ran, so none of its programs ran. Program identity is
+// the basename, so `/home/u/.cargo/bin/cargo` and `cargo` are the same program.
+// `cd` is a builtin that only ever prefixes a command; it never counts as a refusal.
+function shellPrograms(shell) {
+  const commands = Array.isArray(shell?.args?.simpleCommands) ? shell.args.simpleCommands : [];
+  return commands
+    .map((command) => String(command ?? "").split(/[\\/]/).pop())
+    .filter((program) => program && program !== "cd");
+}
+
 export function createCursorStreamParser({ emit: emitCallback, onEvent } = {}) {
   const sink = emitCallback || onEvent;
   const send = (event) => {
@@ -47,6 +57,20 @@ export function createCursorStreamParser({ emit: emitCallback, onEvent } = {}) {
   let terminal = false;
   let resultSeen = false;
   let error;
+  const refused = new Map(); // program -> first refused command
+  const accepted = new Set();
+
+  const recordShell = (shell) => {
+    const programs = shellPrograms(shell);
+    if (!programs.length) return;
+    const rejected = shell?.result?.rejected;
+    if (rejected) {
+      const command = typeof rejected.command === "string" ? rejected.command : String(shell?.args?.command ?? "");
+      for (const program of programs) if (!refused.has(program)) refused.set(program, command);
+    } else {
+      for (const program of programs) accepted.add(program);
+    }
+  };
 
   const fail = (code, message) => {
     if (terminal) return;
@@ -72,6 +96,7 @@ export function createCursorStreamParser({ emit: emitCallback, onEvent } = {}) {
       endedOnTool = true;
       const name = toolName(evt);
       if (name && evt.subtype === "started") send({ type: "activity", ...(sessionId ? { sessionId } : {}), activity: { tool: name.replace(/ToolCall$/, "") } });
+      if (evt.subtype === "completed" && evt.tool_call?.shellToolCall) recordShell(evt.tool_call.shellToolCall);
     } else if (evt.type === "thinking") {
       // Liveness only — the reasoning text never leaves the parser.
       send({ type: "activity", ...(sessionId ? { sessionId } : {}), activity: { kind: "thinking", label: "thinking" } });
@@ -112,6 +137,11 @@ export function createCursorStreamParser({ emit: emitCallback, onEvent } = {}) {
       return this;
     },
     result() {
+      // Only programs that never ran in an accepted call: a refused `git` that was
+      // retried successfully is not a refusal the leaf needed to report.
+      const shellRefused = [...refused]
+        .filter(([program]) => !accepted.has(program))
+        .map(([program, command]) => ({ program, command }));
       return {
         ...(sessionId ? { sessionId } : {}),
         output: error ? "" : answer,
@@ -119,6 +149,7 @@ export function createCursorStreamParser({ emit: emitCallback, onEvent } = {}) {
         counted: usage !== null,
         terminal,
         ...(error ? { error } : {}),
+        ...(shellRefused.length ? { shellRefused } : {}),
       };
     },
   };

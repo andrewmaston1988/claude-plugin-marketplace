@@ -10,6 +10,7 @@ import { seatCheck } from "./seat-check.mjs";
 import { loadCorpus, estimateRun, formatEstimate, leafCounts, integrateCaps } from "./estimate.mjs";
 import { contractSummaryLines } from "./validate-summary.mjs";
 import { changedFinished, changedFinishedRefusal } from "./resume-preview.mjs";
+import { cursorShellAllowLine } from "./cursor.mjs";
 import { out, err } from "./ui.mjs";
 
 const seatRefusalText = (r) =>
@@ -57,6 +58,7 @@ export async function validatePlan(rest, { parseArgsFlag, resolveManifestRef, us
     // The consent line: worst-case leaves × historical per-model medians.
     out(formatEstimate(estimateRun(plan.tasks, plan.digest, loadCorpus(join(swarmHome(), "runs")))));
     if (plan.host) out(`host: ${plan.host} (manifest)`);
+    if (plan.tasks.some((t) => t.provider === "cursor" || t.childPlan?.tasks?.some((c) => c.provider === "cursor"))) out(cursorShellAllowLine());
     for (const line of seats.lines) out(line);
   }
   if (failed) {

@@ -9,6 +9,14 @@ import { runnerParserFactories } from "../src/stream.mjs";
 // Captures from the Cursor CLI.
 const fixture = (name) => readFileSync(fileURLToPath(new URL(`./fixtures/cursor/${name}.stdout`, import.meta.url)), "utf8");
 const lines = (text) => text.split("\n").filter(Boolean);
+// The parser's own result(), not parseCursorStream's whole-stdout form (which drops
+// shellRefused): refusals are fields classifyExit reads, never an answer replacement.
+function parsed(text) {
+  const parser = createCursorStreamParser();
+  parser.feed(text);
+  parser.end();
+  return parser.result();
+}
 
 const PRINT_SESSION = "00000000-0000-4000-8000-000000000001";
 
@@ -110,4 +118,34 @@ test("mapCursorUsage renames Cursor's usage fields and drops reasoningTokens fro
 
 test("the cursor parser factory is registered with the stream registry", () => {
   ok(runnerParserFactories.has("cursor"), "registerRunnerParser('cursor', ...) must run on import");
+});
+
+// A refusal reaches the model as tool-call text and the terminal result still reads
+// success. The parser records it beside the answer so classifyExit can fail the leaf
+// without discarding what the leaf claimed.
+test("a program refused and never accepted is reported with its first command", () => {
+  const r = parsed(fixture("refused"));
+  deepEqual(r.shellRefused, [
+    { program: "cargo", command: "cd <TMP>/repo && cargo build 2>&1" },
+    { program: "npm", command: "npm --prefix <TMP>/repo run test:wsl 2>&1" },
+  ]);
+  equal(r.error, undefined, "a refusal is not a parser error");
+  equal(r.terminal, true);
+  equal(r.output, "Implemented the server API. The shell refused `cargo` and `npm`, so the build and tests did not run here.");
+});
+
+test("a program refused once then accepted is not reported", () => {
+  const r = parsed(fixture("refused"));
+  ok(!r.shellRefused.some((entry) => entry.program === "git"), "git was retried and ran");
+});
+
+test("program identity is the basename and cd is never reported", () => {
+  const programs = parsed(fixture("refused")).shellRefused.map((entry) => entry.program);
+  deepEqual(programs, ["cargo", "npm"], "the full-path cargo call dedupes onto cargo");
+  ok(!programs.some((program) => program.includes("/")), "a full path leaked as a program");
+  ok(!programs.includes("cd"), "cd is a builtin prefix, never a refusal");
+});
+
+test("a stream with no refusals has no shellRefused field", () => {
+  ok(!("shellRefused" in parsed(fixture("print"))), "shellRefused must be absent when nothing was refused");
 });

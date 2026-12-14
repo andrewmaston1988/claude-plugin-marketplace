@@ -11,6 +11,7 @@ Captured 2026-11-28 on CLI `2026.11.22-e9042b2` (Windows), model `grok-4.7-low` 
 | `badmodel` | `--model not-a-cursor-model` | stdout empty, stderr `Cannot use this model: ...` + catalog. Exit 1 |
 | `untrusted` | fresh dir, no `--trust` | stdout empty, stderr `Workspace Trust Required`. Exit 1 |
 | `range` | prompt asks the read tool for `big.txt` (300 lines) with offset 100, limit 5 | See finding |
+| `refused` | trimmed from the 2026-12-12 `drone-link-implement-1` `implement-server-api` leaf (WSL, `composer-2.5`) | `cd … && git log` refused, then `git -C … log` accepted; `cargo` and `npm` refused and never accepted; final `result` still `subtype:"success", is_error:false`. Exit 0 |
 
 ## Read-range finding
 

@@ -10,6 +10,7 @@ import {
   buildCursorArgs,
   classifyCursorExit,
   createCursorProviderAdapter,
+  cursorShellAllowLine,
   parseModels,
   resolveCursorExecutable,
   validateCursorTask,
@@ -261,6 +262,65 @@ test("a live 100% pool still dispatches tasks that carry a fallbackModel", async
 test("with no reader wired, preflight dispatches and reads nothing", async () => {
   const result = await createCursorProviderAdapter({}).capabilities.preflight({ tasks: LEAF });
   equal(result.ok, true);
+});
+
+const REFUSED = [{ program: "cargo", command: "cargo build" }, { program: "npm", command: "npm test" }];
+const runner = () => createCursorProviderAdapter({ executable: { node: "node", script: "agent.js" } }).runner;
+
+test("a shell program that never ran fails an otherwise clean leaf as shell-refused, keeping the answer", () => {
+  const result = runner().classifyExit({ code: 0 }, { output: "the leaf's answer", shellRefused: REFUSED },
+    { model: "composer-2.5" }, { stdout: read("refused", "stdout"), stderr: "" });
+  equal(result.error.code, "shell-refused");
+  equal(result.output, "the leaf's answer", "the runner error must not replace the answer");
+  equal(result.terminal, false);
+});
+
+test("the shell-refused message names each program, an example command and the Shell(<program>) fix", () => {
+  const { error } = runner().classifyExit({ code: 0 }, { output: "x", shellRefused: REFUSED },
+    { model: "composer-2.5" }, { stdout: read("refused", "stdout") });
+  match(error.message, /refused shell programs that never ran: cargo, npm/);
+  match(error.message, /add Shell\(cargo\), Shell\(npm\) to permissions\.allow/);
+  match(error.message, /~\/\.cursor\/cli-config\.json/);
+  match(error.message, /refused: "cargo build"/);
+});
+
+test("the refused example command is truncated to 120 characters", () => {
+  const long = "cargo build " + "x".repeat(300);
+  const { error } = runner().classifyExit({ code: 0 }, { output: "x", shellRefused: [{ program: "cargo", command: long }] },
+    { model: "composer-2.5" }, { stdout: read("refused", "stdout") });
+  equal(/refused: "([^"]*)"/.exec(error.message)[1].length, 120);
+});
+
+test("a real runner failure wins over a shell refusal", () => {
+  const result = runner().classifyExit({ code: 1 }, { output: "x", shellRefused: REFUSED },
+    { model: "composer-2.5" }, { stdout: "", stderr: "You have hit your usage limit" });
+  equal(result.error.code, "quota", "quota keeps its own code so fallbackModel still applies");
+});
+
+test("cursorShellAllowLine lists the Shell(…) entries from permissions.allow", () => {
+  const home = mkdtempSync(join(tmpdir(), "cursor-allow-"));
+  try {
+    mkdirSync(join(home, ".cursor"), { recursive: true });
+    writeFileSync(join(home, ".cursor", "cli-config.json"), JSON.stringify({ permissions: { allow: ["Read(**)", "Shell(git)", "Shell(cargo)"] } }));
+    const line = cursorShellAllowLine({ home });
+    match(line, /allows Shell\(git\), Shell\(cargo\)/);
+    ok(!line.includes("Read("), "only Shell(…) entries are shown");
+    match(line, /~\/\.cursor\/cli-config\.json permissions\.allow/);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("cursorShellAllowLine warns every shell command is refused when the file is missing, broken or has no Shell entry", () => {
+  const home = mkdtempSync(join(tmpdir(), "cursor-allow-"));
+  const file = join(home, ".cursor", "cli-config.json");
+  const refusal = /no Shell\(…\) allow.*every shell command.*is refused and fails the leaf/;
+  try {
+    match(cursorShellAllowLine({ home }), refusal, "missing file");
+    mkdirSync(join(home, ".cursor"), { recursive: true });
+    writeFileSync(file, "{");
+    match(cursorShellAllowLine({ home }), refusal, "broken JSON");
+    writeFileSync(file, JSON.stringify({ permissions: { allow: ["Read(**)"] } }));
+    match(cursorShellAllowLine({ home }), refusal, "no Shell entries");
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
 test("classifyFailure: a Cursor leaf's usage limit is quota, resource_exhausted is rate-limited", () => {

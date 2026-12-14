@@ -326,6 +326,31 @@ test("row 8: the WSL preview's printed token is the one confirm accepts", async 
   ok(text(confirm.lines, "out").includes("dispatched"), JSON.stringify(confirm.lines));
 });
 
+// Cursor's allowlist is the only shell control (swarm never passes --force), so the
+// preview must show it before the operator confirms.
+const cursorLeaf = (over = {}) => ({ id: "lane", prompt: "do it", provider: "cursor", model: "composer-2.5", ...over });
+
+test("a cursor manifest preview prints the Cursor shell allowlist line", async () => {
+  const w = world([cursorLeaf()]);
+  try {
+    mkdirSync(join(w.env.SWARM_HOME, ".cursor"), { recursive: true });
+    writeFileSync(join(w.env.SWARM_HOME, ".cursor", "cli-config.json"), JSON.stringify({ permissions: { allow: ["Shell(git)"] } }));
+    const r = await runCliInProcess(["run", w.path], { cwd: w.dir, env: w.env, config: { providers: { cursor: { enabled: true, allowedRoots: [w.dir] } } } });
+    equal(r.status, 0, r.stdout + r.stderr);
+    match(r.stdout, /cursor shell: allows Shell\(git\)/);
+    match(r.stdout, /any other program a leaf runs is refused/);
+  } finally { cleanup(w); }
+});
+
+test("a manifest with no cursor leaf prints no Cursor shell allowlist line", async () => {
+  const w = world([leaf()]);
+  try {
+    const r = await cli(w, ["run", w.path]);
+    equal(r.status, 0, r.stdout + r.stderr);
+    ok(!r.stdout.includes("cursor shell:"), r.stdout);
+  } finally { cleanup(w); }
+});
+
 test("row 9: swarm validate exits 1 and names swarm run <ref>", async () => {
   const w = world([leaf()]);
   try {
