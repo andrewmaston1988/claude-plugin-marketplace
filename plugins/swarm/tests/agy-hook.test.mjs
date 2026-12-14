@@ -111,14 +111,14 @@ describe("agy-hook end-to-end with swarm hooks", () => {
       const piped = runBridge("./hooks/output-guard.mjs", {
         hookEventName: "PreToolUse",
         conversationId: conv,
-        toolCall: { name: "run_command", args: { CommandLine: "swarm validate m.json | head" } },
+        toolCall: { name: "run_command", args: { CommandLine: "swarm run m.json | head" } },
       }, env);
       assert.equal(piped.decision, "deny");
 
       const bare = runBridge("./hooks/output-guard.mjs", {
         hookEventName: "PreToolUse",
         conversationId: conv,
-        toolCall: { name: "run_command", args: { CommandLine: "swarm validate m.json" } },
+        toolCall: { name: "run_command", args: { CommandLine: "swarm run m.json" } },
       }, env);
       assert.equal(bare.decision, "allow");
 
@@ -141,14 +141,15 @@ describe("agy-hook end-to-end with swarm hooks", () => {
       const fg = runBridge("./hooks/dispatch-gate.mjs", {
         hookEventName: "PreToolUse",
         conversationId: conv,
-        toolCall: { name: "run_command", args: { CommandLine: "swarm run m.json", WaitMsBeforeAsync: 10000 } },
+        toolCall: { name: "run_command", args: { CommandLine: "swarm run m.json --confirm 0123456789ab", WaitMsBeforeAsync: 10000 } },
       }, env);
       assert.equal(fg.decision, "deny");
 
+      // Only a confirmed run is a dispatch; the bare preview above never is.
       const bg = runBridge("./hooks/dispatch-gate.mjs", {
         hookEventName: "PreToolUse",
         conversationId: conv,
-        toolCall: { name: "run_command", args: { CommandLine: "swarm run m.json", WaitMsBeforeAsync: 500 } },
+        toolCall: { name: "run_command", args: { CommandLine: "swarm run m.json --confirm 0123456789ab", WaitMsBeforeAsync: 500 } },
       }, env);
       assert.equal(bg.decision, "allow");
     } finally {

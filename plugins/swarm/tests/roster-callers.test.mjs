@@ -87,7 +87,7 @@ test("swarm validate reads the roster through the reader: a catalog model's effo
     writeFileSync(p, JSON.stringify({
       tasks: [{ id: "a", prompt: "x", provider: "claude", model: CATALOG_MODEL, effort: "xhigh" }],
     }));
-    const r = await runCliInProcess(["validate", p], { cwd: w.dir, env: { SWARM_HOME: w.home } });
+    const r = await runCliInProcess(["run", p], { cwd: w.dir, env: { SWARM_HOME: w.home } });
     equal(r.status, 1, `the catalog's declared efforts never reached validate:\n${r.stdout}${r.stderr}`);
     ok(r.stderr.includes("effort 'xhigh'"), r.stderr);
     ok(r.stderr.includes(CATALOG_MODEL), r.stderr);
@@ -96,7 +96,7 @@ test("swarm validate reads the roster through the reader: a catalog model's effo
     writeFileSync(p, JSON.stringify({
       tasks: [{ id: "a", prompt: "x", provider: "claude", model: CATALOG_MODEL, effort: "high" }],
     }));
-    const good = await runCliInProcess(["validate", p], { cwd: w.dir, env: { SWARM_HOME: w.home } });
+    const good = await runCliInProcess(["run", p], { cwd: w.dir, env: { SWARM_HOME: w.home } });
     equal(good.status, 0, `${good.stdout}${good.stderr}`);
   } finally {
     cleanup(w.dir);
@@ -134,7 +134,7 @@ test("swarm validate names a corrupt roster on stderr instead of reading it as e
     const p = join(w.dir, "m.json");
     writeFileSync(p, JSON.stringify({ tasks: [{ id: "a", prompt: "x", provider: "claude", model: CATALOG_MODEL }] }));
     writeFileSync(join(w.home, "models-cache.json"), "{ not json");
-    const r = await runCliInProcess(["validate", p], { cwd: w.dir, env: { SWARM_HOME: w.home } });
+    const r = await runCliInProcess(["run", p], { cwd: w.dir, env: { SWARM_HOME: w.home } });
     ok(/^roster: file — .*models cache is unreadable/m.test(r.stderr), `${r.stdout}${r.stderr}`);
   } finally {
     cleanup(w.dir);

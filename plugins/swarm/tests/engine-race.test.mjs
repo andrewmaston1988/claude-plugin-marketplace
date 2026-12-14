@@ -3,8 +3,11 @@ import { test } from "node:test";
 import { equal, ok } from "node:assert/strict";
 import { mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { runCli, runCliAsync } from "./helpers/cli.mjs";
+import { runCli, runCliAsync, runValidated } from "./helpers/cli.mjs";
 import { tmp } from "./helpers/cli-fixture.mjs";
+
+const dispatchEnv = (env) => ({ ...env, SWARM_CONFIRMED: "1" });
+const confirm = (manifest) => ["run", manifest, "--confirm", "test"];
 
 async function waitForReady(barrierDir, count, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
@@ -35,11 +38,11 @@ test("race: two `swarm run` processes released together — exactly one engine s
       tasks: [{ id: "a", prompt: "x", provider: "claude", model: "claude-haiku-4-5-20251001" }],
     }));
     const env = { SWARM_HOME: home, SWARM_SHIM_OUTPUT: "leaf-out", SWARM_TEST_ENGINE_BARRIER_DIR: barrierDir };
-    const v = runCli(["validate", manifest], { cwd: dir, env });
+    const v = runCli(["run", manifest], { cwd: dir, env });
     equal(v.status, 0, v.stderr);
 
-    a = runCliAsync(["run", manifest], { cwd: dir, env });
-    b = runCliAsync(["run", manifest], { cwd: dir, env });
+    a = runCliAsync(confirm(manifest), { cwd: dir, env: dispatchEnv(env) });
+    b = runCliAsync(confirm(manifest), { cwd: dir, env: dispatchEnv(env) });
     const markers = await waitForReady(barrierDir, 2, 30_000);
     equal(markers.length, 2, `both racers must be ready: ${markers.join(", ")}`);
     writeFileSync(join(barrierDir, "release"), "release\n");
@@ -67,13 +70,11 @@ test("ownership: a finished run leaves no claim behind — the next run starts",
       tasks: [{ id: "a", prompt: "x", provider: "claude", model: "claude-haiku-4-5-20251001" }],
     }));
     const env = { SWARM_HOME: home, SWARM_SHIM_OUTPUT: "leaf-out" };
-    const r1 = runCli(["validate", manifest], { cwd: dir, env });
-    equal(r1.status, 0, r1.stderr);
-    const r2 = runCli(["run", manifest], { cwd: dir, env });
+    const r2 = runValidated(["run", manifest], { cwd: dir, env });
     equal(r2.status, 0, r2.stdout + r2.stderr);
     equal(existsSync(join(dir, "out", "engine.lock")), false, "a finished engine must release its claim");
 
-    const r3 = runCli(["run", manifest, "--force"], { cwd: dir, env });
+    const r3 = runValidated(["run", manifest, "--force"], { cwd: dir, env });
     equal(r3.status, 0, r3.stdout + r3.stderr);
     equal(runStarts(join(dir, "out")).length, 2);
   } finally {
@@ -96,9 +97,7 @@ test("resume: a crashed engine's claim is cleared by the next run, with no manua
       tasks: [{ id: "t1", prompt: "x", provider: "claude", model: "claude-haiku-4-5-20251001" }],
     }));
     const env = { SWARM_HOME: home, SWARM_SHIM_STREAM: "1", SWARM_SHIM_OUTPUT: "x" };
-    const v = runCli(["validate", manifest], { cwd: dir, env });
-    equal(v.status, 0, v.stderr);
-    const r1 = runCli(["run", manifest], { cwd: dir, env });
+    const r1 = runValidated(["run", manifest], { cwd: dir, env });
     equal(r1.status, 0, r1.stdout + r1.stderr);
 
     const out = join(dir, "out");
@@ -108,7 +107,9 @@ test("resume: a crashed engine's claim is cleared by the next run, with no manua
     writeFileSync(join(out, "engine.lock"), `${new Date().toISOString()} 999999\n`);
     rmSync(join(out, "heartbeat"), { force: true });
 
-    const r2 = runCli(["run", manifest], { cwd: dir, env });
+    // Preview then confirm: only the confirm claims the dir, so a bare preview would
+    // leave the dead owner's lock untouched and prove nothing about the takeover.
+    const r2 = runValidated(["run", manifest], { cwd: dir, env });
     equal(r2.status, 0, `a dead owner's claim must not refuse the resume: ${r2.stdout}${r2.stderr}`);
     ok(!/already has a live engine/.test(r2.stderr), r2.stderr);
     equal(existsSync(join(out, "engine.lock")), false, "the takeover must release on exit too");
@@ -132,16 +133,14 @@ test("ask: refused while an engine holds the claim, and its own claim is release
       tasks: [{ id: "t1", prompt: "x", provider: "claude", model: "claude-haiku-4-5-20251001" }],
     }));
     const env = { SWARM_HOME: home, SWARM_SHIM_STREAM: "1", SWARM_SHIM_OUTPUT: "because X" };
-    const v = runCli(["validate", manifest], { cwd: dir, env });
-    equal(v.status, 0, v.stderr);
     // An ask resumes a finished leaf, so one real run has to land first.
-    const r0 = runCli(["run", manifest], { cwd: dir, env });
+    const r0 = runValidated(["run", manifest], { cwd: dir, env });
     equal(r0.status, 0, r0.stdout + r0.stderr);
     const out = join(dir, "out");
     equal(existsSync(join(out, "engine.lock")), false, "a finished engine must release its claim");
 
     // A second engine held open by a slow leaf: its claim is on disk for the whole run.
-    slow = runCliAsync(["run", manifest, "--force"], { cwd: dir, env: { ...env, SWARM_SHIM_WAIT_FILE: join(dir, "leaf.release") } });
+    slow = runCliAsync(["run", manifest, "--force", "--confirm", "test"], { cwd: dir, env: dispatchEnv({ ...env, SWARM_SHIM_WAIT_FILE: join(dir, "leaf.release") }) });
     const deadline = Date.now() + 60_000;
     while (!existsSync(join(out, "engine.lock")) && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 25));
@@ -183,9 +182,7 @@ test("ask: a live claim refuses an ask that has no heartbeat to read", () => {
       tasks: [{ id: "t1", prompt: "x", provider: "claude", model: "claude-haiku-4-5-20251001" }],
     }));
     const env = { SWARM_HOME: home, SWARM_SHIM_STREAM: "1", SWARM_SHIM_OUTPUT: "x" };
-    const v = runCli(["validate", manifest], { cwd: dir, env });
-    equal(v.status, 0, v.stderr);
-    const r0 = runCli(["run", manifest], { cwd: dir, env });
+    const r0 = runValidated(["run", manifest], { cwd: dir, env });
     equal(r0.status, 0, r0.stdout + r0.stderr);
 
     const out = join(dir, "out");
@@ -223,9 +220,7 @@ test("stop: a live engine holds its claim, and `swarm stop` releases it", async 
       tasks: [{ id: "t1", prompt: "x", provider: "claude", model: "claude-haiku-4-5-20251001" }],
     }));
     const env = { SWARM_HOME: home, SWARM_SHIM_STREAM: "1", SWARM_SHIM_OUTPUT: "x", SWARM_SHIM_WAIT_FILE: releaseFile };
-    const v = runCli(["validate", manifest], { cwd: dir, env });
-    equal(v.status, 0, v.stderr);
-    run = runCliAsync(["run", manifest], { cwd: dir, env });
+    run = runCliAsync(confirm(manifest), { cwd: dir, env: dispatchEnv(env) });
     const out = join(dir, "out");
     const deadline = Date.now() + 60_000;
     while (!existsSync(join(out, "heartbeat")) && Date.now() < deadline) {

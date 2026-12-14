@@ -32,7 +32,8 @@ test("a Codex payload is told apart by turn_id and model; a Claude one is not", 
 test("Codex has no run_in_background, so an armed foreground dispatch passes there and nowhere else", () => {
   const command = "swarm run C:/m.json";
   equal(gateDispatch({ command, runInBackground: false, ...ARMED, codex: true }).block, false);
-  equal(gateDispatch({ command, runInBackground: false, ...ARMED }).block, true);
+  // Only a confirmed dispatch is gated on the host's background support; the preview is not.
+  equal(gateDispatch({ command: `${command} --confirm 0123456789ab`, runInBackground: false, ...ARMED }).block, true);
   // Codex still needs the skills and a bare command.
   equal(gateDispatch({ command, ...ARMED, markerExists: false, codex: true }).block, true);
   equal(gateDispatch({ command: `${command} | tail`, ...ARMED, codex: true }).block, true);

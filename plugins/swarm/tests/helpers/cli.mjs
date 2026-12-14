@@ -171,21 +171,27 @@ export function runCliInProcess(args, opts = {}) {
   return call.then(({ promise }) => promise);
 }
 
-// The dispatch gate refuses `run` on a manifest whose exact bytes were never
-// validated, so every run-path row validates first — same ref, same --args. A
-// refusal here is a broken fixture, not the row's subject: throw rather than let
-// the row assert against the gate's own message.
+// The 12-hex token `run` prints on a preview. Tests that dispatch paste it back
+// as `--confirm`; a missing line is a broken preview, not a missing dispatch.
+export function confirmToken(stdout) {
+  const line = String(stdout).split(/\r?\n/).find((l) => l.startsWith("confirm: "));
+  const m = line && / --confirm ([0-9a-f]{12})\s*$/.exec(line);
+  return m ? m[1] : undefined;
+}
+
+// Every run-path row previews first — same ref, same flags — then pastes the
+// printed token. A refusal here is a broken fixture, not the row's subject.
 export function runValidated(args, opts = {}) {
   const call = opts.inProcess ? runCliInProcess : opts.async ? runCliAsync : runCli;
   const proceed = (v, ref) => {
-    if (v.status !== 0) throw new Error(`runValidated: validate refused ${ref} (${v.status}):\n${v.stdout}${v.stderr}`);
-    return call(args, opts);
+    if (v.status !== 0) throw new Error(`runValidated: preview refused ${ref} (${v.status}):\n${v.stdout}${v.stderr}`);
+    const token = confirmToken(v.stdout);
+    if (!token) throw new Error(`runValidated: no confirm token for ${ref}:\n${v.stdout}${v.stderr}`);
+    return call([...args, "--confirm", token], opts);
   };
   const ref = args[1];
-  if (!ref || ref.startsWith("--")) return call(args, opts);
-  const i = args.indexOf("--args");
-  const refArgs = ["validate", ref, ...(i < 0 ? [] : ["--args", args[i + 1]])];
-  const v = call(refArgs, opts);
+  if (!ref || ref.startsWith("--") || args.includes("--confirm")) return call(args, opts);
+  const v = call(args, opts);
   // Async runners can only be sequenced through the promise; a spawn is already done.
   return opts.inProcess || opts.async ? v.then((r) => proceed(r, ref)) : proceed(v, ref);
 }

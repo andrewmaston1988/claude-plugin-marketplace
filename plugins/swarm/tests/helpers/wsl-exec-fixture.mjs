@@ -11,7 +11,6 @@ import { ensureClone } from "../../src/wsl/repos.mjs";
 import { hostId } from "../../src/wsl/paths.mjs";
 import { writeWslRecord } from "../../src/wsl-record.mjs";
 import { serviceRunDir, serviceRunsRoot } from "../../src/wsl/run-dirs.mjs";
-import { markValidated } from "../../src/validated.mjs";
 import { runScopeKey } from "../../src/worktree.mjs";
 
 export const git = (cwd, args) => {
@@ -83,12 +82,11 @@ export function pushFixture(f, cloneRoot = join(homedir(), "clones")) {
 // cloned, since the inPlace seam answers false unless a test's seams override it.
 // A prune of a dir that holds no run yet is given a finished one, unless the test says `live`.
 export async function call(f, { cmd, argv = [], cwd = f.logical, sessionId = null, stub, seams = {}, version = randomUUID(), configPath = f.configPath, live = false, pushed = true, cloneRoot }) {
-  if (pushed && (cmd === "run" || cmd === "validate") && !seams.inPlace) pushFixture(f, cloneRoot);
+  if (pushed && cmd === "run" && !seams.inPlace) pushFixture(f, cloneRoot);
   const runDir = cmd === "prune" && argv[0] ? serviceRunDir(argv[0], serviceRunsRoot()) : null;
   if (runDir && !live && !existsSync(join(runDir, "run.log"))) finishedRun(runDir);
   writeFileSync(join(f.pluginRoot, "scripts", "swarm.mjs"), stub);
   writeFileSync(join(f.pluginRoot, "package.json"), JSON.stringify({ version: randomUUID() }));
-  if (cmd === "run" && argv[0] === "m.json") markValidated({ manifestFiles: [join(f.logical, "m.json")] });
   const lines = [];
   const code = await handleExec(
     { cmd, argv, cwd, version, pluginRoot: f.pluginRoot, configPath, sessionId, repos: f.repos },
@@ -102,7 +100,7 @@ export const text = (lines, s) => lines.filter((l) => l.s === s).map((l) => l.li
 // An ask against a run directory whose recorded clone holds an unpushed leaf commit.
 export async function askFixture(stubTail) {
   const f = fixture();
-  const first = await call(f, { cmd: "validate", stub: 'console.log("ok");' });
+  const first = await call(f, { cmd: "run", argv: ["m.json"], stub: 'console.log("ok");' });
   equal(first.code, 0, JSON.stringify(first.lines));
   const leaf = `swarm/${runScopeKey(f.resultsDir)}/leaf`;
   writeWslRecord(f.resultsDir, {

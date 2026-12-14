@@ -233,11 +233,11 @@ async function dispatch(argv) {
       }
       case "validate": {
         if (!rest[0]) { err(USAGE); return 1; }
-        return await cmdValidate(rest, { parseArgsFlag, resolveManifestRef, usageHeadroom, writeRosterErrors });
+        return await cmdValidate(rest);
       }
       case "run": {
         if (!rest[0]) { err(USAGE); return 1; }
-        return await cmdRun(rest, { parseArgsFlag, resolveManifestRef, usageHeadroom });
+        return await cmdRun(rest, { parseArgsFlag, resolveManifestRef, usageHeadroom, writeRosterErrors });
       }
       case "stop": {
         if (!rest[0]) { err(USAGE); return 1; }

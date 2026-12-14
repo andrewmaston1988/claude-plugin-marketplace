@@ -105,7 +105,7 @@ test("a recorded physical path outside cloneRoot is refused", async () => {
 
 test("a recorded physical path that cannot be resolved is refused", async () => {
   const f = fixture();
-  const first = await call(f, { cmd: "validate", stub: 'console.log("ok");' });
+  const first = await call(f, { cmd: "run", argv: ["m.json"], stub: 'console.log("ok");' });
   equal(first.code, 0, JSON.stringify(first.lines));
 
   await refusedRecorded(f, { logical: f.logical, physical: join(f.clonePath, "missing"), head: f.head, snapshot: null }, /recorded physical path .* cannot be resolved/);
@@ -113,7 +113,7 @@ test("a recorded physical path that cannot be resolved is refused", async () => 
 
 test("a recorded snapshot outside the service snapshot directory is refused", async () => {
   const f = fixture();
-  const first = await call(f, { cmd: "validate", stub: 'console.log("ok");' });
+  const first = await call(f, { cmd: "run", argv: ["m.json"], stub: 'console.log("ok");' });
   equal(first.code, 0, JSON.stringify(first.lines));
   const elsewhere = join(mkdtempSync(join(tmpdir(), "swarm-wsl-exec-snapshot-")), "tree");
   mkdirSync(elsewhere);
@@ -125,7 +125,7 @@ test("a recorded snapshot outside the service snapshot directory is refused", as
 
 test("a run into a results dir whose earlier record names a snapshot outside the service snapshot directory leaves that worktree in place", async () => {
   const f = fixture();
-  const first = await call(f, { cmd: "validate", stub: 'console.log("ok");' });
+  const first = await call(f, { cmd: "run", argv: ["m.json"], stub: 'console.log("ok");' });
   equal(first.code, 0, JSON.stringify(first.lines));
   const elsewhere = join(mkdtempSync(join(tmpdir(), "swarm-wsl-exec-previous-")), "tree");
   git(f.clonePath, ["worktree", "add", "-q", "--detach", elsewhere, f.head]);

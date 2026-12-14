@@ -8,8 +8,8 @@ marked `[wsl]` are sent to the WSL service when a `wsl` block is set; see
 swarm service install | start | stop | restart | status | doctor  # WSL service; see platforms.md. [wsl] below = forwarded to it when `wsl` is set
 swarm models [--all]       # discover launchable rows from enabled providers — run first [wsl]
 swarm list                # saved manifests (<cwd>/.swarm/manifests + ~/.swarm/manifests)
-swarm validate <plan.json | name> [--args '<json>'] [--resolved]  # lint ids, deps, template refs, governance roots, effort pairs, context fit, forEach/when/compute shapes + expressions [wsl]
-swarm run <plan.json | name> [--args '<json>'] [--force | --redo <id,...>]    # execute; designed for Bash run_in_background. Refuses unless `validate` passed on the same bytes + args (markers in ~/.swarm/validated/) [wsl]
+swarm run <plan.json | name> [--args '<json>'] [--resolved]  # preview: lint + seats; prints confirm line; dispatches nothing. Foreground, never piped [wsl]
+swarm run <plan.json | name> [--args '<json>'] --confirm <token> [--force | --redo <id,...>]  # dispatch the latest preview's token (run_in_background) [wsl]
 swarm status <resultsDir> [--watch [--interval <secs>]]  # progress view; --mine lists this session's kept runs
 swarm status --mine       # list this session's finished runs still holding kept worktrees
 swarm wait <resultsDir> [--timeout <secs>]  # wait for settlement (exit 0 clean, 1 leaf not ok, 2 engine died, 3 timed out)
@@ -44,7 +44,7 @@ Where each command is explained:
 | Commands | Page |
 |---|---|
 | `service` | [platforms](platforms.md#wsl-service-mode) |
-| `models`, `list`, `validate`, `run` | [manifests](manifests.md) |
+| `models`, `list`, `run` | [manifests](manifests.md) |
 | `status`, `wait`, `stop`, `prune`, `compact`, `ask`, `report`, `quota`, `usage`, `ollama-usage`, `cursor-usage` | [results and recovery](results-and-recovery.md) |
 | `mcp`, `plugins`, `config init` | [setup and config](setup-and-config.md) |
 | `grade`, `perf`, `scores`, `cost`, `refresh-prices` | [grading and cost](grading-and-cost.md) |

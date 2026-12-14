@@ -7,7 +7,6 @@ import { probeProvider, providerConfig } from "./providers.mjs";
 import { resolveCursorExecutable } from "./cursor.mjs";
 import { defaultProviderRegistry } from "./default-providers.mjs";
 import { rerunIds } from "./resume-preview.mjs";
-import { clearValidated } from "./validated.mjs";
 import { hostId } from "./wsl/paths.mjs";
 
 // Whether `cmd` names an executable on PATH. Not resolveExecutable: that is a no-op off
@@ -55,7 +54,6 @@ export async function refuseUnplaceableProviders(plan, cfg, err, args) {
   if (!hostId().startsWith("wsl:")) return false;
   const problems = await providerProblems(plan, cfg, { dispatching: rerunIds(plan) });
   if (!problems.length) return false;
-  clearValidated(plan, args);
   err("manifest validation failed:");
   for (const problem of problems) err(`  - ${problem}`);
   return true;

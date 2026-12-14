@@ -269,11 +269,11 @@ seeds a tree and folds sibling trees back. Read it before writing any of them.
 
 ### Sweep-then-synthesize
 
-Fan-out plus an explicit synthesis leaf — sweeps with no `after`, then one task `after: [all sweeps]` reading `{{resultPath:…}}` for each and naming each in `mustRead` (the token and the proof travel together, or `validate` refuses it). Use when synthesis needs richer instructions than the digest, or a Claude tier. (The *Mixed topology* example above shows the shape.)
+Fan-out plus an explicit synthesis leaf — sweeps with no `after`, then one task `after: [all sweeps]` reading `{{resultPath:…}}` for each and naming each in `mustRead` (the token and the proof travel together, or `run` refuses it). Use when synthesis needs richer instructions than the digest, or a Claude tier. (The *Mixed topology* example above shows the shape.)
 
 ### Deterministic steps — find → dedupe → fan out → gate
 
-Three declarative keys cover the logic between leaves that never needed an LLM. Every leaf stays enumerable at approval time: `validate` prints the worst-case leaf count.
+Three declarative keys cover the logic between leaves that never needed an LLM. Every leaf stays enumerable at approval time: `run` prints the worst-case leaf count.
 
 ```json
 { "tasks": [
@@ -303,7 +303,7 @@ Three declarative keys cover the logic between leaves that never needed an LLM. 
 - **`forEach`** — clones this leaf once per element of a dependency's JSON array. `from` names a dependency in `after`; `path` selects the array inside its output (`""` = the output itself); **`maxItems` is required — the cap is the approval**. Clones get ids `fix-sites[0]`, `fix-sites[1]`, … and inherit model/effort/fallbackModel, and each clone gets its own tree. `{{item}}` (whole element), `{{item.field}}`, `{{index}}` substitute at clone time. Dependents wait for ALL clones; `{{result:fix-sites}}` inlines a JSON array of clone outputs. If the source array exceeds `maxItems` the run proceeds loudly (result field + run.log + closing warning) — never silently.
 - **`when`** — a conditional edge: `expr` runs over `value` (the `from` dependency's JSON output) and **must yield true/false** — write a comparison like `length(value) > 0`, never a bare value. False ⇒ the task completes as `skipped`; dependents still run and `{{result:}}` of a skipped task inlines empty.
 
-**Expression grammar** (same for `when`/`compute`, ≤500 chars): literals, `deps['id']`/`value`/`item` + `.field`/`[0]` access, `== != > >= < <=`, `&& || !`, and functions `length(x)`, `count(arr, pred?)`, `filter(arr, pred)`, `unique_by(arr, 'key')`, `flatten(arr)`, `min/max/sum(arr)`, `contains(a, b)`. Predicates bind `item` per element and must yield true/false. No arithmetic, no user JS. On any validation error, run `validate` and follow the message — it names the field, the fix, and an example.
+**Expression grammar** (same for `when`/`compute`, ≤500 chars): literals, `deps['id']`/`value`/`item` + `.field`/`[0]` access, `== != > >= < <=`, `&& || !`, and functions `length(x)`, `count(arr, pred?)`, `filter(arr, pred)`, `unique_by(arr, 'key')`, `flatten(arr)`, `min/max/sum(arr)`, `contains(a, b)`. Predicates bind `item` per element and must yield true/false. No arithmetic, no user JS. On any validation error, run `swarm run` and follow the message — it names the field, the fix, and an example.
 
 **`compute` is data plumbing, never judgment.** Dedupe, count, threshold, flatten — yes. "Decide which findings matter" — no: judgment stays in leaves or between waves, where a model can weigh evidence.
 
@@ -355,8 +355,8 @@ restated here, because a second copy of a consent rule is a copy that rots:
 - **Models** — `swarm models` for the launchable names, `swarm quota` whenever the mix
   includes Claude leaves. Seat from `swarm perf` and `swarm cost`; with no graded record,
   from the descriptions `swarm models` prints.
-- **Validate** — `swarm validate <manifest.json>`. Fix what it names and re-validate; its
-  errors name the field, the fix, and an example. Never carry an unvalidated manifest to the gate.
+- **Preview** — `swarm run <manifest.json>` in the foreground. Fix what it names and run it
+  again; its errors name the field, the fix, and an example. Copy the printed `--confirm` line to dispatch.
 - **The offer gate** — `swarm:swarm` → *MANDATORY first step*. Its answer — or, under
   `swarm.always`, the standing consent already given — is the only consent to spend; no re-asking re-earns it.
   This skill supplies the graph the gate previews — under standing mode it is still drawn in

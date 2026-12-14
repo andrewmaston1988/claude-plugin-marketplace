@@ -236,7 +236,7 @@ test("contract: validate announces checks inside a child manifest under the run'
     [leafTask({ id: "gate", check: CHECK })],
   );
   try {
-    const r = await runCliInProcess(["validate", w.path], { cwd: w.dir, env: w.env });
+    const r = await runCliInProcess(["run", w.path], { cwd: w.dir, env: w.env });
     equal(r.status, 0, r.stderr);
     const line = r.stdout.split("\n").find((l) => l.startsWith("output check:"));
     ok(line, r.stdout);

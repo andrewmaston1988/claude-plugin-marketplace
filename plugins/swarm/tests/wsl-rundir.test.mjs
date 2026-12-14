@@ -8,7 +8,6 @@ import { join } from "node:path";
 import { call, fixture, git } from "./helpers/wsl-exec-fixture.mjs";
 import { runsKeyFor, swarmHome } from "../src/config.mjs";
 import { realRepoToplevel } from "../src/manifest-leaf-guard.mjs";
-import { markValidated } from "../src/validated.mjs";
 import { stopPath } from "../src/results.mjs";
 import { readRun } from "../src/runlog.mjs";
 import { readWslRecord, writeWslRecord } from "../src/wsl-record.mjs";
@@ -112,7 +111,6 @@ test("a run forwarded from a git worktree is filed under the repo's main checkou
   const worktree = join(f.base, "wt").replace(/\\/g, "/");
   git(f.logical, ["worktree", "add", "-q", "--detach", worktree]);
   writeFileSync(join(worktree, "m.json"), JSON.stringify({ tasks: [{ id: "one", prompt: "Test" }] }));
-  markValidated({ manifestFiles: [join(worktree, "m.json")] });
   // The requester names the worktree as the repo and the main checkout as its origin (client.mjs pushRepos).
   f.repos = [{ ...f.repos[0], logical: worktree }];
   const stub = `

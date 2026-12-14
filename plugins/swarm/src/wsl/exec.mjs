@@ -6,7 +6,8 @@ import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writ
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import { loadConfig, swarmHome, wslSettings } from "../config.mjs";
-import { clearValidated, markValidated, unvalidatedRefusal } from "../validated.mjs";
+import { getFlag } from "../flags.mjs";
+import { consumeToken, confirmLine, issueToken, validationKey } from "../validated.mjs";
 import { isPathRef, resolveRef } from "../registry.mjs";
 import { pruneRefusal } from "../prune.mjs";
 import { stopPath } from "../results.mjs";
@@ -219,7 +220,7 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
         return 1;
       }
       ({ rec, entries } = recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace }));
-    } else if (cmd === "validate" || cmd === "run") {
+    } else if (cmd === "run") {
       entries = preparePathMap(req, { settings, cfg, git, inPlace });
       created = entries;
     } else {
@@ -243,7 +244,7 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
       }
     }
 
-    if (cmd === "run" || cmd === "validate") {
+    if (cmd === "run") {
       const registry = pathAt === -1 && argv[0] && !argv[0].startsWith("--");
       if (pathAt >= 0 || registry) {
         const ref = registry ? resolveRef(argv[0], cwd) : { path: resolveRequester(req.cwd, argv[pathAt]) };
@@ -292,14 +293,20 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
       return 1;
     }
 
+    // Staged bytes would mint a different key than the requester's; the engine writes
+    // under SWARM_CONFIRM_KEY, and a confirm is consumed here against the original files.
+    delete env.SWARM_CONFIRM_KEY;
+    delete env.SWARM_CONFIRMED;
+    // A preview prints `resultsDir:` too, but dispatches nothing — no run start to record.
+    const confirming = argv.includes("--confirm");
     if (cmd === "run" && manifests) {
-      const refusal = unvalidatedRefusal(manifests.original, args, argv[pathAt < 0 ? 0 : pathAt]);
-      if (refusal) {
+      const key = validationKey(manifests.original.manifestFiles, args ?? null);
+      if (!argv.includes("--confirm")) env.SWARM_CONFIRM_KEY = key;
+      else if (!consumeToken(key, getFlag("confirm", argv))) {
         dropSnapshots(created, () => {});
-        emit({ s: "err", line: refusal });
+        emit({ s: "out", line: confirmLine(argv[pathAt < 0 ? 0 : pathAt], args, issueToken(key)) });
         return 1;
-      }
-      markValidated(manifests.staged, translatedArgs);
+      } else env.SWARM_CONFIRMED = "1";
     }
 
     // Only these two facts about the engine's output are read once it exits, so no line is kept.
@@ -315,9 +322,9 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
         if (s === "out") {
           const dir = RESULTS_DIR_LINE.exec(line)?.[1];
           engineResultsDir ??= dir ?? null;
-          if (cmd === "run" && started === null) started = recordRunStart(dir, entries, paths, say);
+          if (cmd === "run" && confirming && started === null) started = recordRunStart(dir, entries, paths, say);
         } else if (refusedForLiveEngine(line)) liveEngineRefused = true;
-        if (s === "out" && cmd === "validate" && argv.includes("--resolved")) {
+        if (s === "out" && cmd === "run" && argv.includes("--resolved")) {
           if (collectingResolved) { resolved.push(line); return; }
           if (line === "resolved manifest:") collectingResolved = true;
         }
@@ -328,11 +335,6 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
       const payload = outboundRunPayload(JSON.parse(resolved.join("\n")), paths);
       for (const line of JSON.stringify(payload, null, 2).split("\n")) emit({ s: "out", line });
     }
-    if (cmd === "validate" && manifests) {
-      if (code === 0) markValidated(manifests.original, args);
-      else clearValidated(manifests.original, args);
-    }
-
     if ((cmd === "ask" || cmd === "run") && code !== 0 && liveEngineRefused) {
       dropSnapshots(created, () => {});
       return code;
@@ -380,7 +382,6 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
     say("err", e.message);
     return 1;
   } finally {
-    if (cmd === "validate") dropSnapshots(created, (e) => say("err", e.message));
     if (staged) {
       try {
         rmSync(staged, { recursive: true, force: true });

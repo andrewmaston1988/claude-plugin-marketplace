@@ -1,21 +1,20 @@
 // `swarm run` and its engine-claim preflight. The preflight lives with the run: refusing a
 // second engine on a resultsDir and claiming it are one concern, and `ask` imports the
 // preflight from here because it takes the same claim. The argv→ref prelude (`parseArgsFlag`,
-// `resolveManifestRef`, `usageHeadroom`) stays in swarm.mjs, shared with `validate` and
-// `models`, so it is injected at the dispatch site rather than duplicated here.
+// `resolveManifestRef`, `usageHeadroom`) stays in swarm.mjs, shared with `models`, so it is
+// injected at the dispatch site rather than duplicated here.
 import { join } from "node:path";
 import { existsSync, writeFileSync } from "node:fs";
 import { getConfig, swarmHome, enginePath } from "./config.mjs";
 import { costOfFor } from "./run-cost.mjs";
-import { loadManifest } from "./manifest.mjs";
-import { modelRoster } from "./roster.mjs";
-import { defaultProviderRegistry } from "./default-providers.mjs";
 import { runPlan, makeDefaultIo } from "./scheduler.mjs";
 import { loadCorpus, estimateRun } from "./estimate.mjs";
 import { formatClosing, readResult, writeDigestMd, readHeartbeat } from "./results.mjs";
 import { runLiveness } from "./runlog.mjs";
 import { claimEngine, lockRefusal } from "./engine-lock.mjs";
-import { unvalidatedRefusal } from "./validated.mjs";
+import { getFlag } from "./flags.mjs";
+import { validatePlan } from "./validate-plan.mjs";
+import { issueToken, consumeToken, confirmLine, validationKey } from "./validated.mjs";
 import { out, err } from "./ui.mjs";
 
 // A second engine on the same resultsDir resumes each leaf's recorded session
@@ -45,14 +44,30 @@ export function parseRedo(rest, plan, force) {
   return new Set(ids);
 }
 
-export async function cmdRun(rest, { parseArgsFlag, resolveManifestRef, usageHeadroom }) {
+export async function cmdRun(rest, { parseArgsFlag, resolveManifestRef, usageHeadroom, writeRosterErrors }) {
   const cfg = getConfig();
   const force = rest.includes("--force");
-  const args = parseArgsFlag(rest);
-  const ref = resolveManifestRef(rest[0]);
-  const fromRegistry = ref.source !== "path";
-  const plan = loadManifest(ref.path, cfg, process.cwd(), { args, fromRegistry, headroom: await usageHeadroom(cfg), cache: modelRoster({ config: cfg, env: process.env, registry: defaultProviderRegistry() }).models, ...(fromRegistry && { ref: rest[0] }) });
-  for (const warning of plan.warnings || []) out(`warning: ${warning}`);
+  const wantConfirm = rest.includes("--confirm");
+  const token = getFlag("confirm", rest);
+  // Preview and confirm share one path so a seat or changedFinished refusal
+  // cannot be skipped by presenting a token. Token check waits until this passes.
+  const prelude = { parseArgsFlag, resolveManifestRef, usageHeadroom, writeRosterErrors };
+  const validated = await validatePlan(rest, { ...prelude, quiet: wantConfirm });
+  if (validated.code !== 0) return validated.code;
+  const { plan, args } = validated;
+  const key = process.env.SWARM_CONFIRM_KEY ?? validationKey(plan.manifestFiles, args);
+  if (!wantConfirm) {
+    out(confirmLine(rest[0], args, issueToken(key)));
+    return 0;
+  }
+  // The WSL service consumes against the original bytes; the engine is told it already matched.
+  const confirmed = process.env.SWARM_CONFIRMED === "1" || consumeToken(key, token);
+  if (!confirmed) {
+    const reprint = await validatePlan(rest, { ...prelude, quiet: false });
+    if (reprint.code !== 0) return reprint.code;
+    out(confirmLine(rest[0], reprint.args, issueToken(key)));
+    return 1;
+  }
   // Shared by the end-of-run status and the scheduler's single-shot cost warn.
   const { createNotifier } = await import("./notify.mjs");
   const notify = createNotifier({ notifyCmd: cfg.notifyCmd });
@@ -62,11 +77,6 @@ export async function cmdRun(rest, { parseArgsFlag, resolveManifestRef, usageHea
   const redo = parseRedo(rest, plan, force);
   if (redo === null) return 1;
   if (refuseLiveEngine(plan.resultsDir, cfg, "re-running")) return 1;
-  const refusal = unvalidatedRefusal(plan, args, rest[0]);
-  if (refusal) {
-    err(refusal);
-    return 1;
-  }
   const barrierDir = process.env.SWARM_TEST_ENGINE_BARRIER_DIR;
   if (barrierDir) {
     writeFileSync(join(barrierDir, `${process.pid}.ready`), "ready\n");

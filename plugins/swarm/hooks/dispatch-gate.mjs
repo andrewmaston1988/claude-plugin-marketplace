@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// PreToolUse hook on Bash: guards `swarm.mjs run` — the only subcommand that spends.
+// PreToolUse hook on Bash: guards `swarm.mjs run` — previews and dispatches.
 //
 // Every swarm rule lives in SKILL.md prose, so the rulebook is opt-in: a session
 // that runs the engine from a raw command inherited via a STATE handover meets none
@@ -80,6 +80,7 @@ export function isCodexPayload(payload) {
 export function gateDispatch({ command, runInBackground, markerExists, groupingMarkerExists, shapeMarkerExists, standingMode, codex = false }) {
   const cmd = String(command || "");
   if (!DISPATCH_RE.test(cmd)) return { block: false };
+  const confirmed = /(?:^|\s)--confirm(?:\s+|=)\S+/.test(cmd);
 
   if (!markerExists) {
     return { block: true, reason: `A swarm run requires the swarm skill. ${SKILL_HINT}` };
@@ -107,7 +108,7 @@ export function gateDispatch({ command, runInBackground, markerExists, groupingM
     };
   }
 
-  if (!codex && runInBackground !== true) {
+  if (confirmed && !codex && runInBackground !== true) {
     return {
       block: true,
       reason: `This swarm dispatch is in the foreground: it will block the session for the length of the run and bury the live frames in a tool result — the same harm as a pipe. Re-issue it with run_in_background: true. ${BARE_HINT}`,
@@ -117,7 +118,7 @@ export function gateDispatch({ command, runInBackground, markerExists, groupingM
   // One skill invocation authorises one dispatch. A second wave is a fresh spend and
   // must meet the offer gate again — unless the standing arrangement is already the
   // consent, in which case the marker stays armed.
-  return { block: false, consumeMarker: !standingMode };
+  return { block: false, consumeMarker: confirmed && !standingMode };
 }
 
 async function main() {

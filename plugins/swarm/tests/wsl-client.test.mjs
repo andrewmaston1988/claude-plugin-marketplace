@@ -293,7 +293,7 @@ test("an unreachable service exits 1 naming the start command and never runs loc
   await close(server);
   const stderr = [];
   const { spawnImpl, calls } = fakeSpawn();
-  const code = await forward("validate", ["sweep.json"], {
+  const code = await forward("run", ["sweep.json"], {
     cfg: cfgFor(port),
     env: { ...process.env, SWARM_HOME: home },
     spawnImpl,
@@ -352,7 +352,7 @@ test("host windows from the distro reaches the local engine, which refuses it", 
   const platform = Object.getOwnPropertyDescriptor(process, "platform");
   Object.defineProperty(process, "platform", { value: "linux" });
   try {
-    const { status, stderr } = await runCliInProcess(["validate", manifest], {
+    const { status, stderr } = await runCliInProcess(["run", manifest], {
       cwd: repo,
       env: { WSL_DISTRO_NAME: "my-distro" },
       config: { wsl: { distro: "my-distro" } },
@@ -378,7 +378,7 @@ test("wsl off: dispatch is unchanged", async () => {
     return realFetch(url, init);
   };
   try {
-    const { status, stderr } = await runCliInProcess(["validate", manifest], { cwd: repo, config: {} });
+    const { status, stderr } = await runCliInProcess(["run", manifest], { cwd: repo, config: {} });
     equal(status, 1);
     match(stderr, /manifest must contain a non-empty 'tasks' array/);
     equal(serviceCalls, 0);

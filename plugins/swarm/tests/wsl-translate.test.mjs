@@ -3,7 +3,6 @@ import { deepEqual, equal, match, ok } from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { join } from "node:path";
-import { isValidated, validationKey } from "../src/validated.mjs";
 import { outboundRunPayload } from "../src/wsl/service.mjs";
 import { createPathTranslator } from "../src/wsl/translate.mjs";
 import { call, fixture, same, text } from "./helpers/wsl-exec-fixture.mjs";
@@ -79,9 +78,8 @@ test("request preparation stages parent and child manifests and translates the e
     const slashed = path.replace(/\\/g, "/");
     return slashed.startsWith(logical) ? f.logical + slashed.slice(logical.length) : path;
   };
-  let validated;
   const { code, lines } = await call(f, {
-    cmd: "validate", cwd: logical, argv: [...argv, "--resolved"], stub: "",
+    cmd: "run", cwd: logical, argv: [...argv, "--resolved"], stub: "",
     seams: {
       toLocal,
       spawnEngine: async ({ args, cwd, env }, emit) => {
@@ -115,13 +113,11 @@ test("request preparation stages parent and child manifests and translates the e
     cmd: "run", cwd: logical, argv, stub: "",
     seams: {
       toLocal,
-      spawnEngine: async ({ args }) => {
-        const contents = JSON.parse(readFileSync(args[2], "utf8"));
-        validated = isValidated(validationKey([args[2], contents.tasks[0].manifest], JSON.parse(args[4])));
+      spawnEngine: async ({ env }) => {
+        ok(env.SWARM_CONFIRM_KEY);
         return 0;
       },
     },
   });
   equal(run.code, 0, JSON.stringify(run.lines));
-  equal(validated, true);
 });
