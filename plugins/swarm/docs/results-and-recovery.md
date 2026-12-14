@@ -206,7 +206,7 @@ git-ignored build dirs named by `reclaimDirs` (default `["target", "node_modules
 trees it keeps, at two points:
 
 - **At run end**, after `summary.json` is written, for every tree the run still has. That
-  covers a run that finished, was stopped or was aborted, so a paused run does not sit for
+  covers a run that finished or was stopped, so a paused run does not sit for
   days holding gigabytes. An `ask` pass is the exception: it re-enters an already finished
   run over the same trees, frees nothing new, and could delete a dir the operator has since
   rebuilt. A run that throws or crashes writes no summary and skips this; the next
