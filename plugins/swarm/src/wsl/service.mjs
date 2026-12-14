@@ -35,7 +35,7 @@ const readdirSafe = (dir) => {
  * idle-stops them. A run's exec and its run dir are the same work, so callers take the max, never the sum.
  * A missing root counts 0.
  */
-export function activeRunCount(runsRoot) {
+export function activeRunCount(runsRoot, { heartbeatMs }) {
   if (!runsRoot) return 0;
   let count = 0;
   for (const key of readdirSafe(runsRoot)) {
@@ -43,7 +43,7 @@ export function activeRunCount(runsRoot) {
       const dir = join(runsRoot, key, name);
       // runLiveness reports a dir with no run.log as alive; require the log it uses as evidence.
       if (!existsSync(join(dir, "run.log"))) continue;
-      const { finishedMs, stoppedMs, abortedMs } = runLiveness(dir);
+      const { finishedMs, stoppedMs, abortedMs } = runLiveness(dir, { heartbeatMs });
       if (finishedMs === null && stoppedMs === null && abortedMs === null) count += 1;
     }
   }
@@ -150,7 +150,7 @@ export async function readBody(req, limit = MAX_BODY_BYTES) {
  * rotated token file takes effect without a restart. At startup a throw or a blank result stops the service starting;
  * on a request it refuses that request with 401.
  */
-export function startService({ port, readToken, version, cloneRoot, runsRoot, execImpl = defaultExec }) {
+export function startService({ port, readToken, version, cloneRoot, runsRoot, execImpl = defaultExec, heartbeatMs = 15_000 }) {
   const first = readToken();
   if (typeof first !== "string" || first.trim() === "") {
     throw new Error("swarm: the service token is empty — run swarm service install");
@@ -270,7 +270,7 @@ export function startService({ port, readToken, version, cloneRoot, runsRoot, ex
       return refuse(res, 401, "bearer token missing or wrong");
     }
     if (req.method === "GET" && route === "/health") {
-      return sendJson(res, 200, { protocol: PROTOCOL, version, host: hostId(), live: Math.max(live, activeRunCount(runsRoot)) });
+      return sendJson(res, 200, { protocol: PROTOCOL, version, host: hostId(), live: Math.max(live, activeRunCount(runsRoot, { heartbeatMs })) });
     }
     if (req.method === "POST" && route === "/exec") return exec(req, res);
     if (route === "/runs" || route.startsWith("/runs/")) return runs(req, res, route.slice("/runs".length));

@@ -2,12 +2,12 @@ import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { deepEqual, equal, ok, throws } from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PROTOCOL, execInChild, readBody, startService } from "../src/wsl/service.mjs";
+import { PROTOCOL, activeRunCount, execInChild, readBody, startService } from "../src/wsl/service.mjs";
 import { handleExec } from "../src/wsl/exec.mjs";
 import { MARKER, pluginIdentity } from "../src/wsl/plugin-copy.mjs";
 import { fixture, toLocal } from "./helpers/wsl-exec-fixture.mjs";
@@ -109,6 +109,16 @@ test("a restarted service reports an active run dir it is not serving as live", 
   } finally {
     await close(server);
   }
+});
+
+test("activeRunCount judges a 60 s old heartbeat by the configured heartbeat, not a 15 s default", () => {
+  const runsRoot = mkdtempSync(join(tmpdir(), "swarm-svc-runs-"));
+  const dir = runDir(runsRoot, "run-a");
+  const old = new Date(Date.now() - 60_000);
+  utimesSync(join(dir, "heartbeat"), old, old);
+
+  equal(activeRunCount(runsRoot, { heartbeatMs: 120_000 }), 1);
+  equal(activeRunCount(runsRoot, { heartbeatMs: 15_000 }), 0);
 });
 
 test("a finished run dir is not counted as live", async () => {
