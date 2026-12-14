@@ -226,8 +226,8 @@ Run-end reclaim appends a `reclaimed` event to `run.log` with the paths and byte
 `reclaim-failed` on an error; neither changes the run's outcome. Prune prints
 `reclaimed <size> from <row>`, or `could not reclaim <row>: <reason>` to stderr.
 
-`"reclaimDirs": []` turns reclaim off. Because the build output is gone, a resumed or
-`--force` re-run of a kept tree builds from cold.
+`"reclaimDirs": []` turns reclaim off. With reclaim on, a resumed or `--force` re-run of a
+kept tree builds from cold.
 
 ### When prune is blocked
 
