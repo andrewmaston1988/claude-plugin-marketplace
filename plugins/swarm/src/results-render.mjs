@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { bold, dim, green, red, cyan, magenta, yellow, paint } from "./ui.mjs";
 import { workTokens } from "./stream.mjs";
 import { readRun } from "./runlog.mjs";
+import { readEngineLock } from "./engine-lock.mjs";
 
 // ── stdout contract ───────────────────────────────────────────────────────────
 // The run repaints a full roster snapshot (header, one row per task, counts
@@ -168,6 +169,10 @@ export function renderStatus(dir, now = Date.now(), quietWarnMs = 60000, costOf)
   dir = resolve(dir);
   const run = readRun(dir, { now, quietWarnMs });
   if (!run) {
+    // The engine claims the dir before its estimate walk and writes run.log only after, so a
+    // status taken in that window finds a lock and no log: a starting run, not a wrong path.
+    const lock = readEngineLock(dir);
+    if (lock) return `starting — an engine claimed ${dir}${lock.iso ? ` at ${lock.iso}` : ""} and has not written run.log yet; check again in a few seconds.`;
     return `no run.log at ${join(dir, "run.log")} (absolute) — either the run has not started or this is not the run's resultsDir; pass the absolute path printed at dispatch.`;
   }
   return renderRun(run, { now, quietWarnMs, costOf });

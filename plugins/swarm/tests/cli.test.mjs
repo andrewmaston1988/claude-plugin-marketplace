@@ -1117,6 +1117,21 @@ test("status: missing run.log reports cleanly", async () => {
   }
 });
 
+test("status: a claimed dir with no run.log yet reads as starting, not as a wrong path", async () => {
+  const dir = tmp();
+  try {
+    const rd = join(dir, "run");
+    mkdirSync(rd, { recursive: true });
+    writeFileSync(join(rd, "engine.lock"), "2026-12-14T22:50:00.000Z 4242 windows\n");
+    const r = await runCliInProcess(["status", rd], { cwd: dir, env: { SWARM_HOME: join(dir, "home") } });
+    equal(r.status, 0);
+    ok(r.stdout.includes("starting"), r.stdout);
+    ok(!r.stdout.includes("not the run's resultsDir"), r.stdout);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("run: default resultsDir lands under <home>/runs/<encoded-repo-toplevel>/<stem>-1 with .gitignore", async () => {
   const dir = tmp();
   try {
