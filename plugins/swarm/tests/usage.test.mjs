@@ -113,6 +113,28 @@ test("notableLines: G8 anthropic exhaustion is reported the same way as a cloud 
   ok(lines[0].startsWith("anthropic: weekly allowance exhausted"), lines[0]);
 });
 
+test("notableLines: G8b an exhausted run names the limit that is actually spent", () => {
+  // Session spent, week half left: saying "weekly" sent the operator looking
+  // for a week they still had.
+  const session = notableLines([normalizeOllama({ ...OLLAMA_OK, state: "exhausted", sessionPctUsed: 100, weeklyPctUsed: 50 })], { timeZone: LONDON });
+  equal(session[0], "ollama: session limit exhausted, resets Sun 6 Sep, 13:00");
+  ok(!/weekly/.test(session[0]), session[0]);
+
+  // Weekly spent stays the weekly line, with the weekly reset.
+  const weekly = notableLines([normalizeOllama({ ...OLLAMA_OK, state: "exhausted", weeklyPctUsed: 100 })], { timeZone: LONDON });
+  equal(weekly[0], "ollama: weekly allowance exhausted, resets Sat 12 Sep, 09:00");
+
+  // A provider-reported exhausted flag with no limit at 100% keeps that wording.
+  const flag = notableLines([{
+    provider: "ollama", state: "exhausted", provenance: "live",
+    limits: [
+      { kind: "session", percent: 80, resetsAt: "2026-09-06T12:00:00Z" },
+      { kind: "weekly", percent: 60, resetsAt: "2026-09-12T08:00:00Z" },
+    ],
+  }], { timeZone: LONDON });
+  equal(flag[0], "ollama: weekly allowance exhausted, resets Sat 12 Sep, 09:00");
+});
+
 // ---- readCachedUsage: the only function that touches disk -----------------
 
 // `await fn` matters: without it the finally tears the directory down before
