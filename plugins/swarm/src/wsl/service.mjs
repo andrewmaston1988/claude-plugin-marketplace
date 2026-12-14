@@ -28,13 +28,8 @@ const readdirSafe = (dir) => {
   }
 };
 
-/**
- * How many run dirs under `runsRoot` are still alive: a `run.log` and no terminal record, by the same
- * liveness rule every reader uses (`runLiveness`). These are the runs a restarted service did not serve —
- * their execs are orphaned — so `/health` must count them too, or the keepalive releases and the distro
- * idle-stops them. A run's exec and its run dir are the same work, so callers take the max, never the sum.
- * A missing root counts 0.
- */
+// Run dirs still alive under `runsRoot` by `runLiveness`'s rule — the runs a restart orphaned.
+// `/health` counts them so the keepalive holds the distro; a run's exec and its dir are one work.
 export function activeRunCount(runsRoot, { heartbeatMs }) {
   if (!runsRoot) return 0;
   let count = 0;
