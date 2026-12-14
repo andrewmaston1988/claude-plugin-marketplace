@@ -147,12 +147,13 @@ neither state is refused.
 These commands go to the service:
 
 - `validate`, `run`, `ask`, `prune`
+- `wait`, when the run it names was made through the service
 - `models`, `quota`, `usage`
 - `mcp` and `plugins`, except `mcp set` and `plugins set`, which edit the Windows config
 
-`status`, `wait`, `stop`, the dashboard and everything else stay on Windows. If the service
-can't be reached, you get an error that names the fix. Swarm never quietly falls back to
-running on Windows.
+`wait` on any other run, `status`, `stop`, the dashboard and everything else stay on
+Windows. If the service can't be reached, you get an error that names the fix. Swarm never
+quietly falls back to running on Windows.
 
 ### Where a run lives
 

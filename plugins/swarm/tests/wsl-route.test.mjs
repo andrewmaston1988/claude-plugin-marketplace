@@ -71,6 +71,10 @@ test("a different distro is refused by name", () => {
   throws(() => shouldForward("run", cfg, { platform: "linux", env: { WSL_DISTRO_NAME: "other-distro" } }), /wsl\.distro/);
 });
 
+test("wait is forwarded from Windows like the other run-dir commands", () => {
+  equal(shouldForward("wait", cfg, { platform: "win32", env: {} }), true);
+});
+
 test("an absent run dir leaves the route to shouldForward", () => {
   const absent = join(fixture(), "missing");
   deepEqual(affinityFor(absent, null), { route: null, notice: null, refusal: null });

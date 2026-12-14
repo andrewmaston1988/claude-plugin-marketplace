@@ -12,7 +12,7 @@ swarm run <plan.json | name> [--args '<json>'] [--resolved]  # preview: lint + s
 swarm run <plan.json | name> [--args '<json>'] --confirm <token> [--force | --redo <id,...>]  # dispatch the latest preview's token (run_in_background) [wsl]
 swarm status <resultsDir> [--watch [--interval <secs>]]  # progress view; --mine lists this session's kept runs
 swarm status --mine       # list this session's finished runs still holding kept worktrees
-swarm wait <resultsDir> [--timeout <secs>]  # wait for settlement (exit 0 clean, 1 leaf not ok, 2 engine died, 3 timed out)
+swarm wait <resultsDir> [--timeout <secs>]  # wait for settlement (exit 0 clean, 1 leaf not ok, 2 engine died, 3 timed out); forwarded to the service for a WSL run [wsl]
 swarm stop <resultsDir>    # cooperatively stop a live engine; reaps every process its leaves started
 swarm prune <resultsDir> [--dry-run] [--discard-unlanded]  # destroy kept trees and branches [wsl]
 swarm compact <path> [--dry-run]  # strip inline image bytes from leaf transcripts

@@ -7,7 +7,7 @@ import { readManifestJson } from "../manifest.mjs";
 import { resolveRef } from "../registry.mjs";
 import { readWslRecord } from "../wsl-record.mjs";
 
-export const FORWARDED = new Set(["validate", "run", "ask", "prune", "models", "quota", "usage", "mcp", "plugins"]);
+export const FORWARDED = new Set(["validate", "run", "ask", "prune", "wait", "models", "quota", "usage", "mcp", "plugins"]);
 
 // Read silently: the `resolved:` line is printed once, by the command that runs.
 // A missing manifest gives null and the engine reports it; a malformed one throws

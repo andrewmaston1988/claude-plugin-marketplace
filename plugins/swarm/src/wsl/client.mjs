@@ -2,7 +2,7 @@
 // distro, streams its output back with paths translated, and keeps the distro up while it runs.
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { resolve } from "node:path";
+import { posix, resolve } from "node:path";
 import { enginePath, getConfig, swarmHome, userConfigPath, wslSettings } from "../config.mjs";
 import { argsFingerprint, defaultResultsDir, readManifestJson, realRepoToplevel } from "../manifest.mjs";
 import { manifestCwd } from "../manifest-top.mjs";
@@ -10,7 +10,7 @@ import { resolveRef } from "../registry.mjs";
 import { out as defaultOut, err as defaultErr } from "../ui.mjs";
 import { captureRepo, collectLogicalRepos } from "./capture.mjs";
 import { readToken, tokenPath as tokenPathOf } from "./distro.mjs";
-import { SERVICE_SHIM, winToWsl, wslToWin } from "./paths.mjs";
+import { SERVICE_SHIM, isWindowsPath, winToWsl, wslToWin } from "./paths.mjs";
 import { PLUGIN_DIR as PLUGIN_ROOT, pluginIdentity } from "./plugin-copy.mjs";
 import { PROTOCOL, refusalOf } from "./service.mjs";
 import { cloneOrigin, gitRemoteUrl, runRemoteGit } from "./remote.mjs";
@@ -24,7 +24,7 @@ const MNT_PATH = /\/mnt\/[A-Za-z]\/[^\s"'`]*/g;
 const RESULTS_LINE = /^(resultsDir:\s+)(.+)$/;
 const WATCH_LINE = /^(watch:\s+)node \S+ status (.+) --watch$/;
 const MANIFEST_CMDS = new Set(["run", "validate"]);
-const RUN_DIR_CMDS = new Set(["run", "ask", "prune"]);
+const RUN_DIR_CMDS = new Set(["run", "ask", "prune", "wait"]);
 
 const delay = (ms) => new Promise((done) => setTimeout(done, ms));
 const serviceBase = (settings) => `http://127.0.0.1:${settings.port}/${PROTOCOL}`;
@@ -94,19 +94,20 @@ function translate(line) {
   return line.replace(MNT_PATH, (p) => wslToWin(p) ?? p);
 }
 
-export async function forward(cmd, rest, {
-  cfg,
-  env = process.env,
-  fetchImpl = fetch,
-  spawnImpl = spawn,
-  remoteGit = runRemoteGit,
-  out = defaultOut,
-  err = defaultErr,
-  resolveManifestRef,
-  parseArgsFlag,
-  sleep = delay,
-  healthWaitMs = HEALTH_WAIT_MS,
-} = {}) {
+export async function forward(cmd, rest, opts = {}) {
+  const {
+    cfg,
+    env = process.env,
+    fetchImpl = fetch,
+    spawnImpl = spawn,
+    remoteGit = runRemoteGit,
+    out = defaultOut,
+    err = defaultErr,
+    resolveManifestRef,
+    parseArgsFlag,
+    sleep = delay,
+    healthWaitMs = HEALTH_WAIT_MS,
+  } = opts;
   const settings = wslSettings(cfg);
   const tokenPath = tokenPathOf(swarmHome(env));
   const token = readToken(swarmHome(env), { missingOk: true });
@@ -143,7 +144,7 @@ export async function forward(cmd, rest, {
 
   const ref = MANIFEST_CMDS.has(cmd) && rest[0] !== undefined ? resolveManifestRef(rest[0]) : null;
   const at = runDirArgIndex(cmd, rest);
-  const named = rest.map((a, i) => (i === at ? resolve(process.cwd(), a) : a));
+  const named = rest.map((a, i) => (i === at ? absoluteArg(a) : a));
   const argv = (ref ? [ref.path, ...named.slice(1)] : named).map((a, i) => ((ref && i === 0) || i === at ? winToWsl(a) : a));
   let repos = [];
   try {
@@ -180,17 +181,54 @@ export async function forward(cmd, rest, {
   }
   let exit = null;
   const transfers = [];
-  for await (const line of lines(reply.body)) {
-    if (!line.trim()) continue;
-    const msg = JSON.parse(line);
-    if (msg.exit !== undefined) {
-      exit = msg.exit;
-      break;
+  let resultsDir = null;
+  let previewed = false;
+  // Only a read that throws is a dropped stream; a bad frame or a failed writer is reported as itself.
+  let streamError = null;
+  try {
+    const stream = lines(reply.body);
+    for (;;) {
+      let next;
+      try {
+        next = await stream.next();
+      } catch (error) {
+        // A restarted service cuts the stream. Only a run keeps working without us, and its
+        // resultsDir is the handle to follow it with.
+        streamError = error;
+        break;
+      }
+      if (next.done) break;
+      const line = next.value;
+      if (!line.trim()) continue;
+      const msg = JSON.parse(line);
+      if (msg.exit !== undefined) {
+        exit = msg.exit;
+        // The service delivered the exit code; a failure to close the response must not replace it.
+        try {
+          await stream.return?.();
+        } catch (error) {
+          err(`swarm: could not close the WSL service stream — ${error.message}`);
+        }
+        break;
+      }
+      if (msg.git) transfers.push(msg.git);
+      else {
+        const results = RESULTS_LINE.exec(msg.line);
+        if (cmd === "run" && results && resultsDir === null) resultsDir = results[2];
+        if (msg.line.startsWith("confirm: ")) previewed = true;
+        (msg.s === "err" ? err : out)(translate(msg.line));
+      }
     }
-    if (msg.git) transfers.push(msg.git);
-    else (msg.s === "err" ? err : out)(translate(msg.line));
+  } catch (error) {
+    err(`swarm: ${error.message}`);
+    return 1;
   }
   if (exit === null) {
+    // A preview dispatched nothing to follow: its `confirm:` line is the whole reply.
+    if (streamError !== null && cmd === "run" && resultsDir !== null && !previewed) {
+      err(`swarm: lost the WSL service stream — the client is following the run's state with swarm wait ${wslToWin(resultsDir) ?? resultsDir}`);
+      return forward("wait", [wslToWin(resultsDir) ?? resultsDir], opts);
+    }
     err("swarm: the WSL service ended the stream without an exit code");
     return 1;
   }
@@ -277,12 +315,16 @@ function runDirOf(rest, cwd, env, parseArgsFlag) {
   return defaultResultsDir(resolve(cwd, ref.path), toplevel, argsFingerprint(parseArgsFlag(rest)));
 }
 
-// The position of the run dir that `ask` and `prune` name in their arguments, or -1.
+// A named path made absolute against the cwd, unless it is already absolute: a Windows path, or the
+// distro's own spelling the run-stream fallback hands to `wait`.
+const absoluteArg = (a) => (isWindowsPath(a) || posix.isAbsolute(a) ? a : resolve(process.cwd(), a));
+
+// The position of the run dir that `ask`, `prune` and `wait` name in their arguments, or -1.
 function runDirArgIndex(cmd, rest) {
   if (cmd === "prune") return rest.findIndex((a) => !a.startsWith("--"));
-  if (cmd === "ask") {
+  if (cmd === "ask" || cmd === "wait") {
     for (let i = 0; i < rest.length; i++) {
-      if (rest[i] === "--model") i += 1;
+      if (rest[i] === "--model" || rest[i] === "--timeout") i += 1;
       else return i;
     }
   }

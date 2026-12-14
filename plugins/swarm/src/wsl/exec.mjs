@@ -22,9 +22,10 @@ import { PLUGIN_COPY_ROOT, PLUGIN_DIR, syncPluginCopy } from "./plugin-copy.mjs"
 import { runWorker } from "./worker-handoff.mjs";
 import { readWslRecord, writeWslRecord } from "../wsl-record.mjs";
 import { FORWARDED } from "./route.mjs";
+import { EXIT_CLEAN, EXIT_FAILED } from "../wait.mjs";
 import { cloneIdentity, runGit } from "./repos.mjs";
 import { serviceRunDir, serviceRunsRoot } from "./run-dirs.mjs";
-import { SERVICE_DIR, allowedRoots, checkRecordedPaths, dropSnapshots, isExt4Path, isInPlace, preparePathMap, recordedPathMap, retireSnapshots } from "./request-repos.mjs";
+import { NoRunRecordError, SERVICE_DIR, allowedRoots, checkRecordedPaths, dropSnapshots, isExt4Path, isInPlace, preparePathMap, recordedPathMap, retireSnapshots } from "./request-repos.mjs";
 
 const RESULTS_DIR_LINE = /^resultsDir: (.+)$/;
 const WATCH_LINE = /^(watch:\s+node )(.+?) status (.+) --watch$/;
@@ -113,12 +114,32 @@ export function spawnEngine({ file, args, cwd, env }, onLine) {
 // and run <manifest | name> when it is a path rather than a registry name, the run directory of
 // ask <dir> <task> <question> and prune <dir>. Other arguments can carry paths inside text or JSON.
 function pathArgIndex(cmd, argv) {
-  if (!["validate", "run", "ask", "prune"].includes(cmd)) return -1;
+  if (!["validate", "run", "ask", "prune", "wait"].includes(cmd)) return -1;
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === "--args" || argv[i] === "--model") i++;
-    else if (!argv[i].startsWith("--")) return cmd === "ask" || cmd === "prune" || isPathRef(argv[i]) ? i : -1;
+    if (argv[i] === "--args" || argv[i] === "--model" || argv[i] === "--timeout") i++;
+    else if (!argv[i].startsWith("--")) return cmd === "ask" || cmd === "prune" || cmd === "wait" || isPathRef(argv[i]) ? i : -1;
   }
   return -1;
+}
+
+// The branch locations a settled run's work lives at, for the requester to fetch.
+function emitTransfers({ emit, rec, resultsDir, cfg, git, inPlace }) {
+  const runPrefix = `${cfg.worktreeBranchPrefix || "swarm/"}${runScopeKey(resultsDir)}/`;
+  const pathMap = Array.isArray(rec.pathMap) ? rec.pathMap : [];
+  const clones = new Map(pathMap.filter((entry) => !isInPlace(entry)).map((entry) => [entry.physical, entry]));
+  for (const { physical, logical } of clones.values()) {
+    const requester = cloneIdentity(physical, git) ?? logical;
+    emit({ git: { name: basename(physical), logical: requester, prefix: runPrefix } });
+  }
+}
+
+// A run or ask records its final host and requester spelling, then announces its transfers. A wait
+// must stay read-only: a concurrent run can retire and republish the record while it polls.
+function recordAndEmitTransfers({ emit, rec, resultsDir, paths, cfg, git, inPlace }) {
+  rec.host = hostId();
+  rec.requester = paths.outboundPath(resultsDir);
+  writeWslRecord(resultsDir, rec);
+  emitTransfers({ emit, rec, resultsDir, cfg, git, inPlace });
 }
 
 function engineConfig(cfg, entries, paths) {
@@ -208,7 +229,7 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
     let resultsDir = null;
     let requested = null;
     const pathAt = pathArgIndex(cmd, argv);
-    if (cmd === "ask" || cmd === "prune") {
+    if (cmd === "ask" || cmd === "prune" || cmd === "wait") {
       if (pathAt === -1) {
         say("err", `swarm: ${cmd} needs a results directory`);
         return 1;
@@ -221,7 +242,16 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
         say("err", refusal);
         return 1;
       }
-      ({ rec, entries } = recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace }));
+      if (cmd === "wait") {
+        // A wait may follow a run whose record was never written; its transfers are then simply none.
+        // A record that is there is requester-placeable, so it passes the checks ask and prune apply.
+        entries = [];
+        if (readWslRecord(resultsDir) !== null) {
+          ({ rec, entries } = recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace }));
+        }
+      } else {
+        ({ rec, entries } = recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace }));
+      }
     } else if (cmd === "run") {
       entries = preparePathMap(req, { settings, cfg, git, inPlace });
       created = entries;
@@ -260,7 +290,9 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
       }
     } else if (resultsDir) {
       translatedArgv[pathAt] = resultsDir;
-      paths.rememberPath(requested, resultsDir);
+      // A wait must not store the spelling it was handed: the client's fallback sends a /mnt path,
+      // and the record's requester is the Windows mirror destination.
+      if (cmd !== "wait") paths.rememberPath(requested, resultsDir);
       if (cmd === "ask") {
         const positional = [];
         for (let i = 0; i < argv.length; i++) {
@@ -365,14 +397,15 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
       retireSnapshots(resultsDir, entries, trusted, (e) => say("err", `swarm: ${e.message}`));
     }
     if (cmd === "run" || cmd === "ask") {
-      rec.host = hostId();
-      rec.requester = paths.outboundPath(resultsDir);
-      const runPrefix = `${cfg.worktreeBranchPrefix || "swarm/"}${runScopeKey(resultsDir)}/`;
-      writeWslRecord(resultsDir, rec);
-      const clones = new Map(rec.pathMap.filter((entry) => !isInPlace(entry)).map((entry) => [entry.physical, entry]));
-      for (const { physical, logical } of clones.values()) {
-        const requester = cloneIdentity(physical, git) ?? logical;
-        emit({ git: { name: basename(physical), logical: requester, prefix: runPrefix } });
+      recordAndEmitTransfers({ emit, rec, resultsDir, paths, cfg, git, inPlace });
+    } else if (cmd === "wait" && (code === EXIT_CLEAN || code === EXIT_FAILED)) {
+      // A concurrent cleanup can replace or remove the record while the wait polls, so read the
+      // settled one exactly once: an absent record means no branches to hand back, not a failure.
+      try {
+        const settled = recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace });
+        emitTransfers({ emit, rec: settled.rec, resultsDir, cfg, git, inPlace });
+      } catch (e) {
+        if (!(e instanceof NoRunRecordError)) throw e;
       }
     } else if (cmd === "prune" && !argv.includes("--dry-run")) {
       if (code === 0) dropSnapshots(rec.pathMap, (e) => say("err", `swarm: ${e.message}`));

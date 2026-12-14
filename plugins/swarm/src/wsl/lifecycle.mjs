@@ -227,7 +227,8 @@ export async function status({ cfg = getConfig(), home = defaultSwarmHome(), ...
 
 export function run({ cfg = getConfig(), home = defaultSwarmHome(), version = runningVersion() } = {}) {
   const { port, cloneRoot } = settingsOf(cfg);
-  return startService({ port, cloneRoot, runsRoot: serviceRunsRoot(), readToken: () => readToken(home), version });
+  const heartbeatMs = Math.max(50, (cfg.heartbeatSecs ?? 15) * 1000);
+  return startService({ port, cloneRoot, runsRoot: serviceRunsRoot(), readToken: () => readToken(home), version, heartbeatMs });
 }
 
 export async function hold({ cfg = getConfig(), home = defaultSwarmHome(), ...seams } = {}) {

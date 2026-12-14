@@ -3,23 +3,18 @@ import { test } from "node:test";
 import { deepEqual, equal, match } from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { enginePath } from "../src/config.mjs";
 import { runCliInProcess } from "./helpers/cli.mjs";
+import { TOKEN, cfgFor, fakeSpawn, root, writeToken } from "./helpers/wsl-client-fixture.mjs";
 import { forward } from "../src/wsl/client.mjs";
 import { winToWsl } from "../src/wsl/paths.mjs";
 import { pluginIdentity } from "../src/wsl/plugin-copy.mjs";
 import { startService } from "../src/wsl/service.mjs";
 
-const TOKEN = "client-test-token";
 const PLUGIN_ROOT = resolve(fileURLToPath(new URL("../", import.meta.url)));
-
-function root() {
-  return mkdtempSync(join(tmpdir(), "swarm-client-"));
-}
 
 function git(cwd, args) {
   const r = spawnSync("git", args, { cwd, encoding: "utf8" });
@@ -42,29 +37,8 @@ function canon(dir) {
   return realpathSync.native(dir).replace(/\\/g, "/");
 }
 
-function writeToken() {
-  const home = root();
-  writeFileSync(join(home, "wsl-token"), `${TOKEN}\n`);
-  return home;
-}
-
-function cfgFor(port) {
-  return { wsl: { distro: "my-distro", port } };
-}
-
 const HIDDEN_START = ["/c", "start", "", "/b", "wsl.exe"];
 const HOLD_ARGS = ["-d", "my-distro", "--exec", "/bin/sh", "-c", 'exec "$HOME/.local/bin/swarm-service" service hold'];
-
-function fakeSpawn() {
-  const calls = [];
-  const spawnImpl = (file, args, options) => {
-    calls.push({ file, args, options });
-    const child = new EventEmitter();
-    child.unref = () => {};
-    return child;
-  };
-  return { calls, spawnImpl };
-}
 
 // A wsl.exe child whose spawn fails: the error reaches the listener as soon as it attaches.
 function failingSpawn(message) {
@@ -146,6 +120,33 @@ test("a relative results dir is forwarded absolute", async () => {
       parseArgsFlag: () => undefined,
     });
     equal(seen.argv[0], winToWsl(resolve(process.cwd(), "runs/x")));
+  } finally {
+    await close(server);
+  }
+});
+
+test("wait maps a Windows run dir to its WSL path and passes a raw WSL path through", async () => {
+  const home = writeToken();
+  const runDir = join(root(), "run");
+  const seen = [];
+  const server = await serve(async (req) => {
+    seen.push(req.argv);
+    return 0;
+  });
+  try {
+    const { spawnImpl } = fakeSpawn();
+    const opts = {
+      cfg: cfgFor(server.address().port),
+      env: { ...process.env, SWARM_HOME: home },
+      spawnImpl,
+      out: () => {},
+      err: () => {},
+      resolveManifestRef: (ref) => ({ path: ref, source: "path" }),
+      parseArgsFlag: () => undefined,
+    };
+    await forward("wait", [runDir], opts);
+    await forward("wait", ["/mnt/c/Users/a/.swarm/runs/x"], opts);
+    deepEqual(seen, [[winToWsl(runDir)], ["/mnt/c/Users/a/.swarm/runs/x"]]);
   } finally {
     await close(server);
   }
