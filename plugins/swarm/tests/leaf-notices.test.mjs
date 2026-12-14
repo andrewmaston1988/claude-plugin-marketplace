@@ -23,8 +23,10 @@ const codexLinePosix = (sandbox) =>
   `You have no Read/Grep/Glob/Edit/Write tools here — a shell only. Where this prompt names them, use shell commands (type/cat, rg/findstr, sed -n); your sandbox is ${sandbox}.`;
 const codexLineWin32 = (sandbox) =>
   `You have no Read/Grep/Glob/Edit/Write tools here — a shell only. Where this prompt names them, use PowerShell (Get-Content, rg, findstr) — Git's bash, sed, cat and grep cannot start in the codex sandbox; your sandbox is ${sandbox}.`;
+// A writer is told to commit without escalation: codex exec rejects an escalated command unrun.
+const COMMIT = " Your git directory is already writable: run git add and git commit as plain commands, and never request escalation (require_escalated) — codex exec rejects it without running the command.";
 const codexLine = (sandbox, platform = process.platform) =>
-  platform === "win32" ? codexLineWin32(sandbox) : codexLinePosix(sandbox);
+  (platform === "win32" ? codexLineWin32(sandbox) : codexLinePosix(sandbox)) + (sandbox === "workspace-write" ? COMMIT : "");
 
 const CFG = {
   provider: { mode: "env", url: "http://127.0.0.1:1", authToken: "ollama", allowedRoots: [] },
