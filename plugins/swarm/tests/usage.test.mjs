@@ -114,8 +114,7 @@ test("notableLines: G8 anthropic exhaustion is reported the same way as a cloud 
 });
 
 test("notableLines: G8b an exhausted run names the limit that is actually spent", () => {
-  // Session spent, week half left: saying "weekly" sent the operator looking
-  // for a week they still had.
+  // Session spent, week half left: the line names the session and its reset.
   const session = notableLines([normalizeOllama({ ...OLLAMA_OK, state: "exhausted", sessionPctUsed: 100, weeklyPctUsed: 50 })], { timeZone: LONDON });
   equal(session[0], "ollama: session limit exhausted, resets Sun 6 Sep, 13:00");
   ok(!/weekly/.test(session[0]), session[0]);
@@ -133,6 +132,13 @@ test("notableLines: G8b an exhausted run names the limit that is actually spent"
     ],
   }], { timeZone: LONDON });
   equal(flag[0], "ollama: weekly allowance exhausted, resets Sat 12 Sep, 09:00");
+
+  // No session limit in the reading at all: never name one.
+  const other = notableLines([{
+    provider: "codex", state: "exhausted", provenance: "live",
+    limits: [{ kind: "codex", percent: 100, resetsAt: "2026-09-06T12:00:00Z" }],
+  }], { timeZone: LONDON });
+  ok(!/session/.test(other[0]), other[0]);
 });
 
 // ---- readCachedUsage: the only function that touches disk -----------------

@@ -20,7 +20,7 @@ export function readManifestHost(cmd, rest, cwd) {
   try {
     raw = readManifestJson(path);
   } catch (err) {
-    if (err instanceof SyntaxError) throw new Error(`swarm: manifest ${path} is not valid JSON — ${err.message}`);
+    if (err instanceof SyntaxError) throw new Error(`manifest ${path} is not valid JSON — ${err.message}`);
     if (err.code === "ENOENT") return null;
     throw err;
   }

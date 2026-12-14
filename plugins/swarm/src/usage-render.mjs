@@ -177,9 +177,9 @@ export function notableLines(usages, { timeZone, now = Date.now() } = {}) {
       const weekly = u.limits.find((l) => l.kind === "weekly");
       const session = u.limits.find((l) => l.kind === "session");
       // Name the limit actually spent: a session-only 100% is not the week gone.
-      const spent = weekly?.percent >= 100 || !(session?.percent >= 100) ? weekly : session;
-      const formatted = formatResetTime(spent?.resetsAt, { timeZone });
-      const what = spent === session ? "session limit exhausted" : "weekly allowance exhausted";
+      const sessionOnly = session?.percent >= 100 && !(weekly?.percent >= 100);
+      const formatted = formatResetTime((sessionOnly ? session : weekly)?.resetsAt, { timeZone });
+      const what = sessionOnly ? "session limit exhausted" : "weekly allowance exhausted";
       lines.push(`${u.provider}: ${what}${formatted ? `, resets ${formatted}` : ""}`);
       continue;
     }

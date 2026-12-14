@@ -130,21 +130,14 @@ export function detectDefaultBranch(projectDir) {
 
 // ── Step 0a ────────────────────────────────────────────────────────────────────
 
-// The worktree currently checking out `branch`, or null. Asks git rather than
-// deriving a path: the worktree directory is plan-stem-derived, so it may hold
-// any branch name (e.g. `interactive/<slug>`).
+// The worktree currently checking out `branch`, or null. Asks git rather than deriving a path:
+// a worktree's directory need not match its branch. `-z` keeps paths unquoted.
 export function worktreeFor(projectRoot, branch) {
-  const listing = runGit(["worktree", "list", "--porcelain"], projectRoot, { check: false });
-  if (listing.code !== 0) return null;
-  const wanted = `refs/heads/${branch}`;
-  for (const block of listing.stdout.split(/\r?\n\r?\n/)) {
-    let path = null;
-    let ref = null;
-    for (const line of block.split(/\r?\n/)) {
-      if (line.startsWith("worktree ")) path = line.slice("worktree ".length);
-      else if (line.startsWith("branch ")) ref = line.slice("branch ".length);
-    }
-    if (path && ref === wanted) return path;
+  const { stdout } = runGit(["worktree", "list", "--porcelain", "-z"], projectRoot, { check: false });
+  let worktree = null;
+  for (const field of stdout.split("\0")) {
+    if (field.startsWith("worktree ")) worktree = field.slice("worktree ".length);
+    else if (field === `branch refs/heads/${branch}`) return worktree;
   }
   return null;
 }

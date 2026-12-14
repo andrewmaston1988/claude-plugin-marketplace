@@ -87,7 +87,7 @@ test("readManifestHost fails on a malformed manifest, naming the file, while a m
   writeFileSync(manifest, '{"host": "windows"}\ntrailing line');
   throws(
     () => readManifestHost("run", [manifest], cwd),
-    (err) => err.message.includes(manifest) && /not valid JSON/.test(err.message),
+    (err) => err.message.includes(manifest) && /not valid JSON/.test(err.message) && !err.message.startsWith("swarm:"),
   );
   // ENOENT still reads as "no manifest here" — the engine reports a missing one itself.
   equal(readManifestHost("run", [join(cwd, "absent.json")], cwd), null);

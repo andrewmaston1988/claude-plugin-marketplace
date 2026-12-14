@@ -15,7 +15,7 @@ const slashes = (p) => p.replace(/\\/g, "/");
 // A repo on `master` plus `interactive/x` one commit ahead, checked out in a
 // linked worktree outside the template-derived `.worktrees/<project>/<feature>`
 // location so the featureWorktreePath lookup cannot find it.
-function makeRepoWithInteractiveWorktree(t) {
+function makeRepoWithInteractiveWorktree(t, dir = "x") {
   const tmp = mkdtempSync(join(tmpdir(), "merge-step0a-"));
   t.after(() => rmSync(tmp, { recursive: true, force: true }));
   const projectDir = join(tmp, "project");
@@ -27,7 +27,7 @@ function makeRepoWithInteractiveWorktree(t) {
   runGit(["add", "-A"], projectDir);
   runGit(["commit", "-q", "-m", "fixture"], projectDir);
 
-  const wt = join(tmp, "linked", "x");
+  const wt = join(tmp, "linked", dir);
   runGit(["worktree", "add", "-q", "-b", "interactive/x", wt, "master"], projectDir);
   writeFileSync(join(wt, "branch.txt"), "interactive\n");
   runGit(["add", "-A"], wt);
@@ -40,6 +40,13 @@ test("worktreeFor returns the worktree checking out the branch, else null", (t) 
 
   equal(slashes(worktreeFor(projectDir, "interactive/x")), slashes(wt));
   equal(worktreeFor(projectDir, "interactive/missing"), null);
+});
+
+test("worktreeFor reads a path git would quote, unquoted", (t) => {
+  // A non-ASCII name is C-quoted by plain --porcelain; -z leaves it as written.
+  const { projectDir, wt } = makeRepoWithInteractiveWorktree(t, "naïve x");
+
+  equal(slashes(worktreeFor(projectDir, "interactive/x")), slashes(wt));
 });
 
 test("step0a rebases an interactive branch in the linked worktree that has it", async (t) => {
