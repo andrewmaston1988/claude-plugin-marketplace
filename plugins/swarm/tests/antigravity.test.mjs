@@ -71,6 +71,25 @@ test("buildAntigravityArgs emits print/sandbox flags, optional resume/schema/add
   ok(!noReturns.includes("--json-schema"));
 });
 
+test("buildAntigravityArgs grants a write-capable leaf command(*) through --settings", () => {
+  const argv = buildAntigravityArgs({ model: "gemini-4-hydrogen-low", prompt: "go", allowedTools: "Read,Grep,Glob,Bash" }, {});
+  const at = argv.indexOf("--settings");
+  ok(at >= 0, "a writer carries --settings");
+  deepEqual(JSON.parse(argv[at + 1]), { permissions: { allow: ["command(*)"] } });
+  // Edit counts as write capability the same way Bash does.
+  ok(buildAntigravityArgs({ model: "gemini-4-hydrogen-low", prompt: "go", allowedTools: "Read,Edit" }, {}).includes("--settings"));
+  ok(!argv.includes("--dangerously-skip-permissions"));
+});
+
+test("buildAntigravityArgs leaves a read-only leaf without --settings", () => {
+  const base = { model: "gemini-4-hydrogen-low", prompt: "go", allowedTools: "Read,Grep,Glob" };
+  const reader = buildAntigravityArgs(base, {});
+  const writer = buildAntigravityArgs({ ...base, allowedTools: "Read,Grep,Glob,Bash" }, {});
+  equal(reader.includes("--settings"), false, "a reader gets no grant");
+  equal(writer.length, reader.length + 2, "only the writer's argv grows by the --settings pair");
+  deepEqual(reader, buildAntigravityArgs({ ...base, allowedTools: undefined }, {}), "the reader's argv is unchanged");
+});
+
 test("config.default.json omits providers.antigravity.path and Windows resolution falls back to %LOCALAPPDATA%\\agy\\bin\\agy.exe", () => {
   const shipped = JSON.parse(readFileSync(new URL("../config.default.json", import.meta.url), "utf8"));
   equal(shipped.providers.antigravity.enabled, false);
