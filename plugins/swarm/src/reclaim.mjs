@@ -1,0 +1,69 @@
+// Build output kept for nothing: a tree a run keeps holds unlanded work, and its ignored
+// build dirs are the bulk of the bytes and none of that work. This module removes the dirs
+// named in `reclaimDirs` from one tree, and only those: git's own ignored listing decides
+// what is a candidate, so a tracked `target/` (or one holding a tracked file) is never lost.
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirSize, makeGit, worktreeLink } from "./prune.mjs";
+import { listTreeRecords } from "./worktree.mjs";
+
+const EMPTY = () => ({ removed: [], bytes: 0 });
+
+// Git lists an ignored dir it can collapse as `<path>/`, and never lists anything inside
+// that dir. A dir holding a tracked file is not collapsed — its ignored files come one by
+// one with no trailing `/` — so matching a trailing-slash entry by exact basename cannot
+// reach tracked content. Parent dirs such as `pkg/` are listed beside `pkg/a/node_modules/`,
+// which is why the match is the basename, never a prefix or a contains.
+export function reclaimTree(treePath, names, { _git = makeGit(spawnSync), _fs = fs } = {}) {
+  if (!Array.isArray(names) || names.length === 0) return EMPTY();
+  if (!treePath || !_fs.existsSync(treePath)) return EMPTY();
+  // A tree that lost its `.git` link makes git answer from the repo enclosing it — in the
+  // field, the repo tracking ~/.swarm — and that repo's dirs are not this tree's to lose.
+  if (worktreeLink(_git, treePath) !== "linked") return { ...EMPTY(), skipped: "not a worktree root" };
+
+  const listing = _git(["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], treePath);
+  if (listing.status !== 0) {
+    throw new Error(`could not list ignored paths in ${treePath}: ${listing.stderr || `git exited ${listing.status}`}`);
+  }
+
+  const root = resolve(treePath);
+  const removed = [];
+  for (const entry of listing.stdout.split("\0")) {
+    // Only a collapsed directory entry is a candidate; a symlink is listed as a file.
+    if (!entry.endsWith("/")) continue;
+    const rel = entry.slice(0, -1);
+    const basename = rel.split("/").pop();
+    if (!names.includes(basename)) continue;
+    const full = resolve(root, rel);
+    // A listing naming something outside the tree is never acted on. Real git cannot emit
+    // one; the guard is the boundary that holds if the runner is ever not real git.
+    const within = relative(root, full);
+    if (!within || isAbsolute(within) || within === ".." || within.startsWith(`..${sep}`)) continue;
+    const bytes = dirSize(_fs, full);
+    // A link is removed, never followed: rmSync unlinks the entry itself. maxRetries covers
+    // a Windows EBUSY/EPERM from an antivirus or indexer handle on the way out.
+    _fs.rmSync(full, { recursive: true, force: true, maxRetries: 3 });
+    removed.push({ path: full, bytes });
+  }
+  return { removed, bytes: removed.reduce((sum, entry) => sum + entry.bytes, 0) };
+}
+
+// Every tree the run recorded that still exists. Per-tree catch: one unreadable tree is a
+// `reclaim-failed` row, never a run whose other trees keep their build dirs.
+export function reclaimRunTrees(resultsDir, cfg, deps = {}) {
+  const names = cfg?.reclaimDirs ?? [];
+  if (names.length === 0) return [];
+  const fsImpl = deps._fs ?? fs;
+  const out = [];
+  for (const record of listTreeRecords(resultsDir)) {
+    if (!record.path || !fsImpl.existsSync(record.path)) continue;
+    try {
+      const result = reclaimTree(record.path, names, deps);
+      out.push({ name: record.name ?? null, path: record.path, removed: result.removed, bytes: result.bytes });
+    } catch (e) {
+      out.push({ name: record.name ?? null, path: record.path, error: String(e?.message ?? e) });
+    }
+  }
+  return out;
+}

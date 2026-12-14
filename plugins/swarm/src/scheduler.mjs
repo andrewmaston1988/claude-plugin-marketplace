@@ -31,6 +31,7 @@ import { createLaunch } from "./scheduler/launch.mjs";
 import { priorOk } from "./scheduler/finished-leaf.mjs";
 import { releaseEngine } from "./engine-lock.mjs";
 import { holdNote } from "./usage.mjs";
+import { reclaimRunTrees } from "./reclaim.mjs";
 
 export function launcherSession(env = process.env) {
   return env.CODEX_SESSION_ID || env.CLAUDE_CODE_SESSION_ID || null;
@@ -47,6 +48,7 @@ export async function runPlan(plan, cfg, io = makeDefaultIo(), {
   redo = new Set(),
   ask = null,
   _writeSummary = writeSummary,
+  _reclaim = reclaimRunTrees,
   providerRegistry: suppliedProviderRegistry,
   runnerRegistry,
   providerUsage,
@@ -479,6 +481,33 @@ export async function runPlan(plan, cfg, io = makeDefaultIo(), {
   try {
     renderRunPages(plan.resultsDir, { runName: basename(plan.resultsDir) });
   } catch (e) { pagesError = e.message; }
+
+  // A run keeps its trees for the work nobody landed, never for their build dirs. This runs
+  // last, after the summary and the pages, so no failure here can change the run's outcome;
+  // the trees' leaves are already dead (the finally's reapLeaves). `ask` re-enters runPlan
+  // on a finished run: it frees nothing new and could delete a dir the operator has since
+  // rebuilt, so it never reclaims.
+  if (!ask) {
+    try {
+      for (const tree of _reclaim(plan.resultsDir, cfg)) {
+        if (tree.error) {
+          appendRunLog(plan.resultsDir, {
+            ts: new Date().toISOString(), event: "reclaim-failed",
+            name: tree.name, path: tree.path, reason: tree.error,
+          });
+        } else if (tree.removed.length) {
+          appendRunLog(plan.resultsDir, {
+            ts: new Date().toISOString(), event: "reclaimed",
+            name: tree.name, path: tree.path, bytes: tree.bytes,
+            removed: tree.removed.map((entry) => entry.path),
+          });
+        }
+      }
+    } catch (err) {
+      // A failed reclaim must not skip the return or replace the run's outcome.
+      try { appendRunLog(plan.resultsDir, { ts: new Date().toISOString(), event: "reclaim-failed", reason: String(err?.message ?? err) }); } catch { /* log unwritable */ }
+    }
+  }
 
   return { summary, summaryPath, digestPath: ctx.digestPath, digestFailed: ctx.digestFailed, reportPath, reportMissing, pagesError, worktreesKept: ctx.worktreesKept, memoryParks: ctx.memoryParkCount };
 }
