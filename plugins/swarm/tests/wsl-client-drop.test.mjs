@@ -55,6 +55,21 @@ test("a run stream that drops after its resultsDir line follows the run with a f
   deepEqual(stderr, ["swarm: lost the WSL service stream — the run continues in WSL; following it with swarm wait C:\\Users\\a\\.swarm\\runs\\x"]);
 });
 
+test("a preview whose stream drops keeps the old error instead of following it with a wait", async () => {
+  const home = writeToken();
+  const { execs, fetchImpl } = droppingService({
+    lines: [
+      JSON.stringify({ s: "out", line: "resultsDir: /mnt/c/Users/a/.swarm/runs/x" }),
+      JSON.stringify({ s: "out", line: "confirm: swarm run sweep.json --confirm abc123abc123" }),
+    ],
+  });
+  const stderr = [];
+  const code = await forwardRun(home, fetchImpl, (line) => stderr.push(line));
+  equal(code, 1);
+  deepEqual(execs.map((e) => e.cmd), ["run"]);
+  deepEqual(stderr, ["swarm: the WSL service ended the stream without an exit code"]);
+});
+
 test("a run stream that drops before any resultsDir line keeps the old error and exits 1", async () => {
   const home = writeToken();
   const { execs, fetchImpl } = droppingService({

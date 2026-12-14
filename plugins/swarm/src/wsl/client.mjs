@@ -182,6 +182,7 @@ export async function forward(cmd, rest, opts = {}) {
   let exit = null;
   const transfers = [];
   let resultsDir = null;
+  let previewed = false;
   try {
     for await (const line of lines(reply.body)) {
       if (!line.trim()) continue;
@@ -194,6 +195,7 @@ export async function forward(cmd, rest, opts = {}) {
       else {
         const results = RESULTS_LINE.exec(msg.line);
         if (cmd === "run" && results && resultsDir === null) resultsDir = results[2];
+        if (msg.line.startsWith("confirm: ")) previewed = true;
         (msg.s === "err" ? err : out)(translate(msg.line));
       }
     }
@@ -203,7 +205,8 @@ export async function forward(cmd, rest, opts = {}) {
     exit = null;
   }
   if (exit === null) {
-    if (cmd === "run" && resultsDir !== null) {
+    // A preview dispatched nothing to follow: its `confirm:` line is the whole reply.
+    if (cmd === "run" && resultsDir !== null && !previewed) {
       err(`swarm: lost the WSL service stream — the run continues in WSL; following it with swarm wait ${wslToWin(resultsDir) ?? resultsDir}`);
       return forward("wait", [resultsDir], opts);
     }
