@@ -122,17 +122,23 @@ function pathArgIndex(cmd, argv) {
 }
 
 // The branch locations a settled run's work lives at, for the requester to fetch.
-function emitRunTransfers({ emit, rec, resultsDir, paths, cfg, git, inPlace }) {
-  rec.host = hostId();
-  rec.requester = paths.outboundPath(resultsDir);
+function emitTransfers({ emit, rec, resultsDir, cfg, git, inPlace }) {
   const runPrefix = `${cfg.worktreeBranchPrefix || "swarm/"}${runScopeKey(resultsDir)}/`;
-  writeWslRecord(resultsDir, rec);
   const pathMap = Array.isArray(rec.pathMap) ? rec.pathMap : [];
   const clones = new Map(pathMap.filter((entry) => !isInPlace(entry)).map((entry) => [entry.physical, entry]));
   for (const { physical, logical } of clones.values()) {
     const requester = cloneIdentity(physical, git) ?? logical;
     emit({ git: { name: basename(physical), logical: requester, prefix: runPrefix } });
   }
+}
+
+// A run or ask records its final host and requester spelling, then announces its transfers. A wait
+// must stay read-only: a concurrent run can retire and republish the record while it polls.
+function recordAndEmitTransfers({ emit, rec, resultsDir, paths, cfg, git, inPlace }) {
+  rec.host = hostId();
+  rec.requester = paths.outboundPath(resultsDir);
+  writeWslRecord(resultsDir, rec);
+  emitTransfers({ emit, rec, resultsDir, cfg, git, inPlace });
 }
 
 function engineConfig(cfg, entries, paths) {
@@ -385,9 +391,13 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
       retireSnapshots(resultsDir, entries, trusted, (e) => say("err", `swarm: ${e.message}`));
     }
     if (cmd === "run" || cmd === "ask") {
-      emitRunTransfers({ emit, rec, resultsDir, paths, cfg, git, inPlace });
-    } else if (cmd === "wait") {
-      if (rec) emitRunTransfers({ emit, rec, resultsDir, paths, cfg, git, inPlace });
+      recordAndEmitTransfers({ emit, rec, resultsDir, paths, cfg, git, inPlace });
+    } else if (cmd === "wait" && code === 0) {
+      // The record can be replaced while the wait polls, so the copy read before it must not be used.
+      if (readWslRecord(resultsDir) !== null) {
+        const settled = recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace });
+        emitTransfers({ emit, rec: settled.rec, resultsDir, cfg, git, inPlace });
+      }
     } else if (cmd === "prune" && !argv.includes("--dry-run")) {
       if (code === 0) dropSnapshots(rec.pathMap, (e) => say("err", `swarm: ${e.message}`));
       writeWslRecord(resultsDir, rec);

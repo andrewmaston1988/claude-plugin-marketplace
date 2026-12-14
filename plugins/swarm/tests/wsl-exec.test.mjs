@@ -247,6 +247,31 @@ test("a forwarded wait on a run dir with a WSL record emits its Git transfers an
   });
 });
 
+test("a forwarded wait leaves a record replaced while it runs untouched and emits transfers built from it", async () => {
+  const { f } = await askFixture("");
+  const replacement = join(homedir(), "clones", "replacement-clone");
+  mkdirSync(replacement, { recursive: true });
+  const replaced = {
+    host: "replacement",
+    requester: "C:\\Users\\a\\runs\\results",
+    pathMap: [{ logical: f.logical, physical: replacement, head: f.head, snapshot: null }],
+  };
+  const stub = `
+    import { writeFileSync } from "node:fs";
+    import { join } from "node:path";
+    writeFileSync(join(${JSON.stringify(f.resultsDir)}, "wsl.json"), JSON.stringify(${JSON.stringify(replaced)}));
+    console.log("settled");
+  `;
+
+  const { code, lines } = await call(f, { cmd: "wait", argv: [f.requesterDir], stub, pushed: false });
+
+  equal(code, 0, JSON.stringify(lines));
+  deepEqual(readWslRecord(f.resultsDir), replaced);
+  deepEqual(lines.find((message) => message.git)?.git, {
+    logical: f.logical, name: "replacement-clone", prefix: "swarm/" + runScopeKey(f.resultsDir) + "/",
+  });
+});
+
 test("a preview hands the engine SWARM_CONFIRM_KEY for the original authored bytes", async () => {
   const f = fixture();
   const manifest = join(f.logical, "m.json");
