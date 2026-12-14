@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const STDERR_TAIL = 2000;
+export const STDERR_TAIL = 2000;
 
 export async function handOff({ copy, raw, write, env = process.env, signal }) {
   const entry = pathToFileURL(join(copy, "src", "wsl", "exec.mjs"));
@@ -11,7 +11,7 @@ export async function handOff({ copy, raw, write, env = process.env, signal }) {
     "--input-type=module", "-e",
     `const { workerMain } = await import(${JSON.stringify(entry.href)}); await workerMain();`,
   ], { env: { ...env, SWARM_WORKER_HANDOFF: "1" }, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
-  const closed = new Promise((resolve) => child.once("close", (code, signal) => resolve(code ?? signal)));
+  const closed = new Promise((resolve) => child.once("close", (code, signal) => resolve({ code, signal })));
   let stderr = "";
   let spawnError;
   child.on("error", (error) => { spawnError = error.message; });
@@ -41,11 +41,11 @@ export async function handOff({ copy, raw, write, env = process.env, signal }) {
       for (const line of lines) await relay(line);
     }
     if (pending) await relay(pending);
-    const code = await closed;
+    const { code, signal: killedBy } = await closed;
     if (exit !== undefined) return exit;
 
     const detail = stderr.trim() || spawnError;
-    const line = `swarm: the handed-off exec worker in ${copy} exited with code ${code}${detail ? ": " + detail : ""}`;
+    const line = `swarm: the handed-off exec worker in ${copy} exited ${killedBy ? `on signal ${killedBy}` : `with code ${code}`}${detail ? ": " + detail : ""}`;
     await write(JSON.stringify({ s: "err", line }));
     await write(JSON.stringify({ exit: 1 }));
     return 1;

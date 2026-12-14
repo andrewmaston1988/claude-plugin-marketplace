@@ -3,12 +3,8 @@ import { test } from "node:test";
 import { equal, ok } from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-// Namespace import: the marker I/O helpers (readMarker/settleMarker) are added by the
-// lazy-consume change, so a named import would fail the whole file on the unfixed code
-// instead of failing only their own rows.
-import * as dispatchGate from "../hooks/dispatch-gate.mjs";
+import { gateDispatch, markerPath, groupingMarkerPath, shapeMarkerPath, readMarker, settleMarker } from "../hooks/dispatch-gate.mjs";
 import { swarmTempDir } from "../src/temp-dir.mjs";
-const { gateDispatch, markerPath, groupingMarkerPath, shapeMarkerPath } = dispatchGate;
 import { shouldAck, ackTargets } from "../hooks/skill-ack.mjs";
 
 // A session that never invokes the swarm skill is bound by nothing in it. The
@@ -150,9 +146,9 @@ test("row 8: a confirm refused for a stale token leaves the marker usable", () =
     const first = gateDispatch({ command: CONFIRM, runInBackground: true, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true });
     equal(first.block, false);
     equal(first.recordToken, "abc123");
-    dispatchGate.settleMarker(first, marker, home);
+    settleMarker(first, marker, home);
 
-    const state = dispatchGate.readMarker(marker, home);
+    const state = readMarker(marker, home);
     equal(state.exists, true);
     equal(state.token, "abc123");
     equal(state.spent, false, "a refused confirm writes no stamp");
@@ -180,12 +176,12 @@ test("row 9: after an accepted confirm the next run, preview or confirm, is bloc
   try {
     const marker = markerPath("sess-9", home);
     const accepted = gateDispatch({ command: CONFIRM, runInBackground: true, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true });
-    dispatchGate.settleMarker(accepted, marker, home);
+    settleMarker(accepted, marker, home);
     const stamp = join(home, "validated", "spent", accepted.recordToken);
     mkdirSync(join(home, "validated", "spent"), { recursive: true });
     writeFileSync(stamp, "");
 
-    const state = dispatchGate.readMarker(marker, home);
+    const state = readMarker(marker, home);
     equal(state.spent, true, "the accepted token is stamped spent");
     for (const command of [RUN, CONFIRM]) {
       const r = gateDispatch({
@@ -199,7 +195,7 @@ test("row 9: after an accepted confirm the next run, preview or confirm, is bloc
       });
       equal(r.block, true, command);
       ok(/swarm skill/i.test(r.reason), r.reason);
-      dispatchGate.settleMarker(r, marker, home);
+      settleMarker(r, marker, home);
     }
     equal(existsSync(marker), false, "acting on a spent marker deletes it");
     equal(existsSync(stamp), false, "and deletes its stamp");
@@ -215,7 +211,7 @@ test("row 18: a bare-number marker reads as armed with no token", () => {
   try {
     const marker = markerPath("sess-18a", home);
     writeFileSync(marker, String(Date.now()), "utf8");
-    const state = dispatchGate.readMarker(marker, home);
+    const state = readMarker(marker, home);
     equal(state.exists, true);
     equal(state.token, null);
     equal(state.spent, false);
@@ -229,7 +225,7 @@ test("row 18: a passing confirm writes {token} into the marker", () => {
   try {
     const marker = markerPath("sess-18b", home);
     writeFileSync(marker, String(Date.now()), "utf8");
-    dispatchGate.settleMarker({ block: false, recordToken: "abc123" }, marker, home);
+    settleMarker({ block: false, recordToken: "abc123" }, marker, home);
     equal(JSON.parse(readFileSync(marker, "utf8")).token, "abc123");
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -244,9 +240,9 @@ test("row 18: a spent token's marker and stamp are both deleted", () => {
     mkdirSync(join(home, "validated", "spent"), { recursive: true });
     writeFileSync(marker, JSON.stringify({ token: "abc123" }));
     writeFileSync(stamp, "");
-    const state = dispatchGate.readMarker(marker, home);
+    const state = readMarker(marker, home);
     equal(state.spent, true);
-    dispatchGate.settleMarker({ block: true, clearToken: state.token }, marker, home);
+    settleMarker({ block: true, clearToken: state.token }, marker, home);
     equal(existsSync(marker), false);
     equal(existsSync(stamp), false);
   } finally {
@@ -396,4 +392,14 @@ test("ackTargets returns nothing for another skill, another tool, or a missing s
   equal(ackTargets({}).length, 0);
   equal(ackTargets({ session_id: sid, tool_name: "Skill", tool_input: {} }).length, 0);
   equal(ackTargets({ tool_name: "Skill", tool_input: { skill: "swarm" } }).length, 0);
+});
+
+test("a token marker older than the stamp sweep age reads as spent, so a swept stamp cannot re-arm it", () => {
+  const home = swarmTempDir("gate-expiry-");
+  const marker = join(home, "swarm-marker");
+  writeFileSync(marker, JSON.stringify({ token: "abc123abc123" }));
+  const dayAndAMinute = 24 * 60 * 60 * 1000 + 60 * 1000;
+  equal(readMarker(marker, home, Date.now()).spent, false, "a fresh refused confirm stays retryable");
+  equal(readMarker(marker, home, Date.now() + dayAndAMinute).spent, true, "past the sweep age the marker is spent");
+  rmSync(home, { recursive: true, force: true });
 });

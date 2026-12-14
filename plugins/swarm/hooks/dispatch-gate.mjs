@@ -1,40 +1,18 @@
 #!/usr/bin/env node
-// PreToolUse hook on Bash: guards `swarm.mjs run` — previews and dispatches.
+// PreToolUse hook on Bash: guards `swarm.mjs run`. Keyed on the command, not on SKILL.md prose,
+// because a session running an inherited raw command never reads the prose.
+// A dispatch needs Skill(swarm:swarm) plus both grouping skills invoked this session, and a
+// `--confirm` must be bare and backgrounded; a preview's no-pipe rule lives in output-guard.mjs.
 //
-// Every swarm rule lives in SKILL.md prose, so the rulebook is opt-in: a session
-// that runs the engine from a raw command inherited via a STATE handover meets none
-// of it. That is not hypothetical — it is the observed vector, and it is
-// self-propagating, because such a session writes the same raw command into its own
-// handover. A rule that must be read to apply cannot defend against not being read.
-//
-// So the gate keys on the command, which every path through the bypass has in common:
-// dispatching the engine requires the skill to have been invoked this session (its
-// offer gate is the user's only consent to spend), requires both grouping skills to
-// have been invoked this session (`orchestrating-agents` decides the split,
-// `executing-swarms` decides the shape — a manifest authored without them is shaped
-// by the plan's narrative, not by its files), and requires a confirm dispatch to be
-// bare and backgrounded (a pipe or redirect buffers the stream, and the live frames
-// are the operator's only view of a run that may spend millions of tokens). The
-// bare check applies to `--confirm`; a preview spends nothing, and its no-pipe rule
-// lives in output-guard.mjs.
-//
-// Three markers, three lifetimes. The swarm marker records consent to spend. A
-// passing `--confirm` writes that confirm's token into it; when the engine or service
-// accepts the token, consumeToken writes a spent stamp for it. The next `swarm run`
-// treats a marker whose token has a spent stamp as absent — one skill invocation
-// authorises one dispatch — but a confirm the engine refused writes no stamp, so the
-// retry passes without another Skill(swarm:swarm). Re-invoking the skill rewrites the
-// marker with no token (skill-ack.mjs), which re-arms it. Standing mode
-// (`swarm.always`) records no token at all: the skill was invoked for the standing
-// arrangement itself and re-invoking it before every dispatch buys nothing. The
-// grouping markers are never consumed (reading is not consent — once read, the
-// reasoning applies to every manifest the session goes on to author).
+// The swarm marker is consent to spend: a passing confirm records its token, and once the engine
+// accepts it (a spent stamp) the next run needs the skill again; a refused confirm stays retryable.
+// Standing mode records no token. The grouping markers are never consumed.
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { randomBytes } from "node:crypto";
 import { swarmSubcommandRe } from "./swarm-command.mjs";
-import { clearSpent, isSpent } from "../src/spent-tokens.mjs";
+import { SPENT_MAX_AGE_MS, clearSpent, isSpent } from "../src/spent-tokens.mjs";
 
 const SWARM_HOME = process.env.SWARM_HOME || path.join(os.homedir(), ".swarm");
 const CONFIG = path.join(SWARM_HOME, "config.json");
@@ -67,7 +45,7 @@ const CONFIRM_RE = /(?:^|\s)--confirm(?:=|\s+)(\S+)/;
 // recorded yet) or `{"token":"…"}` (written by a passing confirm). Only the latter can
 // be spent. An empty, numeric, non-object or unparseable file is armed with no token —
 // a legacy marker from before this change must keep working, not block.
-export function readMarker(marker, home = SWARM_HOME) {
+export function readMarker(marker, home = SWARM_HOME, now = Date.now()) {
   let raw;
   try {
     raw = fs.readFileSync(marker, "utf8");
@@ -81,7 +59,17 @@ export function readMarker(marker, home = SWARM_HOME) {
     return { exists: true, token: null, spent: false };
   }
   const token = parsed !== null && typeof parsed === "object" && typeof parsed.token === "string" ? parsed.token : null;
-  return { exists: true, token, spent: token !== null && isSpent(home, token) };
+  if (token === null) return { exists: true, token, spent: false };
+  // Past the sweep age its stamp may be gone, so an old token marker cannot prove it was refused.
+  return { exists: true, token, spent: isSpent(home, token) || expired(marker, now) };
+}
+
+function expired(marker, now) {
+  try {
+    return now - fs.statSync(marker).mtimeMs > SPENT_MAX_AGE_MS;
+  } catch {
+    return false;
+  }
 }
 
 function writeMarker(marker, text) {

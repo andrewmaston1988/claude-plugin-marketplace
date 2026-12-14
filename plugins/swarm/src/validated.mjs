@@ -7,11 +7,10 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join } from "node:path";
 import { swarmHome } from "./config.mjs";
 import { canonicalize } from "./manifest.mjs";
-import { markSpent, sweepSpent } from "./spent-tokens.mjs";
+import { SPENT_MAX_AGE_MS, markSpent, sweepSpent } from "./spent-tokens.mjs";
 
 // A stamp outlives the confirm by design (the hook reads it before the next run), but
 // not forever: a session that never dispatches again would otherwise leave one behind.
-const SPENT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 function validatedDir(env = process.env) {
   return join(swarmHome(env), "validated");

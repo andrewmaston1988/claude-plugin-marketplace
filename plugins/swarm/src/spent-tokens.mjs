@@ -1,15 +1,11 @@
-// Spent confirm stamps: a confirm token the engine or service has accepted is marked
-// here, so the dispatch-gate hook can distinguish a marker written by a dispatch that
-// really happened from one whose confirm was refused. That is what lets the gate spend
-// the swarm skill marker lazily: a refused confirm writes no stamp, so its retry still
-// passes, while an accepted one leaves a stamp that makes the next run demand the skill.
-//
-// A leaf module on purpose. The hook runs on every Bash call and must not pull in
-// validated.mjs, which imports manifest.mjs and its whole module graph. Only node
-// builtins here; the swarm home is passed in by the caller.
+// Spent confirm stamps: an accepted confirm token is stamped here, so dispatch-gate can tell a
+// dispatched marker from a refused one. Node builtins only — the Bash hook must not load validated.mjs.
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
+
+// Stamps older than this are swept; a token-bearing marker older than this is treated as spent.
+export const SPENT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 // Tokens are minted as 12 lowercase hex chars. Anything else — a legacy bare-number
 // marker's contents, an empty string, a path — is not a token and never becomes a path.
