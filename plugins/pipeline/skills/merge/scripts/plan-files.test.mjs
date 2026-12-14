@@ -7,10 +7,10 @@
 import "../../../tests/helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { ok, equal, deepEqual } from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, realpathSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, realpathSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { step2VerifyDone, isExternalPath, branchPlanPath, step3UpdateStatus } from "./plan-files.mjs";
+import { step2VerifyDone, isExternalPath, branchPlanPath, step3UpdateStatus, step6MovePlans } from "./plan-files.mjs";
 import * as planFiles from "./plan-files.mjs";
 import { runGit } from "./rebase.mjs";
 
@@ -162,6 +162,37 @@ test("step2 reads the nested branch copy of an in-repo plan", async (t) => {
   const blockers = await step2VerifyDone(null, { "autonomous/feat": mainCopy }, projectRoot, "proj");
 
   ok(blockers.some(b => b.includes("plan has (needs testing) items")));
+});
+
+// ── Step 6 — --keep-open ──────────────────────────────────────────────────────
+
+function makePlansFixture(t) {
+  const tmp = mkdtempSync(join(tmpdir(), "merge-plan-move-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const plansDir = join(tmp, "plans");
+  mkdirSync(plansDir, { recursive: true });
+  const plan = join(plansDir, "feat.md");
+  writeFileSync(plan, "# Plan: feat\n");
+  return { plansDir, plan };
+}
+
+test("step6MovePlans: --keep-open leaves the plan in plans/ and writes no complete/", (t) => {
+  const { plansDir, plan } = makePlansFixture(t);
+
+  step6MovePlans({ "autonomous/feat": plan }, { keepOpen: true });
+
+  ok(existsSync(plan));
+  ok(!existsSync(join(plansDir, "complete")));
+});
+
+// False-positive guard: the default must still archive, or --keep-open would be the only path.
+test("step6MovePlans: default still moves the plan to complete/", (t) => {
+  const { plansDir, plan } = makePlansFixture(t);
+
+  step6MovePlans({ "autonomous/feat": plan });
+
+  ok(!existsSync(plan));
+  ok(existsSync(join(plansDir, "complete", "feat.md")));
 });
 
 test("isExternalPath: ~/path is external", () => {

@@ -14,7 +14,7 @@
  * Usage:
  *   node merge.mjs --branches b1,b2,... --project-dir <path>
  *                  [--plans-dir <path>] [--session-slug <slug>]
- *                  [--dry-run] [--skip-smoke] [--skip-testing]
+ *                  [--dry-run] [--skip-smoke] [--skip-testing] [--keep-open]
  *                  [--target-branch <branch>] [--parent <slug>]
  */
 import { existsSync } from "node:fs";
@@ -119,7 +119,7 @@ export async function step7CommitProject(projectDir, branches, { plansDir = null
 
 // ── Arg parsing ───────────────────────────────────────────────────────────────
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const args = {
     branches: null,
     projectDir: null,
@@ -128,6 +128,7 @@ function parseArgs(argv) {
     dryRun: false,
     skipSmoke: false,
     skipTesting: false,
+    keepOpen: false,
     noRebase: false,
     parent: null,
     targetBranch: null,
@@ -143,6 +144,7 @@ function parseArgs(argv) {
       case "--dry-run":       args.dryRun = true; break;
       case "--skip-smoke":    args.skipSmoke = true; break;
       case "--skip-testing":  args.skipTesting = true; break;
+      case "--keep-open":     args.keepOpen = true; break;
       case "--no-rebase":     args.noRebase = true; break;
     }
   }
@@ -287,13 +289,15 @@ async function main() {
 
     // Step 6 — move plans (idx 6)
     mark(6, "inprogress");
-    step6MovePlans(plFiles);
-    // Mark plans complete in the DB
-    for (const branch of branches) {
-      const slug = branchSlug(branch);
-      try {
-        planSetStatus(db, project, slug, 'complete');
-      } catch { /* ignore if plan not in DB */ }
+    step6MovePlans(plFiles, { keepOpen: args.keepOpen });
+    // Mark plans complete in the DB — --keep-open writes no completion status
+    if (!args.keepOpen) {
+      for (const branch of branches) {
+        const slug = branchSlug(branch);
+        try {
+          planSetStatus(db, project, slug, 'complete');
+        } catch { /* ignore if plan not in DB */ }
+      }
     }
     mark(6, "done");
 

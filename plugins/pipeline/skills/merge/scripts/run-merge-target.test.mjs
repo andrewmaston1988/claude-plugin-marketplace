@@ -207,6 +207,16 @@ test("main: explicit target is reported and carried into the merge command", asy
   }
 });
 
+test("main: --keep-open is carried into the merge command", async () => {
+  const dir = tmpRepo();
+  try {
+    const outText = await runMain(dir, { plansDir: "{root}/plans" }, { extraArgs: ["--keep-open"] });
+    match(outText, /--keep-open/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("PAUSE: an unresolvable template stops the merge instead of reaching --plans-dir", async () => {
   const dir = tmpRepo();
   try {

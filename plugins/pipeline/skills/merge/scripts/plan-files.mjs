@@ -333,7 +333,13 @@ export async function step3UpdateStatus(planFiles, projectRoot, project, { testR
 
 // ── Step 6 — Move plans to complete/ ──────────────────────────────────────────
 
-export function step6MovePlans(planFiles) {
+export function step6MovePlans(planFiles, { keepOpen = false } = {}) {
+  // --keep-open: a branch that only ADVANCES its plan still has to land, so the plan
+  // stays in plans/ and no completion status is written.
+  if (keepOpen) {
+    process.stdout.write("[5] --keep-open: plan(s) left in plans/; no completion status written\n");
+    return;
+  }
   for (const [_branch, plan] of Object.entries(planFiles)) {
     if (!plan || !existsSync(plan)) continue;
     const completeDir = join(dirname(plan), "complete");

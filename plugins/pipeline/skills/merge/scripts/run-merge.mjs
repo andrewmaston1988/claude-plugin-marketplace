@@ -18,7 +18,7 @@
  *
  * Usage:
  *   node run-merge.mjs --branches b1,b2 [--project-dir <path>]
- *                      [--skip-testing] [--dry-run]
+ *                      [--skip-testing] [--keep-open] [--dry-run]
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -318,6 +318,7 @@ export async function main({ _argv, _config, _projectRow, _git } = {}) {
   const { project, projectRoot, projectPlansDir } = resolved;
   const projectDir = explicitDir ? posix(resolve(explicitDir)) : projectRoot;
   const skipTesting = argv.includes("--skip-testing");
+  const keepOpen = argv.includes("--keep-open");
   const dryRun = argv.includes("--dry-run");
 
   // Step 2.4 — hard refusal, before anything else runs.
@@ -429,7 +430,7 @@ export async function main({ _argv, _config, _projectRow, _git } = {}) {
   if (signals.needsTesting && !skipTesting) {
     const rerun =
       `node "${posix(process.argv[1])}" --branches "${branches.join(",")}" ` +
-      `--project-dir "${projectDir}" --skip-testing`;
+      `--project-dir "${projectDir}" --skip-testing${keepOpen ? " --keep-open" : ""}`;
     out(
       banner(
         "Untested items in the plan",
@@ -454,10 +455,11 @@ export async function main({ _argv, _config, _projectRow, _git } = {}) {
   // carrying a template with placeholders for a model to fill in.
   const plansFlag = plansDir ? ` --plans-dir "${plansDir}"` : "";
   const skipFlag = skipTesting ? " --skip-testing" : "";
+  const keepFlag = keepOpen ? " --keep-open" : "";
   const mergeCmd =
     `node "${posix(MERGE_MJS)}" ` +
     `--branches "${branches.join(",")}" --project-dir "${projectDir}" ` +
-    `--target-branch "${targetBranch}"${plansFlag}${skipFlag}`;
+    `--target-branch "${targetBranch}"${plansFlag}${skipFlag}${keepFlag}`;
 
   out(
     [

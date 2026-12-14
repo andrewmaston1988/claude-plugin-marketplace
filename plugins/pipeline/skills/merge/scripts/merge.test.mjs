@@ -6,8 +6,13 @@ import { equal, ok } from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { step7CommitProject } from "./merge.mjs";
+import { parseArgs, step7CommitProject } from "./merge.mjs";
 import { runGit } from "./rebase.mjs";
+
+test("parseArgs: --keep-open sets keepOpen", () => {
+  equal(parseArgs(["--keep-open"]).keepOpen, true);
+  equal(parseArgs([]).keepOpen, false);
+});
 
 // A real git repo tracking repos/X/plans/feat.md. Step 6 then renames the plan
 // into complete/, leaving the deletion and the new file for step 7 to commit.
