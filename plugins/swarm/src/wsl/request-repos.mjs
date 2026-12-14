@@ -129,21 +129,24 @@ function realOrRefuse(path, logical, what) {
 
 // Refuses an entry whose physical path or snapshot is not one this service made: a repo used in place
 // carries no snapshot, a clone lives under cloneRoot, and a snapshot lives under the service's snapshot directory.
-export function checkRecordedPaths(entries, { settings, inPlace }) {
+// A wait asks only for the clone its transfers fetch from (`transferOnly`), so a snapshot a concurrent
+// prune already removed is not resolved and cannot fail it.
+export function checkRecordedPaths(entries, { settings, inPlace, transferOnly = false }) {
   const cloneRoot = expandHome(settings.cloneRoot);
   const snapshotRoot = join(homedir(), SERVICE_DIR, "snapshots");
   for (const entry of entries) {
     const bad = (why) => new Error(`swarm: refusing ${entry.logical}: ${why}`);
     if (typeof entry.physical !== "string") throw bad("its recorded physical path is not a string");
-    if (entry.snapshot !== null && entry.snapshot !== undefined && typeof entry.snapshot !== "string") throw bad("its recorded snapshot is not a path");
+    if (!transferOnly && entry.snapshot !== null && entry.snapshot !== undefined && typeof entry.snapshot !== "string") throw bad("its recorded snapshot is not a path");
     if (isInPlace(entry)) {
       if (!inPlace(logicalRepoPath(entry.logical))) throw bad("its recorded physical path is the requester's own repo, not a clone");
-      if (entry.snapshot) throw bad("a repo used in place has no snapshot");
+      if (!transferOnly && entry.snapshot) throw bad("a repo used in place has no snapshot");
       continue;
     }
     if (!isUnderRoot(realOrRefuse(entry.physical, entry.logical, "physical path"), realOrRefuse(cloneRoot, entry.logical, "cloneRoot"))) {
       throw bad(`its recorded physical path ${entry.physical} is not under ${cloneRoot}`);
     }
+    if (transferOnly) continue;
     if (entry.snapshot && !isUnderRoot(realOrRefuse(entry.snapshot, entry.logical, "snapshot"), realOrRefuse(snapshotRoot, entry.logical, "snapshot directory"))) {
       throw bad(`its recorded snapshot ${entry.snapshot} is not under ${snapshotRoot}`);
     }
@@ -155,7 +158,8 @@ export class NoRunRecordError extends Error {}
 
 // The path map an ask or prune reuses: the one the run that made the directory recorded. The record
 // is a file the requester can place, so each entry passes the checks a run's repos do before it is used.
-export function recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace }) {
+// A wait passes `transferOnly` so only the clone paths its transfers need are validated.
+export function recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace, transferOnly = false }) {
   const rec = readWslRecord(resultsDir);
   if (!rec || !Array.isArray(rec.pathMap)) {
     throw new NoRunRecordError(`swarm: ${cmd} needs a run made through the WSL service — no ${join(resultsDir, WSL_RECORD)}; run it from Windows with WSL mode on`);
@@ -163,6 +167,6 @@ export function recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace }
   const repos = rec.pathMap.map((entry) => ({ ...entry, logical: logicalRepoPath(entry.logical) }));
   checkRepoRefs(repos, git);
   checkRoots(repos, cfg);
-  checkRecordedPaths(rec.pathMap, { settings, inPlace });
+  checkRecordedPaths(rec.pathMap, { settings, inPlace, transferOnly });
   return { rec, entries: rec.pathMap };
 }

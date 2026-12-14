@@ -253,10 +253,11 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
       }
       if (cmd === "wait") {
         // A wait may follow a run whose record was never written; its transfers are then simply none.
-        // A record that is there is requester-placeable, so it passes the checks ask and prune apply.
+        // A record that is there is requester-placeable, so its clone paths pass the checks ask and
+        // prune apply; its snapshot may already be pruned and is not needed to fetch the branches.
         entries = [];
         if (readWslRecord(resultsDir) !== null) {
-          ({ rec, entries } = recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace }));
+          ({ rec, entries } = recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace, transferOnly: true }));
         }
       } else {
         ({ rec, entries } = recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace }));
@@ -269,7 +270,8 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
     }
 
     paths = createPathTranslator(entries, { toLocal, distro: settings.distro });
-    const cwd = paths.inboundPath(req.cwd);
+    // A wait runs against the clone, not a snapshot a concurrent prune may have removed.
+    const cwd = paths.inboundPath(req.cwd, { snapshot: cmd !== "wait" });
     const translatedArgv = [...argv];
     const argsAt = cmd === "run" || cmd === "validate" ? argv.indexOf("--args") : -1;
     let args;
@@ -415,11 +417,12 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
     } else if (cmd === "wait" && (code === EXIT_CLEAN || code === EXIT_FAILED)) {
       // A concurrent cleanup can replace or remove the record while the wait polls, so read the
       // settled one exactly once: an absent record means no branches to hand back, not a failure.
+      // A record whose transfers cannot be trusted is refused, but the engine's own code still stands.
       try {
-        const settled = recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace });
+        const settled = recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace, transferOnly: true });
         emitTransfers({ emit, rec: settled.rec, resultsDir, cfg, git, inPlace });
       } catch (e) {
-        if (!(e instanceof NoRunRecordError)) throw e;
+        if (!(e instanceof NoRunRecordError)) say("err", e.message);
       }
     } else if (cmd === "prune" && !argv.includes("--dry-run")) {
       if (code === 0) dropSnapshots(rec.pathMap, (e) => say("err", `swarm: ${e.message}`));
