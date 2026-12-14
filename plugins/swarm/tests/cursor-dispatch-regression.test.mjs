@@ -117,7 +117,8 @@ test("a leaf whose shell refused a needed program fails with shell-refused and k
   equal(result.ok, false, result.output);
   equal(result.errorCode, "shell-refused");
   match(result.output, /leaf ended with a runner error: .*refused shell programs that never ran: cargo, npm/);
-  match(result.output, /Implemented the server API/, "the leaf's answer must survive the runner error");
+  match(result.output, /^leaf ended with a runner error: [^\n]*\nImplemented the server API\./,
+    "the leaf's answer must follow the runner error, not the raw stream");
 });
 
 test("stderr classes override missing terminal through runTask", async () => {
