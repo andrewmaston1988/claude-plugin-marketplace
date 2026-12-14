@@ -29,6 +29,37 @@ function droppingService({ lines, error = "terminated", waitExit = 5 }) {
   return { execs, fetchImpl };
 }
 
+// A fetch seam whose only exec delivers a terminal `{exit}` frame, then rejects when the client
+// closes the stream. No network.
+function exitingService({ exit = 0, returnError = "stream close failed" } = {}) {
+  const execs = [];
+  const encoder = new TextEncoder();
+  const ok = () => ({ ok: true, text: async () => "" });
+  const fetchImpl = async (url, init = {}) => {
+    if (String(url).endsWith("/health")) return ok();
+    // The forwarded run's mirror refresh lists the service's runs; there are none here.
+    if (String(url).endsWith("/runs")) return { ...ok(), json: async () => ({ runs: [] }) };
+    execs.push(JSON.parse(init.body));
+    let served = false;
+    return {
+      ...ok(),
+      body: {
+        [Symbol.asyncIterator]() {
+          return {
+            async next() {
+              if (served) return { value: undefined, done: true };
+              served = true;
+              return { value: encoder.encode(JSON.stringify({ exit }) + "\n"), done: false };
+            },
+            async return() { throw new Error(returnError); },
+          };
+        },
+      },
+    };
+  };
+  return { execs, fetchImpl };
+}
+
 function forwardRun(home, fetchImpl, err) {
   return forward("run", ["sweep.json"], {
     cfg: cfgFor(7332),
@@ -68,6 +99,16 @@ test("a preview whose stream drops keeps the old error instead of following it w
   equal(code, 1);
   deepEqual(execs.map((e) => e.cmd), ["run"]);
   deepEqual(stderr, ["swarm: the WSL service ended the stream without an exit code"]);
+});
+
+test("a terminal exit frame keeps its code when closing the stream rejects", async () => {
+  const home = writeToken();
+  const { execs, fetchImpl } = exitingService({ exit: 0 });
+  const stderr = [];
+  const code = await forwardRun(home, fetchImpl, (line) => stderr.push(line));
+  equal(code, 0);
+  deepEqual(execs.map((e) => e.cmd), ["run"]);
+  match(stderr.join("\n"), /could not close the WSL service stream — stream close failed/);
 });
 
 test("a malformed frame is reported with its own message and is not read as a dropped stream", async () => {

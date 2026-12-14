@@ -203,7 +203,12 @@ export async function forward(cmd, rest, opts = {}) {
       const msg = JSON.parse(line);
       if (msg.exit !== undefined) {
         exit = msg.exit;
-        await stream.return?.();
+        // The service delivered the exit code; a failure to close the response must not replace it.
+        try {
+          await stream.return?.();
+        } catch (error) {
+          err(`swarm: could not close the WSL service stream — ${error.message}`);
+        }
         break;
       }
       if (msg.git) transfers.push(msg.git);
