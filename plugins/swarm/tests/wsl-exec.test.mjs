@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlink
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import { handleExec } from "../src/wsl/exec.mjs";
+import * as requestRepos from "../src/wsl/request-repos.mjs";
 import { hostId, winToWsl } from "../src/wsl/paths.mjs";
 import { EXIT_CLEAN, EXIT_DEAD, EXIT_FAILED, EXIT_TIMEOUT } from "../src/wait.mjs";
 import { readWslRecord, writeWslRecord } from "../src/wsl-record.mjs";
@@ -298,6 +299,35 @@ test("a forwarded wait on a dead or timed-out engine emits no transfers and keep
     equal(code, engineCode, JSON.stringify(lines));
     equal(lines.some((message) => message.git), false, JSON.stringify(lines));
   }
+});
+
+test("a forwarded wait whose record is deleted after the engine settles keeps its clean code and emits nothing", async () => {
+  const { f } = await askFixture("");
+  const stub = `
+    import { rmSync } from "node:fs";
+    import { join } from "node:path";
+    rmSync(join(${JSON.stringify(f.resultsDir)}, "wsl.json"), { force: true });
+    console.log("settled");
+  `;
+
+  const { code, lines } = await call(f, { cmd: "wait", argv: [f.requesterDir], stub, pushed: false });
+
+  equal(code, EXIT_CLEAN, JSON.stringify(lines));
+  ok(text(lines, "out").includes("settled"), JSON.stringify(lines));
+  equal(lines.some((message) => message.git), false, JSON.stringify(lines));
+  equal(readWslRecord(f.resultsDir), null);
+});
+
+test("recordedPathMap reports an absent record distinctly so a wait can treat it as zero transfers", () => {
+  const f = fixture();
+  let error;
+  try {
+    requestRepos.recordedPathMap(f.resultsDir, "wait", { settings: {}, cfg: {}, git: () => {}, inPlace: () => false });
+  } catch (e) {
+    error = e;
+  }
+
+  ok(error instanceof requestRepos.NoRunRecordError, error?.message);
 });
 
 test("a forwarded wait refuses a record naming a repo outside the allowed roots", async () => {

@@ -25,7 +25,7 @@ import { FORWARDED } from "./route.mjs";
 import { EXIT_CLEAN, EXIT_FAILED } from "../wait.mjs";
 import { cloneIdentity, runGit } from "./repos.mjs";
 import { serviceRunDir, serviceRunsRoot } from "./run-dirs.mjs";
-import { SERVICE_DIR, allowedRoots, checkRecordedPaths, dropSnapshots, isExt4Path, isInPlace, preparePathMap, recordedPathMap, retireSnapshots } from "./request-repos.mjs";
+import { NoRunRecordError, SERVICE_DIR, allowedRoots, checkRecordedPaths, dropSnapshots, isExt4Path, isInPlace, preparePathMap, recordedPathMap, retireSnapshots } from "./request-repos.mjs";
 
 const RESULTS_DIR_LINE = /^resultsDir: (.+)$/;
 const WATCH_LINE = /^(watch:\s+node )(.+?) status (.+) --watch$/;
@@ -399,10 +399,13 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
     if (cmd === "run" || cmd === "ask") {
       recordAndEmitTransfers({ emit, rec, resultsDir, paths, cfg, git, inPlace });
     } else if (cmd === "wait" && (code === EXIT_CLEAN || code === EXIT_FAILED)) {
-      // The record can be replaced while the wait polls, so the copy read before it must not be used.
-      if (readWslRecord(resultsDir) !== null) {
+      // A concurrent cleanup can replace or remove the record while the wait polls, so read the
+      // settled one exactly once: an absent record means no branches to hand back, not a failure.
+      try {
         const settled = recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace });
         emitTransfers({ emit, rec: settled.rec, resultsDir, cfg, git, inPlace });
+      } catch (e) {
+        if (!(e instanceof NoRunRecordError)) throw e;
       }
     } else if (cmd === "prune" && !argv.includes("--dry-run")) {
       if (code === 0) dropSnapshots(rec.pathMap, (e) => say("err", `swarm: ${e.message}`));

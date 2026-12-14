@@ -150,12 +150,15 @@ export function checkRecordedPaths(entries, { settings, inPlace }) {
   }
 }
 
+// An absent record, as distinct from one that failed validation: a wait treats it as zero transfers.
+export class NoRunRecordError extends Error {}
+
 // The path map an ask or prune reuses: the one the run that made the directory recorded. The record
 // is a file the requester can place, so each entry passes the checks a run's repos do before it is used.
 export function recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace }) {
   const rec = readWslRecord(resultsDir);
   if (!rec || !Array.isArray(rec.pathMap)) {
-    throw new Error(`swarm: ${cmd} needs a run made through the WSL service — no ${join(resultsDir, WSL_RECORD)}; run it from Windows with WSL mode on`);
+    throw new NoRunRecordError(`swarm: ${cmd} needs a run made through the WSL service — no ${join(resultsDir, WSL_RECORD)}; run it from Windows with WSL mode on`);
   }
   const repos = rec.pathMap.map((entry) => ({ ...entry, logical: logicalRepoPath(entry.logical) }));
   checkRepoRefs(repos, git);
