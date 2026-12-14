@@ -243,8 +243,11 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
       }
       if (cmd === "wait") {
         // A wait may follow a run whose record was never written; its transfers are then simply none.
-        rec = readWslRecord(resultsDir);
-        entries = Array.isArray(rec?.pathMap) ? rec.pathMap : [];
+        // A record that is there is requester-placeable, so it passes the checks ask and prune apply.
+        entries = [];
+        if (readWslRecord(resultsDir) !== null) {
+          ({ rec, entries } = recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace }));
+        }
       } else {
         ({ rec, entries } = recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace }));
       }

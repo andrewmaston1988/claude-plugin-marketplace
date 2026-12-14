@@ -272,6 +272,32 @@ test("a forwarded wait leaves a record replaced while it runs untouched and emit
   });
 });
 
+test("a forwarded wait refuses a record naming a repo outside the allowed roots", async () => {
+  const f = fixture();
+  mkdirSync(f.resultsDir, { recursive: true });
+  writeWslRecord(f.resultsDir, {
+    host: hostId(),
+    requester: f.requesterDir,
+    pathMap: [{ logical: join(dirname(f.base), "outside"), physical: join(homedir(), "clones", "outside"), head: f.head, snapshot: null }],
+  });
+
+  const { code, lines } = await call(f, { cmd: "wait", argv: [f.requesterDir], stub: 'console.log("settled");', pushed: false });
+
+  equal(code, 1, JSON.stringify(lines));
+  match(text(lines, "err").join("\n"), /is not under any allowedRoots entry/);
+  equal(lines.some((message) => message.git), false);
+  equal(text(lines, "out").includes("settled"), false, "the refused record was not used to start the engine");
+});
+
+test("a forwarded wait with no record runs on and emits no transfers", async () => {
+  const f = fixture();
+  const { code, lines } = await call(f, { cmd: "wait", argv: [f.requesterDir], stub: 'console.log("settled");', pushed: false });
+
+  equal(code, 0, JSON.stringify(lines));
+  ok(text(lines, "out").includes("settled"), JSON.stringify(lines));
+  equal(lines.some((message) => message.git), false);
+});
+
 test("a preview hands the engine SWARM_CONFIRM_KEY for the original authored bytes", async () => {
   const f = fixture();
   const manifest = join(f.logical, "m.json");
