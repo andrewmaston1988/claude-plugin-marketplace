@@ -67,3 +67,21 @@ export function reclaimRunTrees(resultsDir, cfg, deps = {}) {
   }
   return out;
 }
+
+// Run end: reclaim every recorded tree and record the outcome. A per-tree error and a
+// whole-call error are both log rows, never a thrown run — the summary is already on disk
+// and the run's return value must not change here. `log` is the caller's appendRunLog, so
+// this module keeps no dependency on the run log.
+export function reclaimRunEnd(resultsDir, cfg, { _reclaim = reclaimRunTrees, log }) {
+  try {
+    for (const tree of _reclaim(resultsDir, cfg)) {
+      if (tree.error) {
+        log({ ts: new Date().toISOString(), event: "reclaim-failed", name: tree.name, path: tree.path, reason: tree.error });
+      } else if (tree.removed.length) {
+        log({ ts: new Date().toISOString(), event: "reclaimed", name: tree.name, path: tree.path, bytes: tree.bytes, removed: tree.removed.map((entry) => entry.path) });
+      }
+    }
+  } catch (err) {
+    try { log({ ts: new Date().toISOString(), event: "reclaim-failed", reason: String(err?.message ?? err) }); } catch { /* log unwritable */ }
+  }
+}
