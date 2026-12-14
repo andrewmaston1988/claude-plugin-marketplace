@@ -135,6 +135,31 @@ export function validateCursorTask(task, { _readFileSync = nodeFs.readFileSync, 
   return problems.length ? problems.join("; ") : null;
 }
 
+// One line for the `run` preview: what the shell allowlist will let a leaf run.
+// Cursor's allowlist is the only control (swarm never passes --force), so a missing
+// file or no Shell(…) entry means every shell command a leaf tries is refused.
+const NO_SHELL_ALLOW = "cursor shell: no Shell(…) allow in ~/.cursor/cli-config.json — every shell command a leaf runs is refused and fails the leaf";
+
+export function cursorShellAllowLine({ home = homedir(), readFileSync = nodeFs.readFileSync } = {}) {
+  const file = join(home, ".cursor", "cli-config.json");
+  let allow;
+  try {
+    allow = JSON.parse(readFileSync(file, "utf8"))?.permissions?.allow;
+  } catch {
+    return NO_SHELL_ALLOW;
+  }
+  const shells = Array.isArray(allow) ? allow.filter((entry) => typeof entry === "string" && /^Shell\(/.test(entry)) : [];
+  if (!shells.length) return NO_SHELL_ALLOW;
+  return `cursor shell: allows ${shells.join(", ")} — any other program a leaf runs is refused and fails the leaf (~/.cursor/cli-config.json permissions.allow)`;
+}
+
+// Names each program, one example command, and the exact allowlist fix.
+function shellRefusedMessage(refused) {
+  const programs = refused.map((entry) => entry.program);
+  const example = String(refused[0]?.command ?? "").slice(0, 120);
+  return `Cursor refused shell programs that never ran: ${programs.join(", ")} — add ${programs.map((program) => `Shell(${program})`).join(", ")} to permissions.allow in ~/.cursor/cli-config.json${example ? ` (e.g. refused: "${example}")` : ""}`;
+}
+
 function streamErrored(stdout) {
   for (const line of String(stdout || "").split(/\r?\n/)) {
     if (!line.startsWith("{")) continue;
@@ -215,10 +240,15 @@ function cursorRunner(options = {}) {
       const code = exit?.code ?? exit?.status ?? exit;
       const failure = classifyCursorExit({ code, stdout: streams.stdout ?? exit?.stdout, stderr: streams.stderr ?? exit?.stderr });
       const answer = String(parsed?.output ?? "");
-      const error = failure
+      let error = failure
         ? { code: failure.kind, message: failure.message }
         : parsed?.error ? { code: "runner", message: String(parsed.error.message ?? parsed.error) }
         : !answer ? { code: "no-final-message", message: "Cursor run ended without a final assistant message" } : undefined;
+      // A real runner failure (quota, login, …) wins: fallbackModel and quota handling
+      // keep their own codes. Only an otherwise clean run is failed for a refusal.
+      if (!error && parsed?.shellRefused?.length) {
+        error = { code: "shell-refused", message: shellRefusedMessage(parsed.shellRefused) };
+      }
       return runResult({
         provider: "cursor",
         model: task.model || "cursor",

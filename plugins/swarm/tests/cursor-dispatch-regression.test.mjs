@@ -110,6 +110,16 @@ test("engine write root permits its tree and rejects a different root", async ()
   match(refused.output, /writeRoots/);
 });
 
+// The incident's exact symptom: a clean `result`, an answer, and a shell that refused
+// the build and test programs the leaf needed. It must not come back ok.
+test("a leaf whose shell refused a needed program fails with shell-refused and keeps its answer", async () => {
+  const result = await execute(normalized(), "refused");
+  equal(result.ok, false, result.output);
+  equal(result.errorCode, "shell-refused");
+  match(result.output, /leaf ended with a runner error: .*refused shell programs that never ran: cargo, npm/);
+  match(result.output, /Implemented the server API/, "the leaf's answer must survive the runner error");
+});
+
 test("stderr classes override missing terminal through runTask", async () => {
   for (const [name, stderr, code] of [["badmodel", fixture("badmodel", "stderr"), "unknown-model"], ["untrusted", fixture("untrusted", "stderr"), "trust"], ["untrusted", "Authentication required", "login"]]) {
     const result = await execute(normalized(), name, stderr, 1);
