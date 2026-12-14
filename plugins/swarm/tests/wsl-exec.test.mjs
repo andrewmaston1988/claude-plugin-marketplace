@@ -1,7 +1,9 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { deepEqual, equal, match, ok } from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
@@ -280,4 +282,62 @@ test("a mismatched --confirm reprints a confirm line and does not spawn the engi
   const next = line.slice("confirm: swarm run m.json --confirm ".length);
   equal(consumeToken(key, token), false);
   equal(consumeToken(key, next), true);
+});
+
+test("row 1 handleExec delegates before preparing the request's repositories", async () => {
+  const f = fixture();
+  const { code, lines } = await call(f, {
+    cmd: "run", argv: ["m.json"], stub: "", pushed: false,
+    seams: {
+      delegate: async () => 7,
+      git: () => { throw new Error("the old handler touched Git"); },
+    },
+  });
+
+  deepEqual({ code, lines }, { code: 7, lines: [] });
+});
+
+test("row 17 a worker with a closed stdout still writes the completed run record", {
+  timeout: 10000,
+}, async (t) => {
+  const f = fixture();
+  mkdirSync(f.resultsDir, { recursive: true });
+  const entry = new URL("../src/wsl/exec.mjs", import.meta.url);
+  const script = `
+    import { once } from "node:events";
+    import { workerMain } from ${JSON.stringify(entry.href)};
+    await workerMain({
+      toLocal: (path) => path,
+      spawnEngine: async (_spec, onLine) => {
+        const resume = once(process, "message");
+        process.send("engine started");
+        await resume;
+        onLine("out", "still working");
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        onLine("out", ${JSON.stringify("resultsDir: " + f.resultsDir)});
+        return 0;
+      },
+    });
+    process.disconnect();
+  `;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+    stdio: ["pipe", "pipe", "pipe", "ipc"],
+  });
+  t.after(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  });
+  const closed = once(child, "close");
+  let stderr = "";
+  child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
+  child.on("message", () => {
+    child.stdout.once("close", () => child.send("stdout closed"));
+    child.stdout.destroy();
+  });
+  child.stdin.end(JSON.stringify({
+    cmd: "run", argv: [], cwd: f.logical, pluginRoot: f.pluginRoot, repos: [],
+  }));
+  const [status] = await closed;
+
+  deepEqual({ status, host: readWslRecord(f.resultsDir)?.host ?? null },
+    { status: 0, host: hostId() }, stderr);
 });
