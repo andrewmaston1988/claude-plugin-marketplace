@@ -185,18 +185,39 @@ export function notableLines(usages, { timeZone, now = Date.now() } = {}) {
       // session-only 100% is not the week gone, Anthropic's account week is
       // `weekly_all`, and Codex's own window may be known only by its id. Each
       // wording keeps that limit's own reset.
+      //
+      // An unscoped limit (account-wide session, `weekly_all`) blocks every
+      // leaf; a scoped one (`weekly_scoped`, a model's own bucket) blocks only
+      // its model. So the account-wide limits are tried first: a spent
+      // Fable-scoped week must not outrank a spent account session. Within a
+      // tier the old order stands — week, then session, then whatever reported.
+      const widest = (pool) => pool.find((l) => isWeeklyKind(l.kind))
+        ?? pool.find((l) => l.kind === "session")
+        ?? pool[0];
       const spent = u.limits.filter((l) => l.percent >= 100);
-      const chosen = spent.find((l) => isWeeklyKind(l.kind))
-        ?? spent.find((l) => l.kind === "session")
-        ?? spent[0]
+      const chosen = widest(spent.filter((l) => !l.scope))
+        ?? widest(spent)
         // A provider-reported exhausted flag with nothing at 100% falls back to
         // the window the verdict has always named, then to anything reported.
-        ?? u.limits.find((l) => isWeeklyKind(l.kind))
-        ?? u.limits.find((l) => l.kind === "session")
-        ?? u.limits[0];
+        ?? widest(u.limits.filter((l) => !l.scope))
+        ?? widest(u.limits);
+      // Say which window and scope was chosen, with the figure lines' collapse:
+      // a kind or scope that restates the provider is the provider already
+      // printed at the head of the line.
+      const kind = stripProviderPrefix(u.provider, chosen?.kind ?? "");
+      const scope = chosen?.scope && !restatesProvider(u.provider, chosen.scope) && chosen.scope !== kind
+        ? chosen.scope : null;
+      const detail = [chosen?.window, scope].filter(Boolean);
+      const qualifier = detail.length ? ` (${detail.join(", ")})` : "";
       const what = !chosen || isWeeklyKind(chosen.kind)
-        ? "weekly allowance exhausted"
-        : chosen.kind === "session" ? "session limit exhausted" : `${chosen.kind} limit exhausted`;
+        ? `weekly allowance exhausted${qualifier}`
+        : chosen.kind === "session"
+          ? `session limit exhausted${qualifier}`
+          // A provider-named bucket whose only name is its window ("codex, 3h").
+          : !kind && chosen.window
+            ? `${chosen.window} limit exhausted${scope ? ` (${scope})` : ""}`
+            : `${[kind || chosen.kind, chosen.window && `(${chosen.window})`]
+              .filter(Boolean).join(" ")} limit exhausted${scope ? ` (${scope})` : ""}`;
       const formatted = formatResetTime(chosen?.resetsAt, { timeZone });
       lines.push(`${u.provider}: ${what}${formatted ? `, resets ${formatted}` : ""}`);
       continue;
