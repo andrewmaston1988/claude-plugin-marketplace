@@ -11,6 +11,7 @@ import { loadCorpus, estimateRun, formatEstimate, leafCounts, integrateCaps } fr
 import { contractSummaryLines } from "./validate-summary.mjs";
 import { changedFinished, changedFinishedRefusal } from "./resume-preview.mjs";
 import { cursorShellAllowLine } from "./cursor.mjs";
+import { codexWriteLines } from "./codex-write-preview.mjs";
 import { out, err } from "./ui.mjs";
 
 const seatRefusalText = (r) =>
@@ -59,6 +60,7 @@ export async function validatePlan(rest, { parseArgsFlag, resolveManifestRef, us
     out(formatEstimate(estimateRun(plan.tasks, plan.digest, loadCorpus(join(swarmHome(), "runs")))));
     if (plan.host) out(`host: ${plan.host} (manifest)`);
     if (plan.tasks.some((t) => t.provider === "cursor" || t.childPlan?.tasks?.some((c) => c.provider === "cursor"))) out(cursorShellAllowLine());
+    for (const line of codexWriteLines(plan.tasks, cfg)) out(line);
     for (const line of seats.lines) out(line);
   }
   if (failed) {
