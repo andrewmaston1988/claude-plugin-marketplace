@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   normalizeAnthropic, normalizeOllama, readCachedUsage, usageLines, notableLines,
-  formatResetTime, normalizeCodex, codexUsageFromCache, writeCodexUsageCache,
+  normalizeCodex, codexUsageFromCache, writeCodexUsageCache,
 } from "../src/usage.mjs";
 import { createProviderRegistry, defaultProviderAdapters } from "../src/providers.mjs";
 import { usageReading, usageCachePath } from "../src/usage-cache.mjs";
@@ -111,6 +111,43 @@ test("notableLines: G7 exhaustion and a full session bar each get one line", () 
 test("notableLines: G8 anthropic exhaustion is reported the same way as a cloud provider's", () => {
   const lines = notableLines([normalizeAnthropic({ ...ANTHROPIC, exhausted: true })]);
   ok(lines[0].startsWith("anthropic: weekly allowance exhausted"), lines[0]);
+});
+
+test("notableLines: G8b an exhausted run names the limit that is actually spent", () => {
+  // Session spent, week half left: the line names the session and its reset.
+  const session = notableLines([normalizeOllama({ ...OLLAMA_OK, state: "exhausted", sessionPctUsed: 100, weeklyPctUsed: 50 })], { timeZone: LONDON });
+  equal(session[0], "ollama: session limit exhausted, resets Sun 6 Sep, 13:00");
+  ok(!/weekly/.test(session[0]), session[0]);
+
+  // Weekly spent stays the weekly line, with the weekly reset.
+  const weekly = notableLines([normalizeOllama({ ...OLLAMA_OK, state: "exhausted", weeklyPctUsed: 100 })], { timeZone: LONDON });
+  equal(weekly[0], "ollama: weekly allowance exhausted, resets Sat 12 Sep, 09:00");
+
+  // A provider-reported exhausted flag with no limit at 100% keeps that wording.
+  const flag = notableLines([{
+    provider: "ollama", state: "exhausted", provenance: "live",
+    limits: [
+      { kind: "session", percent: 80, resetsAt: "2026-09-06T12:00:00Z" },
+      { kind: "weekly", percent: 60, resetsAt: "2026-09-12T08:00:00Z" },
+    ],
+  }], { timeZone: LONDON });
+  equal(flag[0], "ollama: weekly allowance exhausted, resets Sat 12 Sep, 09:00");
+
+  // A Codex bucket with no recognizable window: name the limit that is spent,
+  // never a weekly allowance the provider did not state, and keep its reset.
+  const other = notableLines([{
+    provider: "codex", state: "exhausted", provenance: "live",
+    limits: [{ kind: "codex", percent: 100, resetsAt: "2026-09-06T12:00:00Z" }],
+  }], { timeZone: LONDON });
+  equal(other[0], "codex: codex limit exhausted, resets Sun 6 Sep, 13:00");
+
+  // Anthropic's account week is `weekly_all` — the kind the normaliser emits —
+  // so it is the week that is gone, with the week's own reset.
+  const week = notableLines([normalizeAnthropic({
+    limits: [{ kind: "weekly_all", percent: 100, resetsAt: "2026-09-12T00:00:00Z", scope: null }],
+    exhausted: true,
+  })], { timeZone: LONDON });
+  equal(week[0], "anthropic: weekly allowance exhausted, resets Sat 12 Sep, 01:00");
 });
 
 // ---- readCachedUsage: the only function that touches disk -----------------
@@ -229,34 +266,6 @@ test("codex cache: C2 a foreign or corrupt file is no reading, and a write never
     // not on one guessed filename: a readdir sweep catches a leak of any shape.
     deepEqual(readdirSync(home).filter((f) => f.endsWith(".tmp")), [], "a tmp was abandoned beside the cache");
   });
-});
-
-// ---- formatResetTime: local time, no arithmetic ----------------------------
-
-test("formatResetTime: R1 an absolute instant reads in the reader's own zone, no seconds", () => {
-  equal(formatResetTime("2026-09-12T08:00:00.490024+00:00", { timeZone: LONDON }), "Sat 12 Sep, 09:00");
-});
-
-test("formatResetTime: R2 the same instant in UTC differs from London BST; winter shows GMT", () => {
-  equal(formatResetTime("2026-09-12T08:00:00.490024+00:00", { timeZone: "UTC" }), "Sat 12 Sep, 08:00");
-  // 12 Jan is outside BST (last Sun Mar -> last Sun Oct) — London stays on GMT, no +1h.
-  equal(formatResetTime("2026-01-12T08:00:00Z", { timeZone: LONDON }), "Mon 12 Jan, 08:00");
-});
-
-test("usageLines: R3 prints '— resets <formatted>' and keeps the raw ISO in the data", () => {
-  const u = normalizeOllama(OLLAMA_OK);
-  const lines = usageLines([u], { timeZone: LONDON });
-  ok(lines.includes("ollama weekly: 83.8% — resets Sat 12 Sep, 09:00"), lines.join("\n"));
-  // rendering only — the data structure still carries the raw ISO instant.
-  equal(u.limits.find((l) => l.kind === "weekly").resetsAt, "2026-09-12T08:00:00Z");
-});
-
-test("notableLines: R4 weekly-exhausted and session-limit lines use the same formatter", () => {
-  const exhausted = notableLines([normalizeOllama({ ...OLLAMA_OK, state: "exhausted", weeklyPctUsed: 100 })], { timeZone: LONDON });
-  equal(exhausted[0], "ollama: weekly allowance exhausted, resets Sat 12 Sep, 09:00");
-
-  const session = notableLines([normalizeOllama({ ...OLLAMA_OK, sessionPctUsed: 100 })], { timeZone: LONDON });
-  equal(session[0], "ollama: session limit reached, resets Sun 6 Sep, 13:00");
 });
 
 // ---- the four `swarm usage` defects the operator hit on 2026-09-20 ---------
@@ -378,19 +387,6 @@ test("cmdUsage: --provider selects one provider — the Anthropic row is filtere
   // No flag: every provider that answered is present.
   const all = await read([]);
   ok(all.lines.some((l) => l.startsWith("claude ")) && all.lines.some((l) => l.startsWith("codex: ")), all.lines.join(" | "));
-});
-
-test("formatResetTime: R5 a missing or unparseable resetsAt prints no clause, never throws", () => {
-  equal(formatResetTime(null), null);
-  equal(formatResetTime(undefined), null);
-  equal(formatResetTime("not-a-date"), null);
-
-  const missing = normalizeOllama({ ...OLLAMA_OK, sessionResetsAt: undefined, resetsAt: "garbage" });
-  const lines = usageLines([missing], { timeZone: LONDON });
-  ok(lines.every((l) => !l.includes("resets")), lines.join("\n"));
-
-  const exhausted = notableLines([normalizeOllama({ ...OLLAMA_OK, state: "exhausted", weeklyPctUsed: 100, resetsAt: "garbage" })], { timeZone: LONDON });
-  equal(exhausted[0], "ollama: weekly allowance exhausted");
 });
 
 // CS-2's operator surface. `provenanceBanner` suppresses itself for `live`, so

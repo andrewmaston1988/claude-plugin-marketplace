@@ -10,6 +10,7 @@ import {
   gitCommitWithRetry,
   gitMergeSquashWithRetry,
   gitCheckoutWithRetry,
+  worktreeFor,
 } from "./rebase.mjs";
 import { branchSlug } from "./plan-files.mjs";
 import { cleanupBranch } from "./land.mjs";
@@ -19,16 +20,6 @@ import { featureWorktreePath, resolveHookFirstToken } from "../../../src/worktre
 
 export function logOut(msg) { process.stdout.write(msg + "\n"); }
 export function logErr(msg) { process.stderr.write(msg + "\n"); }
-
-function worktreeHoldingBranch(projectRoot, branch) {
-  const { stdout } = runGit(["worktree", "list", "--porcelain", "-z"], projectRoot, { check: false });
-  let worktree = null;
-  for (const field of stdout.split("\0")) {
-    if (field.startsWith("worktree ")) worktree = field.slice("worktree ".length);
-    else if (field === `branch refs/heads/${branch}`) return worktree;
-  }
-  return null;
-}
 
 // ── Step 5 — Squash merge each branch ────────────────────────────────────────
 
@@ -90,7 +81,7 @@ const _defaultSpawn = (...args) => spawnSync(...args);
 export async function step5SquashMerge(db, project, projectRoot, branches, planFiles, targetBranch = "main", { spawn = _defaultSpawn } = {}) {
   const co = await gitCheckoutWithRetry(projectRoot, targetBranch);
   if (co.code !== 0) {
-    const worktree = worktreeHoldingBranch(projectRoot, targetBranch);
+    const worktree = worktreeFor(projectRoot, targetBranch);
     const reason = worktree
       ? `'${targetBranch}' is checked out in '${worktree}'`
       : `cannot checkout target branch '${targetBranch}'`;
@@ -230,7 +221,8 @@ export async function step5SquashMerge(db, project, projectRoot, branches, planF
     }
 
     // Cleanup worktree and local branch — shared regardless of merge path.
-    const worktree = featureWorktreePath({ project, projectRoot, feature: slug, _config: cfg });
+    const worktree = worktreeFor(projectRoot, branch)
+      ?? featureWorktreePath({ project, projectRoot, feature: slug, _config: cfg });
     await cleanupBranch(projectRoot, branch, worktree, { log: logOut, err: logErr });
   }
 }

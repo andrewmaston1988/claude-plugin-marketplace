@@ -77,7 +77,7 @@ export function gradeInit(dir, { listLeaves = defaultListLeaves, rows = [] } = {
   const resultsDir = resolve(dir);
   const leaves = listLeaves(resultsDir, { gradeable: true });
   if (!leaves.length) {
-    return { error: `swarm: no gradeable leaves with results in ${resultsDir} — agentless nodes carry no model, so there is nothing to grade.` };
+    return { error: `swarm: no gradeable leaves with results in ${resultsDir} — agentless nodes carry no model, so there is nothing to grade. To excuse it, run: swarm grade --waive \"${resultsDir}\" --reason "<why>"` };
   }
   const inUse = fieldsInUse(dedupe(rows));
   const path = join(resultsDir, "grades.json");

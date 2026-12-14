@@ -81,6 +81,18 @@ test("linux without WSL_DISTRO_NAME is never forwarded", () => {
   equal(shouldForward("run", cfg, { platform: "linux", env: {} }), false);
 });
 
+test("readManifestHost fails on a malformed manifest, naming the file, while a missing one is null", () => {
+  const cwd = fixture();
+  const manifest = join(cwd, "broken.json");
+  writeFileSync(manifest, '{"host": "windows"}\ntrailing line');
+  throws(
+    () => readManifestHost("run", [manifest], cwd),
+    (err) => err.message.includes(manifest) && /not valid JSON/.test(err.message) && !err.message.startsWith("swarm:"),
+  );
+  // ENOENT still reads as "no manifest here" — the engine reports a missing one itself.
+  equal(readManifestHost("run", [join(cwd, "absent.json")], cwd), null);
+});
+
 test("readManifestHost propagates a read error instead of failing open", () => {
   const manifest = join(fixture(), "manifest.json");
   mkdirSync(manifest);

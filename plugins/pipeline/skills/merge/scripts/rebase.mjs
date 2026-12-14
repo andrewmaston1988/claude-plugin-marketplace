@@ -3,7 +3,7 @@
 // _git_*_with_retry, _detect_default_branch, step_0a_rebase.
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { featureWorktreePath } from "../../../src/worktree-paths.mjs";
 
@@ -26,8 +26,17 @@ export function runGit(args, cwd, { check = true, capture = true } = {}) {
 
 // ── Lock retry ─────────────────────────────────────────────────────────────────
 
+// A linked worktree's `.git` is a FILE, so `<cwd>/.git/index.lock` can never
+// exist there — git keeps the lock in the main repo's admin directory. Ask git
+// where it is, and resolve its answer (the main worktree answers with a
+// relative `.git/index.lock`) against cwd.
+function indexLockPath(cwd) {
+  const { stdout } = runGit(["rev-parse", "--git-path", "index.lock"], cwd, { check: false });
+  const path = stdout.trim();
+  return path ? resolve(cwd, path) : join(cwd, ".git", "index.lock");
+}
+
 export async function withLockWait(fn, cwd, { maxRetries = 5, backoffMs = 500, maxWaitMs = 2500 } = {}) {
-  const lockFile = join(cwd, ".git", "index.lock");
   let attempt = 0;
   let totalWaitMs = 0;
 
@@ -35,7 +44,9 @@ export async function withLockWait(fn, cwd, { maxRetries = 5, backoffMs = 500, m
     try {
       return fn();
     } catch (e) {
-      if (e instanceof GitError && existsSync(lockFile) && totalWaitMs < maxWaitMs) {
+      if (!(e instanceof GitError)) throw e;
+      const lockFile = indexLockPath(cwd);
+      if (existsSync(lockFile) && totalWaitMs < maxWaitMs) {
         attempt++;
         let waitMs = backoffMs * attempt;
         if (totalWaitMs + waitMs > maxWaitMs) waitMs = maxWaitMs - totalWaitMs;
@@ -43,7 +54,7 @@ export async function withLockWait(fn, cwd, { maxRetries = 5, backoffMs = 500, m
         totalWaitMs += waitMs;
         continue;
       }
-      if (e instanceof GitError && existsSync(lockFile)) {
+      if (existsSync(lockFile)) {
         throw new GitError(
           `git operation failed: .git/index.lock persists after ${maxWaitMs}ms. ` +
           `Lock file: ${lockFile}. Diagnose with: Get-Process git`,
@@ -55,7 +66,7 @@ export async function withLockWait(fn, cwd, { maxRetries = 5, backoffMs = 500, m
 }
 
 export async function precheckLockForRebase(cwd, maxWaitMs = 2500) {
-  const lockFile = join(cwd, ".git", "index.lock");
+  const lockFile = indexLockPath(cwd);
   const start = Date.now();
   while (existsSync(lockFile) && Date.now() - start < maxWaitMs) {
     await sleep(100);
@@ -130,10 +141,24 @@ export function detectDefaultBranch(projectDir) {
 
 // ── Step 0a ────────────────────────────────────────────────────────────────────
 
+// The worktree currently checking out `branch`, or null. Asks git rather than deriving a path:
+// a worktree's directory need not match its branch. `-z` keeps paths unquoted. A listing
+// that fails throws with git's stderr — only a successful listing with no match is null.
+export function worktreeFor(projectRoot, branch) {
+  const { stdout } = runGit(["worktree", "list", "--porcelain", "-z"], projectRoot);
+  let worktree = null;
+  for (const field of stdout.split("\0")) {
+    if (field.startsWith("worktree ")) worktree = field.slice("worktree ".length);
+    else if (field === `branch refs/heads/${branch}`) return worktree;
+  }
+  return null;
+}
+
 export async function step0aRebase(projectRoot, project, branches, targetBranch) {
   for (const branch of branches) {
     const slug = branch.startsWith("autonomous/") ? branch.slice("autonomous/".length) : branch;
-    const wt = featureWorktreePath({ project, projectRoot, feature: slug });
+    const wt = worktreeFor(projectRoot, branch)
+      ?? featureWorktreePath({ project, projectRoot, feature: slug });
     const target = existsSync(wt) ? wt : projectRoot;
 
     process.stdout.write(`[0a] Rebasing ${branch} on ${targetBranch} (in ${target})\n`);

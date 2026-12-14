@@ -77,6 +77,8 @@ test("grade --init: a run with only agentless nodes says so rather than writing 
     const r = await runCliInProcess(["grade", "--init", run], { cwd: dir, env: { SWARM_HOME: join(dir, "home") } });
     equal(r.status, 1);
     ok(r.stderr.includes("no gradeable leaves"), r.stderr);
+    // The nudge keeps asking, so the refusal has to name the way out.
+    ok(r.stderr.includes(`swarm grade --waive "${run}"`), r.stderr);
     ok(!existsSync(join(run, "grades.json")));
   } finally {
     rmSync(dir, { recursive: true, force: true });
