@@ -43,9 +43,7 @@ test("gate BLOCKS a run with no skill marker, and names the skill", () => {
   ok(/skill/i.test(r.reason), r.reason);
 });
 
-// Failure 2a/2b/2c: the dispatch was piped, redirected, and nohup'd on three
-// consecutive rounds — each time destroying the operator's only live view. Row 12:
-// these pins are confirm dispatches; a preview's no-pipe rule belongs to output-guard.
+// Row 12: these pins are confirm dispatches; a preview's no-pipe rule belongs to output-guard.
 test("row 12: gate BLOCKS a decorated confirm and names the offence", () => {
   const cases = [
     [`${CONFIRM} | tail -40`, /pipe/i],
@@ -157,7 +155,6 @@ test("row 8: a confirm refused for a stale token leaves the marker usable", () =
       command: CONFIRM,
       runInBackground: true,
       markerExists: state.exists && !state.spent,
-      markerToken: state.token,
       markerSpent: state.spent,
       groupingMarkerExists: true,
       shapeMarkerExists: true,
@@ -188,7 +185,6 @@ test("row 9: after an accepted confirm the next run, preview or confirm, is bloc
         command,
         runInBackground: true,
         markerExists: state.exists && !state.spent,
-        markerToken: state.token,
         markerSpent: state.spent,
         groupingMarkerExists: true,
         shapeMarkerExists: true,
@@ -198,14 +194,14 @@ test("row 9: after an accepted confirm the next run, preview or confirm, is bloc
       settleMarker(r, marker, home);
     }
     equal(existsSync(marker), false, "acting on a spent marker deletes it");
-    equal(existsSync(stamp), false, "and deletes its stamp");
+    equal(existsSync(stamp), true, "its stamp stays for the sweep");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
 });
 
 // Row 18: the marker file format — a bare number from skill-ack.mjs is armed with no
-// token, a passing confirm records {token}, and a spent token clears both files.
+// token, a passing confirm records {token}, and a spent marker is deleted.
 test("row 18: a bare-number marker reads as armed with no token", () => {
   const home = swarmTempDir("gate-legacy-");
   try {
@@ -232,19 +228,20 @@ test("row 18: a passing confirm writes {token} into the marker", () => {
   }
 });
 
-test("row 18: a spent token's marker and stamp are both deleted", () => {
+test("row 18: clearing one session's spent marker leaves another marker with the same token spent", () => {
   const home = swarmTempDir("gate-clear-");
   try {
     const marker = markerPath("sess-18c", home);
-    const stamp = join(home, "validated", "spent", "abc123");
+    const other = markerPath("sess-18d", home);
     mkdirSync(join(home, "validated", "spent"), { recursive: true });
     writeFileSync(marker, JSON.stringify({ token: "abc123" }));
-    writeFileSync(stamp, "");
-    const state = readMarker(marker, home);
-    equal(state.spent, true);
-    settleMarker({ block: true, clearToken: state.token }, marker, home);
+    writeFileSync(other, JSON.stringify({ token: "abc123" }));
+    writeFileSync(join(home, "validated", "spent", "abc123"), "");
+    equal(readMarker(marker, home).spent, true);
+    const blocked = gateDispatch({ command: RUN, runInBackground: true, markerExists: true, markerSpent: true, groupingMarkerExists: true, shapeMarkerExists: true });
+    settleMarker(blocked, marker, home);
     equal(existsSync(marker), false);
-    equal(existsSync(stamp), false);
+    equal(readMarker(other, home).spent, true, "the other session's consent stays spent");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -398,8 +395,16 @@ test("a token marker older than the stamp sweep age reads as spent, so a swept s
   const home = swarmTempDir("gate-expiry-");
   const marker = join(home, "swarm-marker");
   writeFileSync(marker, JSON.stringify({ token: "abc123abc123" }));
-  const dayAndAMinute = 24 * 60 * 60 * 1000 + 60 * 1000;
-  equal(readMarker(marker, home, Date.now()).spent, false, "a fresh refused confirm stays retryable");
-  equal(readMarker(marker, home, Date.now() + dayAndAMinute).spent, true, "past the sweep age the marker is spent");
+  const day = 24 * 60 * 60 * 1000;
+  const minute = 60 * 1000;
+  equal(readMarker(marker, home, Date.now() + day - minute).spent, false, "a refused confirm stays retryable for 24 h");
+  equal(readMarker(marker, home, Date.now() + day + minute).spent, true, "past 24 h the marker is spent");
   rmSync(home, { recursive: true, force: true });
+});
+
+test("the recorded token is the last --confirm, unquoted — what the shell hands the engine", () => {
+  const base = { runInBackground: true, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true };
+  equal(gateDispatch({ ...base, command: `${RUN} --confirm "abc123"` }).recordToken, "abc123");
+  equal(gateDispatch({ ...base, command: `${RUN} --confirm='abc123'` }).recordToken, "abc123");
+  equal(gateDispatch({ ...base, command: 'node swarm.mjs run "x --confirm decoy.json" --confirm abc123' }).recordToken, "abc123");
 });

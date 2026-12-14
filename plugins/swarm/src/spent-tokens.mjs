@@ -43,17 +43,8 @@ export function isSpent(home, token) {
   return isToken(token) && existsSync(spentPath(home, token));
 }
 
-export function clearSpent(home, token) {
-  if (!isToken(token)) return;
-  try {
-    rmSync(spentPath(home, token), { force: true });
-  } catch {
-    /* a stamp we cannot remove is swept later; never wedge the hook */
-  }
-}
-
 // Stamps belong to tokens that can no longer be presented (the token file was deleted
-// on consumption), so nothing else will ever clear them. Sweep the old ones on the next
+// on consumption), and the gate leaves them for this sweep. Sweep the old ones on the next
 // preview; ignore a missing dir and per-entry errors (a concurrent clear may win).
 export function sweepSpent(home, maxAgeMs) {
   let entries;

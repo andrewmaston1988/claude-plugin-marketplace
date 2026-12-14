@@ -12,7 +12,7 @@ import path from "node:path";
 import os from "node:os";
 import { randomBytes } from "node:crypto";
 import { swarmSubcommandRe } from "./swarm-command.mjs";
-import { SPENT_MAX_AGE_MS, clearSpent, isSpent } from "../src/spent-tokens.mjs";
+import { SPENT_MAX_AGE_MS, isSpent } from "../src/spent-tokens.mjs";
 
 const SWARM_HOME = process.env.SWARM_HOME || path.join(os.homedir(), ".swarm");
 const CONFIG = path.join(SWARM_HOME, "config.json");
@@ -37,9 +37,16 @@ export function shapeMarkerPath(sessionId, home = SWARM_HOME) {
 // No line-break position: a multi-line commit body can start a line with `swarm run:`.
 const DISPATCH_RE = swarmSubcommandRe("run", { lineBreak: false });
 
-// `--confirm <token>` or `--confirm=<token>`; the captured token is what the marker
-// records so a later run can ask whether that dispatch was accepted.
-const CONFIRM_RE = /(?:^|\s)--confirm(?:=|\s+)(\S+)/;
+// `--confirm <token>` or `--confirm=<token>`; the token is what the marker records so a
+// later run can ask whether that dispatch was accepted. The last match wins and quotes
+// are stripped, because the shell hands the engine the bare last value.
+const CONFIRM_RE = /(?:^|\s)--confirm(?:=|\s+)(\S+)/g;
+
+function confirmToken(cmd) {
+  const matches = [...cmd.matchAll(CONFIRM_RE)];
+  if (matches.length === 0) return null;
+  return matches[matches.length - 1][1].replace(/^(["'])(.*)\1$/, "$2");
+}
 
 // The marker is either a bare number (written by skill-ack.mjs: armed, no dispatch
 // recorded yet) or `{"token":"…"}` (written by a passing confirm). Only the latter can
@@ -80,9 +87,8 @@ function writeMarker(marker, text) {
 }
 
 // Act on a gate decision. A spent marker is removed from disk the first time the gate
-// sees it, so the cost is one blocked dispatch, not one blocked Bash call; its stamp
-// goes too. A passing confirm records its token in the marker; a preview leaves the
-// marker exactly as it found it.
+// sees it, so the cost is one blocked dispatch, not one blocked Bash call. A passing
+// confirm records its token in the marker; a preview leaves the marker as it found it.
 export function settleMarker(decision, marker, home = SWARM_HOME) {
   if (decision.recordToken) {
     try {
@@ -92,8 +98,7 @@ export function settleMarker(decision, marker, home = SWARM_HOME) {
     }
     return;
   }
-  if (decision.clearToken) {
-    clearSpent(home, decision.clearToken);
+  if (decision.clearMarker) {
     try {
       fs.unlinkSync(marker);
     } catch {
@@ -129,18 +134,17 @@ export function isCodexPayload(payload) {
 }
 
 // Pure decision, so the harness is not needed to test it.
-export function gateDispatch({ command, runInBackground, markerExists, markerToken = null, markerSpent = false, groupingMarkerExists, shapeMarkerExists, standingMode, codex = false }) {
+export function gateDispatch({ command, runInBackground, markerExists, markerSpent = false, groupingMarkerExists, shapeMarkerExists, standingMode, codex = false }) {
   const cmd = String(command || "");
   if (!DISPATCH_RE.test(cmd)) return { block: false };
-  const confirm = CONFIRM_RE.exec(cmd);
-  const confirmed = confirm !== null;
+  const token = confirmToken(cmd);
+  const confirmed = token !== null;
 
-  // A spent marker means the dispatch its token recorded really happened. The token is
-  // handed back so settleMarker can delete both files; until a skill invocation re-arms
-  // the marker, the session is treated as having no consent to spend.
+  // A spent marker means the dispatch its token recorded really happened; settleMarker
+  // deletes it, and until a skill invocation re-arms the marker the session has no
+  // consent to spend. The stamp stays for the sweep: another marker may share the token.
   if (!markerExists || markerSpent) {
-    const clearToken = markerSpent && typeof markerToken === "string" ? markerToken : null;
-    return { block: true, reason: `A swarm run requires the swarm skill. ${SKILL_HINT}`, ...(clearToken ? { clearToken } : {}) };
+    return { block: true, reason: `A swarm run requires the swarm skill. ${SKILL_HINT}`, ...(markerSpent ? { clearMarker: true } : {}) };
   }
 
   const missingGrouping = [];
@@ -179,7 +183,7 @@ export function gateDispatch({ command, runInBackground, markerExists, markerTok
   // One skill invocation authorises one dispatch. A passing confirm records its token
   // so the marker reads as spent once the engine accepts it — unless the standing
   // arrangement is already the consent, in which case the marker stays armed.
-  return { block: false, recordToken: confirmed && !standingMode ? confirm[1] : null };
+  return { block: false, recordToken: confirmed && !standingMode ? token : null };
 }
 
 async function main() {
@@ -200,7 +204,6 @@ async function main() {
     command: input.command,
     runInBackground: input.run_in_background === true,
     markerExists: markerState.exists && !markerState.spent,
-    markerToken: markerState.token,
     markerSpent: markerState.spent,
     groupingMarkerExists: fs.existsSync(groupingMarkerPath(sessionId)),
     shapeMarkerExists: fs.existsSync(shapeMarkerPath(sessionId)),
