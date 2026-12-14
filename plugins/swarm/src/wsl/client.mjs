@@ -183,12 +183,27 @@ export async function forward(cmd, rest, opts = {}) {
   const transfers = [];
   let resultsDir = null;
   let previewed = false;
+  // Only a read that throws is a dropped stream; a bad frame or a failed writer is reported as itself.
+  let streamError = null;
   try {
-    for await (const line of lines(reply.body)) {
+    const stream = lines(reply.body);
+    for (;;) {
+      let next;
+      try {
+        next = await stream.next();
+      } catch (error) {
+        // A restarted service cuts the stream. Only a run keeps working without us, and its
+        // resultsDir is the handle to follow it with.
+        streamError = error;
+        break;
+      }
+      if (next.done) break;
+      const line = next.value;
       if (!line.trim()) continue;
       const msg = JSON.parse(line);
       if (msg.exit !== undefined) {
         exit = msg.exit;
+        await stream.return?.();
         break;
       }
       if (msg.git) transfers.push(msg.git);
@@ -199,14 +214,13 @@ export async function forward(cmd, rest, opts = {}) {
         (msg.s === "err" ? err : out)(translate(msg.line));
       }
     }
-  } catch {
-    // A restarted service cuts the stream. Only a run keeps working without us, and its resultsDir
-    // is the handle to follow it with.
-    exit = null;
+  } catch (error) {
+    err(`swarm: ${error.message}`);
+    return 1;
   }
   if (exit === null) {
     // A preview dispatched nothing to follow: its `confirm:` line is the whole reply.
-    if (cmd === "run" && resultsDir !== null && !previewed) {
+    if (streamError !== null && cmd === "run" && resultsDir !== null && !previewed) {
       err(`swarm: lost the WSL service stream — the run continues in WSL; following it with swarm wait ${wslToWin(resultsDir) ?? resultsDir}`);
       return forward("wait", [resultsDir], opts);
     }

@@ -1,6 +1,6 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
-import { deepEqual, equal } from "node:assert/strict";
+import { deepEqual, equal, match } from "node:assert/strict";
 import { cfgFor, fakeSpawn, writeToken } from "./helpers/wsl-client-fixture.mjs";
 import { forward } from "../src/wsl/client.mjs";
 
@@ -68,6 +68,16 @@ test("a preview whose stream drops keeps the old error instead of following it w
   equal(code, 1);
   deepEqual(execs.map((e) => e.cmd), ["run"]);
   deepEqual(stderr, ["swarm: the WSL service ended the stream without an exit code"]);
+});
+
+test("a malformed frame is reported with its own message and is not read as a dropped stream", async () => {
+  const home = writeToken();
+  const { execs, fetchImpl } = droppingService({ lines: ["not json"] });
+  const stderr = [];
+  const code = await forwardRun(home, fetchImpl, (line) => stderr.push(line));
+  equal(code, 1);
+  deepEqual(execs.map((e) => e.cmd), ["run"]);
+  match(stderr.join("\n"), /^swarm: .*(is not valid JSON|Unexpected token)/m);
 });
 
 test("a run stream that drops before any resultsDir line keeps the old error and exits 1", async () => {
