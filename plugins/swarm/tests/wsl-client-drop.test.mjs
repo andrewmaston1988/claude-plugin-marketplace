@@ -1,0 +1,66 @@
+import "./helpers/isolate-home.mjs";
+import { test } from "node:test";
+import { deepEqual, equal } from "node:assert/strict";
+import { cfgFor, fakeSpawn, writeToken } from "./helpers/wsl-client-fixture.mjs";
+import { forward } from "../src/wsl/client.mjs";
+
+// A fetch seam for a service that drops a run's stream: health answers, the `run` exec yields `lines`
+// then throws, and a later exec (the fallback) is a `wait` that reports `waitExit`. No network.
+function droppingService({ lines, error = "terminated", waitExit = 5 }) {
+  const execs = [];
+  const ok = () => ({ ok: true, text: async () => "" });
+  const fetchImpl = async (url, init = {}) => {
+    if (String(url).endsWith("/health")) return ok();
+    const request = JSON.parse(init.body);
+    execs.push(request);
+    return {
+      ...ok(),
+      body: (async function* () {
+        if (request.cmd === "run") {
+          for (const line of lines) yield new TextEncoder().encode(line + "\n");
+          throw new Error(error);
+        }
+        yield new TextEncoder().encode(JSON.stringify({ exit: waitExit }) + "\n");
+      })(),
+    };
+  };
+  return { execs, fetchImpl };
+}
+
+function forwardRun(home, fetchImpl, err) {
+  return forward("run", ["sweep.json"], {
+    cfg: cfgFor(7332),
+    env: { ...process.env, SWARM_HOME: home },
+    fetchImpl,
+    spawnImpl: fakeSpawn().spawnImpl,
+    out: () => {},
+    err,
+    resolveManifestRef: () => null,
+    parseArgsFlag: () => undefined,
+  });
+}
+
+test("a run stream that drops after its resultsDir line follows the run with a forwarded wait", async () => {
+  const home = writeToken();
+  const { execs, fetchImpl } = droppingService({
+    lines: [JSON.stringify({ s: "out", line: "resultsDir: /mnt/c/Users/a/.swarm/runs/x" })],
+  });
+  const stderr = [];
+  const code = await forwardRun(home, fetchImpl, (line) => stderr.push(line));
+  equal(code, 5);
+  deepEqual(execs.map((e) => e.cmd), ["run", "wait"]);
+  deepEqual(execs[1].argv, ["/mnt/c/Users/a/.swarm/runs/x"]);
+  deepEqual(stderr, ["swarm: lost the WSL service stream — the run continues in WSL; following it with swarm wait C:\\Users\\a\\.swarm\\runs\\x"]);
+});
+
+test("a run stream that drops before any resultsDir line keeps the old error and exits 1", async () => {
+  const home = writeToken();
+  const { execs, fetchImpl } = droppingService({
+    lines: [JSON.stringify({ s: "out", line: "hello" })],
+  });
+  const stderr = [];
+  const code = await forwardRun(home, fetchImpl, (line) => stderr.push(line));
+  equal(code, 1);
+  deepEqual(execs.map((e) => e.cmd), ["run"]);
+  deepEqual(stderr, ["swarm: the WSL service ended the stream without an exit code"]);
+});
