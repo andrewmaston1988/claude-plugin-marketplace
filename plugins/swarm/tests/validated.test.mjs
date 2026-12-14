@@ -3,7 +3,7 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { equal, ok, notEqual } from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmp } from "./helpers/cli-fixture.mjs";
 import { confirmLine, consumeToken, issueToken, validationKey } from "../src/validated.mjs";
@@ -18,7 +18,10 @@ function world(body = { tasks: [{ id: "a", prompt: "x" }] }) {
   return { dir, env, path, files: [path], store: join(env.SWARM_HOME, "validated") };
 }
 const keyOf = (w, args = null, files = w.files) => validationKey(files, args);
-const storeEntries = (w) => (existsSync(w.store) ? readdirSync(w.store) : []);
+// Token files only — `spent/` is the stamp store, not a keyed token.
+const storeEntries = (w) => (existsSync(w.store) ? readdirSync(w.store).filter((e) => e !== "spent") : []);
+const spentDir = (w) => join(w.store, "spent");
+const spentEntries = (w) => (existsSync(spentDir(w)) ? readdirSync(spentDir(w)) : []);
 const edit = (w, body) => writeFileSync(w.path, JSON.stringify(body));
 const cleanup = (w) => rmSync(w.dir, { recursive: true, force: true });
 
@@ -74,6 +77,51 @@ test("a token confirms once: replaying it after consumption is refused", () => {
     const token = issueToken(keyOf(w), w.env);
     equal(consumeToken(keyOf(w), token, w.env), true);
     equal(consumeToken(keyOf(w), token, w.env), false);
+  } finally {
+    cleanup(w);
+  }
+});
+
+// Row 6: the dispatch gate learns a confirm was accepted by finding a stamp for its
+// token. Only a consumed token earns one — a refusal is the signal to keep the marker.
+test("row 6: an accepted confirm writes a spent stamp for its token", () => {
+  const w = world();
+  try {
+    const token = issueToken(keyOf(w), w.env);
+    equal(consumeToken(keyOf(w), token, w.env), true);
+    equal(existsSync(join(spentDir(w), token)), true, "the accepted token is stamped spent");
+  } finally {
+    cleanup(w);
+  }
+});
+
+test("row 6: a refused confirm writes no spent stamp", () => {
+  const w = world();
+  try {
+    const token = issueToken(keyOf(w), w.env);
+    equal(consumeToken(keyOf(w), "000000000000", w.env), false, "a wrong token is refused");
+    edit(w, { tasks: [{ id: "a", prompt: "changed" }] });
+    equal(consumeToken(keyOf(w), token, w.env), false, "a stale token is refused");
+    equal(spentEntries(w).length, 0, "a refused confirm spends nothing");
+  } finally {
+    cleanup(w);
+  }
+});
+
+// Row 7: stamps from sessions that never dispatched again cannot pile up forever.
+test("row 7: issueToken sweeps spent stamps over 24 h old and keeps fresh ones", () => {
+  const w = world();
+  try {
+    mkdirSync(spentDir(w), { recursive: true });
+    const old = join(spentDir(w), "a1b2c3d4e5f6");
+    const fresh = join(spentDir(w), "0f1e2d3c4b5a");
+    writeFileSync(old, "");
+    writeFileSync(fresh, "");
+    const oldTime = new Date(Date.now() - 25 * 60 * 60 * 1000);
+    utimesSync(old, oldTime, oldTime);
+    issueToken(keyOf(w), w.env);
+    equal(existsSync(old), false, "a stamp older than 24 h is swept");
+    equal(existsSync(fresh), true, "a fresh stamp survives");
   } finally {
     cleanup(w);
   }

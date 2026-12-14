@@ -9,6 +9,7 @@ import { expandHome, hostId } from "./paths.mjs";
 import { serveGit } from "./git-http.mjs";
 import { cloneIdentity, clonePath, ensureClone, ForeignClone } from "./repos.mjs";
 import { listServiceRuns, runDirById, runFile, stopServiceRun } from "./run-dirs.mjs";
+import { STDERR_TAIL } from "./worker-handoff.mjs";
 
 export const PROTOCOL = "v1";
 
@@ -22,7 +23,6 @@ const WORKER_ARGS = [
   "-e",
   `import(${JSON.stringify(new URL("./exec.mjs", import.meta.url).href)}).then((m) => m.workerMain())`,
 ];
-const STDERR_TAIL = 2000;
 const MAX_BODY_BYTES = 128 * 1024 * 1024;
 
 /**

@@ -68,6 +68,8 @@ export function unitText({ nodePath, entry, swarmHome, distro, loginPath }) {
     // systemd sets no PATH for a user unit, and a native claude lives in ~/.local/bin.
     `Environment=${unitWord(`PATH=${loginPath}`)}`,
     "Restart=on-failure",
+    // Engines and exec workers are the service's children; the default control-group kill would end every live run.
+    "KillMode=process",
     "",
     "[Install]",
     "WantedBy=default.target",

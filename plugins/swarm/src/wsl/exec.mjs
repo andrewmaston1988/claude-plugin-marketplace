@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, delimiter, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { loadConfig, swarmHome, wslSettings } from "../config.mjs";
 import { getFlag } from "../flags.mjs";
 import { consumeToken, confirmLine, issueToken, validationKey } from "../validated.mjs";
@@ -18,14 +18,13 @@ import { deriveConfig, writeDerivedConfig } from "./derived-config.mjs";
 import { hostId, winToWsl } from "./paths.mjs";
 import { outboundRunPayload } from "./service.mjs";
 import { createPathTranslator, resolveRequester, stageManifest } from "./translate.mjs";
-import { syncPluginCopy } from "./plugin-copy.mjs";
+import { PLUGIN_COPY_ROOT, PLUGIN_DIR, syncPluginCopy } from "./plugin-copy.mjs";
+import { runWorker } from "./worker-handoff.mjs";
 import { readWslRecord, writeWslRecord } from "../wsl-record.mjs";
 import { FORWARDED } from "./route.mjs";
 import { cloneIdentity, runGit } from "./repos.mjs";
 import { serviceRunDir, serviceRunsRoot } from "./run-dirs.mjs";
 import { SERVICE_DIR, allowedRoots, checkRecordedPaths, dropSnapshots, isExt4Path, isInPlace, preparePathMap, recordedPathMap, retireSnapshots } from "./request-repos.mjs";
-
-const PLUGIN_ROOT = "~/.swarm/plugin";
 
 const RESULTS_DIR_LINE = /^resultsDir: (.+)$/;
 const WATCH_LINE = /^(watch:\s+node )(.+?) status (.+) --watch$/;
@@ -160,9 +159,9 @@ function recordRunStart(resultsDir, entries, paths, say) {
 
 /**
  * Serves one exec request and returns the engine's exit code; `emit({ s, line })` streams each output line.
- * The other options are test seams; `stopped()` true before the engine spawns drops the run.
+ * A worker can delegate to the synced copy; `stopped()` true before the engine spawns drops the run.
  */
-export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine, git = runGit, toLocal = winToWsl, inPlace = isExt4Path, stopped = () => false, onEngineLine = () => {} } = {}) {
+export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine, git = runGit, toLocal = winToWsl, inPlace = isExt4Path, stopped = () => false, onEngineLine = () => {}, delegate } = {}) {
   let paths;
   const say = (s, line) => {
     const result = RESULTS_DIR_LINE.exec(line);
@@ -199,7 +198,10 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
       say("err", `swarm: plugin root ${req.pluginRoot} is not under ${pluginsDir} or any allowedRoots entry — the service runs plugin code only from those places`);
       return 1;
     }
-    const copy = syncPluginCopy(pluginSrc, req.version, PLUGIN_ROOT);
+    const copy = syncPluginCopy(pluginSrc, req.version, PLUGIN_COPY_ROOT);
+    if (delegate && process.env.SWARM_WORKER_HANDOFF !== "1" && resolve(copy) !== PLUGIN_DIR) {
+      return await delegate(copy);
+    }
 
     let entries;
     let rec = null;
@@ -437,48 +439,7 @@ export function stopRunOnSigterm(proc = process, onError = () => {}, timer = set
   return onLine;
 }
 
-/**
- * Exec worker entry: one JSON request on stdin, served by `handleExec`, `{ s, line }` and `{ exit }` on stdout.
- * On SIGTERM a run stops through its stop file; ask and prune finish so their record write happens.
- */
-export async function workerMain(seams = {}) {
-  const chunks = [];
-  for await (const chunk of process.stdin) chunks.push(chunk);
-  const write = (msg) => new Promise((done) => process.stdout.write(JSON.stringify(msg) + "\n", done));
-  let pending = Promise.resolve();
-  let stopOnLine = null;
-  let terminated = false;
-  const emit = (msg) => {
-    pending = pending.then(() => write(msg));
-  };
-  let code;
-  try {
-    const req = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-    // Without a listener SIGTERM ends the worker before the record write, while the engine goes on.
-    if (req.cmd === "run" || req.cmd === "ask" || req.cmd === "prune") {
-      process.once("SIGTERM", () => {
-        terminated = true;
-      });
-    }
-    if (req.cmd === "run") {
-      stopOnLine = stopRunOnSigterm(process, (e) => emit({ s: "err", line: `swarm: could not write the stop file: ${e.message}` }));
-    }
-    const engine = seams.spawnEngine ?? spawnEngine;
-    const spawnThenEnd = async (...args) => {
-      try {
-        return await engine(...args);
-      } finally {
-        stopOnLine?.end();
-      }
-    };
-    code = await handleExec(req, {
-      ...seams, emit, stopped: () => terminated, spawnEngine: spawnThenEnd,
-      onEngineLine: (s, line) => { if (s === "out") stopOnLine?.(line); },
-    });
-  } catch (e) {
-    emit({ s: "err", line: e.message });
-    code = 1;
-  }
-  await pending;
-  await write({ exit: code });
+// The service and other plugin versions use this entry point.
+export function workerMain(seams) {
+  return runWorker({ handleExec, spawnEngine, stopRunOnSigterm }, seams);
 }

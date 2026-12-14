@@ -7,6 +7,10 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join } from "node:path";
 import { swarmHome } from "./config.mjs";
 import { canonicalize } from "./manifest.mjs";
+import { SPENT_MAX_AGE_MS, markSpent, sweepSpent } from "./spent-tokens.mjs";
+
+// A stamp outlives the confirm by design (the hook reads it before the next run), but
+// not forever: a session that never dispatches again would otherwise leave one behind.
 
 function validatedDir(env = process.env) {
   return join(swarmHome(env), "validated");
@@ -52,14 +56,16 @@ function writeAtomic(path, text) {
 // engine's own validationKey otherwise). Each preview overwrites the token for that key,
 // so only the most recent preview's token can confirm.
 export function issueToken(key, env = process.env) {
+  sweepSpent(swarmHome(env), SPENT_MAX_AGE_MS);
   const token = mintToken();
   writeAtomic(tokenPath(key, env), JSON.stringify({ token, issuedAt: new Date().toISOString() }) + "\n");
   return token;
 }
 
 // The confirm path. True only when the presented token matches the stored one; a
-// successful match consumes it, so the same confirm cannot dispatch twice. A mismatch
-// leaves the stored token in place.
+// successful match consumes it, so the same confirm cannot dispatch twice, and stamps
+// the token spent so the dispatch gate can tell the next run this consent was used. A
+// mismatch leaves both the stored token and the stamp store untouched.
 export function consumeToken(key, token, env = process.env) {
   const path = tokenPath(key, env);
   if (!existsSync(path)) return false;
@@ -71,6 +77,7 @@ export function consumeToken(key, token, env = process.env) {
   }
   if (typeof token !== "string" || token !== stored) return false;
   rmSync(path, { force: true });
+  markSpent(swarmHome(env), stored);
   return true;
 }
 
