@@ -199,6 +199,36 @@ later prune takes the rest once its work lands. `--dry-run` previews which rows 
 which would stay, and removes nothing. `--discard-unlanded` destroys the blocked work too,
 whether or not the branch landed.
 
+### Reclaiming build dirs
+
+A kept tree still holds its work, but its build output is not that work. Swarm removes the
+git-ignored build dirs named by `reclaimDirs` (default `["target", "node_modules"]`) from
+trees it keeps, at two points:
+
+- **At run end**, after `summary.json` is written, for every tree the run still has. That
+  covers a run that finished or was stopped, so a paused run does not sit for
+  days holding gigabytes. An `ask` pass is the exception: it re-enters an already finished
+  run over the same trees, frees nothing new, and could delete a dir the operator has since
+  rebuilt. A run that throws or crashes writes no summary and skips this; the next
+  `swarm prune` reclaims its trees instead.
+- **In `swarm prune`**, for every row it keeps because that row's work has not landed or is
+  dirty. The tree and its branch stay; only the named build dirs go. `--dry-run` names what
+  it would reclaim and removes nothing.
+
+Only a directory git reports as ignored and untracked is a candidate, and only when its
+basename is on the list. Committed files, uncommitted edits and untracked files git does not
+ignore are never touched, and neither is an ignored dir that holds a tracked file. Ignored
+content the list does not name, such as `.env` or `dist/`, survives. A link is removed as a
+link, never followed: on Windows git lists a top-level `target` junction as a directory, so
+it is reclaimed and the cache it points at is left intact.
+
+Run-end reclaim appends a `reclaimed` event to `run.log` with the paths and bytes, or
+`reclaim-failed` on an error; neither changes the run's outcome. Prune prints
+`reclaimed <size> from <row>`, or `could not reclaim <row>: <reason>` to stderr.
+
+`"reclaimDirs": []` turns reclaim off. With reclaim on, a resumed or `--force` re-run of a
+kept tree builds from cold.
+
 ### When prune is blocked
 
 **A leftover `<x>.lock` file.** When a git process is killed it can leave a lock behind, a
