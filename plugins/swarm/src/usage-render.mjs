@@ -161,6 +161,13 @@ export function provenanceBanner(usage, { now = Date.now() } = {}) {
   return [`/!\\ ${title} — no cached reading available.`, refresh];
 }
 
+// `weekly` (Ollama, Cursor, Antigravity, Anthropic's per-model bucket) and
+// `weekly_all` / `weekly_scoped` (Anthropic's account windows) are the same
+// window to the reader: the week, whichever name the provider gave it.
+function isWeeklyKind(kind) {
+  return typeof kind === "string" && /week/i.test(kind);
+}
+
 // What a session needs told WITHOUT being asked: a provider that cannot take
 // work now, or a figure whose provenance is not this process's own fetch. A
 // healthy — or live-fetched — provider adds nothing beyond its figures; the
@@ -174,12 +181,23 @@ export function notableLines(usages, { timeZone, now = Date.now() } = {}) {
     // them — and a refusal-shaped line beside the hold contradicts "nothing to fix".
     if (u.provenance === "stale") continue;
     if (u.state === "exhausted") {
-      const weekly = u.limits.find((l) => l.kind === "weekly");
-      const session = u.limits.find((l) => l.kind === "session");
-      // Name the limit actually spent: a session-only 100% is not the week gone.
-      const sessionOnly = session?.percent >= 100 && !(weekly?.percent >= 100);
-      const formatted = formatResetTime((sessionOnly ? session : weekly)?.resetsAt, { timeZone });
-      const what = sessionOnly ? "session limit exhausted" : "weekly allowance exhausted";
+      // Name the limit actually spent, from every kind the reading carries: a
+      // session-only 100% is not the week gone, Anthropic's account week is
+      // `weekly_all`, and Codex's own window may be known only by its id. Each
+      // wording keeps that limit's own reset.
+      const spent = u.limits.filter((l) => l.percent >= 100);
+      const chosen = spent.find((l) => isWeeklyKind(l.kind))
+        ?? spent.find((l) => l.kind === "session")
+        ?? spent[0]
+        // A provider-reported exhausted flag with nothing at 100% falls back to
+        // the window the verdict has always named, then to anything reported.
+        ?? u.limits.find((l) => isWeeklyKind(l.kind))
+        ?? u.limits.find((l) => l.kind === "session")
+        ?? u.limits[0];
+      const what = !chosen || isWeeklyKind(chosen.kind)
+        ? "weekly allowance exhausted"
+        : chosen.kind === "session" ? "session limit exhausted" : `${chosen.kind} limit exhausted`;
+      const formatted = formatResetTime(chosen?.resetsAt, { timeZone });
       lines.push(`${u.provider}: ${what}${formatted ? `, resets ${formatted}` : ""}`);
       continue;
     }

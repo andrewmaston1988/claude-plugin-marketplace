@@ -133,12 +133,21 @@ test("notableLines: G8b an exhausted run names the limit that is actually spent"
   }], { timeZone: LONDON });
   equal(flag[0], "ollama: weekly allowance exhausted, resets Sat 12 Sep, 09:00");
 
-  // No session limit in the reading at all: never name one.
+  // A Codex bucket with no recognizable window: name the limit that is spent,
+  // never a weekly allowance the provider did not state, and keep its reset.
   const other = notableLines([{
     provider: "codex", state: "exhausted", provenance: "live",
     limits: [{ kind: "codex", percent: 100, resetsAt: "2026-09-06T12:00:00Z" }],
   }], { timeZone: LONDON });
-  ok(!/session/.test(other[0]), other[0]);
+  equal(other[0], "codex: codex limit exhausted, resets Sun 6 Sep, 13:00");
+
+  // Anthropic's account week is `weekly_all` — the kind the normaliser emits —
+  // so it is the week that is gone, with the week's own reset.
+  const week = notableLines([normalizeAnthropic({
+    limits: [{ kind: "weekly_all", percent: 100, resetsAt: "2026-09-12T00:00:00Z", scope: null }],
+    exhausted: true,
+  })], { timeZone: LONDON });
+  equal(week[0], "anthropic: weekly allowance exhausted, resets Sat 12 Sep, 01:00");
 });
 
 // ---- readCachedUsage: the only function that touches disk -----------------
