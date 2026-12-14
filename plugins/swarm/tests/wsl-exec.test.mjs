@@ -9,6 +9,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import { handleExec } from "../src/wsl/exec.mjs";
 import { hostId, winToWsl } from "../src/wsl/paths.mjs";
+import { EXIT_CLEAN, EXIT_DEAD, EXIT_FAILED, EXIT_TIMEOUT } from "../src/wait.mjs";
 import { readWslRecord, writeWslRecord } from "../src/wsl-record.mjs";
 import { runScopeKey } from "../src/worktree.mjs";
 import { consumeToken, issueToken, validationKey } from "../src/validated.mjs";
@@ -270,6 +271,33 @@ test("a forwarded wait leaves a record replaced while it runs untouched and emit
   deepEqual(lines.find((message) => message.git)?.git, {
     logical: f.logical, name: "replacement-clone", prefix: "swarm/" + runScopeKey(f.resultsDir) + "/",
   });
+});
+
+test("a forwarded wait on a run whose engine settled with a failed leaf returns its failure and still emits transfers", async () => {
+  const { f } = await askFixture("");
+
+  const { code, lines } = await call(f, {
+    cmd: "wait", argv: [f.requesterDir], stub: 'console.log("settled"); process.exitCode = 1;', pushed: false,
+  });
+
+  equal(code, EXIT_FAILED, JSON.stringify(lines));
+  ok(text(lines, "out").includes("settled"), JSON.stringify(lines));
+  deepEqual(lines.find((message) => message.git)?.git, {
+    logical: f.logical, name: basename(f.clonePath), prefix: "swarm/" + runScopeKey(f.resultsDir) + "/",
+  });
+});
+
+test("a forwarded wait on a dead or timed-out engine emits no transfers and keeps the engine's code", async () => {
+  for (const engineCode of [EXIT_DEAD, EXIT_TIMEOUT]) {
+    const { f } = await askFixture("");
+
+    const { code, lines } = await call(f, {
+      cmd: "wait", argv: [f.requesterDir], stub: `console.log("settled"); process.exitCode = ${engineCode};`, pushed: false,
+    });
+
+    equal(code, engineCode, JSON.stringify(lines));
+    equal(lines.some((message) => message.git), false, JSON.stringify(lines));
+  }
 });
 
 test("a forwarded wait refuses a record naming a repo outside the allowed roots", async () => {

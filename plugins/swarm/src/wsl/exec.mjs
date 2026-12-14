@@ -22,6 +22,7 @@ import { PLUGIN_COPY_ROOT, PLUGIN_DIR, syncPluginCopy } from "./plugin-copy.mjs"
 import { runWorker } from "./worker-handoff.mjs";
 import { readWslRecord, writeWslRecord } from "../wsl-record.mjs";
 import { FORWARDED } from "./route.mjs";
+import { EXIT_CLEAN, EXIT_FAILED } from "../wait.mjs";
 import { cloneIdentity, runGit } from "./repos.mjs";
 import { serviceRunDir, serviceRunsRoot } from "./run-dirs.mjs";
 import { SERVICE_DIR, allowedRoots, checkRecordedPaths, dropSnapshots, isExt4Path, isInPlace, preparePathMap, recordedPathMap, retireSnapshots } from "./request-repos.mjs";
@@ -397,7 +398,7 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
     }
     if (cmd === "run" || cmd === "ask") {
       recordAndEmitTransfers({ emit, rec, resultsDir, paths, cfg, git, inPlace });
-    } else if (cmd === "wait" && code === 0) {
+    } else if (cmd === "wait" && (code === EXIT_CLEAN || code === EXIT_FAILED)) {
       // The record can be replaced while the wait polls, so the copy read before it must not be used.
       if (readWslRecord(resultsDir) !== null) {
         const settled = recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace });
