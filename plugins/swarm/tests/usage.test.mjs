@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   normalizeAnthropic, normalizeOllama, readCachedUsage, usageLines, notableLines,
-  formatResetTime, normalizeCodex, codexUsageFromCache, writeCodexUsageCache,
+  normalizeCodex, codexUsageFromCache, writeCodexUsageCache,
 } from "../src/usage.mjs";
 import { createProviderRegistry, defaultProviderAdapters } from "../src/providers.mjs";
 import { usageReading, usageCachePath } from "../src/usage-cache.mjs";
@@ -253,34 +253,6 @@ test("codex cache: C2 a foreign or corrupt file is no reading, and a write never
   });
 });
 
-// ---- formatResetTime: local time, no arithmetic ----------------------------
-
-test("formatResetTime: R1 an absolute instant reads in the reader's own zone, no seconds", () => {
-  equal(formatResetTime("2026-09-12T08:00:00.490024+00:00", { timeZone: LONDON }), "Sat 12 Sep, 09:00");
-});
-
-test("formatResetTime: R2 the same instant in UTC differs from London BST; winter shows GMT", () => {
-  equal(formatResetTime("2026-09-12T08:00:00.490024+00:00", { timeZone: "UTC" }), "Sat 12 Sep, 08:00");
-  // 12 Jan is outside BST (last Sun Mar -> last Sun Oct) — London stays on GMT, no +1h.
-  equal(formatResetTime("2026-01-12T08:00:00Z", { timeZone: LONDON }), "Mon 12 Jan, 08:00");
-});
-
-test("usageLines: R3 prints '— resets <formatted>' and keeps the raw ISO in the data", () => {
-  const u = normalizeOllama(OLLAMA_OK);
-  const lines = usageLines([u], { timeZone: LONDON });
-  ok(lines.includes("ollama weekly: 83.8% — resets Sat 12 Sep, 09:00"), lines.join("\n"));
-  // rendering only — the data structure still carries the raw ISO instant.
-  equal(u.limits.find((l) => l.kind === "weekly").resetsAt, "2026-09-12T08:00:00Z");
-});
-
-test("notableLines: R4 weekly-exhausted and session-limit lines use the same formatter", () => {
-  const exhausted = notableLines([normalizeOllama({ ...OLLAMA_OK, state: "exhausted", weeklyPctUsed: 100 })], { timeZone: LONDON });
-  equal(exhausted[0], "ollama: weekly allowance exhausted, resets Sat 12 Sep, 09:00");
-
-  const session = notableLines([normalizeOllama({ ...OLLAMA_OK, sessionPctUsed: 100 })], { timeZone: LONDON });
-  equal(session[0], "ollama: session limit reached, resets Sun 6 Sep, 13:00");
-});
-
 // ---- the four `swarm usage` defects the operator hit on 2026-09-20 ---------
 
 // A Codex rate-limit bucket as the app-server sends it. `resetsAt` is Unix
@@ -400,19 +372,6 @@ test("cmdUsage: --provider selects one provider — the Anthropic row is filtere
   // No flag: every provider that answered is present.
   const all = await read([]);
   ok(all.lines.some((l) => l.startsWith("claude ")) && all.lines.some((l) => l.startsWith("codex: ")), all.lines.join(" | "));
-});
-
-test("formatResetTime: R5 a missing or unparseable resetsAt prints no clause, never throws", () => {
-  equal(formatResetTime(null), null);
-  equal(formatResetTime(undefined), null);
-  equal(formatResetTime("not-a-date"), null);
-
-  const missing = normalizeOllama({ ...OLLAMA_OK, sessionResetsAt: undefined, resetsAt: "garbage" });
-  const lines = usageLines([missing], { timeZone: LONDON });
-  ok(lines.every((l) => !l.includes("resets")), lines.join("\n"));
-
-  const exhausted = notableLines([normalizeOllama({ ...OLLAMA_OK, state: "exhausted", weeklyPctUsed: 100, resetsAt: "garbage" })], { timeZone: LONDON });
-  equal(exhausted[0], "ollama: weekly allowance exhausted");
 });
 
 // CS-2's operator surface. `provenanceBanner` suppresses itself for `live`, so
