@@ -213,18 +213,29 @@ test("projectRun: null under 2 completed; linear projection over the rest", () =
 // ── formatEstimate ────────────────────────────────────────────────────────────
 
 test("formatEstimate: tokens only, tokens+usd, partial with unknown list, and the cold-start line", () => {
+  const caveat = " · flat per-leaf median — does not reflect input size";
   equal(
     formatEstimate({ tokens: 1_250_000, counted: [{ model: "haiku", leaves: 5, perLeaf: 250000 }], unknown: [] }),
-    "estimated ~1.25M tokens",
+    `estimated ~1.25M tokens${caveat}`,
   );
   equal(
     formatEstimate({ tokens: 1_250_000, usd: 4.2, counted: [{ model: "haiku", leaves: 5, perLeaf: 250000 }], unknown: [] }),
-    "estimated ~1.25M tokens · ~$4.20",
+    `estimated ~1.25M tokens · ~$4.20${caveat}`,
   );
   equal(
     formatEstimate({ tokens: 800_000, counted: [{ model: "haiku", leaves: 4, perLeaf: 200000 }], unknown: [{ model: "glm-5.2:cloud", leaves: 12 }] }),
-    "estimated ~800k tokens (no history for: glm-5.2:cloud — 12 leaves uncounted)",
+    `estimated ~800k tokens (no history for: glm-5.2:cloud — 12 leaves uncounted)${caveat}`,
   );
+  equal(formatEstimate(null), "estimate: none (no run history yet)");
+});
+
+test("formatEstimate: the figure says plainly that it does not reflect input size", () => {
+  // RED (the bare per-leaf median line): history records token totals, not each
+  // leaf's prompt/mustRead size, so a delta review prices the same as the full
+  // first round. The line must not let that unchanged number read as "smaller".
+  const line = formatEstimate({ tokens: 1_080_000, counted: [{ model: "haiku", leaves: 6, perLeaf: 180000 }], unknown: [] });
+  ok(line.includes("does not reflect input size"), line);
+  // No figure on a cold start, so no caveat to qualify.
   equal(formatEstimate(null), "estimate: none (no run history yet)");
 });
 

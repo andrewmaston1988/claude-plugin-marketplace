@@ -209,5 +209,8 @@ export function formatEstimate(est) {
     const leaves = est.unknown.reduce((n, u) => n + u.leaves, 0);
     line += ` (no history for: ${est.unknown.map((u) => u.provider ? `${u.provider}/${u.model}` : u.model).join(", ")} — ${leaves} leaves uncounted)`;
   }
-  return line;
+  // History rows record token totals, not each leaf's prompt/mustRead size, so
+  // the per-leaf median cannot be scaled by this manifest's input. Say so: an
+  // unchanged figure beside a smaller manifest is otherwise read as "smaller".
+  return `${line} · flat per-leaf median — does not reflect input size`;
 }
