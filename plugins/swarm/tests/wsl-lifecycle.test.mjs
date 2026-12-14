@@ -36,6 +36,11 @@ test("unitText runs the absolute node with SWARM_HOME, the login PATH and restar
   match(u, /^WantedBy=default\.target$/m);
 });
 
+test("unitText stops only the service process, so a restart leaves live runs alone", () => {
+  const u = unitText({ nodePath: "/n/node", entry: "/p/scripts/swarm.mjs", swarmHome: "/h", distro: "d", loginPath: "/usr/bin" });
+  match(u, /^KillMode=process$/m);
+});
+
 test("unitText quotes a home with a space, and escapes % in a node path", () => {
   const u = unitText({ nodePath: "/x/100%/node", entry: "/p/scripts/swarm.mjs", swarmHome: winToWsl("C:\\Users\\First Last\\.swarm"), distro: "my-distro", loginPath: "/usr/bin" });
   match(u, /^Environment="SWARM_HOME=\/mnt\/c\/Users\/First Last\/\.swarm"$/m);

@@ -104,6 +104,17 @@ swarm service doctor     # exits 1 when any check fails
    `sudo loginctl enable-linger <user>` command to run in the distro and copies it to the
    clipboard.
 
+Each request is served by the requester's own plugin version. The service syncs the
+requester's copy of the plugin, then hands the request to that copy's handler, so a plugin
+update takes effect on the next request without a restart. `status` still reports the version
+the service process itself was installed from; that is the listener, not the code serving
+requests.
+
+The unit stops only the service process (`KillMode=process`), so `swarm service stop` and
+`restart` leave live runs and their leaves running to completion. `wsl --shutdown` still ends
+them. A unit written before this setting lacks it: run `swarm service install` once, when
+`swarm service status` shows `"live":0`, to rewrite it.
+
 With Antigravity enabled, install also registers the plugin with the distro's `agy`. If
 `agy` isn't on the distro's login PATH, it says so: install `agy` there, then re-run
 `swarm service install`.
