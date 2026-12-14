@@ -130,10 +130,30 @@ export function detectDefaultBranch(projectDir) {
 
 // ── Step 0a ────────────────────────────────────────────────────────────────────
 
+// The worktree currently checking out `branch`, or null. Asks git rather than
+// deriving a path: the worktree directory is plan-stem-derived, so it may hold
+// any branch name (e.g. `interactive/<slug>`).
+export function worktreeFor(projectRoot, branch) {
+  const listing = runGit(["worktree", "list", "--porcelain"], projectRoot, { check: false });
+  if (listing.code !== 0) return null;
+  const wanted = `refs/heads/${branch}`;
+  for (const block of listing.stdout.split(/\r?\n\r?\n/)) {
+    let path = null;
+    let ref = null;
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith("worktree ")) path = line.slice("worktree ".length);
+      else if (line.startsWith("branch ")) ref = line.slice("branch ".length);
+    }
+    if (path && ref === wanted) return path;
+  }
+  return null;
+}
+
 export async function step0aRebase(projectRoot, project, branches, targetBranch) {
   for (const branch of branches) {
     const slug = branch.startsWith("autonomous/") ? branch.slice("autonomous/".length) : branch;
-    const wt = featureWorktreePath({ project, projectRoot, feature: slug });
+    const wt = worktreeFor(projectRoot, branch)
+      ?? featureWorktreePath({ project, projectRoot, feature: slug });
     const target = existsSync(wt) ? wt : projectRoot;
 
     process.stdout.write(`[0a] Rebasing ${branch} on ${targetBranch} (in ${target})\n`);
