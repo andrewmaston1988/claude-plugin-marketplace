@@ -125,6 +125,33 @@ test("a relative results dir is forwarded absolute", async () => {
   }
 });
 
+test("wait maps a Windows run dir to its WSL path and passes a raw WSL path through", async () => {
+  const home = writeToken();
+  const runDir = join(root(), "run");
+  const seen = [];
+  const server = await serve(async (req) => {
+    seen.push(req.argv);
+    return 0;
+  });
+  try {
+    const { spawnImpl } = fakeSpawn();
+    const opts = {
+      cfg: cfgFor(server.address().port),
+      env: { ...process.env, SWARM_HOME: home },
+      spawnImpl,
+      out: () => {},
+      err: () => {},
+      resolveManifestRef: (ref) => ({ path: ref, source: "path" }),
+      parseArgsFlag: () => undefined,
+    };
+    await forward("wait", [runDir], opts);
+    await forward("wait", ["/mnt/c/Users/a/.swarm/runs/x"], opts);
+    deepEqual(seen, [[winToWsl(runDir)], ["/mnt/c/Users/a/.swarm/runs/x"]]);
+  } finally {
+    await close(server);
+  }
+});
+
 test("ask maps the run dir and forwards a question that starts with a drive path as typed", async () => {
   const home = writeToken();
   const runDir = join(root(), "run");

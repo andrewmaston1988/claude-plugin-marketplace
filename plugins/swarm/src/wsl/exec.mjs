@@ -113,12 +113,26 @@ export function spawnEngine({ file, args, cwd, env }, onLine) {
 // and run <manifest | name> when it is a path rather than a registry name, the run directory of
 // ask <dir> <task> <question> and prune <dir>. Other arguments can carry paths inside text or JSON.
 function pathArgIndex(cmd, argv) {
-  if (!["validate", "run", "ask", "prune"].includes(cmd)) return -1;
+  if (!["validate", "run", "ask", "prune", "wait"].includes(cmd)) return -1;
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === "--args" || argv[i] === "--model") i++;
-    else if (!argv[i].startsWith("--")) return cmd === "ask" || cmd === "prune" || isPathRef(argv[i]) ? i : -1;
+    if (argv[i] === "--args" || argv[i] === "--model" || argv[i] === "--timeout") i++;
+    else if (!argv[i].startsWith("--")) return cmd === "ask" || cmd === "prune" || cmd === "wait" || isPathRef(argv[i]) ? i : -1;
   }
   return -1;
+}
+
+// The branch locations a settled run's work lives at, for the requester to fetch.
+function emitRunTransfers({ emit, rec, resultsDir, paths, cfg, git, inPlace }) {
+  rec.host = hostId();
+  rec.requester = paths.outboundPath(resultsDir);
+  const runPrefix = `${cfg.worktreeBranchPrefix || "swarm/"}${runScopeKey(resultsDir)}/`;
+  writeWslRecord(resultsDir, rec);
+  const pathMap = Array.isArray(rec.pathMap) ? rec.pathMap : [];
+  const clones = new Map(pathMap.filter((entry) => !isInPlace(entry)).map((entry) => [entry.physical, entry]));
+  for (const { physical, logical } of clones.values()) {
+    const requester = cloneIdentity(physical, git) ?? logical;
+    emit({ git: { name: basename(physical), logical: requester, prefix: runPrefix } });
+  }
 }
 
 function engineConfig(cfg, entries, paths) {
@@ -208,7 +222,7 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
     let resultsDir = null;
     let requested = null;
     const pathAt = pathArgIndex(cmd, argv);
-    if (cmd === "ask" || cmd === "prune") {
+    if (cmd === "ask" || cmd === "prune" || cmd === "wait") {
       if (pathAt === -1) {
         say("err", `swarm: ${cmd} needs a results directory`);
         return 1;
@@ -221,7 +235,13 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
         say("err", refusal);
         return 1;
       }
-      ({ rec, entries } = recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace }));
+      if (cmd === "wait") {
+        // A wait may follow a run whose record was never written; its transfers are then simply none.
+        rec = readWslRecord(resultsDir);
+        entries = Array.isArray(rec?.pathMap) ? rec.pathMap : [];
+      } else {
+        ({ rec, entries } = recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace }));
+      }
     } else if (cmd === "run") {
       entries = preparePathMap(req, { settings, cfg, git, inPlace });
       created = entries;
@@ -365,15 +385,9 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
       retireSnapshots(resultsDir, entries, trusted, (e) => say("err", `swarm: ${e.message}`));
     }
     if (cmd === "run" || cmd === "ask") {
-      rec.host = hostId();
-      rec.requester = paths.outboundPath(resultsDir);
-      const runPrefix = `${cfg.worktreeBranchPrefix || "swarm/"}${runScopeKey(resultsDir)}/`;
-      writeWslRecord(resultsDir, rec);
-      const clones = new Map(rec.pathMap.filter((entry) => !isInPlace(entry)).map((entry) => [entry.physical, entry]));
-      for (const { physical, logical } of clones.values()) {
-        const requester = cloneIdentity(physical, git) ?? logical;
-        emit({ git: { name: basename(physical), logical: requester, prefix: runPrefix } });
-      }
+      emitRunTransfers({ emit, rec, resultsDir, paths, cfg, git, inPlace });
+    } else if (cmd === "wait") {
+      if (rec) emitRunTransfers({ emit, rec, resultsDir, paths, cfg, git, inPlace });
     } else if (cmd === "prune" && !argv.includes("--dry-run")) {
       if (code === 0) dropSnapshots(rec.pathMap, (e) => say("err", `swarm: ${e.message}`));
       writeWslRecord(resultsDir, rec);

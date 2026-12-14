@@ -233,6 +233,20 @@ test("a repo used in place is never pushed back to or pruned", async () => {
   ok(refOf(f.logical, leaf), "prune deleted a branch from the requester's own repo");
 });
 
+test("a forwarded wait on a run dir with a WSL record emits its Git transfers and is not refused", async () => {
+  const { f } = await askFixture("");
+
+  const { code, lines } = await call(f, {
+    cmd: "wait", argv: [f.requesterDir], stub: 'console.log("settled");', pushed: false,
+  });
+
+  equal(code, 0, JSON.stringify(lines));
+  ok(text(lines, "out").includes("settled"), JSON.stringify(lines));
+  deepEqual(lines.find((message) => message.git)?.git, {
+    logical: f.logical, name: basename(f.clonePath), prefix: "swarm/" + runScopeKey(f.resultsDir) + "/",
+  });
+});
+
 test("a preview hands the engine SWARM_CONFIRM_KEY for the original authored bytes", async () => {
   const f = fixture();
   const manifest = join(f.logical, "m.json");

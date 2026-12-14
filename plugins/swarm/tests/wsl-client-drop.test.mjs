@@ -11,6 +11,8 @@ function droppingService({ lines, error = "terminated", waitExit = 5 }) {
   const ok = () => ({ ok: true, text: async () => "" });
   const fetchImpl = async (url, init = {}) => {
     if (String(url).endsWith("/health")) return ok();
+    // The forwarded wait's mirror refresh lists the service's runs; there are none in this fixture.
+    if (String(url).endsWith("/runs")) return { ...ok(), json: async () => ({ runs: [] }) };
     const request = JSON.parse(init.body);
     execs.push(request);
     return {

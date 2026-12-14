@@ -2,7 +2,7 @@
 // distro, streams its output back with paths translated, and keeps the distro up while it runs.
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { resolve } from "node:path";
+import { posix, resolve } from "node:path";
 import { enginePath, getConfig, swarmHome, userConfigPath, wslSettings } from "../config.mjs";
 import { argsFingerprint, defaultResultsDir, readManifestJson, realRepoToplevel } from "../manifest.mjs";
 import { manifestCwd } from "../manifest-top.mjs";
@@ -10,7 +10,7 @@ import { resolveRef } from "../registry.mjs";
 import { out as defaultOut, err as defaultErr } from "../ui.mjs";
 import { captureRepo, collectLogicalRepos } from "./capture.mjs";
 import { readToken, tokenPath as tokenPathOf } from "./distro.mjs";
-import { SERVICE_SHIM, winToWsl, wslToWin } from "./paths.mjs";
+import { SERVICE_SHIM, isWindowsPath, winToWsl, wslToWin } from "./paths.mjs";
 import { PLUGIN_DIR as PLUGIN_ROOT, pluginIdentity } from "./plugin-copy.mjs";
 import { PROTOCOL, refusalOf } from "./service.mjs";
 import { cloneOrigin, gitRemoteUrl, runRemoteGit } from "./remote.mjs";
@@ -24,7 +24,7 @@ const MNT_PATH = /\/mnt\/[A-Za-z]\/[^\s"'`]*/g;
 const RESULTS_LINE = /^(resultsDir:\s+)(.+)$/;
 const WATCH_LINE = /^(watch:\s+)node \S+ status (.+) --watch$/;
 const MANIFEST_CMDS = new Set(["run", "validate"]);
-const RUN_DIR_CMDS = new Set(["run", "ask", "prune"]);
+const RUN_DIR_CMDS = new Set(["run", "ask", "prune", "wait"]);
 
 const delay = (ms) => new Promise((done) => setTimeout(done, ms));
 const serviceBase = (settings) => `http://127.0.0.1:${settings.port}/${PROTOCOL}`;
@@ -144,7 +144,7 @@ export async function forward(cmd, rest, opts = {}) {
 
   const ref = MANIFEST_CMDS.has(cmd) && rest[0] !== undefined ? resolveManifestRef(rest[0]) : null;
   const at = runDirArgIndex(cmd, rest);
-  const named = rest.map((a, i) => (i === at ? resolve(process.cwd(), a) : a));
+  const named = rest.map((a, i) => (i === at ? absoluteArg(a) : a));
   const argv = (ref ? [ref.path, ...named.slice(1)] : named).map((a, i) => ((ref && i === 0) || i === at ? winToWsl(a) : a));
   let repos = [];
   try {
@@ -293,12 +293,16 @@ function runDirOf(rest, cwd, env, parseArgsFlag) {
   return defaultResultsDir(resolve(cwd, ref.path), toplevel, argsFingerprint(parseArgsFlag(rest)));
 }
 
-// The position of the run dir that `ask` and `prune` name in their arguments, or -1.
+// A named path made absolute against the cwd, unless it is already absolute: a Windows path, or the
+// distro's own spelling the run-stream fallback hands to `wait`.
+const absoluteArg = (a) => (isWindowsPath(a) || posix.isAbsolute(a) ? a : resolve(process.cwd(), a));
+
+// The position of the run dir that `ask`, `prune` and `wait` name in their arguments, or -1.
 function runDirArgIndex(cmd, rest) {
   if (cmd === "prune") return rest.findIndex((a) => !a.startsWith("--"));
-  if (cmd === "ask") {
+  if (cmd === "ask" || cmd === "wait") {
     for (let i = 0; i < rest.length; i++) {
-      if (rest[i] === "--model") i += 1;
+      if (rest[i] === "--model" || rest[i] === "--timeout") i += 1;
       else return i;
     }
   }
