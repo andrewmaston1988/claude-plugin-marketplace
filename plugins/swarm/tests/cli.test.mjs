@@ -110,8 +110,7 @@ const assertBaselineOutput = (r, label) => {
   equal(lines.length, 4, `${label}: ${JSON.stringify(lines)}`);
   equal(lines[0], "manifest OK: 2 task(s) + digest", label);
   equal(lines[1], "estimate: none (no run history yet)", label);
-  ok(lines[2].startsWith("resultsDir: "), label);
-  ok(/^confirm: swarm run /.test(lines[3]), `${label}: ${lines[3]}`);
+  ok(lines[2].startsWith("resultsDir: ") && /^confirm: swarm run /.test(lines[3]), `${label}: ${lines.slice(2)}`);
   ok(!r.stdout.includes("seats:"), label);
 };
 
@@ -1301,9 +1300,7 @@ test("validate: registry name resolves and announces the lookup; --resolved prin
     const marker = "resolved manifest:";
     const at = r.stdout.indexOf(marker);
     ok(at >= 0, r.stdout);
-    const rest = r.stdout.slice(at + marker.length);
-    const cut = rest.lastIndexOf("\nconfirm:");
-    const doc = JSON.parse(cut >= 0 ? rest.slice(0, cut) : rest);
+    const doc = JSON.parse(r.stdout.slice(at + marker.length).split("\nconfirm:")[0]);
     equal(doc.tasks[0].prompt, "say hello");
   } finally {
     rmSync(dir, { recursive: true, force: true });
