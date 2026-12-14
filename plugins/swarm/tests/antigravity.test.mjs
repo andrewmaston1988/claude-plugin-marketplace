@@ -178,7 +178,10 @@ test("validateAntigravityTask checks mcp.off against user and workspace mcp_conf
   match(validateAntigravityTask(task, { _home: home, _readFileSync: reader({ [userCfg]: JSON.stringify({ mcpServers: { blender: {} } }) }) }), /blender/);
   // Repo overlap fails.
   match(validateAntigravityTask(task, { _home: home, _readFileSync: reader({ [repoCfg]: JSON.stringify({ mcpServers: { blender: {} } }) }) }), /blender/);
-  // Malformed JSON fails closed.
+  // An empty file is a migration artefact, not a config: there are no servers to switch off.
+  equal(validateAntigravityTask(task, { _home: home, _readFileSync: reader({ [userCfg]: "" }) }), null);
+  equal(validateAntigravityTask(task, { _home: home, _readFileSync: reader({ [repoCfg]: " \n\t" }) }), null);
+  // Malformed non-empty JSON still fails closed.
   match(validateAntigravityTask(task, { _home: home, _readFileSync: reader({ [repoCfg]: "{" }) }), /Cannot read Antigravity MCP config/);
 });
 

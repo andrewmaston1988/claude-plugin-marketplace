@@ -90,7 +90,9 @@ export function validateAntigravityTask(task, { _readFileSync = nodeFs.readFileS
     ];
     for (const file of configs) {
       try {
-        const config = JSON.parse(_readFileSync(file, "utf8"));
+        const text = _readFileSync(file, "utf8");
+        if (!String(text).trim()) continue;
+        const config = JSON.parse(text);
         if (!isObject(config) || (config.mcpServers !== undefined && !isObject(config.mcpServers))) {
           throw new Error("invalid mcpServers");
         }
