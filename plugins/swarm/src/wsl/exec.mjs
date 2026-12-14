@@ -289,7 +289,9 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
       }
     } else if (resultsDir) {
       translatedArgv[pathAt] = resultsDir;
-      paths.rememberPath(requested, resultsDir);
+      // A wait must not store the spelling it was handed: the client's fallback sends a /mnt path,
+      // and the record's requester is the Windows mirror destination.
+      if (cmd !== "wait") paths.rememberPath(requested, resultsDir);
       if (cmd === "ask") {
         const positional = [];
         for (let i = 0; i < argv.length; i++) {

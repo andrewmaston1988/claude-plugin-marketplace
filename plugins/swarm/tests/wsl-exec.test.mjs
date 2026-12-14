@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlink
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import { handleExec } from "../src/wsl/exec.mjs";
-import { hostId } from "../src/wsl/paths.mjs";
+import { hostId, winToWsl } from "../src/wsl/paths.mjs";
 import { readWslRecord, writeWslRecord } from "../src/wsl-record.mjs";
 import { runScopeKey } from "../src/worktree.mjs";
 import { consumeToken, issueToken, validationKey } from "../src/validated.mjs";
@@ -296,6 +296,19 @@ test("a forwarded wait with no record runs on and emits no transfers", async () 
   equal(code, 0, JSON.stringify(lines));
   ok(text(lines, "out").includes("settled"), JSON.stringify(lines));
   equal(lines.some((message) => message.git), false);
+});
+
+test("a forwarded wait given a /mnt spelling keeps the record's requester spelling", async () => {
+  const { f } = await askFixture("");
+  writeWslRecord(f.resultsDir, { ...readWslRecord(f.resultsDir), requester: "C:\\Users\\a\\runs\\results" });
+  const spelled = winToWsl(f.requesterDir);
+  const stub = `console.log(${JSON.stringify("resultsDir: " + f.resultsDir)});`;
+
+  const { code, lines } = await call(f, { cmd: "wait", argv: [spelled], stub, pushed: false });
+
+  equal(code, 0, JSON.stringify(lines));
+  equal(text(lines, "out").includes("resultsDir: " + f.resultsDir), true, JSON.stringify(lines));
+  equal(readWslRecord(f.resultsDir).requester, "C:\\Users\\a\\runs\\results");
 });
 
 test("a preview hands the engine SWARM_CONFIRM_KEY for the original authored bytes", async () => {
