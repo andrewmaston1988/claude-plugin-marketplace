@@ -3,10 +3,12 @@
 import "../../../tests/helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { deepEqual, equal, ok } from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, renameSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { mergeWriteSet, parseArgs, partitionDirtyPaths, step7CommitProject } from "./merge.mjs";
+import {
+  dirtyTreeVerdict, mergeWriteSet, parseArgs, partitionDirtyPaths, resetProjectHead, step7CommitProject,
+} from "./merge.mjs";
 import { runGit } from "./rebase.mjs";
 
 test("parseArgs: --keep-open sets keepOpen", () => {
@@ -37,6 +39,18 @@ test("partitionDirtyPaths: a dirty path outside the write set is left untouched"
   );
   deepEqual(intersecting, ["touched.txt"]);
   deepEqual(unrelated, ["notes.txt"]);
+});
+
+test("dirtyTreeVerdict: an unrelated staged file blocks the merge", (t) => {
+  const { projectDir } = makeProjectRepo(t);
+  writeFileSync(join(projectDir, "unrelated.txt"), "staged\n");
+  runGit(["add", "unrelated.txt"], projectDir);
+
+  // The write set names only the paths this merge touches; the staged file is not one.
+  const { blocking, unrelated } = dirtyTreeVerdict(projectDir, new Set(["touched.txt"]));
+
+  ok(blocking.includes("unrelated.txt"), "a staged path must block even when unrelated");
+  equal(unrelated.includes("unrelated.txt"), false, "staged paths are never passable");
 });
 
 // A real git repo tracking repos/X/plans/feat.md. Step 6 then renames the plan
@@ -73,6 +87,49 @@ test("step7 commits a moved plan in a nested in-repo plans dir", async (t) => {
 
   equal(committed, true);
   equal(runGit(["status", "--porcelain"], projectDir).stdout.trim(), "");
+});
+
+test("step7 commits only this merge's plan files, leaving another dirty plan alone", async (t) => {
+  const { projectDir, plan } = makeProjectRepo(t);
+  const other = join(projectDir, "repos", "X", "plans", "other.md");
+  writeFileSync(other, "# Plan: other\n");
+  runGit(["add", "repos/X/plans/other.md"], projectDir);
+  runGit(["commit", "-q", "-m", "other plan"], projectDir);
+  // Another session's edit in the same plans dir, dirty but unrelated to this merge.
+  writeFileSync(other, "# Plan: other\n\nedited by another session\n");
+  movePlanToComplete(projectDir, plan);
+
+  const committed = await step7CommitProject(projectDir, ["autonomous/feat"], {
+    plansDir: join(projectDir, "repos", "X", "plans"),
+    planFiles: { "autonomous/feat": plan },
+  });
+
+  equal(committed, true);
+  ok(runGit(["status", "--porcelain"], projectDir).stdout.includes("repos/X/plans/other.md"),
+    "another session's dirty plan stays uncommitted");
+  const names = runGit(["show", "--name-only", "--format=", "--no-renames", "HEAD"], projectDir).stdout;
+  equal(names.includes("other.md"), false, "the unrelated plan is not in the commit");
+  ok(names.includes("repos/X/plans/complete/feat.md"), "the merged plan move is committed");
+});
+
+test("resetProjectHead: an unrelated unstaged file survives a failed merge's rollback", (t) => {
+  const { projectDir } = makeProjectRepo(t);
+  const notes = join(projectDir, "notes.txt");
+  writeFileSync(notes, "base\n");
+  runGit(["add", "notes.txt"], projectDir);
+  runGit(["commit", "-q", "-m", "notes"], projectDir);
+  const preSha = runGit(["rev-parse", "HEAD"], projectDir).stdout.trim();
+
+  // Simulate the squash commit a failed merge left behind, plus an unrelated edit.
+  writeFileSync(join(projectDir, "merged.txt"), "merged\n");
+  runGit(["add", "merged.txt"], projectDir);
+  runGit(["commit", "-q", "-m", "squash"], projectDir);
+  writeFileSync(notes, "local edit\n");
+
+  equal(resetProjectHead(projectDir, preSha), true);
+  equal(runGit(["rev-parse", "HEAD"], projectDir).stdout.trim(), preSha, "head is restored");
+  equal(readFileSync(notes, "utf8"), "local edit\n", "unrelated unstaged edit survives");
+  equal(existsSync(join(projectDir, "merged.txt")), false, "the merge commit is rolled back");
 });
 
 test("step7 commits a nested move when the plans dir is spelled in the wrong case", { skip: process.platform !== "win32" }, async (t) => {

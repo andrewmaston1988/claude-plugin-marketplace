@@ -17,8 +17,8 @@
  *                  [--dry-run] [--skip-smoke] [--skip-testing] [--keep-open]
  *                  [--target-branch <branch>] [--parent <slug>]
  */
-import { existsSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { existsSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -88,23 +88,38 @@ class MergeAbort extends Error {
 // ── Step 7 — Commit project ───────────────────────────────────────────────────
 // (Renamed from "Commit CLAUDE repo" — commits plan file moves in project repo)
 
-export async function step7CommitProject(projectDir, branches, { plansDir = null } = {}) {
-  // Stage the plans directory — use plansDir if provided, else default to <projectDir>/plans
-  const resolvedPlansDir = plansDir || join(projectDir, "plans");
-  if (existsSync(resolvedPlansDir)) {
-    // Only stage plansDir when it lives inside projectDir. An external plansDir
-    // belongs to a different git repo; staging it from here fails and is not our job.
-    // repoRelativePath returns the on-disk case: a wrong-case add stages nothing.
-    const rel = repoRelativePath(projectDir, resolvedPlansDir);
-    if (rel) {
-      await gitAddWithRetry(projectDir, rel);
-    } else {
-      logOut(`[7] plansDir '${resolvedPlansDir}' is outside projectDir — skipping git add in project repo`);
+export async function step7CommitProject(projectDir, branches, { plansDir = null, planFiles = null } = {}) {
+  // When the caller knows which plans this merge edited or moved, stage only those:
+  // a shared checkout may hold another session's edits elsewhere under plans/. Each
+  // path is staged individually so `git add` never sweeps the plans directory.
+  let pathspec = null;
+  if (planFiles) {
+    pathspec = [...planWritePaths(projectDir, planFiles)].filter(rel => pathIsKnown(projectDir, rel));
+    if (!pathspec.length) {
+      logOut("[7] Nothing to commit in project repo");
+      return false;
+    }
+    await gitAddWithRetry(projectDir, "--", ...pathspec);
+  } else {
+    // Stage the plans directory — use plansDir if provided, else default to <projectDir>/plans
+    const resolvedPlansDir = plansDir || join(projectDir, "plans");
+    if (existsSync(resolvedPlansDir)) {
+      // Only stage plansDir when it lives inside projectDir. An external plansDir
+      // belongs to a different git repo; staging it from here fails and is not our job.
+      // repoRelativePath returns the on-disk case: a wrong-case add stages nothing.
+      const rel = repoRelativePath(projectDir, resolvedPlansDir);
+      if (rel) {
+        await gitAddWithRetry(projectDir, rel);
+      } else {
+        logOut(`[7] plansDir '${resolvedPlansDir}' is outside projectDir — skipping git add in project repo`);
+      }
     }
   }
 
   // Filter ?? (untracked) lines before deciding whether to commit
-  const status = runGit(["status", "--porcelain"], projectDir).stdout;
+  const statusArgs = ["status", "--porcelain"];
+  if (pathspec) statusArgs.push("--", ...pathspec);
+  const status = runGit(statusArgs, projectDir).stdout;
   const tracked = status.split("\n").filter(l => l && !l.startsWith("??"));
   if (!tracked.length) {
     logOut("[7] Nothing to commit in project repo");
@@ -112,7 +127,11 @@ export async function step7CommitProject(projectDir, branches, { plansDir = null
   }
 
   const title = `Close ${branches.map(branchSlug).join(", ")}: update plans, move to complete/`;
-  await gitCommitWithRetry(projectDir, "-m", title);
+  if (pathspec) {
+    await gitCommitWithRetry(projectDir, "-m", title, "--", ...pathspec);
+  } else {
+    await gitCommitWithRetry(projectDir, "-m", title);
+  }
   logOut(`[7] Committed: ${title}`);
   return true;
 }
@@ -153,30 +172,53 @@ export function parseArgs(argv) {
 
 // ── Dirty-tree pre-check ─────────────────────────────────────────────────────
 
-// Every path with a staged or unstaged modification at the project root.
-function dirtyPaths(projectDir) {
-  const staged = runGit(["diff", "--cached", "--name-only"], projectDir, { check: false }).stdout;
-  const unstaged = runGit(["diff", "--name-only"], projectDir, { check: false }).stdout;
-  const paths = new Set();
-  for (const line of `${staged}\n${unstaged}`.split("\n")) {
-    const p = line.trim();
-    if (p) paths.add(p);
-  }
-  return [...paths];
+// Every path with a staged change. Any staged path blocks the merge: the squash
+// commit records the whole index, so an unrelated staged file would ride into it.
+function stagedPaths(projectDir) {
+  return runGit(["diff", "--cached", "--name-only"], projectDir, { check: false })
+    .stdout.split("\n").map(l => l.trim()).filter(Boolean);
 }
 
-// The paths this merge will write: each branch's changes against the target, plus the
-// plan files step 3 edits and step 6 moves (and their complete/ destinations).
-export function mergeWriteSet(projectDir, branches, targetBranch, planFiles = {}) {
+// Every path with an unstaged modification to a tracked file.
+function unstagedPaths(projectDir) {
+  return runGit(["diff", "--name-only"], projectDir, { check: false })
+    .stdout.split("\n").map(l => l.trim()).filter(Boolean);
+}
+
+// Pre-check verdict: any staged path blocks, and an unstaged path blocks when it is
+// one this merge will write. Only unrelated unstaged paths may pass through.
+export function dirtyTreeVerdict(projectDir, writeSet) {
+  const staged = stagedPaths(projectDir);
+  const stagedSet = new Set(staged);
+  const { intersecting, unrelated } = partitionDirtyPaths(unstagedPaths(projectDir), writeSet);
+  return {
+    staged,
+    blocking: [...new Set([...staged, ...intersecting])],
+    unrelated: unrelated.filter(p => !stagedSet.has(p)),
+  };
+}
+
+// Repo-relative path for a plan file this merge may create or delete. repoRelativePath
+// needs the file to exist; a path step 6 has already moved is resolved through its
+// (existing) parent so the old name still stages as a deletion, in on-disk case.
+function planRelativePath(projectDir, abs) {
+  const direct = repoRelativePath(projectDir, abs);
+  if (direct) return direct.split("\\").join("/");
+  try {
+    const parent = realpathSync.native(dirname(abs));
+    const rel = relative(realpathSync.native(projectDir), join(parent, basename(abs)));
+    if (!rel || isAbsolute(rel) || rel.split(sep)[0] === "..") return null;
+    return rel.split(sep).join("/");
+  } catch { return null; }
+}
+
+// The plan files this merge edits and moves: each plan and its -test-plan.md at the
+// plans/ source and in complete/.
+export function planWritePaths(projectDir, planFiles = {}) {
   const paths = new Set();
-  for (const branch of branches) {
-    const diff = runGit(["diff", "--name-only", "--no-renames", `${targetBranch}...${branch}`],
-      projectDir, { check: false }).stdout;
-    for (const line of diff.split("\n")) if (line.trim()) paths.add(line.trim());
-  }
   const addPlan = (abs) => {
-    const rel = repoRelativePath(projectDir, abs);
-    if (rel) paths.add(rel.split("\\").join("/"));
+    const rel = planRelativePath(projectDir, abs);
+    if (rel) paths.add(rel);
   };
   for (const plan of Object.values(planFiles)) {
     if (!plan) continue;
@@ -189,12 +231,46 @@ export function mergeWriteSet(projectDir, branches, targetBranch, planFiles = {}
   return paths;
 }
 
-// Unrelated dirty paths cannot be disturbed by the merge, so only an intersection blocks.
+// Whether git accepts a repo-relative path: it exists on disk, or it is tracked and
+// was deleted (step 6's move). An unknown path makes `git add` exit 128.
+function pathIsKnown(projectDir, rel) {
+  if (existsSync(join(projectDir, rel))) return true;
+  return runGit(["ls-files", "--error-unmatch", "--", rel], projectDir, { check: false }).code === 0;
+}
+
+// The paths this merge will write: each branch's changes against the target, plus the
+// plan files step 3 edits and step 6 moves (and their complete/ destinations).
+export function mergeWriteSet(projectDir, branches, targetBranch, planFiles = {}) {
+  const paths = new Set();
+  for (const branch of branches) {
+    const diff = runGit(["diff", "--name-only", "--no-renames", `${targetBranch}...${branch}`],
+      projectDir, { check: false }).stdout;
+    for (const line of diff.split("\n")) if (line.trim()) paths.add(line.trim());
+  }
+  for (const rel of planWritePaths(projectDir, planFiles)) paths.add(rel);
+  return paths;
+}
+
+// Unrelated unstaged paths cannot be disturbed by the merge, so only an intersection blocks.
 export function partitionDirtyPaths(dirty, writeSet) {
   const intersecting = [];
   const unrelated = [];
   for (const p of dirty) (writeSet.has(p) ? intersecting : unrelated).push(p);
   return { intersecting, unrelated };
+}
+
+// Abort a failed merge. `reset --merge` keeps working-tree edits the merge did not
+// touch; `--hard` would discard them. When it cannot proceed, name the manual
+// recovery — never fall back to `--hard`.
+export function resetProjectHead(projectRoot, projectPreSha) {
+  const short = projectPreSha.slice(0, 7);
+  const reset = runGit(["reset", "--merge", projectPreSha], projectRoot, { check: false });
+  if (reset.code === 0) return true;
+  logErr(`  BLOCKER — git reset --merge ${short} failed: ${reset.stderr.trim()}`);
+  logErr(`  Uncommitted changes were left untouched. Recover manually in ${projectRoot}:`);
+  logErr(`    git -C ${projectRoot} status`);
+  logErr(`    git -C ${projectRoot} reset --merge ${short}`);
+  return false;
 }
 
 // ── Main orchestration ────────────────────────────────────────────────────────
@@ -272,14 +348,17 @@ async function main() {
   // and edits are part of what it writes. Resolved once here, reused at step 1.
   const plFiles = step1IdentifyPlans(db, project, branches, { plansDir: args.plansDir });
 
-  // Pre-check: refuse only when a dirty path is one this merge will write. A shared
-  // checkout routinely holds other sessions' edits; those are left untouched and named.
-  const dirty = dirtyPaths(projectRoot);
-  const { intersecting, unrelated } =
-    partitionDirtyPaths(dirty, mergeWriteSet(projectRoot, branches, targetBranch, plFiles));
-  if (intersecting.length) {
-    logErr(`BLOCKER: project has staged or unstaged changes to files this merge would write`);
-    logErr(`  files:\n${intersecting.map((p) => `    ${p}`).join("\n")}`);
+  // Pre-check: any staged path blocks — the squash commit records the whole index, so
+  // an unrelated staged file would ride into it. An unstaged path blocks when this
+  // merge will write it; other sessions' unrelated unstaged edits are left and named.
+  const { staged, blocking, unrelated } =
+    dirtyTreeVerdict(projectRoot, mergeWriteSet(projectRoot, branches, targetBranch, plFiles));
+  if (blocking.length) {
+    logErr(`BLOCKER: project has staged changes, or unstaged changes to files this merge would write`);
+    logErr(`  files:\n${blocking.map((p) => `    ${p}`).join("\n")}`);
+    if (staged.length) {
+      logErr(`  ${staged.length} staged path(s) — the squash commit would record the whole index.`);
+    }
     logErr("  Commit or stash these changes, then retry.");
     close(db); return exitSoon(2);
   }
@@ -354,7 +433,7 @@ async function main() {
 
     // Step 7 — commit project (idx 7)
     mark(7, "inprogress");
-    await step7CommitProject(projectRoot, branches, { plansDir: args.plansDir });
+    await step7CommitProject(projectRoot, branches, { plansDir: args.plansDir, planFiles: plFiles });
     if (!pushTarget(projectRoot, targetBranch, { log: logOut, err: logErr })) throw new MergeAbort(7, "step 7b (push)");
     mark(7, "done");
 
@@ -390,7 +469,7 @@ async function main() {
         }
       }
       logErr(`  project (${projectPreBranch}) -> ${projectPreSha.slice(0, 7)}`);
-      runGit(["reset", "--hard", projectPreSha], projectRoot, { check: false });
+      resetProjectHead(projectRoot, projectPreSha);
     }
 
     // Step 9 — cleanup progress (always runs)
