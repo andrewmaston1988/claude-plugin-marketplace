@@ -4,11 +4,11 @@
 // "already used by worktree" (exit 3).
 import "../../../tests/helpers/isolate-home.mjs";
 import { test } from "node:test";
-import { equal } from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { equal, ok, rejects } from "node:assert/strict";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { step0aRebase, worktreeFor, runGit } from "./rebase.mjs";
+import { join, resolve } from "node:path";
+import { step0aRebase, worktreeFor, runGit, precheckLockForRebase, GitError } from "./rebase.mjs";
 
 const slashes = (p) => p.replace(/\\/g, "/");
 
@@ -47,6 +47,38 @@ test("worktreeFor reads a path git would quote, unquoted", (t) => {
   const { projectDir, wt } = makeRepoWithInteractiveWorktree(t, "naïve x");
 
   equal(slashes(worktreeFor(projectDir, "interactive/x")), slashes(wt));
+});
+
+// A linked worktree's `.git` is a FILE, so `<worktree>/.git/index.lock` can
+// never exist. Git keeps the real lock in the main repo's admin directory; a
+// precheck that guesses the path skips a live lock and lets the rebase abort.
+test("precheckLockForRebase waits on the index.lock git resolves for a linked worktree", async (t) => {
+  const { wt } = makeRepoWithInteractiveWorktree(t);
+  const resolved = resolve(wt, runGit(["rev-parse", "--git-path", "index.lock"], wt).stdout.trim());
+  const guessed = join(wt, ".git", "index.lock");
+  ok(!existsSync(guessed), "a linked worktree's .git is a file, so the guessed path cannot exist");
+  ok(slashes(resolved) !== slashes(guessed), `git resolved the lock to ${resolved}, not ${guessed}`);
+
+  // Held past a short deadline: the precheck must see the real lock and throw.
+  writeFileSync(resolved, "");
+  try {
+    await rejects(
+      precheckLockForRebase(wt, 300),
+      (e) => e instanceof GitError && e.message.includes(resolved),
+    );
+  } finally {
+    rmSync(resolved, { force: true });
+  }
+
+  // Released within the deadline: the precheck resolves instead of aborting.
+  writeFileSync(resolved, "");
+  const release = setTimeout(() => rmSync(resolved, { force: true }), 100);
+  try {
+    await precheckLockForRebase(wt, 2000);
+  } finally {
+    clearTimeout(release);
+    rmSync(resolved, { force: true });
+  }
 });
 
 test("step0a rebases an interactive branch in the linked worktree that has it", async (t) => {
