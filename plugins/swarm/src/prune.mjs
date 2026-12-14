@@ -27,7 +27,7 @@ export {
 // production, a scripted stand-in in tests. Missing/unreadable entries count as
 // 0 rather than throwing: a row must still print even if part of the tree is
 // already gone.
-function dirSize(fs, path) {
+export function dirSize(fs, path) {
   let entries;
   try {
     entries = fs.readdirSync(path, { withFileTypes: true });

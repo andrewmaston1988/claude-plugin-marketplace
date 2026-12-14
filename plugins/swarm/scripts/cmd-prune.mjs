@@ -8,10 +8,11 @@ import { getConfig, swarmHome } from "../src/config.mjs";
 import { readTaken } from "../src/taken.mjs";
 import { writeSummary } from "../src/results.mjs";
 import { plan as planPrune, execute as executePrune, formatPrune, workCounts, blockers as pruneBlockers, isHeldBack, makeGit, runForPrune, checkoutBase, pruneRefusal } from "../src/prune.mjs";
+import { reclaimTree } from "../src/reclaim.mjs";
 import { lockPath, classifyLock, gitRunning } from "../src/stale-lock.mjs";
 import { out, err } from "../src/ui.mjs";
 
-export async function cmdPrune(rest, { usage }) {
+export async function cmdPrune(rest, { usage, _reclaimTree = reclaimTree }) {
   // The dir is the first non-flag arg, so `prune --dry-run <dir>` and
   // `prune <dir> --dry-run` mean the same thing.
   const target = rest.find((a) => !a.startsWith("--"));
@@ -58,6 +59,14 @@ export async function cmdPrune(rest, { usage }) {
   const blocked = pruneBlockers(prunable);
   const go = discard ? prunable : prunable.filter((row) => !blocked.includes(row));
   const stay = [...(discard ? [] : blocked), ...heldBack];
+  // The rows prune is keeping because they hold work: their trees are exactly where build
+  // dirs pile up. A held-back leftover is not a worktree git can speak for, and a branch-only
+  // row has no tree. `--discard-unlanded` puts those rows in `go`, so nothing left here is
+  // also being removed whole.
+  const reclaimNames = Array.isArray(cfg.reclaimDirs) ? cfg.reclaimDirs : [];
+  const reclaimable = reclaimNames.length
+    ? stay.filter((row) => row.path && !heldBack.includes(row) && fs.existsSync(row.path))
+    : [];
 
   if (dryRun) {
     if (go.length) out(formatPrune(go, { dryRun: true }));
@@ -65,6 +74,18 @@ export async function cmdPrune(rest, { usage }) {
     if (clearing.length) {
       out(`swarm: would clear ${dirCount(clearing.length, "directory", "directories")} left behind by a lost worktree link:`);
       for (const row of clearing) out(`  ${row.path}`);
+    }
+    // The same matcher a live prune uses, with a sink that removes nothing.
+    const noRemove = { readdirSync: fs.readdirSync, statSync: fs.statSync, existsSync: fs.existsSync, rmSync: () => {} };
+    for (const row of reclaimable) {
+      try {
+        const planned = _reclaimTree(row.path, reclaimNames, { _git: git, _fs: noRemove });
+        if (!planned.removed.length) continue;
+        out(`swarm: would reclaim ${sizeText(planned.bytes)} from ${rowLabel(row)}:`);
+        for (const entry of planned.removed) out(`  ${entry.path}`);
+      } catch (e) {
+        err(`could not reclaim ${rowLabel(row)}: ${reasonText(e)}`);
+      }
     }
     if (stay.length) {
       out(`swarm: would keep ${rowCount(stay.length)} that still ${stay.length === 1 ? "holds" : "hold"} work:`);
@@ -83,6 +104,16 @@ export async function cmdPrune(rest, { usage }) {
   }
   // survivors: whatever wasn't just removed and wasn't already gone before we started
   if (hadSummary) writeSummary(dir, { ...summary, worktreesKept: kept.filter((wt) => fs.existsSync(wt.path)) });
+  // The rows that stay keep their branch and their work; their build dirs are not that work.
+  for (const row of reclaimable) {
+    try {
+      const done = _reclaimTree(row.path, reclaimNames, { _git: git });
+      if (done.removed.length) out(`reclaimed ${sizeText(done.bytes)} from ${rowLabel(row)}`);
+    } catch (e) {
+      // A reclaim failure never makes a row prunable or changes the exit code.
+      err(`could not reclaim ${rowLabel(row)}: ${reasonText(e)}`);
+    }
+  }
   // The report follows execute: a removal git refused is kept, never printed as freed.
   if (removed.length) out(formatPrune(removed));
   for (const row of stay) err(`  ${rowLabel(row)}: ${keptDetail(row)}`);
@@ -139,6 +170,12 @@ const keptDetail = (row) => [
   row.taken,
 ].filter(Boolean).join("; ") || "still present";
 const rowCount = (n) => `${n} row${n === 1 ? "" : "s"}`;
+// Reclaim frees a handful of dirs, so the unit is MB or kB, not the GB the whole tree reads.
+const sizeText = (bytes) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GB`
+  : bytes >= 1024 ** 2 ? `${(bytes / 1024 ** 2).toFixed(1)} MB`
+    : bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} kB`
+      : `${bytes} B`;
+const reasonText = (e) => e?.message ?? String(e);
 const dirCount = (n, word = "directory", plural = `${word}s`) => `${n} ${n === 1 ? word : plural}`;
 const firstLine = (text) => (text || "").split(/\r?\n/).map((s) => s.trim()).find(Boolean) || "";
 const restLines = (text) => (text || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean).slice(1);
