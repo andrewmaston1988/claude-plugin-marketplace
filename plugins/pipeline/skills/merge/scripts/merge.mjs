@@ -18,7 +18,7 @@
  *                  [--target-branch <branch>] [--parent <slug>]
  */
 import { existsSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -151,6 +151,52 @@ export function parseArgs(argv) {
   return args;
 }
 
+// ── Dirty-tree pre-check ─────────────────────────────────────────────────────
+
+// Every path with a staged or unstaged modification at the project root.
+function dirtyPaths(projectDir) {
+  const staged = runGit(["diff", "--cached", "--name-only"], projectDir, { check: false }).stdout;
+  const unstaged = runGit(["diff", "--name-only"], projectDir, { check: false }).stdout;
+  const paths = new Set();
+  for (const line of `${staged}\n${unstaged}`.split("\n")) {
+    const p = line.trim();
+    if (p) paths.add(p);
+  }
+  return [...paths];
+}
+
+// The paths this merge will write: each branch's changes against the target, plus the
+// plan files step 3 edits and step 6 moves (and their complete/ destinations).
+export function mergeWriteSet(projectDir, branches, targetBranch, planFiles = {}) {
+  const paths = new Set();
+  for (const branch of branches) {
+    const diff = runGit(["diff", "--name-only", "--no-renames", `${targetBranch}...${branch}`],
+      projectDir, { check: false }).stdout;
+    for (const line of diff.split("\n")) if (line.trim()) paths.add(line.trim());
+  }
+  const addPlan = (abs) => {
+    const rel = repoRelativePath(projectDir, abs);
+    if (rel) paths.add(rel.split("\\").join("/"));
+  };
+  for (const plan of Object.values(planFiles)) {
+    if (!plan) continue;
+    const stem = basename(plan, ".md");
+    addPlan(plan);
+    addPlan(join(dirname(plan), `${stem}-test-plan.md`));
+    addPlan(join(dirname(plan), "complete", basename(plan)));
+    addPlan(join(dirname(plan), "complete", `${stem}-test-plan.md`));
+  }
+  return paths;
+}
+
+// Unrelated dirty paths cannot be disturbed by the merge, so only an intersection blocks.
+export function partitionDirtyPaths(dirty, writeSet) {
+  const intersecting = [];
+  const unrelated = [];
+  for (const p of dirty) (writeSet.has(p) ? intersecting : unrelated).push(p);
+  return { intersecting, unrelated };
+}
+
 // ── Main orchestration ────────────────────────────────────────────────────────
 
 async function main() {
@@ -201,22 +247,6 @@ async function main() {
     return exitSoon(0);
   }
 
-  // Pre-check: refuse if project has staged or unstaged changes
-  const staged = runGit(["diff", "--cached", "--name-only"], projectRoot, { check: false }).stdout.trim();
-  if (staged) {
-    logErr(`BLOCKER: project has staged changes — abort to avoid mixing state`);
-    logErr(`  staged files:\n${staged}`);
-    logErr("  Resolve manually (commit or `git restore --staged <files>`) and retry.");
-    return exitSoon(2);
-  }
-  const unstaged = runGit(["diff", "--name-only"], projectRoot, { check: false }).stdout.trim();
-  if (unstaged) {
-    logErr(`BLOCKER: project has unstaged changes — abort to protect working tree`);
-    logErr(`  unstaged files:\n${unstaged}`);
-    logErr("  Stash or commit these changes before merging.");
-    return exitSoon(2);
-  }
-
   // Capture pre-merge HEAD for rollback
   const projectPreSha = runGit(["rev-parse", "HEAD"], projectRoot).stdout.trim();
   const projectPreBranch = runGit(["rev-parse", "--abbrev-ref", "HEAD"], projectRoot).stdout.trim();
@@ -236,6 +266,25 @@ async function main() {
     }
   } catch (e) {
     logErr(`[warn] qa_pass pre-check failed: ${e.message}`);
+  }
+
+  // The plan mapping is needed by the pre-check below — the plan files this merge moves
+  // and edits are part of what it writes. Resolved once here, reused at step 1.
+  const plFiles = step1IdentifyPlans(db, project, branches, { plansDir: args.plansDir });
+
+  // Pre-check: refuse only when a dirty path is one this merge will write. A shared
+  // checkout routinely holds other sessions' edits; those are left untouched and named.
+  const dirty = dirtyPaths(projectRoot);
+  const { intersecting, unrelated } =
+    partitionDirtyPaths(dirty, mergeWriteSet(projectRoot, branches, targetBranch, plFiles));
+  if (intersecting.length) {
+    logErr(`BLOCKER: project has staged or unstaged changes to files this merge would write`);
+    logErr(`  files:\n${intersecting.map((p) => `    ${p}`).join("\n")}`);
+    logErr("  Commit or stash these changes, then retry.");
+    close(db); return exitSoon(2);
+  }
+  if (unrelated.length) {
+    logOut(`[precheck] leaving ${unrelated.length} unrelated working-tree change(s) untouched: ${unrelated.join(", ")}`);
   }
 
   function mark(idx, state) {
@@ -258,9 +307,8 @@ async function main() {
     }
     mark(0, "done");
 
-    // Step 1 (idx 1)
+    // Step 1 (idx 1) — the mapping was resolved above, before the dirty-tree pre-check
     mark(1, "inprogress");
-    const plFiles = step1IdentifyPlans(db, project, branches, { plansDir: args.plansDir });
     mark(1, "done");
 
     // Step 2 (idx 2)
