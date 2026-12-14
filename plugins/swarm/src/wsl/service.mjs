@@ -1,10 +1,12 @@
 // The HTTP face of the WSL swarm service: a loopback-only server that checks every request
 // before any route runs, then hands exec requests to the engine and streams its output back.
-import { createReadStream } from "node:fs";
+import { createReadStream, existsSync, readdirSync } from "node:fs";
 import http from "node:http";
 import { spawn } from "node:child_process";
 import { timingSafeEqual } from "node:crypto";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { runLiveness } from "../runlog.mjs";
 import { expandHome, hostId } from "./paths.mjs";
 import { serveGit } from "./git-http.mjs";
 import { cloneIdentity, clonePath, ensureClone, ForeignClone } from "./repos.mjs";
@@ -16,6 +18,36 @@ export const PROTOCOL = "v1";
 // Apply to results, digest text, status and worktree records when sending a run's data.
 export function outboundRunPayload(payload, paths) {
   return paths ? paths.outbound(payload) : payload;
+}
+
+const readdirSafe = (dir) => {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * How many run dirs under `runsRoot` are still alive: a `run.log` and no terminal record, by the same
+ * liveness rule every reader uses (`runLiveness`). These are the runs a restarted service did not serve —
+ * their execs are orphaned — so `/health` must count them too, or the keepalive releases and the distro
+ * idle-stops them. A run's exec and its run dir are the same work, so callers take the max, never the sum.
+ * A missing root counts 0.
+ */
+export function activeRunCount(runsRoot) {
+  if (!runsRoot) return 0;
+  let count = 0;
+  for (const key of readdirSafe(runsRoot)) {
+    for (const name of readdirSafe(join(runsRoot, key))) {
+      const dir = join(runsRoot, key, name);
+      // runLiveness reports a dir with no run.log as alive; require the log it uses as evidence.
+      if (!existsSync(join(dir, "run.log"))) continue;
+      const { finishedMs, stoppedMs, abortedMs } = runLiveness(dir);
+      if (finishedMs === null && stoppedMs === null && abortedMs === null) count += 1;
+    }
+  }
+  return count;
 }
 
 const WORKER_ARGS = [
@@ -238,7 +270,7 @@ export function startService({ port, readToken, version, cloneRoot, runsRoot, ex
       return refuse(res, 401, "bearer token missing or wrong");
     }
     if (req.method === "GET" && route === "/health") {
-      return sendJson(res, 200, { protocol: PROTOCOL, version, host: hostId(), live });
+      return sendJson(res, 200, { protocol: PROTOCOL, version, host: hostId(), live: Math.max(live, activeRunCount(runsRoot)) });
     }
     if (req.method === "POST" && route === "/exec") return exec(req, res);
     if (route === "/runs" || route.startsWith("/runs/")) return runs(req, res, route.slice("/runs".length));

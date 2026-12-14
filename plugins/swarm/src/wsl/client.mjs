@@ -94,19 +94,20 @@ function translate(line) {
   return line.replace(MNT_PATH, (p) => wslToWin(p) ?? p);
 }
 
-export async function forward(cmd, rest, {
-  cfg,
-  env = process.env,
-  fetchImpl = fetch,
-  spawnImpl = spawn,
-  remoteGit = runRemoteGit,
-  out = defaultOut,
-  err = defaultErr,
-  resolveManifestRef,
-  parseArgsFlag,
-  sleep = delay,
-  healthWaitMs = HEALTH_WAIT_MS,
-} = {}) {
+export async function forward(cmd, rest, opts = {}) {
+  const {
+    cfg,
+    env = process.env,
+    fetchImpl = fetch,
+    spawnImpl = spawn,
+    remoteGit = runRemoteGit,
+    out = defaultOut,
+    err = defaultErr,
+    resolveManifestRef,
+    parseArgsFlag,
+    sleep = delay,
+    healthWaitMs = HEALTH_WAIT_MS,
+  } = opts;
   const settings = wslSettings(cfg);
   const tokenPath = tokenPathOf(swarmHome(env));
   const token = readToken(swarmHome(env), { missingOk: true });
@@ -180,17 +181,32 @@ export async function forward(cmd, rest, {
   }
   let exit = null;
   const transfers = [];
-  for await (const line of lines(reply.body)) {
-    if (!line.trim()) continue;
-    const msg = JSON.parse(line);
-    if (msg.exit !== undefined) {
-      exit = msg.exit;
-      break;
+  let resultsDir = null;
+  try {
+    for await (const line of lines(reply.body)) {
+      if (!line.trim()) continue;
+      const msg = JSON.parse(line);
+      if (msg.exit !== undefined) {
+        exit = msg.exit;
+        break;
+      }
+      if (msg.git) transfers.push(msg.git);
+      else {
+        const results = RESULTS_LINE.exec(msg.line);
+        if (cmd === "run" && results && resultsDir === null) resultsDir = results[2];
+        (msg.s === "err" ? err : out)(translate(msg.line));
+      }
     }
-    if (msg.git) transfers.push(msg.git);
-    else (msg.s === "err" ? err : out)(translate(msg.line));
+  } catch {
+    // A restarted service cuts the stream. Only a run keeps working without us, and its resultsDir
+    // is the handle to follow it with.
+    exit = null;
   }
   if (exit === null) {
+    if (cmd === "run" && resultsDir !== null) {
+      err(`swarm: lost the WSL service stream — the run continues in WSL; following it with swarm wait ${wslToWin(resultsDir) ?? resultsDir}`);
+      return forward("wait", [resultsDir], opts);
+    }
     err("swarm: the WSL service ended the stream without an exit code");
     return 1;
   }

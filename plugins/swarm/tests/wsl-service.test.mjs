@@ -2,7 +2,7 @@ import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { deepEqual, equal, ok, throws } from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -30,8 +30,8 @@ function call(server, { method = "GET", path = "/v1/health", headers = {}, auth 
   });
 }
 
-function start(execImpl = async () => 0, readToken = () => TOKEN) {
-  return startService({ port: 0, readToken, version: "9.9.9", execImpl });
+function start(execImpl = async () => 0, readToken = () => TOKEN, runsRoot) {
+  return startService({ port: 0, readToken, version: "9.9.9", execImpl, runsRoot });
 }
 
 function close(server) {
@@ -83,6 +83,40 @@ test("health reports the protocol, version, host and live exec count", async () 
     deepEqual(Object.keys(health).sort(), ["host", "live", "protocol", "version"]);
     equal(health.protocol, PROTOCOL);
     equal(health.version, "9.9.9");
+    equal(health.live, 0);
+  } finally {
+    await close(server);
+  }
+});
+
+// A service run dir: runsRoot/<key>/<run>. Active unless `finished`, which writes the terminal summary.
+function runDir(runsRoot, name, { finished = false } = {}) {
+  const dir = join(runsRoot, "a".repeat(16), name);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "run.log"), `{"ev":"run-start","ts":"${new Date().toISOString()}"}\n`);
+  if (finished) writeFileSync(join(dir, "summary.json"), JSON.stringify({ finished: new Date().toISOString() }));
+  else writeFileSync(join(dir, "heartbeat"), `${new Date().toISOString()} ${process.pid}\n`);
+  return dir;
+}
+
+test("a restarted service reports an active run dir it is not serving as live", async () => {
+  const runsRoot = mkdtempSync(join(tmpdir(), "swarm-svc-runs-"));
+  runDir(runsRoot, "run-a");
+  const server = await start(undefined, undefined, runsRoot);
+  try {
+    const health = JSON.parse((await call(server, { path: `/${PROTOCOL}/health` })).body);
+    equal(health.live, 1);
+  } finally {
+    await close(server);
+  }
+});
+
+test("a finished run dir is not counted as live", async () => {
+  const runsRoot = mkdtempSync(join(tmpdir(), "swarm-svc-runs-"));
+  runDir(runsRoot, "run-a", { finished: true });
+  const server = await start(undefined, undefined, runsRoot);
+  try {
+    const health = JSON.parse((await call(server, { path: `/${PROTOCOL}/health` })).body);
     equal(health.live, 0);
   } finally {
     await close(server);

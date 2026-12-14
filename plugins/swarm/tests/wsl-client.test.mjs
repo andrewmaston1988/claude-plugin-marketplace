@@ -464,6 +464,74 @@ test("every forwarded command holds the distro before its request is sent, not o
   }
 });
 
+// A fetch seam for a service that drops a run's stream: health answers, the `run` exec yields `lines`
+// then throws, and a later exec (the fallback) is a `wait` that reports `waitExit`. No network.
+function droppingService({ lines, error = "terminated", waitExit = 5 }) {
+  const execs = [];
+  const ok = () => ({ ok: true, text: async () => "" });
+  const fetchImpl = async (url, init = {}) => {
+    if (String(url).endsWith("/health")) return ok();
+    const request = JSON.parse(init.body);
+    execs.push(request);
+    return {
+      ...ok(),
+      body: (async function* () {
+        if (request.cmd === "run") {
+          for (const line of lines) yield new TextEncoder().encode(line + "\n");
+          throw new Error(error);
+        }
+        yield new TextEncoder().encode(JSON.stringify({ exit: waitExit }) + "\n");
+      })(),
+    };
+  };
+  return { execs, fetchImpl };
+}
+
+test("a run stream that drops after its resultsDir line follows the run with a forwarded wait", async () => {
+  const home = writeToken();
+  const { execs, fetchImpl } = droppingService({
+    lines: [JSON.stringify({ s: "out", line: "resultsDir: /mnt/c/Users/a/.swarm/runs/x" })],
+  });
+  const stderr = [];
+  const { spawnImpl } = fakeSpawn();
+  const code = await forward("run", ["sweep.json"], {
+    cfg: cfgFor(7332),
+    env: { ...process.env, SWARM_HOME: home },
+    fetchImpl,
+    spawnImpl,
+    out: () => {},
+    err: (line) => stderr.push(line),
+    resolveManifestRef: () => null,
+    parseArgsFlag: () => undefined,
+  });
+  equal(code, 5);
+  deepEqual(execs.map((e) => e.cmd), ["run", "wait"]);
+  deepEqual(execs[1].argv, ["/mnt/c/Users/a/.swarm/runs/x"]);
+  deepEqual(stderr, ["swarm: lost the WSL service stream — the run continues in WSL; following it with swarm wait C:\\Users\\a\\.swarm\\runs\\x"]);
+});
+
+test("a run stream that drops before any resultsDir line keeps the old error and exits 1", async () => {
+  const home = writeToken();
+  const { execs, fetchImpl } = droppingService({
+    lines: [JSON.stringify({ s: "out", line: "hello" })],
+  });
+  const stderr = [];
+  const { spawnImpl } = fakeSpawn();
+  const code = await forward("run", ["sweep.json"], {
+    cfg: cfgFor(7332),
+    env: { ...process.env, SWARM_HOME: home },
+    fetchImpl,
+    spawnImpl,
+    out: () => {},
+    err: (line) => stderr.push(line),
+    resolveManifestRef: () => null,
+    parseArgsFlag: () => undefined,
+  });
+  equal(code, 1);
+  deepEqual(execs.map((e) => e.cmd), ["run"]);
+  deepEqual(stderr, ["swarm: the WSL service ended the stream without an exit code"]);
+});
+
 test("a keepalive that cannot start prints the reinstall hint and keeps the run's exit code", async () => {
   const home = writeToken();
   const dir = join(root(), "repo");
