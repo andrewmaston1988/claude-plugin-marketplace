@@ -83,7 +83,7 @@ test("a run stream that drops after its resultsDir line follows the run with a f
   equal(code, 5);
   deepEqual(execs.map((e) => e.cmd), ["run", "wait"]);
   deepEqual(execs[1].argv, ["/mnt/c/Users/a/.swarm/runs/x"]);
-  deepEqual(stderr, ["swarm: lost the WSL service stream — the run continues in WSL; following it with swarm wait C:\\Users\\a\\.swarm\\runs\\x"]);
+  deepEqual(stderr, ["swarm: lost the WSL service stream — the client is following the run's state with swarm wait C:\\Users\\a\\.swarm\\runs\\x"]);
 });
 
 test("a preview whose stream drops keeps the old error instead of following it with a wait", async () => {

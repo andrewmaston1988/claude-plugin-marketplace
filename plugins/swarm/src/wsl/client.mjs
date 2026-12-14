@@ -226,7 +226,7 @@ export async function forward(cmd, rest, opts = {}) {
   if (exit === null) {
     // A preview dispatched nothing to follow: its `confirm:` line is the whole reply.
     if (streamError !== null && cmd === "run" && resultsDir !== null && !previewed) {
-      err(`swarm: lost the WSL service stream — the run continues in WSL; following it with swarm wait ${wslToWin(resultsDir) ?? resultsDir}`);
+      err(`swarm: lost the WSL service stream — the client is following the run's state with swarm wait ${wslToWin(resultsDir) ?? resultsDir}`);
       return forward("wait", [wslToWin(resultsDir) ?? resultsDir], opts);
     }
     err("swarm: the WSL service ended the stream without an exit code");
