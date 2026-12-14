@@ -33,8 +33,9 @@ export async function cmdPrune(rest, { usage, _reclaimTree = reclaimTree }) {
   const git = makeGit(spawnSync);
   const prefix = cfg.worktreeBranchPrefix || "swarm/";
   // The invoking checkout's HEAD is the one base a port made in a separate worktree
-  // leaves behind — but only when it is this repo on a named non-swarm branch.
-  const extraBases = [checkoutBase(git, process.cwd(), run.repos, prefix)].filter(Boolean);
+  // leaves behind — but only when it is this repo on a named non-swarm branch. A forwarded
+  // prune adds the requester's default-branch tips the WSL service proved its clones hold.
+  const extraBases = [checkoutBase(git, process.cwd(), run.repos, prefix), ...envBases(process.env.SWARM_LANDED_BASES)].filter(Boolean);
 
   // The taken log lives per repo and a run may span several: merge what each one holds.
   // A repo with no log contributes nothing, and prune behaves exactly as before.
@@ -159,6 +160,17 @@ export async function cmdPrune(rest, { usage, _reclaimTree = reclaimTree }) {
     }
   }
   return stay.length || refused.length ? 1 : 0;
+}
+
+// Extra landing bases handed to this engine by the WSL service. Only commit ids survive: the
+// service already checked it holds each one, and a malformed value must not make a row unlanded.
+function envBases(value) {
+  try {
+    const list = JSON.parse(value ?? "[]");
+    return Array.isArray(list) ? list.filter((sha) => typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha)) : [];
+  } catch {
+    return [];
+  }
 }
 
 const rowLabel = (row) => `${row.path ?? "(no tree)"} ${row.branch ?? "(detached)"}`;

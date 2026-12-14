@@ -157,6 +157,15 @@ function engineConfig(cfg, entries, paths) {
   return engineCfg;
 }
 
+// Landing bases a requester named for a prune: only a commit one of the run's own clones holds is
+// passed on. The client pushes the requester's default-branch tips first; anything else is no proof
+// and is dropped, so an unheld sha can never make a branch read landed.
+function heldBases(bases, entries, git) {
+  if (!Array.isArray(bases)) return [];
+  const wanted = [...new Set(bases.filter((sha) => typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha)))];
+  return wanted.filter((sha) => entries.some((entry) => git(["cat-file", "-e", `${sha}^{commit}`], { cwd: entry.physical }).status === 0));
+}
+
 function withNodeFirst(env) {
   const key = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
   return { ...env, [key]: [dirname(process.execPath), env[key]].filter(Boolean).join(delimiter) };
@@ -312,6 +321,11 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
       SWARM_LEAF_PLUGIN_DIR: copy,
     });
     delete env.SWARM_PATH_MAP;
+    delete env.SWARM_LANDED_BASES;
+    if (cmd === "prune") {
+      const bases = heldBases(req.bases, entries, git);
+      if (bases.length) env.SWARM_LANDED_BASES = JSON.stringify(bases);
+    }
     if (sessionId) env.CLAUDE_CODE_SESSION_ID = sessionId;
     else delete env.CLAUDE_CODE_SESSION_ID;
 

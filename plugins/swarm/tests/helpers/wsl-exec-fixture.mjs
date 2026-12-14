@@ -81,7 +81,7 @@ export function pushFixture(f, cloneRoot = join(homedir(), "clones")) {
 // A fresh plugin version per call, so the plugin copy is never reused from an earlier stub. Every repo is
 // cloned, since the inPlace seam answers false unless a test's seams override it.
 // A prune of a dir that holds no run yet is given a finished one, unless the test says `live`.
-export async function call(f, { cmd, argv = [], cwd = f.logical, sessionId = null, stub, seams = {}, version = randomUUID(), configPath = f.configPath, live = false, pushed = true, cloneRoot }) {
+export async function call(f, { cmd, argv = [], cwd = f.logical, sessionId = null, stub, seams = {}, version = randomUUID(), configPath = f.configPath, live = false, pushed = true, cloneRoot, bases }) {
   if (pushed && cmd === "run" && !seams.inPlace) pushFixture(f, cloneRoot);
   const runDir = cmd === "prune" && argv[0] ? serviceRunDir(argv[0], serviceRunsRoot()) : null;
   if (runDir && !live && !existsSync(join(runDir, "run.log"))) finishedRun(runDir);
@@ -89,7 +89,7 @@ export async function call(f, { cmd, argv = [], cwd = f.logical, sessionId = nul
   writeFileSync(join(f.pluginRoot, "package.json"), JSON.stringify({ version: randomUUID() }));
   const lines = [];
   const code = await handleExec(
-    { cmd, argv, cwd, version, pluginRoot: f.pluginRoot, configPath, sessionId, repos: f.repos },
+    { cmd, argv, cwd, version, pluginRoot: f.pluginRoot, configPath, sessionId, repos: f.repos, ...(bases !== undefined && { bases }) },
     { emit: (l) => lines.push(l), toLocal, inPlace: () => false, ...seams }
   );
   return { code, lines };
