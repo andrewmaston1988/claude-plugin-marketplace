@@ -10,16 +10,18 @@ import { readWslRecord } from "../wsl-record.mjs";
 export const FORWARDED = new Set(["validate", "run", "ask", "prune", "models", "quota", "usage", "mcp", "plugins"]);
 
 // Read silently: the `resolved:` line is printed once, by the command that runs.
-// A missing or unparseable manifest gives null, and the engine reports it; any other
-// read error propagates, so a host:"windows" manifest never fails open.
+// A missing manifest gives null and the engine reports it; a malformed one throws
+// naming the file, because it cannot be trusted to say where it runs.
 export function readManifestHost(cmd, rest, cwd) {
   if (cmd !== "run" && cmd !== "validate") return null;
   if (!rest[0]) return null;
+  const path = resolveRef(rest[0], cwd, process.env).path;
   let raw;
   try {
-    raw = readManifestJson(resolveRef(rest[0], cwd, process.env).path);
+    raw = readManifestJson(path);
   } catch (err) {
-    if (err instanceof SyntaxError || err.code === "ENOENT") return null;
+    if (err instanceof SyntaxError) throw new Error(`swarm: manifest ${path} is not valid JSON — ${err.message}`);
+    if (err.code === "ENOENT") return null;
     throw err;
   }
   return raw?.host === "windows" || raw?.host === "wsl" ? raw.host : null;
