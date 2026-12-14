@@ -4,7 +4,7 @@
 // "already used by worktree" (exit 3).
 import "../../../tests/helpers/isolate-home.mjs";
 import { test } from "node:test";
-import { equal, ok, rejects } from "node:assert/strict";
+import { equal, ok, rejects, throws } from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -40,6 +40,18 @@ test("worktreeFor returns the worktree checking out the branch, else null", (t) 
 
   equal(slashes(worktreeFor(projectDir, "interactive/x")), slashes(wt));
   equal(worktreeFor(projectDir, "interactive/missing"), null);
+});
+
+// A failed listing is not an absent worktree: falling back to the template path
+// hides git's own error and can fail the checkout in the project root instead.
+test("worktreeFor throws git's failure instead of reporting no worktree", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "merge-not-a-repo-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  throws(
+    () => worktreeFor(dir, "interactive/x"),
+    (e) => e instanceof GitError && /not a git repository/i.test(e.message) && e.message.includes(dir),
+  );
 });
 
 test("worktreeFor reads a path git would quote, unquoted", (t) => {

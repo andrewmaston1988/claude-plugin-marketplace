@@ -142,9 +142,10 @@ export function detectDefaultBranch(projectDir) {
 // ── Step 0a ────────────────────────────────────────────────────────────────────
 
 // The worktree currently checking out `branch`, or null. Asks git rather than deriving a path:
-// a worktree's directory need not match its branch. `-z` keeps paths unquoted.
+// a worktree's directory need not match its branch. `-z` keeps paths unquoted. A listing
+// that fails throws with git's stderr — only a successful listing with no match is null.
 export function worktreeFor(projectRoot, branch) {
-  const { stdout } = runGit(["worktree", "list", "--porcelain", "-z"], projectRoot, { check: false });
+  const { stdout } = runGit(["worktree", "list", "--porcelain", "-z"], projectRoot);
   let worktree = null;
   for (const field of stdout.split("\0")) {
     if (field.startsWith("worktree ")) worktree = field.slice("worktree ".length);
