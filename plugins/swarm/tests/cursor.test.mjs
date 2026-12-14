@@ -309,10 +309,10 @@ test("cursorShellAllowLine lists the Shell(…) entries from permissions.allow",
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
-test("cursorShellAllowLine warns every shell command is refused when the file is missing, broken or has no Shell entry", () => {
+test("cursorShellAllowLine says swarm grants Shell(*) when the file is missing, broken or has no Shell entry", () => {
   const home = mkdtempSync(join(tmpdir(), "cursor-allow-"));
   const file = join(home, ".cursor", "cli-config.json");
-  const refusal = /no Shell\(…\) allow.*every shell command.*is refused and fails the leaf/;
+  const refusal = /no Shell\(…\) allow.*swarm grants Shell\(\*\) to each leaf.*the global deny list still applies/;
   try {
     match(cursorShellAllowLine({ home }), refusal, "missing file");
     mkdirSync(join(home, ".cursor"), { recursive: true });
