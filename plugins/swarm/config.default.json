@@ -64,6 +64,7 @@
   "modelDenylist": [],
   "resultInlineCap": 4000,
   "treeRoot": null,
+  "reclaimDirs": ["target", "node_modules"],
   "wsl": null,
   "worktreeBranchPrefix": "swarm/",
   "notifyCmd": null,

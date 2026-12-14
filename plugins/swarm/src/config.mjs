@@ -132,6 +132,31 @@ function validateTreeRoot(cfg) {
   }
 }
 
+// reclaimDirs names the git-ignored build dirs the engine removes from trees a run
+// keeps — at run end and again from `swarm prune`. A basename list, never paths or
+// globs: a name cannot reach outside its tree, and one entry covers every depth
+// (`packages/*/node_modules`). [] is the documented off switch.
+const RECLAIM_DIRS_EXAMPLE = '"reclaimDirs": ["target", "node_modules"]';
+
+function validateReclaimDirs(cfg) {
+  const v = cfg.reclaimDirs;
+  if (v === undefined) return;
+  if (!Array.isArray(v)) {
+    throw new Error(`reclaimDirs must be an array of directory names — e.g. ${RECLAIM_DIRS_EXAMPLE} in ~/.swarm/config.json; [] turns reclaim off`);
+  }
+  v.forEach((entry, i) => {
+    if (typeof entry !== "string" || !entry) {
+      throw new Error(`reclaimDirs[${i}] must be a non-empty directory name — e.g. ${RECLAIM_DIRS_EXAMPLE} in ~/.swarm/config.json; [] turns reclaim off`);
+    }
+    if (entry.includes("/") || entry.includes("\\")) {
+      throw new Error(`reclaimDirs[${i}] '${entry}' must be a bare directory name, not a path — e.g. ${RECLAIM_DIRS_EXAMPLE} in ~/.swarm/config.json`);
+    }
+    if (entry === "." || entry === ".." || entry === ".git") {
+      throw new Error(`reclaimDirs[${i}] '${entry}' is refused — '.' and '..' would escape the tree and '.git' holds the worktree's link — name a build dir instead, e.g. ${RECLAIM_DIRS_EXAMPLE} in ~/.swarm/config.json`);
+    }
+  });
+}
+
 const WSL_EXAMPLE = '"wsl": {"distro": "my-distro"}';
 // Each override is checked by the validator that already owns that key. notifyCmd and
 // claudePath have none, so they get the minimal shape check here.
@@ -197,6 +222,7 @@ export function wslSettings(cfg) {
 function validateConfig(cfg, configPath) {
   validateProviderConfig(cfg);
   validateTreeRoot(cfg);
+  validateReclaimDirs(cfg);
   validateWsl(cfg.wsl, configPath);
   validateModelDenylist(cfg.modelDenylist, configPath);
   if (typeof cfg.disable1mContext !== "boolean") {

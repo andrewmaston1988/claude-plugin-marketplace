@@ -47,10 +47,14 @@ These keys are documented in `config.default.json`, with their defaults:
 - `heartbeatSecs`, `quietWarnSecs`, `retry.*`
 - `quotaPreflight`, `quotaWarnPct`, `quotaCacheSecs`, `quotaPatterns`
 - `modelDenylist`, `resultInlineCap`
-- `treeRoot`, `wsl.*`, `worktreeBranchPrefix`, `notifyCmd`
+- `treeRoot`, `reclaimDirs`, `wsl.*`, `worktreeBranchPrefix`, `notifyCmd`
 - `grading.enabled`, `dashboard.*`, `swarm.*`
 
 `setup` walks the ones worth changing.
+
+`reclaimDirs` names the git-ignored build dirs removed from trees a run keeps, at run end
+and in `prune` (default `["target", "node_modules"]`); `[]` turns reclaim off. See
+[results and recovery → reclaiming build dirs](results-and-recovery.md#reclaiming-build-dirs).
 
 These optional keys have no shipped default:
 
