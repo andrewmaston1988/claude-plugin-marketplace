@@ -206,9 +206,11 @@ git-ignored build dirs named by `reclaimDirs` (default `["target", "node_modules
 trees it keeps, at two points:
 
 - **At run end**, after `summary.json` is written, for every tree the run still has. That
-  covers a run that finished, was stopped, or ended in `ask`, so a paused run does not sit
-  for days holding gigabytes. A run that throws or crashes writes no summary and skips this;
-  the next `swarm prune` reclaims its trees instead.
+  covers a run that finished, was stopped or was aborted, so a paused run does not sit for
+  days holding gigabytes. An `ask` pass is the exception: it re-enters an already finished
+  run over the same trees, frees nothing new, and could delete a dir the operator has since
+  rebuilt. A run that throws or crashes writes no summary and skips this; the next
+  `swarm prune` reclaims its trees instead.
 - **In `swarm prune`**, for every row it keeps because that row's work has not landed or is
   dirty. The tree and its branch stay; only the named build dirs go. `--dry-run` names what
   it would reclaim and removes nothing.
