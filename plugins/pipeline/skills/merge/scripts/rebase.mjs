@@ -103,6 +103,22 @@ export async function gitCheckoutWithRetry(cwd, ...args) {
 
 // ── Branch detection ───────────────────────────────────────────────────────────
 
+// `git ls-remote --symref origin HEAD` names the remote's default branch, e.g.
+// "ref: refs/heads/master\tHEAD". Null when origin is unreachable or silent.
+export function parseRemoteHead(output) {
+  const m = /^ref:\s+refs\/heads\/(\S+)\s+HEAD\s*$/m.exec(String(output ?? ""));
+  return m ? m[1] : null;
+}
+
+// A local refs/remotes/origin/HEAD whose remote cannot be reached may be stale — it
+// named `main` while the remote's default was `master` — so refusing names the one
+// command that refreshes it.
+export function staleDefaultRefusal(branch) {
+  return `REFUSED: cannot reach origin to confirm the default branch, and the local ` +
+    `refs/remotes/origin/HEAD names '${branch}', which may be stale. ` +
+    `Run \`git remote set-head origin --auto\`, or pass --target-branch. Nothing was merged.`;
+}
+
 export function branchExists(projectDir, branch) {
   const r = spawnSync("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], {
     cwd: projectDir,
