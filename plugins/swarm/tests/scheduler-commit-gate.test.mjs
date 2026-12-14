@@ -43,6 +43,44 @@ test("an UNCOMMITTED_WORK failure carries its reason in the run.log state line",
   }
 });
 
+test("a writer that reverts its edits at the commit re-ask fails, never passes with no commit", async () => {
+  const dir = tmp();
+  try {
+    const states = [{ files: 9, commitsAhead: 0 }, { files: 0, commitsAhead: 0 }];
+    const spawn = fakeSpawnFactory((call, i) => ({ output: streamOut(i ? "reverted the files" : "answer", "sess-revert") }));
+    const wt = worktreeWith(null);
+    let n = 0;
+    const io = makeIo(spawn, { worktree: { ...wt, collect: (t, cfg, w) => ({ ...wt.collect(t, cfg, w), uncommitted: states[Math.min(n++, 1)] }) } });
+    const p = plan(dir, [task("impl", { worktreeName: "impl", allowedTools: "Read,Edit,Bash" })]);
+    const r = await runPlan(p, CFG, io);
+    equal(r.summary.tasks[0].state, "failed", "a clean tree with no commit lost the work");
+    equal(spawn.calls.length, 2, "one commit re-ask before failing");
+    ok(!/revert it/.test(sentPrompt(spawn.calls[1])), "the re-ask no longer offers reverting");
+    const result = readResult(p.resultsDir, "impl");
+    equal(result.errorCode, "UNCOMMITTED_WORK");
+    ok(/reverted/.test(result.output), result.output);
+    equal(runLog(p.resultsDir).find((e) => e.id === "impl" && e.state === "failed").note, "reverted: no commit");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a writer that commits at the re-ask, then tidies the rest, passes", async () => {
+  const dir = tmp();
+  try {
+    const states = [{ files: 3, commitsAhead: 0 }, { files: 0, commitsAhead: 1 }];
+    const spawn = fakeSpawnFactory((call, i) => ({ output: streamOut(i ? "committed" : "answer", "sess-commit") }));
+    const wt = worktreeWith(null);
+    let n = 0;
+    const io = makeIo(spawn, { worktree: { ...wt, collect: (t, cfg, w) => ({ ...wt.collect(t, cfg, w), uncommitted: states[Math.min(n++, 1)] }) } });
+    const p = plan(dir, [task("impl", { worktreeName: "impl", allowedTools: "Read,Edit,Bash" })]);
+    const r = await runPlan(p, CFG, io);
+    equal(r.summary.tasks[0].state, "ok");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("an unmeasurable tree is treated as dirty: re-asked, then failed saying it could not be measured", async () => {
   const dir = tmp();
   try {
