@@ -1,7 +1,14 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { equal, ok } from "node:assert/strict";
-import { gateDispatch, markerPath, groupingMarkerPath, shapeMarkerPath } from "../hooks/dispatch-gate.mjs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+// Namespace import: the marker I/O helpers (readMarker/settleMarker) are added by the
+// lazy-consume change, so a named import would fail the whole file on the unfixed code
+// instead of failing only their own rows.
+import * as dispatchGate from "../hooks/dispatch-gate.mjs";
+import { swarmTempDir } from "../src/temp-dir.mjs";
+const { gateDispatch, markerPath, groupingMarkerPath, shapeMarkerPath } = dispatchGate;
 import { shouldAck, ackTargets } from "../hooks/skill-ack.mjs";
 
 // A session that never invokes the swarm skill is bound by nothing in it. The
@@ -41,15 +48,16 @@ test("gate BLOCKS a run with no skill marker, and names the skill", () => {
 });
 
 // Failure 2a/2b/2c: the dispatch was piped, redirected, and nohup'd on three
-// consecutive rounds — each time destroying the operator's only live view.
-test("gate BLOCKS a decorated dispatch and names the offence", () => {
+// consecutive rounds — each time destroying the operator's only live view. Row 12:
+// these pins are confirm dispatches; a preview's no-pipe rule belongs to output-guard.
+test("row 12: gate BLOCKS a decorated confirm and names the offence", () => {
   const cases = [
-    [`${RUN} | tail -40`, /pipe/i],
-    [`${RUN} > log 2>&1`, /redirect/i],
-    [`${RUN} >> run.log`, /redirect/i],
-    [`nohup ${RUN} &`, /nohup|background/i],
-    [`${RUN} &`, /background|&/],
-    [`${RUN} | grep ok`, /pipe/i],
+    [`${CONFIRM} | tail -40`, /pipe/i],
+    [`${CONFIRM} > log 2>&1`, /redirect/i],
+    [`${CONFIRM} >> run.log`, /redirect/i],
+    [`nohup ${CONFIRM} &`, /nohup|background/i],
+    [`${CONFIRM} &`, /background|&/],
+    [`${CONFIRM} | grep ok`, /pipe/i],
   ];
   for (const [command, re] of cases) {
     const r = gateDispatch({ command, runInBackground: true, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true });
@@ -66,57 +74,183 @@ test("gate BLOCKS a foreground confirm even with a marker", () => {
 });
 
 
-test("row 3c: foreground preview passes and keeps the skill marker", () => {
+test("row 3c: foreground preview passes and records no token", () => {
   const r = gateDispatch({ command: RUN, runInBackground: false, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true });
   equal(r.block, false);
-  equal(r.consumeMarker, false);
+  equal(r.recordToken, null);
 });
 
-test("row 3c: foreground confirm is blocked and background confirm consumes the marker", () => {
+test("row 3c: foreground confirm is blocked and background confirm records its token", () => {
   const foreground = gateDispatch({ command: CONFIRM, runInBackground: false, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true });
   equal(foreground.block, true);
   ok(/run_in_background/.test(foreground.reason), foreground.reason);
   const background = gateDispatch({ command: CONFIRM, runInBackground: true, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true });
   equal(background.block, false);
-  equal(background.consumeMarker, true);
+  equal(background.recordToken, "abc123");
 });
 
 // The happy path must actually pass, or the gate is just a wall.
-test("gate PASSES a bare backgrounded confirm with all three markers, and consumes only the swarm marker", () => {
+test("gate PASSES a bare backgrounded confirm with all three markers, and records only the confirm's token", () => {
   const r = gateDispatch({ command: CONFIRM, runInBackground: true, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true });
   equal(r.block, false);
-  equal(r.consumeMarker, true, "one skill invocation authorises one dispatch");
+  equal(r.recordToken, "abc123", "one skill invocation authorises one dispatch");
 });
 
 // Under standing mode (swarm.always) the swarm skill is invoked once and stays
 // invoked: re-reading ~10k tokens of skill before every dispatch buys nothing, and
-// consuming the marker forces exactly that.
-test("standing mode KEEPS the swarm marker after a passing confirm", () => {
+// recording a token so the next run blocks forces exactly that.
+test("standing mode RECORDS no token after a passing confirm", () => {
   const r = gateDispatch({ command: CONFIRM, runInBackground: true, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true, standingMode: true });
   equal(r.block, false);
-  equal(r.consumeMarker, false, "standing mode must not consume the marker");
+  equal(r.recordToken, null, "standing mode must not record a dispatch token");
 });
 
 // Standing off or absent is unchanged: one invocation authorises one dispatch.
-test("with standing mode off or absent the marker is consumed per dispatch", () => {
+test("with standing mode off or absent the confirm token is recorded per dispatch", () => {
   for (const standingMode of [false, undefined]) {
     const r = gateDispatch({ command: CONFIRM, runInBackground: true, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true, standingMode });
     equal(r.block, false, `standingMode=${standingMode}`);
-    equal(r.consumeMarker, true, `standingMode=${standingMode}`);
+    equal(r.recordToken, "abc123", `standingMode=${standingMode}`);
   }
 });
 
-// A dispatch that never got past the gate must not eat the marker — otherwise a
+// A dispatch that never got past the gate must not spend the marker — otherwise a
 // blocked pipe would silently disarm the next (correct) attempt.
-test("a blocked dispatch never consumes the marker", () => {
+test("a blocked dispatch never records a token", () => {
   for (const args of [
-    { command: `${RUN} | tail -5`, runInBackground: true, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true },
+    { command: `${CONFIRM} | tail -5`, runInBackground: true, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true },
     { command: CONFIRM, runInBackground: false, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true },
     { command: RUN, runInBackground: true, markerExists: false, groupingMarkerExists: true, shapeMarkerExists: true },
   ]) {
     const r = gateDispatch(args);
     equal(r.block, true);
-    ok(!r.consumeMarker, `blocked dispatch must not consume the marker: ${args.command}`);
+    ok(!r.recordToken, `blocked dispatch must not record a token: ${args.command}`);
+  }
+});
+
+// Row 11: a preview spends nothing. The redirect in `> out.txt` (SKILL.md step 4) and
+// a sibling heredoc's `cat > f` are the author's own files, not a stolen live stream;
+// output-guard.mjs carries the no-pipe rule for previews.
+test("row 11: a preview with a redirect or a sibling heredoc passes the gate", () => {
+  for (const command of [
+    `${RUN} > out.txt`,
+    `${RUN}; cat > notes.txt <<'EOF'\nhello\nEOF`,
+  ]) {
+    const r = gateDispatch({ command, runInBackground: false, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true });
+    equal(r.block, false, command);
+  }
+});
+
+// Row 8: a refused confirm never reaches consumeToken, so no stamp is written. The
+// marker stays armed and the retry — same token or a fresh one — passes the gate.
+test("row 8: a confirm refused for a stale token leaves the marker usable", () => {
+  const home = swarmTempDir("gate-refused-");
+  try {
+    const marker = markerPath("sess-8", home);
+    const first = gateDispatch({ command: CONFIRM, runInBackground: true, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true });
+    equal(first.block, false);
+    equal(first.recordToken, "abc123");
+    dispatchGate.settleMarker(first, marker, home);
+
+    const state = dispatchGate.readMarker(marker, home);
+    equal(state.exists, true);
+    equal(state.token, "abc123");
+    equal(state.spent, false, "a refused confirm writes no stamp");
+
+    const retry = gateDispatch({
+      command: CONFIRM,
+      runInBackground: true,
+      markerExists: state.exists && !state.spent,
+      markerToken: state.token,
+      markerSpent: state.spent,
+      groupingMarkerExists: true,
+      shapeMarkerExists: true,
+    });
+    equal(retry.block, false, "the retry after a refusal must pass");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+// Row 9: the engine accepted the confirm and stamped its token. The next run — preview
+// or confirm — must demand a fresh skill invocation, and the spent marker is swept so
+// the cost is one blocked dispatch, not one per Bash call.
+test("row 9: after an accepted confirm the next run, preview or confirm, is blocked", () => {
+  const home = swarmTempDir("gate-spent-");
+  try {
+    const marker = markerPath("sess-9", home);
+    const accepted = gateDispatch({ command: CONFIRM, runInBackground: true, markerExists: true, groupingMarkerExists: true, shapeMarkerExists: true });
+    dispatchGate.settleMarker(accepted, marker, home);
+    const stamp = join(home, "validated", "spent", accepted.recordToken);
+    mkdirSync(join(home, "validated", "spent"), { recursive: true });
+    writeFileSync(stamp, "");
+
+    const state = dispatchGate.readMarker(marker, home);
+    equal(state.spent, true, "the accepted token is stamped spent");
+    for (const command of [RUN, CONFIRM]) {
+      const r = gateDispatch({
+        command,
+        runInBackground: true,
+        markerExists: state.exists && !state.spent,
+        markerToken: state.token,
+        markerSpent: state.spent,
+        groupingMarkerExists: true,
+        shapeMarkerExists: true,
+      });
+      equal(r.block, true, command);
+      ok(/swarm skill/i.test(r.reason), r.reason);
+      dispatchGate.settleMarker(r, marker, home);
+    }
+    equal(existsSync(marker), false, "acting on a spent marker deletes it");
+    equal(existsSync(stamp), false, "and deletes its stamp");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+// Row 18: the marker file format — a bare number from skill-ack.mjs is armed with no
+// token, a passing confirm records {token}, and a spent token clears both files.
+test("row 18: a bare-number marker reads as armed with no token", () => {
+  const home = swarmTempDir("gate-legacy-");
+  try {
+    const marker = markerPath("sess-18a", home);
+    writeFileSync(marker, String(Date.now()), "utf8");
+    const state = dispatchGate.readMarker(marker, home);
+    equal(state.exists, true);
+    equal(state.token, null);
+    equal(state.spent, false);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("row 18: a passing confirm writes {token} into the marker", () => {
+  const home = swarmTempDir("gate-record-");
+  try {
+    const marker = markerPath("sess-18b", home);
+    writeFileSync(marker, String(Date.now()), "utf8");
+    dispatchGate.settleMarker({ block: false, recordToken: "abc123" }, marker, home);
+    equal(JSON.parse(readFileSync(marker, "utf8")).token, "abc123");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("row 18: a spent token's marker and stamp are both deleted", () => {
+  const home = swarmTempDir("gate-clear-");
+  try {
+    const marker = markerPath("sess-18c", home);
+    const stamp = join(home, "validated", "spent", "abc123");
+    mkdirSync(join(home, "validated", "spent"), { recursive: true });
+    writeFileSync(marker, JSON.stringify({ token: "abc123" }));
+    writeFileSync(stamp, "");
+    const state = dispatchGate.readMarker(marker, home);
+    equal(state.spent, true);
+    dispatchGate.settleMarker({ block: true, clearToken: state.token }, marker, home);
+    equal(existsSync(marker), false);
+    equal(existsSync(stamp), false);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
   }
 });
 

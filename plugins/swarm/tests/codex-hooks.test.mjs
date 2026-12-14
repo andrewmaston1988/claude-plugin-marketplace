@@ -34,9 +34,9 @@ test("Codex has no run_in_background, so an armed foreground dispatch passes the
   equal(gateDispatch({ command, runInBackground: false, ...ARMED, codex: true }).block, false);
   // Only a confirmed dispatch is gated on the host's background support; the preview is not.
   equal(gateDispatch({ command: `${command} --confirm 0123456789ab`, runInBackground: false, ...ARMED }).block, true);
-  // Codex still needs the skills and a bare command.
+  // Codex still needs the skills, and a confirm still needs to be bare.
   equal(gateDispatch({ command, ...ARMED, markerExists: false, codex: true }).block, true);
-  equal(gateDispatch({ command: `${command} | tail`, ...ARMED, codex: true }).block, true);
+  equal(gateDispatch({ command: `${command} --confirm 0123456789ab | tail`, ...ARMED, codex: true }).block, true);
 });
 
 test("under Codex, reading a swarm SKILL.md through the shell is the skill invocation", () => {
@@ -67,7 +67,7 @@ test("under Codex, only a read verb arms the gate — a command that merely name
 });
 
 test("Codex is never told to use run_in_background, which it does not have", () => {
-  const command = "swarm run C:/m.json | tail";
+  const command = "swarm run C:/m.json --confirm 0123456789ab | tail";
   ok(!gateDispatch({ command, ...ARMED, codex: true }).reason.includes("run_in_background"));
   ok(gateDispatch({ command, runInBackground: true, ...ARMED }).reason.includes("run_in_background"));
 });
