@@ -15,7 +15,9 @@ function sleepingGitShim(t) {
   const dir = mkdtempSync(join(tmpdir(), "run-merge-probe-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   if (process.platform === "win32") {
-    writeFileSync(join(dir, "git.cmd"), "@echo off\r\nping -n 6 127.0.0.1 >nul\r\nexit /b 1\r\n");
+    // ping's delay is the portable sleep; kept under the assertion so a lingering
+    // grandchild holding the pipe cannot fail the run on its own.
+    writeFileSync(join(dir, "git.cmd"), "@echo off\r\nping -n 2 127.0.0.1 >nul\r\nexit /b 1\r\n");
   } else {
     writeFileSync(join(dir, "git"), "#!/bin/sh\nsleep 5\nexit 1\n", { mode: 0o755 });
   }
