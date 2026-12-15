@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 
-import { rowAppendNoteMarker, rowUpdate } from "../../../src/db/rows.mjs";
+import { rowAppendNoteMarker, rowGet, rowUpdate } from "../../../src/db/rows.mjs";
 import {
   GitError,
   runGit,
@@ -94,13 +94,15 @@ export async function step5SquashMerge(db, project, projectRoot, branches, planF
   const paths = getPaths();
   const onMergeHook = resolveHookFirstToken(cfg?.hooks?.on_merge, paths.configDir);
 
-  // Persist the orphan-sweep exclusion for every branch before merging any of them.
+  // Persist the orphan-sweep exclusion for every tracked branch before merging any of
+  // them. A branch with no pipeline row (e.g. interactive/*) has nothing for the sweep
+  // to archive, so it needs no marker — merge it normally. A marker write that throws
+  // still aborts the whole merge.
   if (keepOpen) {
     for (const branch of branches) {
       const slug = branchSlug(branch);
-      if (!db || !rowAppendNoteMarker(db, project, slug, KEEP_OPEN_MARKER)) {
-        throw new Error(`Cannot keep ${slug} open: pipeline row is missing`);
-      }
+      if (!db || !rowGet(db, project, slug)) continue;
+      rowAppendNoteMarker(db, project, slug, KEEP_OPEN_MARKER);
     }
   }
 
