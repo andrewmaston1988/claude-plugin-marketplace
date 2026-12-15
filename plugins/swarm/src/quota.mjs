@@ -1,4 +1,4 @@
-// Anthropic subscription-quota awareness: classify "usage limit reached"
+// Claude subscription-quota awareness: classify "usage limit reached"
 // failures (temporal, unlike transient rate limits), and preflight the OAuth
 // usage endpoint with Claude Code's local credentials — free, predictive,
 // strictly best-effort (any failure returns null; mid-run classification is
@@ -189,15 +189,15 @@ export async function checkQuota({
 }
 
 // The `quota` subcommand's whole body, here rather than in the arg dispatcher so
-// the reporting rules sit beside the fetch they report on. Anthropic is fetched
+// the reporting rules sit beside the fetch they report on. Claude is fetched
 // (its credential renews itself); every cloud provider is read from cache,
 // because its cookie — or, for Codex, an app-server process — needs a cost this
 // command must not pay. All of them print through `usageLines`, the same path
 // the standing-mode hook uses, so the two can never word a reading differently.
-// Returns the exit code: Anthropic exhausted, and nothing else.
+// Returns the exit code: Claude exhausted, and nothing else.
 export async function printQuota({ cfg, out, cachePath, credentialsPath, fetchImpl = globalThis.fetch }) {
   const { providerConfig } = await import("./providers.mjs");
-  const { normalizeAnthropic, normalizeOllama, normalizeCodex, codexUsageFromCache, usageLines, notableLines } =
+  const { normalizeClaude, normalizeOllama, normalizeCodex, codexUsageFromCache, usageLines, notableLines } =
     await import("./usage.mjs");
 
   const usages = [];
@@ -213,10 +213,10 @@ export async function printQuota({ cfg, out, cachePath, credentialsPath, fetchIm
     });
     // A reading served through a hold is marked as such end to end, or the
     // figures below print bare and the reader treats a stale number as live.
-    if (q) usages.push(normalizeAnthropic(q, q.source === "stale"
+    if (q) usages.push(normalizeClaude(q, q.source === "stale"
       ? { provenance: "stale", fetchedAt: q.asOfMs, reason: q.reason, retryAfter: q.retryAfter }
       : {}));
-    else out("anthropic: unavailable (no Claude Code credentials, or the usage endpoint did not respond)");
+    else out("claude: unavailable (no Claude Code credentials, or the usage endpoint did not respond)");
   }
 
   const { usageFromCache, ollamaCloudConfig } = await import("./ollama-usage.mjs");
@@ -236,14 +236,14 @@ export async function printQuota({ cfg, out, cachePath, credentialsPath, fetchIm
   }
 
   for (const line of usageLines(usages)) out(line);
-  // Anthropic severity is its own vocabulary and has no cross-provider
-  // equivalent, so it stays an Anthropic-only annotation — and, like the verdict
+  // Claude severity is its own vocabulary and has no cross-provider
+  // equivalent, so it stays a Claude-only annotation — and, like the verdict
   // line, never rides on a stale reading.
   for (const l of q?.source === "stale" ? [] : q?.limits || []) {
-    if (l.severity && l.severity !== "normal") out(`anthropic ${l.kind}: [${l.severity}]`);
+    if (l.severity && l.severity !== "normal") out(`claude ${l.kind}: [${l.severity}]`);
   }
   for (const line of notableLines(usages)) out(line);
-  // Exit code keeps its documented meaning: Anthropic exhausted — on a reading
+  // Exit code keeps its documented meaning: Claude exhausted — on a reading
   // anyone may act on. A held-over reading warns; it is not a verdict. A cloud
   // provider's state is reported, never conflated with it.
   return q?.exhausted && q.source !== "stale" ? 1 : 0;

@@ -1,5 +1,5 @@
 // A leaf's cost in its seat's own unit, never summed across units. Billed means the summary
-// row's real-key `costUsd`: a result file's `costUsd` is an Anthropic-rate figure even for a
+// row's real-key `costUsd`: a result file's `costUsd` is a Claude-rate figure even for a
 // subscription or `:cloud` leaf, so it is never read. Unknown is blank, never zero.
 import { statSync } from "node:fs";
 import { join } from "node:path";

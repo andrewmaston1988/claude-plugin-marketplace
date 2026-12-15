@@ -10,7 +10,7 @@ const h = { ...H, badge: () => "", trophy: (p) => `<i>${p}</i>` };
 const lim = (kind, percent) => ({ kind, percent, resetsAt: null, scope: null, window: null });
 const USAGE = { usages: [
   { provider: "ollama", state: "ok", provenance: "live", limits: [lim("session", 30), lim("weekly", 60)] },
-  { provider: "anthropic", state: "ok", provenance: "live", limits: [lim("session", 10), lim("weekly_all", 5)] },
+  { provider: "claude", state: "ok", provenance: "live", limits: [lim("session", 10), lim("weekly_all", 5)] },
 ], errors: { codex: "token expired" } };
 
 test("usageScreen is its tabs, hero and provider cards, in that order", () => {

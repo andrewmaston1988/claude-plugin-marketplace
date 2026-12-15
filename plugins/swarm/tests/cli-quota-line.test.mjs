@@ -6,7 +6,7 @@ import { runValidated } from "./helpers/cli.mjs";
 import { tmp } from "./helpers/cli-fixture.mjs";
 import { CODEX_QUOTA_MESSAGE } from "./helpers/codex-quota.mjs";
 
-// The quota line names the provider whose meter ran out — "Anthropic" was hard-coded
+// The quota line names the provider whose meter ran out — "Claude" was hard-coded
 // and every Codex quota read as a Claude one.
 test("run: a Codex quota leaf -> the summary line names codex", async () => {
   const dir = tmp();

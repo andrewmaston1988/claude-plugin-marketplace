@@ -1,5 +1,5 @@
 // One answer to one question: how much headroom does each provider have right
-// now? Anthropic and every cloud provider reach this module in the SAME shape,
+// now? Claude and every cloud provider reach this module in the SAME shape,
 // so `quota`, the standing-mode hook and anything later all read one source.
 //
 // The shape is `parseUsageLimits`'s, because it already fits: a provider is a
@@ -14,10 +14,13 @@
 // never throw; a provider it cannot read is `unknown` and says nothing at all.
 import { providerUsageSnapshot } from "./contracts.mjs";
 import { cachedUsageReading, writeUsageReading, quotaTtlMs } from "./usage-cache.mjs";
+// The one read-side map for the values swarm persisted before the rename, kept
+// beside the usage reader so every surface reaches it through this module.
+export { normalizeLegacyName } from "./legacy-names.mjs";
 // Rendering lives in usage-render.mjs; re-exported so callers keep one import.
 export * from "./usage-render.mjs";
 
-// A limit window, uniform across providers. `scope` is Anthropic's per-model
+// A limit window, uniform across providers. `scope` is Claude's per-model
 // bucket; cloud providers have no equivalent and leave it null. `window` is the
 // duration the bucket covers, when the provider states one — a LABEL for what
 // the bucket measures, never a mapping onto another provider's vocabulary.
@@ -48,18 +51,18 @@ const none = (provider, options = {}) => ({
 
 // Pure over `parseUsageLimits`'s output (the `result` half of the quota cache,
 // or a fresh fetch).
-export function normalizeAnthropic(parsed, options = {}) {
-  if (!parsed?.limits?.length) return none("anthropic", { source: "anthropic-oauth-usage", ...options });
+export function normalizeClaude(parsed, options = {}) {
+  if (!parsed?.limits?.length) return none("claude", { source: "claude-oauth-usage", ...options });
   const limits = parsed.limits.map((l) => limit(l.kind, l.percent, l.resetsAt, l.scope ?? null));
   return {
-    ...snapshot("anthropic", limits, {
-      source: "anthropic-oauth-usage",
+    ...snapshot("claude", limits, {
+      source: "claude-oauth-usage",
       provenance: options.provenance || "live",
       asOf: options.asOf,
       ...(options.reason ? { reason: options.reason } : {}),
       ...(options.retryAfter != null ? { retryAfter: options.retryAfter } : {}),
     }),
-    provider: "anthropic",
+    provider: "claude",
     state: parsed.exhausted ? "exhausted" : "ok",
     limits,
     // The mark reads a NUMBER; `asOf` beside it is the ISO form of the same instant.
@@ -164,7 +167,7 @@ export function normalizeAntigravity(reading, options = {}) {
 
 // Codex's app-server sends `resetsAt` as Unix SECONDS. `new Date()` reads a
 // bare number as milliseconds, so a same-day reset printed as 1970-01-21 —
-// "Wed 21 Jan" beside Anthropic's same-day stamps. Strings are already
+// "Wed 21 Jan" beside Claude's same-day stamps. Strings are already
 // instants and pass through; 1e11 separates the two unit scales until year 5138.
 function toInstant(value) {
   if (typeof value !== "number" || !Number.isFinite(value)) return value ?? null;
@@ -265,9 +268,9 @@ const PROVIDER_NORMALIZERS = {
   cursor: (reading) => normalizeCursor(reading),
   antigravity: (reading) => normalizeAntigravity(reading),
   // Claude arrives in the canonical snapshot shape (claude-usage.mjs) and renders
-  // under the `anthropic` label the quota command has always printed. Its windows
+  // under the `claude` label. Its windows
   // are already limit-shaped; the unavailable bucket carries no percent and drops.
-  claude: (reading) => normalizeAnthropic(
+  claude: (reading) => normalizeClaude(
     {
       limits: (reading.buckets || []).filter((b) => typeof b?.percent === "number"),
       exhausted: reading.exhausted,
@@ -301,27 +304,27 @@ export function normalizeProviderUsage(provider, reading) {
   };
 }
 
-// Anthropic's cache is a TTL cache the CLI refills on demand, so an EXPIRED one
+// Claude's cache is a TTL cache the CLI refills on demand, so an EXPIRED one
 // is `unknown`, never bannered: the next `quota` call refreshes it unprompted
 // and a warning here would be noise the reader can do nothing about. Ollama is
 // the opposite — its credential is a browser cookie a human pastes in — which is
 // why only ollama's readings carry provenance and the /!\ banner. That
-// asymmetry is real; flattening it would either spam a warning Anthropic fixes
+// asymmetry is real; flattening it would either spam a warning Claude fixes
 // silently, or bury one only the operator can fix.
 // Single home for the quota-cache read — the legacy snapshot path, `quota` and
 // the claude adapter's cache-only branch all come here. Returns `{ parsed, asOf }`
 // for a fresh cache, null when absent, unreadable or past its TTL.
-export function readAnthropicCacheResult(cfg = {}, now = Date.now(), cachePath, env) {
+export function readClaudeCacheResult(cfg = {}, now = Date.now(), cachePath, env) {
   const reading = cachedUsageReading("claude", { cachePath, env, now: () => now, ttlMs: quotaTtlMs(cfg) });
   if (!reading?.limits?.length || reading.provenance === "stale") return null;
   return { parsed: reading, asOf: reading.fetchedAt };
 }
 
-function readAnthropicCache(cfg, now, cachePath, env) {
-  const fresh = readAnthropicCacheResult(cfg, now, cachePath, env);
-  if (!fresh) return none("anthropic");
+function readClaudeCache(cfg, now, cachePath, env) {
+  const fresh = readClaudeCacheResult(cfg, now, cachePath, env);
+  if (!fresh) return none("claude");
   const reading = fresh.parsed;
-  return normalizeAnthropic(reading, { source: "anthropic-oauth-cache", provenance: "cache", asOf: reading.fetchedAt });
+  return normalizeClaude(reading, { source: "claude-oauth-cache", provenance: "cache", asOf: reading.fetchedAt });
 }
 
 // Every provider, in one array, cache-only. With a registry, Claude reads through
@@ -347,7 +350,7 @@ export async function readCachedUsage(cfg = {}, { env = process.env, now = Date.
     }
     return out;
   }
-  const out = [readAnthropicCache(cfg, now, cachePath, env)];
+  const out = [readClaudeCache(cfg, now, cachePath, env)];
   const ollamaEnabled = cfg?.providers?.ollama?.cloud?.ollama?.enabled === true || cfg?.provider?.cloud?.ollama?.enabled === true;
   if (ollamaEnabled) {
     const { usageFromCache } = _ollama || (await import("./ollama-usage.mjs"));

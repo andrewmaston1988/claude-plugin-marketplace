@@ -4,7 +4,7 @@ import { deepEqual, equal, ok, throws } from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { parseOpenAiPricing, parseAnthropicPricing, parseGeminiPricing, resolveCardPrice, resolveRatePrice } from "../src/rate-card-parse.mjs";
+import { parseOpenAiPricing, parseClaudePricing, parseGeminiPricing, resolveCardPrice, resolveRatePrice } from "../src/rate-card-parse.mjs";
 import { CODEX_RATE_CARD_SEED, CLAUDE_RATE_CARD_SEED, ANTIGRAVITY_RATE_CARD_SEED } from "../src/rate-card.mjs";
 
 const fixture = (name) =>
@@ -13,7 +13,7 @@ const fixture = (name) =>
 // Saved slices of the two vendors' published pages. They are deliberately frozen:
 // what these pin is the PARSER, so a vendor changing a price must not move them.
 const openai = parseOpenAiPricing(fixture("openai-pricing.md"));
-const anthropic = parseAnthropicPricing(fixture("anthropic-pricing.md"));
+const claude = parseClaudePricing(fixture("claude-pricing.md"));
 
 test("openai: the short-context columns are read, and the qualifier is not part of the id", () => {
   // The figures are the short-context tier; every Standard row publishes a dearer
@@ -86,36 +86,36 @@ test("openai: a header without the output column throws naming it, never guesses
 test("a page with no matching table throws instead of parsing to nothing", () => {
   const page = "# Pricing\n\nSee our plans page.\n";
   throws(() => parseOpenAiPricing(page), /no openai price table found/);
-  throws(() => parseAnthropicPricing(page), /no anthropic price table found/);
+  throws(() => parseClaudePricing(page), /no claude price table found/);
 });
 
-test("anthropic: display names become api ids, footnotes and links are stripped", () => {
+test("claude: display names become api ids, footnotes and links are stripped", () => {
   // `$0.20 / MTok<sup>2</sup>` — the marker must not end up in the number.
-  deepEqual(anthropic["claude-opus-5-5"], { input: 4, cachedInput: 0.2, cacheWrite: 5, output: 20 });
+  deepEqual(claude["claude-opus-5-5"], { input: 4, cachedInput: 0.2, cacheWrite: 5, output: 20 });
   // `Claude Mythos 5.1 ([limited availability](...))` — a linked qualifier in the name cell.
-  deepEqual(anthropic["claude-mythos-5-1"], { input: 10, cachedInput: 0.25, cacheWrite: 12.5, output: 50 });
+  deepEqual(claude["claude-mythos-5-1"], { input: 10, cachedInput: 0.25, cacheWrite: 12.5, output: 50 });
   // The cache column is read, never derived: this row is 0.025x input, not the usual 0.1x.
-  equal(anthropic["claude-fable-5-1"].cachedInput, 0.25);
-  equal(anthropic["claude-fable-5"].cachedInput, 1);
+  equal(claude["claude-fable-5-1"].cachedInput, 0.25);
+  equal(claude["claude-fable-5"].cachedInput, 1);
 });
 
-test("anthropic: a family does not share one price", () => {
+test("claude: a family does not share one price", () => {
   // The defect this whole parse replaces: sonnet-4-6 was carried at sonnet-5's rate,
   // ranking it a third cheaper than it bills.
-  equal(anthropic["claude-sonnet-5"].input, 2);
-  equal(anthropic["claude-sonnet-4-6"].input, 3);
-  equal(anthropic["claude-opus-5-5"].input, 4);
-  equal(anthropic["claude-opus-5"].input, 5);
+  equal(claude["claude-sonnet-5"].input, 2);
+  equal(claude["claude-sonnet-4-6"].input, 3);
+  equal(claude["claude-opus-5-5"].input, 4);
+  equal(claude["claude-opus-5"].input, 5);
 });
 
-test("anthropic: columns are resolved by header, so a shuffled table reads correctly", () => {
+test("claude: columns are resolved by header, so a shuffled table reads correctly", () => {
   // Positional indexes would put output in input and the 1h write in cacheWrite.
   const page = [
     "| Model | Output tokens | Cache hits and refreshes | Base input tokens | 5m cache writes | 1h cache writes |",
     "| --- | --- | --- | --- | --- | --- |",
     "| Claude Sonnet 5 | $10.00 | $0.20 | $2.00 | $2.50 | $4.00 |",
   ].join("\n");
-  deepEqual(parseAnthropicPricing(page)["claude-sonnet-5"],
+  deepEqual(parseClaudePricing(page)["claude-sonnet-5"],
     { input: 2, cachedInput: 0.2, cacheWrite: 2.5, output: 10 });
 });
 
@@ -139,7 +139,7 @@ test("openai: a Modality or Category table is never read as a standard per-token
 });
 
 test("both parses are whole — every row has a usable, plausible price", () => {
-  for (const [label, parsed, min] of [["openai", openai, 25], ["anthropic", anthropic, 15]]) {
+  for (const [label, parsed, min] of [["openai", openai, 25], ["claude", claude, 15]]) {
     ok(Object.keys(parsed).length >= min, `RED: ${label} parsed only ${Object.keys(parsed).length} rows — the table shape moved`);
     for (const [id, p] of Object.entries(parsed)) {
       ok(id.length > 2 && !/[|$()]/.test(id), `RED: ${label} produced a junk id: ${JSON.stringify(id)}`);
@@ -169,7 +169,7 @@ test("the seeded rate cards match the published tables, row for row", () => {
   const gemini = parseGeminiPricing(fixture("gemini-pricing.md.txt"));
   for (const [card, parsed] of [
     [CODEX_RATE_CARD_SEED, openai],
-    [CLAUDE_RATE_CARD_SEED, anthropic],
+    [CLAUDE_RATE_CARD_SEED, claude],
     [ANTIGRAVITY_RATE_CARD_SEED, gemini],
   ]) {
     for (const [model, priced] of Object.entries(card.prices)) {

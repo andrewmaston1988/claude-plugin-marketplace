@@ -57,12 +57,12 @@ test("loadCorpus drops costUsd from non-Claude (:cloud) rows — subscription do
       // a :cloud leaf's costUsd is the CLI's own price table applied to tokens —
       // there is no token->$ mapping for a subscription/GPU provider, so it is fiction
       { id: "cloud", state: "ok", model: "glm-5.2:cloud", tokens: tok(500), costUsd: 108.89 },
-      { id: "anthropic", state: "ok", model: "haiku", tokens: tok(300), costUsd: 0.5 },
+      { id: "claude", state: "ok", model: "haiku", tokens: tok(300), costUsd: 0.5 },
     ]);
     const corpus = loadCorpus(root);
     deepEqual(corpus.tokens.get("glm-5.2:cloud"), [500]);   // tokens are real for every model
     equal(corpus.costUsd.get("glm-5.2:cloud"), undefined);  // fabricated dollars never enter the corpus
-    deepEqual(corpus.costUsd.get("haiku"), [0.5]);          // a real Anthropic-billed row's cost is kept
+    deepEqual(corpus.costUsd.get("haiku"), [0.5]);          // a real Claude-billed row's cost is kept
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

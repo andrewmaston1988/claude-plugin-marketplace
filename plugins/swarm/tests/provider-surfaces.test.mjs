@@ -241,7 +241,7 @@ test("CLI roster hides disabled/denylisted cached providers", async () => {
   }
 });
 
-// scripts/swarm.mjs's walk skipped `claude` by id — Anthropic was read outside
+// scripts/swarm.mjs's walk skipped `claude` by id — Claude was read outside
 // the registry, and the walk could never carry its reading. A distinctive
 // window from a claude adapter is the marker: the skip dropped the adapter and
 // no such row could exist.
@@ -268,7 +268,7 @@ test("readProviderUsage walks a claude adapter's reading like any provider's", a
       registry: createProviderRegistry([claude]),
       env: { SWARM_HOME: home },
     });
-    ok(usages.some((r) => r.provider === "anthropic" && r.limits.some((l) => l.kind === "probe-marker")), JSON.stringify(usages));
+    ok(usages.some((r) => r.provider === "claude" && r.limits.some((l) => l.kind === "probe-marker")), JSON.stringify(usages));
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

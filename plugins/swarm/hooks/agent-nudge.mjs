@@ -13,7 +13,7 @@
 // any machine.
 //
 // A pinned `model` always passes, standing mode included — a deliberate single leaf on
-// Anthropic is a legitimate shape, and the budget is spent only on real defects.
+// Claude is a legitimate shape, and the budget is spent only on real defects.
 //
 // Two strengths:
 //   standing mode (swarm.always) -> HARD BLOCK, every unpinned call, no budget.
@@ -58,16 +58,16 @@ export function nudgeReason(toolInput, strength = 'nudge') {
   if (strength === 'block') {
     return head
       + `Standing mode (swarm.always) is ON, so this is a hard block, not a speed bump — an unpinned `
-      + `Agent call will not pass. Re-send with \`model\` pinned if one Anthropic leaf is genuinely the `
+      + `Agent call will not pass. Re-send with \`model\` pinned if one Claude leaf is genuinely the `
       + `right shape; otherwise this is a swarm manifest — invoke the **swarm** skill.\n\n`
       + `(Disable this gate entirely with \`swarm.agentNudge: false\` in ~/.swarm/config.json.)`;
   }
 
   return head
-    + `While you are there, check the shape: is one Anthropic leaf actually right? 3+ independent `
+    + `While you are there, check the shape: is one Claude leaf actually right? 3+ independent `
     + `bounded leaves, alternative models, or work that should run outside this session is a swarm `
     + `manifest — invoke the **swarm** skill. \`Agent\` is for a single execution that must run on `
-    + `Anthropic.\n\n`
+    + `Claude.\n\n`
     + `Re-send with \`model\` pinned and this passes. Fires at most ${NUDGE_CAP}x per session.`;
 }
 

@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, rmSync, existsSync, readdirSync } from "nod
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
-  normalizeAnthropic, normalizeOllama, readCachedUsage, usageLines, notableLines,
+  normalizeClaude, normalizeOllama, readCachedUsage, usageLines, notableLines,
   normalizeCodex, codexUsageFromCache, writeCodexUsageCache,
 } from "../src/usage.mjs";
 import { createProviderRegistry, defaultProviderAdapters } from "../src/providers.mjs";
@@ -17,7 +17,7 @@ const LONDON = "Europe/London";
 // The path the module itself resolves, never a filename restated here.
 const claudeCache = (home) => usageCachePath("claude", { SWARM_HOME: home });
 
-const ANTHROPIC = {
+const CLAUDE = {
   limits: [
     { kind: "session", percent: 42, resetsAt: "2026-09-06T12:00:00Z", scope: null },
     { kind: "weekly_all", percent: 71, resetsAt: "2026-09-12T00:00:00Z", scope: null },
@@ -34,19 +34,19 @@ const OLLAMA_OK = {
 
 // ---- normalize: both providers arrive in ONE shape ------------------------
 
-test("normalizeAnthropic: G1 carries every limit window, scope included", () => {
-  const u = normalizeAnthropic(ANTHROPIC);
-  equal(u.provider, "anthropic");
+test("normalizeClaude: G1 carries every limit window, scope included", () => {
+  const u = normalizeClaude(CLAUDE);
+  equal(u.provider, "claude");
   equal(u.state, "ok");
   equal(u.limits.length, 3);
   equal(u.limits[2].scope, "Opus", "a per-model bucket keeps its scope");
 });
 
-test("normalizeAnthropic: G2 exhausted is the account verdict, not a per-limit one", () => {
-  equal(normalizeAnthropic({ ...ANTHROPIC, exhausted: true }).state, "exhausted");
+test("normalizeClaude: G2 exhausted is the account verdict, not a per-limit one", () => {
+  equal(normalizeClaude({ ...CLAUDE, exhausted: true }).state, "exhausted");
   // A scoped 100% alone must NOT read as exhausted — that conflation grounded
   // every Claude leaf whenever one premium model's bucket filled.
-  equal(normalizeAnthropic(ANTHROPIC).state, "ok");
+  equal(normalizeClaude(CLAUDE).state, "ok");
 });
 
 test("normalizeOllama: G3 session AND weekly both survive normalisation", () => {
@@ -79,8 +79,8 @@ test("Codex normalization preserves every rate-limit id and separates account us
   ok(u.asOf, "the normalized account reading carries an as-of timestamp");
 });
 
-test("normalizeOllama/Anthropic: G4 an unreadable provider is `unknown` with no limits", () => {
-  for (const u of [normalizeOllama({ state: "unknown" }), normalizeOllama(null), normalizeAnthropic(null), normalizeAnthropic({ limits: [] })]) {
+test("normalizeOllama/Claude: G4 an unreadable provider is `unknown` with no limits", () => {
+  for (const u of [normalizeOllama({ state: "unknown" }), normalizeOllama(null), normalizeClaude(null), normalizeClaude({ limits: [] })]) {
     equal(u.state, "unknown");
     deepEqual(u.limits, []);
   }
@@ -89,14 +89,14 @@ test("normalizeOllama/Anthropic: G4 an unreadable provider is `unknown` with no 
 // ---- the printed lines ----------------------------------------------------
 
 test("usageLines: G5 every provider prints the same shape, provider-named", () => {
-  const lines = usageLines([normalizeAnthropic(ANTHROPIC), normalizeOllama(OLLAMA_OK)], { timeZone: LONDON });
+  const lines = usageLines([normalizeClaude(CLAUDE), normalizeOllama(OLLAMA_OK)], { timeZone: LONDON });
   ok(lines.includes("claude session: 42% — resets Sun 6 Sep, 13:00"), lines.join("\n"));
   ok(lines.includes("ollama weekly: 83.8% — resets Sat 12 Sep, 09:00"), lines.join("\n"));
   ok(lines.some((l) => l.startsWith("claude weekly (Opus):")), lines.join("\n"));
 });
 
 test("notableLines: G6 a healthy provider says NOTHING", () => {
-  deepEqual(notableLines([normalizeAnthropic(ANTHROPIC), normalizeOllama(OLLAMA_OK)]), []);
+  deepEqual(notableLines([normalizeClaude(CLAUDE), normalizeOllama(OLLAMA_OK)]), []);
 });
 
 test("notableLines: G7 exhaustion and a full session bar each get one line", () => {
@@ -108,9 +108,9 @@ test("notableLines: G7 exhaustion and a full session bar each get one line", () 
   ok(session[0].startsWith("ollama: session limit reached"), session[0]);
 });
 
-test("notableLines: G8 anthropic exhaustion is reported the same way as a cloud provider's", () => {
-  const lines = notableLines([normalizeAnthropic({ ...ANTHROPIC, exhausted: true })]);
-  ok(lines[0].startsWith("anthropic: weekly allowance exhausted"), lines[0]);
+test("notableLines: G8 claude exhaustion is reported the same way as a cloud provider's", () => {
+  const lines = notableLines([normalizeClaude({ ...CLAUDE, exhausted: true })]);
+  ok(lines[0].startsWith("claude: weekly allowance exhausted"), lines[0]);
 });
 
 test("notableLines: G8b an exhausted run names the limit that is actually spent", () => {
@@ -141,13 +141,13 @@ test("notableLines: G8b an exhausted run names the limit that is actually spent"
   }], { timeZone: LONDON });
   equal(other[0], "codex: codex limit exhausted, resets Sun 6 Sep, 13:00");
 
-  // Anthropic's account week is `weekly_all` — the kind the normaliser emits —
+  // Claude's account week is `weekly_all` — the kind the normaliser emits —
   // so it is the week that is gone, with the week's own reset.
-  const week = notableLines([normalizeAnthropic({
+  const week = notableLines([normalizeClaude({
     limits: [{ kind: "weekly_all", percent: 100, resetsAt: "2026-09-12T00:00:00Z", scope: null }],
     exhausted: true,
   })], { timeZone: LONDON });
-  equal(week[0], "anthropic: weekly allowance exhausted, resets Sat 12 Sep, 01:00");
+  equal(week[0], "claude: weekly allowance exhausted, resets Sat 12 Sep, 01:00");
 });
 
 // ---- readCachedUsage: the only function that touches disk -----------------
@@ -166,16 +166,16 @@ async function withHome(fn) {
 const NOW = 2_000_000_000_000;
 const stubOllama = (reading) => ({ usageFromCache: () => reading });
 
-test("readCachedUsage: G9 a fresh anthropic cache is read; an EXPIRED one is unknown, never stale", async () => {
+test("readCachedUsage: G9 a fresh claude cache is read; an EXPIRED one is unknown, never stale", async () => {
   await withHome(async (home) => {
     const cachePath = claudeCache(home);
-    writeFileSync(cachePath, JSON.stringify({ fetchedAt: NOW - 1000, result: ANTHROPIC }));
+    writeFileSync(cachePath, JSON.stringify({ fetchedAt: NOW - 1000, result: CLAUDE }));
     const fresh = await readCachedUsage({}, { now: NOW, cachePath });
     equal(fresh[0].state, "ok");
 
     // Past the 300s TTL. The CLI refetches unprompted, so a warning here would
     // be noise — `unknown`, and notableLines stays silent about it.
-    writeFileSync(cachePath, JSON.stringify({ fetchedAt: NOW - 400_000, result: ANTHROPIC }));
+    writeFileSync(cachePath, JSON.stringify({ fetchedAt: NOW - 400_000, result: CLAUDE }));
     const expired = await readCachedUsage({}, { now: NOW, cachePath });
     equal(expired[0].state, "unknown");
     deepEqual(notableLines(expired), []);
@@ -186,11 +186,11 @@ test("readCachedUsage: G10 ollama appears only when enabled", async () => {
   await withHome(async (home) => {
     const cachePath = claudeCache(home);
     const off = await readCachedUsage({}, { now: NOW, cachePath, _ollama: stubOllama(OLLAMA_OK) });
-    deepEqual(off.map((u) => u.provider), ["anthropic"]);
+    deepEqual(off.map((u) => u.provider), ["claude"]);
 
     const cfg = { provider: { cloud: { ollama: { enabled: true } } } };
     const on = await readCachedUsage(cfg, { now: NOW, cachePath, _ollama: stubOllama(OLLAMA_OK) });
-    deepEqual(on.map((u) => u.provider), ["anthropic", "ollama"]);
+    deepEqual(on.map((u) => u.provider), ["claude", "ollama"]);
   });
 });
 
@@ -205,7 +205,7 @@ test("readCachedUsage accepts canonical Ollama config and an injected Codex snap
     }) };
     const cfg = { providers: { codex: { enabled: true }, ollama: { cloud: { ollama: { enabled: false } } } } };
     const out = await readCachedUsage(cfg, { now: NOW, cachePath: claudeCache(home), _codex: codex });
-    deepEqual(out.map((u) => u.provider), ["anthropic", "codex"]);
+    deepEqual(out.map((u) => u.provider), ["claude", "codex"]);
     equal(out[1].limits[0].percent, 10);
   });
 });
@@ -307,10 +307,10 @@ test("usageLines: a bucket that restates the provider collapses — kind prefix 
   equal(bare[0], "codex: 4% — resets Sun 20 Sep, 17:00");
 
   // Not naming luck: any provider's row collapses the same way.
-  const generic = [{ provider: "anthropic", limits: [{ kind: "anthropic weekly_all", percent: 25, resetsAt: "2026-09-20T16:00:00Z", scope: "anthropic" }] }];
+  const generic = [{ provider: "claude", limits: [{ kind: "claude weekly_all", percent: 25, resetsAt: "2026-09-20T16:00:00Z", scope: "claude" }] }];
   equal(usageLines(generic, { timeZone: LONDON })[0], "claude weekly_all: 25% — resets Sun 20 Sep, 17:00");
   // A scope that is NOT the provider is real information and stays.
-  const scoped = [{ provider: "anthropic", limits: [{ kind: "weekly_scoped", percent: 2, resetsAt: null, scope: "Fable" }] }];
+  const scoped = [{ provider: "claude", limits: [{ kind: "weekly_scoped", percent: 2, resetsAt: null, scope: "Fable" }] }];
   equal(usageLines(scoped, { timeZone: LONDON })[0], "claude weekly_scoped (Fable): 2%");
 });
 
@@ -349,11 +349,11 @@ test("normalizeCodex: a Codex resetsAt in Unix seconds is the instant it names, 
   equal(iso.limits[0].resetsAt, "2026-09-20T16:00:00Z");
 });
 
-// Defect 4 — `swarm usage --provider codex` printed the Anthropic rows anyway.
-// Anthropic reads through the registry walk now, so the flag's filter covers it
+// Defect 4 — `swarm usage --provider codex` printed the Claude rows anyway.
+// Claude reads through the registry walk now, so the flag's filter covers it
 // like every provider: the claude adapter below is in the walked registry, and
 // still must not print under --provider codex.
-test("cmdUsage: --provider selects one provider — the Anthropic row is filtered too", async () => {
+test("cmdUsage: --provider selects one provider — the Claude row is filtered too", async () => {
   const codex = {
     id: "codex",
     runnerId: "codex",
@@ -379,7 +379,7 @@ test("cmdUsage: --provider selects one provider — the Anthropic row is filtere
   ok(only.lines.some((l) => l.startsWith("codex: ")), only.lines.join(" | "));
   equal(only.code, 0);
 
-  // `claude` is the registry id for the Anthropic reading, so it selects it.
+  // `claude` is the registry id for the Claude reading, so it selects it.
   const claude = await read(["--provider", "claude"]);
   ok(claude.lines.every((l) => l.startsWith("claude")), `--provider claude printed another provider: ${claude.lines.join(" | ")}`);
   ok(claude.lines.some((l) => l.startsWith("claude probe-marker")), claude.lines.join(" | "));
@@ -435,18 +435,18 @@ function claudeProbeAdapter() {
   };
 }
 
-test("readCachedUsage: a claude adapter's reading joins the registry walk under the anthropic label", async () => {
+test("readCachedUsage: a claude adapter's reading joins the registry walk under the claude label", async () => {
   const registry = createProviderRegistry([claudeProbeAdapter()]);
   const out = await readCachedUsage({ providers: { claude: { enabled: true } } }, {
     now: NOW, env: { SWARM_HOME: WALK_HOME }, providerRegistry: registry,
   });
-  const row = out.find((r) => r.provider === "anthropic" && r.limits.some((l) => l.kind === "probe-marker"));
+  const row = out.find((r) => r.provider === "claude" && r.limits.some((l) => l.kind === "probe-marker"));
   ok(row, `the walk must carry the claude adapter's reading: ${JSON.stringify(out)}`);
   equal(row.state, "ok");
 });
 
-// The `quota` subcommand's Anthropic reading comes from the same walk — the
-// separately-fetched Anthropic block and its `--provider` re-check are gone.
+// The `quota` subcommand's Claude reading comes from the same walk — the
+// separately-fetched Claude block and its `--provider` re-check are gone.
 test("cmdUsage: a claude adapter's reading is walked, selected, and gates the exit code", async () => {
   const codex = {
     id: "codex",
@@ -476,7 +476,7 @@ test("cmdUsage: a claude adapter's reading is walked, selected, and gates the ex
   ok(claude.lines.some((l) => l.startsWith("claude probe-marker")), claude.lines.join(" | "));
   ok(claude.lines.every((l) => !l.startsWith("codex")), `the flag must filter codex: ${claude.lines.join(" | ")}`);
 
-  // `anthropic` selects the same reading by its display name.
+  // `anthropic` is the legacy input alias; it selects the same reading.
   const alias = await read(["--provider", "anthropic"]);
   ok(alias.lines.some((l) => l.startsWith("claude probe-marker")), alias.lines.join(" | "));
 });
@@ -531,10 +531,10 @@ test("cmdUsage: the quotaCheck seam reaches the claude adapter and exhaustion ex
     });
     return { lines, code };
   };
-  const okRead = await read(async () => ({ ...ANTHROPIC, source: "endpoint" }));
+  const okRead = await read(async () => ({ ...CLAUDE, source: "endpoint" }));
   ok(okRead.lines.some((l) => l.startsWith("claude session")), `the injected reading must print: ${okRead.lines.join(" | ")}`);
   equal(okRead.code, 0);
-  const done = await read(async () => ({ ...ANTHROPIC, source: "endpoint", exhausted: true }));
-  equal(done.code, 1, "an exhausted Anthropic reading must ground the command");
+  const done = await read(async () => ({ ...CLAUDE, source: "endpoint", exhausted: true }));
+  equal(done.code, 1, "an exhausted Claude reading must ground the command");
 });
 

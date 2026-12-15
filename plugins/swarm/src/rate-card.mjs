@@ -15,7 +15,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSyn
 import { dirname, join } from "node:path";
 import { swarmHome } from "./config.mjs";
 import { provenanceBanner } from "./usage.mjs";
-import { parseAnthropicPricing, parseGeminiPricing, parseOpenAiPricing, resolveCardPrice, resolveRatePrice } from "./rate-card-parse.mjs";
+import { parseClaudePricing, parseGeminiPricing, parseOpenAiPricing, resolveCardPrice, resolveRatePrice } from "./rate-card-parse.mjs";
 
 const HOUR_MS = 3600e3;
 
@@ -65,7 +65,7 @@ export const CLAUDE_RATE_CARD_SEED = {
   provider: "claude",
   baseModel: "claude-sonnet-5",
   unit: "published-price-relative",
-  source: "anthropic-rate-card",
+  source: "claude-rate-card",
   asOf: "2026-09-23", // No published expiry: the 12h window is the whole rule.
   prices: {
     "claude-haiku-4-5-20251001": { input: 1, cachedInput: 0.1, cacheWrite: 1.25, output: 5 },
@@ -103,7 +103,7 @@ export const ANTIGRAVITY_RATE_CARD_SEED = {
 // the card is called.
 export const RATE_CARD_SOURCES = [
   { provider: "codex", url: "https://developers.openai.com/api/docs/pricing.md", parse: parseOpenAiPricing, seed: CODEX_RATE_CARD_SEED },
-  { provider: "claude", url: "https://platform.claude.com/docs/en/about-claude/pricing.md", parse: parseAnthropicPricing, seed: CLAUDE_RATE_CARD_SEED },
+  { provider: "claude", url: "https://platform.claude.com/docs/en/about-claude/pricing.md", parse: parseClaudePricing, seed: CLAUDE_RATE_CARD_SEED },
   { provider: "antigravity", url: "https://ai.google.dev/gemini-api/docs/pricing.md.txt", parse: parseGeminiPricing, seed: ANTIGRAVITY_RATE_CARD_SEED },
 ];
 

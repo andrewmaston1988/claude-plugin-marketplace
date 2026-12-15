@@ -18,7 +18,7 @@ function verifierProfile(task, allowed) {
 
 // The Claude CLI invocation, shared by every provider that dispatches through it.
 // `--max-budget-usd` is NEVER added: proxied dispatch costs $0 but Claude Code
-// would meter Anthropic pricing on tokens and trip the ceiling mid-task.
+// would meter Claude pricing on tokens and trip the ceiling mid-task.
 // `oneMillionEnv` is the provider's call, not an id test: only `claude` sets it.
 // Reads the leaf plugin dir from `env`.
 export function claudeCliArgs(task, prompt, cfg, { oneMillionEnv = false, env = {} } = {}) {

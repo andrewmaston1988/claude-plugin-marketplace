@@ -236,7 +236,7 @@ test("classifyFailure: an ollama meter 429 is quota, not rate-limited", () => {
 });
 
 test("classifyFailure: ollama detection survives an overridden quotaPatterns", () => {
-  // quotaPatterns is the Anthropic-tunable list. A user who narrows it for their own
+  // quotaPatterns is the Claude-tunable list. A user who narrows it for their own
   // account must not silently lose provider detection — which is also what reaches an
   // install whose config.json already holds the old four patterns, since `config init`
   // never overwrites a value that is already set.

@@ -364,13 +364,13 @@ run reads the reset time.
 
 - The first leaf to hit its provider's limit marks every leaf still waiting in that same
   scope as `quota`, ahead of time, unless the leaf has a fallback. This works for any
-  provider (Anthropic, Ollama, Codex, Cursor). On Claude, it applies only to the model family the
+  provider (Claude, Ollama, Codex, Cursor). On Claude, it applies only to the model family the
   transcript names.
 - A provider's limit message counts only on that provider's own leaves, so a leaf that
   quotes another provider's message cannot mark the others.
 - Running again after the reset skips `ok` work.
 
-**Quota preflight.** When a run has Claude leaves, the engine checks Anthropic's usage
+**Quota preflight.** When a run has Claude leaves, the engine checks Claude's usage
 endpoint first. The check is free, uses your local credentials, and is cached for
 `quotaCacheSecs`.
 
@@ -400,7 +400,7 @@ usage preflight, Codex and Antigravity included.
 
 ### Usage and quota readings
 
-`swarm quota` reports Anthropic's usage, the stored Ollama cloud reading, and a stored Codex
+`swarm quota` reports Claude's usage, the stored Ollama cloud reading, and a stored Codex
 row when Codex is enabled. It does not start Codex to refresh that row. Use `swarm usage`
 (`[--provider X]`) for live readings from every enabled provider:
 
@@ -413,10 +413,10 @@ codex session: 24% — resets Sun 6 Sep, 19:00
 codex weekly: 58% — resets Fri 11 Sep, 09:00
 ```
 
-`quota` fetches Anthropic's reading live. It reads Ollama's from the stored copy, because
+`quota` fetches Claude's reading live. It reads Ollama's from the stored copy, because
 that reading needs a cookie a person must supply and `quota` must not stall waiting for one.
 It reads Codex's from the stored copy too. `usage` asks each enabled provider for a live
-reading. Exit code 1 means **Anthropic** specifically is exhausted, on a live reading or one
+reading. Exit code 1 means **Claude** specifically is exhausted, on a live reading or one
 still within its cache time. A stale reading (the last good one, past its cache time because
 a refresh failed or the endpoint said to wait) is marked `stale · read …`, warns, and exits
 0.

@@ -75,7 +75,7 @@ function codexUsage(usage) {
   const source = usage && typeof usage === "object" ? usage : {};
   const cacheRead = numberOrZero(source.cached_input_tokens ?? source.cache_read_input_tokens ?? source.cacheRead);
   return {
-    // OpenAI counts cached input INSIDE input_tokens; Anthropic reports it beside.
+    // OpenAI counts cached input INSIDE input_tokens; Claude reports it beside.
     // Subtract so `input` is uncached on both. Clamp: cached > input is malformed.
     input: Math.max(0, numberOrZero(source.input_tokens ?? source.inputTokens ?? source.input) - cacheRead),
     output: numberOrZero(source.output_tokens ?? source.outputTokens ?? source.output),

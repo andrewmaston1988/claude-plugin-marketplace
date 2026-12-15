@@ -94,7 +94,7 @@ test("tokens: line prints no — headline for a run whose usage is all cache rea
 
 test("estate totals exclude cacheRead", () => {
   const run = {
-    tasks: [{ id: "a", provider: "anthropic", tokens: CLAUDE_SHAPED }],
+    tasks: [{ id: "a", provider: "claude", tokens: CLAUDE_SHAPED }],
     totals: { byState: {} }, waves: [], startedMs: NOW,
   };
   const rows = buildSnapshot("/nonexistent", new Map(), {
@@ -102,5 +102,5 @@ test("estate totals exclude cacheRead", () => {
     _readRun: () => run,
   }).rows;
   equal(rows[0].tokens, 1_500);
-  equal(rows[0].providerTokens.anthropic, 1_500);
+  equal(rows[0].providerTokens.claude, 1_500);
 });

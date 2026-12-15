@@ -2,7 +2,7 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { equal } from "node:assert/strict";
-import { normalizeAnthropic, normalizeCodex, notableLines } from "../src/usage.mjs";
+import { normalizeClaude, normalizeCodex, notableLines } from "../src/usage.mjs";
 
 const UTC = "UTC";
 
@@ -10,14 +10,14 @@ const UTC = "UTC";
 // session does, and it resets sooner. Picking the weekly first printed "weekly
 // allowance exhausted" for a leaf the account session was actually holding.
 test("notableLines: an account-wide session outranks a model-scoped weekly when both are spent", () => {
-  const lines = notableLines([normalizeAnthropic({
+  const lines = notableLines([normalizeClaude({
     limits: [
       { kind: "session", percent: 100, resetsAt: "2026-12-14T20:00:00Z", scope: null },
       { kind: "weekly_scoped", percent: 100, resetsAt: "2026-12-20T00:00:00Z", scope: "Fable" },
     ],
     exhausted: true,
   })], { timeZone: UTC });
-  equal(lines[0], "anthropic: session limit exhausted, resets Mon 14 Dec, 20:00");
+  equal(lines[0], "claude: session limit exhausted, resets Mon 14 Dec, 20:00");
 });
 
 // A window that is not one of the named ones is known only by its length. The

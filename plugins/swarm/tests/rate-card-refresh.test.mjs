@@ -23,7 +23,7 @@ const storePath = () => join(mkdtempSync(join(tmpdir(), "swarm-rc-")), "rate-car
 // entirely offline: the network is the one thing a test must never need.
 const servePages = () => async (url) => ({
   ok: true,
-  text: async () => fixture(url.includes("openai") ? "openai-pricing.md" : url.includes("google") ? "gemini-pricing.md.txt" : "anthropic-pricing.md"),
+  text: async () => fixture(url.includes("openai") ? "openai-pricing.md" : url.includes("google") ? "gemini-pricing.md.txt" : "claude-pricing.md"),
 });
 
 // The openai page as usual, claude's behind it down — codex is read first.
@@ -36,7 +36,7 @@ const halfDown = () => {
 // vendor-side table reshuffle leaves behind.
 const baseLess = (url) => url.includes("openai") ? fixture("openai-pricing.md")
   : url.includes("google") ? fixture("gemini-pricing.md.txt")
-  : fixture("anthropic-pricing.md").split("\n").filter((line) => !/^\|\s*Claude Sonnet 5\s*\|/.test(line)).join("\n");
+  : fixture("claude-pricing.md").split("\n").filter((line) => !/^\|\s*Claude Sonnet 5\s*\|/.test(line)).join("\n");
 
 test("refresh: both tables are fetched, parsed and banked", async () => {
   const path = storePath();
@@ -432,7 +432,7 @@ test("refreshPrices --dry-run: a throwing parser names the provider, continues, 
     enabled: ALL, path: storePath(), dryRun: true,
     out: (line) => out.push(line), err: (line) => err.push(line),
     _fetch: async (url) => ({ ok: true, text: async () =>
-      (url.includes("openai") ? "# Pricing\n\nSee our plans page.\n" : fixture("anthropic-pricing.md")) }),
+      (url.includes("openai") ? "# Pricing\n\nSee our plans page.\n" : fixture("claude-pricing.md")) }),
   });
   equal(code, 1, "RED: a vendor the parser refused to read must fail the run");
   ok(err.some((line) => /^codex: .*no openai price table found/.test(line)), `RED: the failure did not name the provider: ${JSON.stringify(err)}`);

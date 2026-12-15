@@ -406,7 +406,7 @@ test("Codex runner parser registry exposes both provider factories", () => {
 
 // "Every preflight when the provider is enabled": the probe reports the account's
 // own answer, so it reads usage with no opt-in and spawns the app-server exactly as
-// the Claude preflight reads Anthropic's quota. A reading that never arrived is a
+// the Claude preflight reads Claude's quota. A reading that never arrived is a
 // refusal, not a pass — nothing else here would notice a logged-out Codex.
 test("Codex preflight reads usage unasked, and refuses only a spent account", async (t) => {
   const adapter = createCodexProviderAdapter();

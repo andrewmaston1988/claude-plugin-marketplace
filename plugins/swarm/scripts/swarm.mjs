@@ -183,18 +183,18 @@ async function cmdUsage(rest = [], {
   quotaCheck,
   write = out,
 } = {}) {
-  const { usageLines, notableLines } = await import("../src/usage.mjs");
-  // `claude` is the registry id for the reading this command prints as
-  // `anthropic`, so either name selects it.
+  const { usageLines, notableLines, normalizeLegacyName } = await import("../src/usage.mjs");
+  // `claude` is the registry id for the reading this command prints; `anthropic`
+  // is a documented legacy input alias, so either name selects it.
   const selected = getFlag("provider", rest);
-  const provider = selected === "anthropic" ? "claude" : selected;
+  const provider = normalizeLegacyName(selected);
   // The refresh command: `--provider` ignores the cache's age.
   const providerReading = await readProviderUsage(cfg, { registry, env, fetchImpl, live: true, force: true, quotaCheck, ...(provider ? { provider } : {}) });
   const usages = providerReading.usages;
   for (const [provider, message] of Object.entries(providerReading.errors)) write(`${provider}: unavailable (${message})`);
   for (const line of usageLines(usages)) write(line);
   for (const line of notableLines(usages)) write(line);
-  return usages.some((u) => u.provider === "anthropic" && u.state === "exhausted" && u.provenance !== "stale") ? 1 : 0;
+  return usages.some((u) => u.provider === "claude" && u.state === "exhausted" && u.provenance !== "stale") ? 1 : 0;
 }
 
 async function cmdCursorUsage(rest = [], { env = process.env, fetchImpl = globalThis.fetch, write = out } = {}) {

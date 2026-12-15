@@ -255,7 +255,7 @@ the terminal keeps its plain `$` bands.
 
 Ollama's prices are *measured* from its weekly meter. Codex's, Claude's and Antigravity's
 (Gemini API) are *published*, and swarm reads them from the vendors' own pricing pages
-instead of having someone copy numbers by hand. OpenAI and Anthropic serve markdown at
+instead of having someone copy numbers by hand. OpenAI and Claude publish markdown at
 `<page URL>.md`, and Google serves Markdoc at `ai.google.dev/gemini-api/docs/pricing.md.txt`,
 so a refresh is just reading a table.
 

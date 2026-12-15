@@ -153,7 +153,7 @@ test("holdNote names the refusal, the hold's end and that there is nothing to fi
 
 test("the stale banner reports the hold in place of the refresh line", async () => {
   const { provenanceBanner } = await import("../src/usage.mjs");
-  const held = { provider: "anthropic", provenance: "stale", reason: "HTTP 429", retryAfter: HOLD_UNTIL, fetchedAt: READ_AT };
+  const held = { provider: "claude", provenance: "stale", reason: "HTTP 429", retryAfter: HOLD_UNTIL, fetchedAt: READ_AT };
   const lines = provenanceBanner(held, { now: NOW });
   ok(lines.some((l) => l.includes("HTTP 429") && l.includes("nothing to fix")), lines.join("\n"));
   ok(!lines.some((l) => l.includes("Refresh:")), `a refresh cannot work under the hold: ${lines.join("\n")}`);
@@ -216,7 +216,7 @@ test("preflight: the same 100% reading inside the TTL still refuses", async () =
       config: {}, env: { SWARM_HOME: home }, now: () => NOW, io: { stdout: () => {} },
       fetch: async () => { throw new Error("a fresh reading is not re-fetched"); },
       tasks: [{ id: "a", model: "claude-opus-5" }],
-    }), /Anthropic usage exhausted/);
+    }), /Claude usage exhausted/);
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
@@ -228,7 +228,7 @@ test("preflight: a fresh Sonnet-scoped 100% reading still refuses that model", a
       config: {}, env: { SWARM_HOME: home }, now: () => NOW, io: { stdout: () => {} },
       fetch: async () => { throw new Error("a fresh reading is not re-fetched"); },
       tasks: [{ id: "s", model: "claude-sonnet-5" }],
-    }), /Anthropic usage exhausted/);
+    }), /Claude usage exhausted/);
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
@@ -242,7 +242,7 @@ const staleClaudeAdapter = (provenance) => ({
   capabilities: {
     readUsage: async () => ({
       provider: "claude", buckets: [{ kind: "session", percent: 100, resetsAt: RESET }],
-      source: "anthropic-oauth-usage", provenance, exhausted: true, reason: "HTTP 429",
+      source: "claude-oauth-usage", provenance, exhausted: true, reason: "HTTP 429",
       asOf: new Date(READ_AT).toISOString(), retryAfter: Date.now() + 3600_000,
     }),
   },
@@ -305,7 +305,7 @@ test("swarm quota: a held 100% reading marks itself stale, says nothing to fix, 
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
-test("swarm usage: a stale exhausted Anthropic reading exits 0, a live one exits 1", async () => {
+test("swarm usage: a stale exhausted Claude reading exits 0, a live one exits 1", async () => {
   const { cmdUsage } = await import("../scripts/swarm.mjs");
   const stale = { limits: [{ kind: "session", percent: 100, resetsAt: RESET, scope: null }], exhausted: true, source: "stale", asOfMs: READ_AT, reason: "HTTP 429" };
   const live = { ...stale, source: "endpoint", asOfMs: NOW };

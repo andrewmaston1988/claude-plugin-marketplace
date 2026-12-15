@@ -32,7 +32,7 @@ const leaf = { id: "impl", prompt: "do the thing", output: "did the thing" };
 
 const lim = (kind, percent, over = {}) => ({ kind, percent, resetsAt: null, scope: null, window: null, ...over });
 const usage = { usages: [
-  { provider: "anthropic", state: "ok", provenance: "live", limits: [lim("session", 3), lim("weekly_all", 88)] },
+  { provider: "claude", state: "ok", provenance: "live", limits: [lim("session", 3), lim("weekly_all", 88)] },
   { provider: "ollama", state: "ok", provenance: "live", limits: [lim("session", 37.1), lim("weekly", 28.3)] },
 ], errors: {} };
 

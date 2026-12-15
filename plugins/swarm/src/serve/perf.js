@@ -329,7 +329,7 @@
     const { esc } = h;
     const LOW = 20, WARN = LOW * 2;
     const week = w !== "session";
-    // Named windows (anthropic weekly_all/weekly_scoped, ollama session/weekly) fit by
+    // Named windows (claude weekly_all/weekly_scoped, ollama session/weekly) fit by
     // kind; a window known only by its span (codex's odd lengths) is placed by it —
     // under a day is the session, a day or more the week.
     const SPAN = { m: 1, h: 60, d: 1440 };

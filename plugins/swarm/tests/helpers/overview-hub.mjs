@@ -12,7 +12,7 @@ export const RUNS = { ...listData(live("LIVE_A")), runs: [
   live("LIVE_A"), live("LIVE_B"), ...Array.from({ length: 6 }, (_, i) => finished("DONE_" + (i + 1), i + 1)),
 ] };
 export const USAGE = { usages: [
-  { provider: "anthropic", state: "ok", provenance: "live", limits: [{ kind: "weekly_all", percent: 12 }] },
+  { provider: "claude", state: "ok", provenance: "live", limits: [{ kind: "weekly_all", percent: 12 }] },
   { provider: "ollama", state: "ok", provenance: "live", limits: [{ kind: "weekly", percent: 30 }] },
 ], errors: { codex: "not read" } };
 export const point = (model, wtd, multiplier) => ({ model, wtd, multiplier, n: 8, onFrontier: true });

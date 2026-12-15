@@ -48,7 +48,7 @@ const lim = (kind, percent, over = {}) => ({ kind, percent, resetsAt: null, scop
 const usage = (provider, limits, over = {}) => ({ provider, state: "ok", provenance: "live", limits, ...over });
 const LIVE = {
   usages: [
-    usage("anthropic", [lim("session", 3), lim("weekly_all", 88), lim("weekly_scoped", 5, { scope: "Fable" })]),
+    usage("claude", [lim("session", 3), lim("weekly_all", 88), lim("weekly_scoped", 5, { scope: "Fable" })]),
     usage("ollama", [lim("session", 37.1), lim("weekly", 28.3)]),
     usage("codex", [lim("codex primary", 0, { window: "5h" }), lim("codex secondary", 100, { window: "7d", resetsAt: "2026-09-26T09:00:00" })], { state: "exhausted" }),
   ],
@@ -67,7 +67,7 @@ const pcards = (html) => html.match(/class="card upc[^"]*"/g) || [];
 // Operator, 2026-09-24: the hero is where the next run goes — the MOST left, not the least.
 test("the hero names the provider with the MOST left this session, as percent left", () => {
   const html = loadPerfViews().usageScreen(READABLE, H, "session");
-  assert.match(html, /MOST LEFT THIS SESSION[\s\S]*?ANTHROPIC/);
+  assert.match(html, /MOST LEFT THIS SESSION[\s\S]*?CLAUDE/);
   assert.match(html, /class="uhero[^"]*"[\s\S]*?<b>97%<\/b>/, "3% used is 97% left");
 });
 
@@ -75,30 +75,30 @@ test("Week reads the most-consumed unscoped weekly bucket", () => {
   const html = loadPerfViews().usageScreen(READABLE, H, "week");
   assert.match(html, /MOST LEFT THIS WEEK[\s\S]*?OLLAMA/);
   assert.match(html, /<b>72%<\/b>/, "ollama's plain weekly reads");
-  assert.match(html, /class="nm">(?:<svg[\s\S]*?<\/svg>)?anthropic<\/span><span class="val bad">12%/, "weekly_all at 88% used beats weekly_scoped at 5%");
+  assert.match(html, /class="nm">(?:<svg[\s\S]*?<\/svg>)?claude<\/span><span class="val bad">12%/, "weekly_all at 88% used beats weekly_scoped at 5%");
 });
 
 // Operator, 2026-09-24: alphabetical — the hero already carries the ranking.
 test("Week reads weekly_all instead of a more-consumed Fable weekly bucket", () => {
-  const data = { usages: [usage("anthropic", [
+  const data = { usages: [usage("claude", [
     lim("weekly_all", 38), lim("weekly_scoped", 67, { scope: "Fable" }),
   ])], errors: {} };
   const html = loadPerfViews().usageScreen(data, H, "week");
-  assert.match(html, /class="nm">(?:<svg[\s\S]*?<\/svg>)?anthropic<\/span><span class="val ok">62%/, "38% used account-wide is 62% left");
+  assert.match(html, /class="nm">(?:<svg[\s\S]*?<\/svg>)?claude<\/span><span class="val ok">62%/, "38% used account-wide is 62% left");
 });
 
 test("an exhausted account ignores a spent scoped weekly bucket", () => {
-  const data = { usages: [usage("anthropic", [
+  const data = { usages: [usage("claude", [
     lim("session", 100), lim("weekly_all", 38), lim("weekly_scoped", 100, { scope: "Fable" }),
   ], { state: "exhausted" })], errors: {} };
   const html = loadPerfViews().usageScreen(data, H, "week");
-  assert.match(html, /class="nm">(?:<svg[\s\S]*?<\/svg>)?anthropic<\/span><span class="val ok">62%/, "Fable exhaustion does not zero the account-wide week");
+  assert.match(html, /class="nm">(?:<svg[\s\S]*?<\/svg>)?claude<\/span><span class="val ok">62%/, "Fable exhaustion does not zero the account-wide week");
 });
 test("one card per provider in alphabetical order, each with its percent left and a bar", () => {
   const html = loadPerfViews().usageScreen(LIVE, H, "session");
   assert.equal(pcards(html).length, 3);
   const order = [...html.matchAll(/class="nm">([\s\S]*?)<\/span>/g)].map((m) => m[1].replace(/<svg[\s\S]*?<\/svg>\s*/, ""));
-  assert.deepEqual(order, ["anthropic", "codex", "ollama"]);
+  assert.deepEqual(order, ["claude", "codex", "ollama"]);
   assert.ok(html.includes("97%"));
 });
 
@@ -191,9 +191,9 @@ test("the hero names a provider that went unread", () => {
 
 // Operator 2026-09-24: "it should show the last value it is cached" … "And show e.g. [stale]" … "Chip".
 test("a held-over reading keeps its figure and carries a stale chip; a live one does not", () => {
-  const stale = { usages: [usage("anthropic", [lim("session", 40)], { provenance: "stale" }), READABLE.usages[1]], errors: {} };
+  const stale = { usages: [usage("claude", [lim("session", 40)], { provenance: "stale" }), READABLE.usages[1]], errors: {} };
   const html = loadPerfViews().usageScreen(stale, H, "session");
-  assert.match(html, /anthropic<span class="chip warn stale">stale<\/span>[\s\S]*?60%/);
+  assert.match(html, /claude<span class="chip warn stale">stale<\/span>[\s\S]*?60%/);
   assert.equal((html.match(/chip warn stale/g) || []).length, 1, "only the held-over provider is chipped");
 });
 
@@ -201,18 +201,18 @@ test("a held-over reading keeps its figure and carries a stale chip; a live one 
 test("the stale chip says how old the reading is, for any provider", () => {
   const ago = (min) => new Date(Date.now() - min * 60_000).toISOString();
   const data = { usages: [
-    usage("anthropic", [lim("session", 40)], { provenance: "stale", asOf: ago(86) }),
+    usage("claude", [lim("session", 40)], { provenance: "stale", asOf: ago(86) }),
     usage("ollama", [lim("session", 10)], { provenance: "stale", asOf: ago(12) }),
   ], errors: {} };
   const html = loadPerfViews().usageScreen(data, H, "session");
-  assert.match(html, /anthropic<span class="chip warn stale">stale · 1h 26m<\/span>/);
+  assert.match(html, /claude<span class="chip warn stale">stale · 1h 26m<\/span>/);
   assert.match(html, /ollama<span class="chip warn stale">stale · 12m<\/span>/);
 });
 
 test("Usage cards and the hero place a provider logo before its name", () => {
   const html = loadPerfViews().usageScreen(READABLE, H, "session");
-  assert.match(html, /class="uhero[\s\S]*?class="plogo"[\s\S]*?ANTHROPIC/);
-  assert.match(html, /class="nm"><svg[^>]*class="plogo"[\s\S]*?anthropic/);
+  assert.match(html, /class="uhero[\s\S]*?class="plogo"[\s\S]*?CLAUDE/);
+  assert.match(html, /class="nm"><svg[^>]*class="plogo"[\s\S]*?claude/);
 });
 
 test("Antigravity renders native 5h Session and weekly Week readings, and unknown on failure", () => {

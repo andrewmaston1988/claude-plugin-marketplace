@@ -17,7 +17,7 @@ export const USAGE = `usage: swarm.mjs <command>
   plugins set --off <a@m,b@m> [--repo <repo>=<plugins>]…   write the leaf plugin config: the off list plus the repos that turn one back on
   report <resultsDir>        render the run's digest.md/report.md → digest.html/report.html (self-contained, theme-aware; backfill for old runs)
   ask <resultsDir> <taskId> "<question>" [--model <m>]   resume a finished leaf's session with a follow-up
-  quota | usage              provider utilization per limit window (exit 1 when Anthropic is exhausted)
+  quota | usage              provider utilization per limit window (exit 1 when Claude is exhausted)
   ollama-usage [--cookie '<value>']   ollama.com :cloud weekly-allowance meter (exit 1 when exhausted)
   cursor-usage [--cookie '<value>']   save a Cursor Cookie header and read its account pool
   usage --provider cursor    Cursor account pool: % of the billing cycle, shared with the editor (account-wide); reads its cookie file, and an unreadable one prints unknown with a re-save line, never 0%
