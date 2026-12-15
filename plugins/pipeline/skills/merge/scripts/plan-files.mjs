@@ -5,7 +5,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync, readdir
 import { join, basename, relative, dirname, isAbsolute, sep } from "node:path";
 import { runGit, gitAddWithRetry, gitCommitWithRetry } from "./rebase.mjs";
 import { rowGet, rowsList, rowUpdate } from "../../../src/db/index.mjs";
-import { featureWorktreePath } from "../../../src/worktree-paths.mjs";
+import { branchLocal, featureWorktreePath } from "../../../src/worktree-paths.mjs";
 
 // ── Path helpers ───────────────────────────────────────────────────────────────
 
@@ -15,7 +15,7 @@ import { featureWorktreePath } from "../../../src/worktree-paths.mjs";
 export const KEEP_OPEN_MARKER = "[keep-open]";
 
 export function branchSlug(branch) {
-  return branch.startsWith("autonomous/") ? branch.slice("autonomous/".length) : branch;
+  return branchLocal(branch);
 }
 
 // Worktree the orchestrator created for the autonomous/<slug> branch. Internal

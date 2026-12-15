@@ -567,10 +567,10 @@ export function detectPortOccupant({ port, run = DEFAULT_RUNNER, platform = proc
   return result;
 }
 
-export function printDoctor(results) {
+export function printDoctor(results, write = (s) => process.stdout.write(s)) {
   for (const r of results) {
     const icon = r.ok ? "✓" : r.warn ? "⚠" : "✗";
-    process.stdout.write(`${icon} ${r.label}: ${r.detail}\n`);
+    write(`${icon} ${r.label}: ${r.detail}\n`);
   }
 }
 

@@ -126,7 +126,7 @@ export async function runWizard({ paths, log, opts = {} }) {
     hr();
     say("Step 1/11 — Environment check\n");
     const preResults = await runDoctor({ paths });
-    printDoctor(preResults);
+    printDoctor(preResults, (s) => say(s.replace(/\n$/, "")));
     const preFailed = preResults.filter(r => !r.ok && !r.warn);
     if (preFailed.length > 0) {
       const cont = nonInteractive
@@ -744,7 +744,7 @@ export async function runWizard({ paths, log, opts = {} }) {
     hr();
     say("Step 10/11 — Smoke test\n");
     const smokeResults = await runDoctor({ paths });
-    printDoctor(smokeResults);
+    printDoctor(smokeResults, (s) => say(s.replace(/\n$/, "")));
     const failed = smokeResults.filter(r => !r.ok && !r.warn);
 
     // Step 11 — launch hint

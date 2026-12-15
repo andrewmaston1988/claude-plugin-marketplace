@@ -1,13 +1,36 @@
 // Decides where a request runs: on this machine, or forwarded to the WSL service. Forwarding
 // itself lives in client.mjs.
 import { existsSync, readdirSync, statSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { wslSettings } from "../config.mjs";
 import { readEngineLock } from "../engine-lock.mjs";
 import { readManifestJson } from "../manifest.mjs";
+import { manifestCwd } from "../manifest-top.mjs";
 import { resolveRef } from "../registry.mjs";
 import { readWslRecord } from "../wsl-record.mjs";
 
 export const FORWARDED = new Set(["validate", "run", "ask", "prune", "wait", "models", "quota", "usage", "mcp", "plugins"]);
+
+// A child manifest runs inside its parent's run, so it may not pin a host, and one the route cannot
+// parse cannot be trusted to say where it runs. Both are refused here, naming the child, before
+// any request is sent.
+function checkChildManifests(raw, manifestPath, source, cwd) {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return;
+  const base = source === "path" ? manifestCwd(raw, cwd, []) : dirname(manifestPath);
+  const tasks = Array.isArray(raw.tasks) ? raw.tasks : [];
+  for (const task of tasks) {
+    if (typeof task?.manifest !== "string" || !task.manifest) continue;
+    const childPath = resolve(base, task.manifest);
+    let child;
+    try {
+      child = readManifestJson(childPath);
+    } catch (err) {
+      if (err instanceof SyntaxError) throw new Error(`child manifest ${childPath} is not valid JSON — ${err.message}`);
+      continue;
+    }
+    if (child?.host !== undefined) throw new Error(`child manifest ${childPath} may not set host — the parent owns the run`);
+  }
+}
 
 // Read silently: the `resolved:` line is printed once, by the command that runs.
 // A missing manifest gives null and the engine reports it; a malformed one throws
@@ -15,7 +38,7 @@ export const FORWARDED = new Set(["validate", "run", "ask", "prune", "wait", "mo
 export function readManifestHost(cmd, rest, cwd) {
   if (cmd !== "run" && cmd !== "validate") return null;
   if (!rest[0]) return null;
-  const path = resolveRef(rest[0], cwd, process.env).path;
+  const { path, source } = resolveRef(rest[0], cwd, process.env);
   let raw;
   try {
     raw = readManifestJson(path);
@@ -24,6 +47,7 @@ export function readManifestHost(cmd, rest, cwd) {
     if (err.code === "ENOENT") return null;
     throw err;
   }
+  checkChildManifests(raw, path, source, cwd);
   return raw?.host === "windows" || raw?.host === "wsl" ? raw.host : null;
 }
 

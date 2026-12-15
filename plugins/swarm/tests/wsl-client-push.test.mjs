@@ -1,0 +1,117 @@
+import "./helpers/isolate-home.mjs";
+import { test } from "node:test";
+import { equal, match } from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { TOKEN, cfgFor, fakeSpawn, root, writeToken } from "./helpers/wsl-client-fixture.mjs";
+import { forward } from "../src/wsl/client.mjs";
+import { startService } from "../src/wsl/service.mjs";
+
+function git(cwd, args) {
+  const r = spawnSync("git", args, { cwd, encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+}
+
+function makeRepo(dir, files = {}) {
+  mkdirSync(dir, { recursive: true });
+  git(dir, ["init", "-q"]);
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), content);
+  }
+  git(dir, ["add", "-A"]);
+  git(dir, ["commit", "-q", "--allow-empty", "-m", "init"]);
+  return dir;
+}
+
+function canon(dir) {
+  return realpathSync.native(dir).replace(/\\/g, "/");
+}
+
+function serve(execImpl) {
+  return startService({ port: 0, cloneRoot: root(), runsRoot: root(), readToken: () => TOKEN, version: "0.1.0", execImpl });
+}
+
+function close(server) {
+  return new Promise((resolve) => server.close(resolve));
+}
+
+test("a registration PUT that fails once on a dead socket is retried and the push succeeds", async () => {
+  const home = writeToken();
+  const dir = join(root(), "repo");
+  const repo = makeRepo(dir, { "sweep.json": JSON.stringify({ cwd: dir, tasks: [] }) + "\n" });
+  let seen;
+  const server = await serve(async (req) => {
+    seen = req;
+    return 0;
+  });
+  const previous = process.cwd();
+  process.chdir(dir);
+  const realFetch = globalThis.fetch;
+  let puts = 0;
+  const fetchImpl = (url, init) => {
+    if (init?.method === "PUT" && ++puts === 1) {
+      return Promise.reject(Object.assign(new Error("fetch failed"), { cause: { code: "UND_ERR_SOCKET" } }));
+    }
+    return realFetch(url, init);
+  };
+  try {
+    const { spawnImpl } = fakeSpawn();
+    const code = await forward("run", [join(repo, "sweep.json")], {
+      cfg: cfgFor(server.address().port),
+      env: { ...process.env, SWARM_HOME: home },
+      spawnImpl,
+      fetchImpl,
+      out: () => {},
+      err: () => {},
+      resolveManifestRef: (ref) => ({ path: ref, source: "path" }),
+      parseArgsFlag: () => undefined,
+    });
+    equal(code, 0);
+    equal(puts, 2);
+    equal(seen.repos.length, 1);
+    equal(seen.repos[0].logical, canon(repo));
+  } finally {
+    process.chdir(previous);
+    await close(server);
+  }
+});
+
+test("a push that fails twice prints the transport cause code", async () => {
+  const home = writeToken();
+  const dir = join(root(), "repo");
+  const repo = makeRepo(dir, { "sweep.json": JSON.stringify({ cwd: dir, tasks: [] }) + "\n" });
+  const server = await serve(async () => 0);
+  const previous = process.cwd();
+  process.chdir(dir);
+  const realFetch = globalThis.fetch;
+  let puts = 0;
+  const fetchImpl = (url, init) => {
+    if (init?.method === "PUT") {
+      puts += 1;
+      return Promise.reject(Object.assign(new Error("fetch failed"), { cause: { code: "UND_ERR_SOCKET" } }));
+    }
+    return realFetch(url, init);
+  };
+  const stderr = [];
+  try {
+    const { spawnImpl } = fakeSpawn();
+    const code = await forward("run", [join(repo, "sweep.json")], {
+      cfg: cfgFor(server.address().port),
+      env: { ...process.env, SWARM_HOME: home },
+      spawnImpl,
+      fetchImpl,
+      out: () => {},
+      err: (line) => stderr.push(line),
+      resolveManifestRef: (ref) => ({ path: ref, source: "path" }),
+      parseArgsFlag: () => undefined,
+    });
+    equal(code, 1);
+    match(stderr.join("\n"), /UND_ERR_SOCKET/);
+    equal(puts, 2);
+  } finally {
+    process.chdir(previous);
+    await close(server);
+  }
+});

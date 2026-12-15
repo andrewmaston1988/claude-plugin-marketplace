@@ -64,17 +64,26 @@ async function pushRepos(ref, args, cwd, { base, token, fetchImpl, remoteGit }) 
     const remote = cloneOrigin(dir);
     const repo = captureRepo(dir, index === 0 ? runId : runId + "-" + index);
     const url = gitRemoteUrl(base, remote.name);
-    const reply = await fetchImpl(url, {
-      method: "PUT",
-      headers: { authorization: "Bearer " + token, "content-type": "application/json" },
-      body: JSON.stringify({ logical: remote.logical }),
-    });
+    const reply = await registerRepo(url, token, remote, fetchImpl);
     if (!reply.ok) throw new Error(await refusalOf(reply));
     // The service receives Git objects only. The local pre-push hook may contact LFS or another remote.
     await remoteGit(["push", "--no-verify", "--no-follow-tags", "--recurse-submodules=no", url, repo.snapshot + ":" + repo.snapshot], { cwd: dir, token, url });
     repos.push({ ...repo, remote });
   }
   return repos;
+}
+
+async function registerRepo(url, token, remote, fetchImpl) {
+  const init = {
+    method: "PUT",
+    headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+    body: JSON.stringify({ logical: remote.logical }),
+  };
+  try {
+    return await fetchImpl(url, init);
+  } catch {
+    return fetchImpl(url, init);
+  }
 }
 
 // The default-branch tips of the repos a run used, read here on Windows and pushed into the
@@ -211,7 +220,8 @@ export async function forward(cmd, rest, opts = {}) {
   try {
     if (ref) repos = await pushRepos(ref, parseArgsFlag(rest), process.cwd(), { base, token, fetchImpl, remoteGit });
   } catch (error) {
-    err("swarm: could not push the WSL snapshot — " + error.message);
+    const cause = error.cause?.code;
+    err("swarm: could not push the WSL snapshot — " + error.message + (cause ? ` (${cause})` : ""));
     return 1;
   }
   // A prune can only prove a branch landed against a default branch its clones hold, so the
