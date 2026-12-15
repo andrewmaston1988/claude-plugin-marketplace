@@ -206,6 +206,7 @@ export function portedRuns({ home, toplevel, sessionId, base, branch, portingTre
     const blocked = blockers(rows).length > 0;
     const wsl = blocked && wslDir && wslRunAdmissible(rows, touched);
     if (blocked && !wsl) continue;
+    const namedCount = rows.filter((row) => row.branch && touched.includes(row.branch)).length;
     out.push({
       dir,
       name: basename(dir),
@@ -214,7 +215,7 @@ export function portedRuns({ home, toplevel, sessionId, base, branch, portingTre
       branch,
       portingTree,
       tasks: Array.isArray(built.summary?.tasks) ? built.summary.tasks : [],
-      ...(wsl && { wsl: true }),
+      ...(wsl && { wsl: true, namedCount }),
     });
   }
   return out;
@@ -222,7 +223,7 @@ export function portedRuns({ home, toplevel, sessionId, base, branch, portingTre
 
 // One line per run: what has landed, where, and the command that frees it from the
 // checkout whose HEAD proves it. An unfinished task is named, never a reason to hide it.
-export function portReason({ dir, name, rows, base, branch, portingTree, tasks, wsl = false }) {
+export function portReason({ dir, name, rows, base, branch, portingTree, tasks, wsl = false, namedCount }) {
   const n = rows.length;
   const unfinished = tasks.filter((task) => task?.state !== "ok").length;
   const resume = unfinished
@@ -231,8 +232,9 @@ export function portReason({ dir, name, rows, base, branch, portingTree, tasks, 
   const prune = `\`cd "${portingTree}" && node ${CLI} prune ${dir}\``;
   const at = `\`${branch}\`@\`${String(base).slice(0, 7)}\``;
   if (wsl) {
-    const verb = n === 1 ? "was" : "were";
-    return `swarm run \`${name}\` may be ported — its ${n} branch${n === 1 ? "" : "es"} ${verb} named by this session in a command; prune cannot prove a WSL lane from Windows. Confirm each lane landed in ${at}, then prune with: ${prune}${resume}`;
+    const count = namedCount ?? n;
+    const verb = count === 1 ? "was" : "were";
+    return `swarm run \`${name}\` may be ported — its ${count} branch${count === 1 ? "" : "es"} ${verb} named by this session in a command; prune cannot prove a WSL lane from Windows. Confirm each lane landed in ${at}, then prune with: ${prune}${resume}`;
   }
   return `swarm run \`${name}\` is ported — all ${n} branch${n === 1 ? "" : "es"} landed in ${at}, trees clean. Prune it now, while git can still prove it: ${prune}${resume}`;
 }
