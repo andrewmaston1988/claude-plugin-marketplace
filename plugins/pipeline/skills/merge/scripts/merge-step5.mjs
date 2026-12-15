@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 
-import { rowGet, rowUpdate } from "../../../src/db/index.mjs";
+import { rowAppendNoteMarker, rowUpdate } from "../../../src/db/rows.mjs";
 import {
   GitError,
   runGit,
@@ -98,15 +98,8 @@ export async function step5SquashMerge(db, project, projectRoot, branches, planF
   if (keepOpen) {
     for (const branch of branches) {
       const slug = branchSlug(branch);
-      const row = db && rowGet(db, project, slug);
-      if (!row) throw new Error(`Cannot keep ${slug} open: pipeline row is missing`);
-
-      const notes = row.notes_extra || "";
-      if (!notes.includes(KEEP_OPEN_MARKER)) {
-        const updated = rowUpdate(db, project, slug, {
-          notes_extra: notes ? `${notes} ${KEEP_OPEN_MARKER}` : KEEP_OPEN_MARKER,
-        });
-        if (!updated) throw new Error(`Cannot keep ${slug} open: pipeline row is missing`);
+      if (!db || !rowAppendNoteMarker(db, project, slug, KEEP_OPEN_MARKER)) {
+        throw new Error(`Cannot keep ${slug} open: pipeline row is missing`);
       }
     }
   }

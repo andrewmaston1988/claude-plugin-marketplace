@@ -107,6 +107,20 @@ export function rowUpdate(db, project, feature, fields = {}) {
   }
 }
 
+// Return true if the marker was appended or was already present.
+export function rowAppendNoteMarker(db, project, feature, marker) {
+  const result = db.prepare(`
+    UPDATE pipeline_rows SET notes_extra = CASE
+      WHEN coalesce(notes_extra, '') = '' THEN ?
+      ELSE notes_extra || ' ' || ?
+    END,
+    updated_at = CURRENT_TIMESTAMP
+    WHERE project = ? AND feature = ?
+      AND instr(coalesce(notes_extra, ''), ?) = 0
+  `).run(marker, marker, project, feature, marker);
+  return result.changes > 0 || (rowGet(db, project, feature)?.notes_extra ?? "").includes(marker);
+}
+
 export function rowDelete(db, project, feature) {
   db.exec("BEGIN IMMEDIATE");
   try {
