@@ -1,8 +1,8 @@
 // plan-files.test.mjs — branch → plan mapping for the merge layer.
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
-import { equal } from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { equal, ok } from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { branchSlug, step1IdentifyPlans } from "../skills/merge/scripts/plan-files.mjs";
@@ -47,6 +47,26 @@ test("branchSlug strips a branch type added to session_branch_types", () => {
 test("featureOf strips a branch type added to session_branch_types", () => {
   equal(featureOf("wip/tooltips", CONFIGURED_TYPES), "tooltips");
   equal(featureOf("wip/tooltips"), "wip/tooltips");
+});
+
+test("a configured session_branch_types list still strips the ordinary autonomous branch", () => {
+  equal(branchSlug("autonomous/tooltips", CONFIGURED_TYPES), "tooltips");
+  equal(branchSlug("interactive/tooltips", CONFIGURED_TYPES), "tooltips");
+  equal(branchSlug("wip/tooltips", CONFIGURED_TYPES), "tooltips");
+});
+
+test("setup.md's session_branch_types example includes the defaults and strips both prefixes", () => {
+  const setup = readFileSync(new URL("../skills/pipeline/setup.md", import.meta.url), "utf8");
+  ok(/non-?empty[^.\n]*replac/i.test(setup), "setup.md states a non-empty list replaces the defaults");
+  const blocks = [...setup.matchAll(/```json\n([\s\S]*?)```/g)];
+  const example = blocks.map((m) => m[1]).find((body) => body.includes('"session_branch_types"'));
+  ok(example, "setup.md has a JSON example containing session_branch_types");
+  const { session_branch_types: types } = JSON.parse(example);
+  ok(types.includes("autonomous"), "example keeps autonomous");
+  ok(types.includes("interactive"), "example keeps interactive");
+  ok(types.includes("wip"), "example adds the custom prefix");
+  equal(branchSlug("autonomous/tooltips", { session_branch_types: types }), "tooltips");
+  equal(branchSlug("wip/tooltips", { session_branch_types: types }), "tooltips");
 });
 
 test("step1 maps a configured session branch type to its plan", (t) => {
