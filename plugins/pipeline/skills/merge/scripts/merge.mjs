@@ -241,13 +241,14 @@ function pathIsKnown(projectDir, rel) {
   return runGit(["ls-files", "--error-unmatch", "--", rel], projectDir, { check: false }).code === 0;
 }
 
-// The paths this merge will write: each branch's changes against the target, plus the
-// plan files step 3 edits and step 6 moves (and their complete/ destinations).
+// The paths this merge will write: each branch's changes against the target, the files
+// step 5's target checkout overwrites (HEAD vs target), plus the plan files step 3 edits
+// and step 6 moves (and their complete/ destinations).
 export function mergeWriteSet(projectDir, branches, targetBranch, planFiles = {}, extraPlanPaths = []) {
   const paths = new Set();
-  for (const branch of branches) {
-    const diff = runGit(["diff", "--name-only", "--no-renames", `${targetBranch}...${branch}`],
-      projectDir, { check: false }).stdout;
+  const ranges = [["HEAD", targetBranch], ...branches.map((b) => [`${targetBranch}...${b}`])];
+  for (const range of ranges) {
+    const diff = runGit(["diff", "--name-only", "--no-renames", ...range], projectDir, { check: false }).stdout;
     for (const line of diff.split("\n")) if (line.trim()) paths.add(line.trim());
   }
   for (const rel of planWritePaths(projectDir, planFiles)) paths.add(rel);

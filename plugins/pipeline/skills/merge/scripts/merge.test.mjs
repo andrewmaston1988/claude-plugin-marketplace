@@ -55,6 +55,36 @@ test("dirtyTreeVerdict: an unrelated staged file blocks the merge", (t) => {
   equal(unrelated.includes("unrelated.txt"), false, "staged paths are never passable");
 });
 
+// Step 5 checks the target branch out of the project dir. A local edit is overwritten
+// only when the file differs between the current HEAD and the target, so that direct
+// diff belongs in the write set too — the branch-vs-target diff alone can miss it.
+test("mergeWriteSet: includes files the later target checkout would overwrite", (t) => {
+  const { projectDir } = makeProjectRepo(t);
+  const base = runGit(["rev-parse", "--abbrev-ref", "HEAD"], projectDir).stdout.trim();
+  const shared = join(projectDir, "shared.txt");
+  writeFileSync(shared, "base\n");
+  runGit(["add", "-A"], projectDir);
+  runGit(["commit", "-q", "-m", "shared"], projectDir);
+
+  // The branch to merge does not touch shared.txt.
+  runGit(["checkout", "-q", "-b", "feature"], projectDir);
+  writeFileSync(join(projectDir, "touched.txt"), "x\n");
+  runGit(["add", "-A"], projectDir);
+  runGit(["commit", "-q", "-m", "feature"], projectDir);
+
+  // The checkout sits on another branch whose shared.txt differs from the target.
+  runGit(["checkout", "-q", base], projectDir);
+  runGit(["checkout", "-q", "-b", "current"], projectDir);
+  writeFileSync(shared, "current\n");
+  runGit(["add", "-A"], projectDir);
+  runGit(["commit", "-q", "-m", "current"], projectDir);
+  writeFileSync(shared, "local edit\n");
+
+  const set = mergeWriteSet(projectDir, ["feature"], base, {});
+
+  ok(set.has("shared.txt"), "an edit the target checkout would refuse to overwrite must block");
+});
+
 // A real git repo tracking repos/X/plans/feat.md. Step 6 then renames the plan
 // into complete/, leaving the deletion and the new file for step 7 to commit.
 function makeProjectRepo(t) {
