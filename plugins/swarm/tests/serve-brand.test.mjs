@@ -130,7 +130,7 @@ test("the page links the SVG favicon, brands the desktop sidebar, and gives ever
   assert.match(brand, />swarm</, "the word follows the logo");
 
   // Mobile: the one header builder every view routes through carries the logo.
-  assert.match(src, /const headerHtml = \(title, sub, extra = ""\) => `<img class="brand-mobile"[^`]*src="\/icon-512\.png"[^`]*alt="swarm">/, "headerHtml prefixes every header with the logo");
+  assert.match(src, /const headerHtml = \(title, sub, extra = ""\) => `<img class="brand-mobile"[^`]*src="\$\{q\("\/icon-512\.png"\)\}"[^`]*alt="swarm">/, "headerHtml prefixes every header with the logo, token-aware");
   assert.match(src, /const childHeader = .*headerHtml\(/, "child screens use headerHtml");
   assert.match(src, /function runHeaderHtml\([^)]*\) \{\s*return childHeader\(/, "the run screen uses headerHtml");
 

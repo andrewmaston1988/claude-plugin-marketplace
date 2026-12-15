@@ -75,6 +75,12 @@ const MANIFEST = {
   ],
 };
 
+// The page carries its brand assets as static markup, and a browser starts fetching a
+// <link> or <img> while parsing it — before any script could add a query. A protected
+// page is therefore served with the token already on every one of them.
+const BRAND_ASSET_URL = /(<(?:link|img)\b[^>]*?\b(?:href|src))="(\/(?:manifest\.webmanifest|favicon\.svg|icon-\d+\.png|swarm-32\.png))"/g;
+const tokenised = (html, token) => token ? html.replace(BRAND_ASSET_URL, (_, attr, url) => `${attr}="${url}?t=${encodeURIComponent(token)}"`) : html;
+
 export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _watch = fsWatch, _heartbeatMs = 5000, _debounceMs = 250, _pollMs, _projectKeys = projectKeys, _estate, _Worker = Worker, _setTimeout = setTimeout, _firstWaitMs = 5000, _readProviderUsage, _refreshPrices = refreshStaleRateCards, _modelRoster = modelRoster, _refreshRoster = refreshRoster }) {
   const runsRoot = resolve(join(home, "runs"));
   const dash = cfg.dashboard || {};
@@ -364,7 +370,7 @@ export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _
 
     if (p === "/") {
       if (!existsSync(PAGE)) return send(res, 500, "page.html missing", "text/plain");
-      return send(res, 200, pageHtml(), "text/html; charset=utf-8");
+      return send(res, 200, tokenised(pageHtml(), dash.token), "text/html; charset=utf-8");
     }
     if (p === "/manifest.webmanifest") return send(res, 200, MANIFEST, "application/manifest+json");
     // The scalable mark, for browsers that take an SVG favicon; the PNG stays for the rest.
