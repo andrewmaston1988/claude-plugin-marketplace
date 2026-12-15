@@ -38,6 +38,7 @@ const TRANSIENT_TRANSPORT_CODES = new Set([
   "UND_ERR_SOCKET",
   "UND_ERR_CONNECT_TIMEOUT",
 ]);
+const GIT_TRANSPORT_FAILURE = /connection (?:was )?reset|recv failure|failed to connect|empty reply/i;
 
 const delay = (ms) => new Promise((done) => setTimeout(done, ms));
 const serviceBase = (settings) => `http://127.0.0.1:${settings.port}/${PROTOCOL}`;
@@ -75,7 +76,7 @@ async function pushRepos(ref, args, cwd, { base, token, fetchImpl, remoteGit }) 
     const reply = await registerRepo(url, token, remote, fetchImpl);
     if (!reply.ok) throw new Error(await refusalOf(reply));
     // The service receives Git objects only. The local pre-push hook may contact LFS or another remote.
-    await remoteGit(["push", "--no-verify", "--no-follow-tags", "--recurse-submodules=no", url, repo.snapshot + ":" + repo.snapshot], { cwd: dir, token, url });
+    await pushWithRetry(remoteGit, ["push", "--no-verify", "--no-follow-tags", "--recurse-submodules=no", url, repo.snapshot + ":" + repo.snapshot], { cwd: dir, token, url });
     repos.push({ ...repo, remote });
   }
   return repos;
@@ -97,6 +98,15 @@ async function registerRepo(url, token, remote, fetchImpl) {
       retryError.firstError = error;
       throw retryError;
     }
+  }
+}
+
+async function pushWithRetry(remoteGit, args, access) {
+  try {
+    return await remoteGit(args, access);
+  } catch (error) {
+    if (!GIT_TRANSPORT_FAILURE.test(error?.message ?? "")) throw error;
+    return remoteGit(args, access);
   }
 }
 
@@ -234,8 +244,8 @@ export async function forward(cmd, rest, opts = {}) {
   try {
     if (ref) repos = await pushRepos(ref, parseArgsFlag(rest), process.cwd(), { base, token, fetchImpl, remoteGit });
   } catch (error) {
-    const cause = error.cause?.code;
-    err("swarm: could not push the WSL snapshot — " + error.message + (cause ? ` (${cause})` : ""));
+    const codes = [...new Set([error.firstError?.cause?.code, error.cause?.code].filter(Boolean))];
+    err("swarm: could not push the WSL snapshot — " + error.message + (codes.length ? ` (${codes.join(", ")})` : ""));
     return 1;
   }
   // A prune can only prove a branch landed against a default branch its clones hold, so the
