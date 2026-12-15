@@ -132,6 +132,25 @@ test("estimateRun omits usd for an all-:cloud manifest — no fabricated dollars
   equal(est.usd, undefined, "no $ line when the only models are subscription :cloud");
 });
 
+test("loadCorpus: rows without inputBytes feed the flat median only, never the ratio", () => {
+  const root = mkdtempSync(join(tmpdir(), "swarm-est-old-rows-"));
+  try {
+    seedRun(root, "p", "r-1", [
+      { id: "a", state: "ok", model: "haiku", tokens: tok(100) },
+      { id: "b", state: "ok", model: "haiku", tokens: tok(200) },
+      { id: "sized", state: "ok", model: "haiku", tokens: tok(300), inputBytes: 100 },
+    ]);
+    const corpus = loadCorpus(root);
+    deepEqual(corpus.tokens.get("haiku").sort((x, y) => x - y), [100, 200, 300]);
+    deepEqual(corpus.ratio.get("haiku"), [3], "only the sized row contributes a ratio sample");
+    // One ratio sample is under MIN_RATIO_SAMPLES, so the leaf keeps the flat median.
+    const est = estimateRun([{ id: "x", model: "haiku", prompt: "p", cwd: root }], null, corpus);
+    equal(est.tokens, 200);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("loadCorpus skips non-ok rows, compute rows, rows without model or tokens, corrupt files, and a missing root", () => {
   const root = mkdtempSync(join(tmpdir(), "swarm-est-"));
   try {
@@ -156,9 +175,10 @@ test("loadCorpus skips non-ok rows, compute rows, rows without model or tokens, 
 
 // ── estimateRun ───────────────────────────────────────────────────────────────
 
-const corpusOf = (tokens = {}, costUsd = {}) => ({
+const corpusOf = (tokens = {}, costUsd = {}, ratio = {}) => ({
   tokens: new Map(Object.entries(tokens)),
   costUsd: new Map(Object.entries(costUsd)),
+  ratio: new Map(Object.entries(ratio)),
 });
 
 test("estimateRun: plain leaves ×1, forEach ×maxItems, compute ×0, digest +1; median × count per model", () => {
@@ -202,6 +222,71 @@ test("estimateRun: cold start (no counted model has history) returns null", () =
   equal(estimateRun([{ id: "a", model: "haiku" }], undefined, corpusOf()), null);
 });
 
+// ── input-size pricing ────────────────────────────────────────────────────────
+
+const sizedLeaf = (dir, file, over = {}) => ({
+  id: "leaf", model: "haiku", prompt: "do leaf", cwd: dir, mustRead: [file], ...over,
+});
+
+test("estimateRun: a smaller mustRead prices below a larger one when the model has ratio history", () => {
+  const dir = mkdtempSync(join(tmpdir(), "swarm-est-input-"));
+  try {
+    writeFileSync(join(dir, "big.txt"), "x".repeat(10_000));
+    writeFileSync(join(dir, "small.txt"), "x".repeat(1_000));
+    const corpus = corpusOf({ haiku: [8000] }, {}, { haiku: [2, 2, 2] });
+    const prompt = Buffer.byteLength("do leaf");
+    const big = estimateRun([sizedLeaf(dir, "big.txt")], null, corpus);
+    const small = estimateRun([sizedLeaf(dir, "small.txt")], null, corpus);
+    equal(big.tokens, (prompt + 10_000) * 2);
+    equal(small.tokens, (prompt + 1_000) * 2);
+    ok(small.tokens < big.tokens, "same leaf shape, smaller input, smaller estimate");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("estimateRun: the ratio is provider-separated for the same model id", () => {
+  const dir = mkdtempSync(join(tmpdir(), "swarm-est-ratio-provider-"));
+  try {
+    writeFileSync(join(dir, "read.txt"), "x".repeat(2_000));
+    const ollamaKey = JSON.stringify(["ollama", "same-model"]);
+    const codexKey = JSON.stringify(["codex", "same-model"]);
+    const corpus = corpusOf(
+      { [ollamaKey]: [500], [codexKey]: [500] },
+      {},
+      { [ollamaKey]: [1, 1, 1], [codexKey]: [4, 4, 4] },
+    );
+    const identity = (provider) => ({ id: provider, provider, model: "same-model", prompt: "p", cwd: dir, mustRead: ["read.txt"] });
+    const bytes = Buffer.byteLength("p") + 2_000;
+    const est = estimateRun([identity("ollama"), identity("codex")], null, corpus);
+    equal(est.tokens, bytes * 1 + bytes * 4, "each provider prices from its own ratio samples");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("estimateRun: under 3 ratio samples or a partial read stays flat, and flatLeaves counts them", () => {
+  const dir = mkdtempSync(join(tmpdir(), "swarm-est-flat-"));
+  try {
+    writeFileSync(join(dir, "read.txt"), "x".repeat(3_000));
+    const corpus = corpusOf(
+      { haiku: [1000], sonnet: [2000] },
+      {},
+      { haiku: [2, 2], sonnet: [5, 5, 5] },
+    );
+    const tasks = [
+      { id: "warm", model: "haiku", prompt: "p", cwd: dir, mustRead: ["read.txt"] },
+      { id: "sized", model: "sonnet", prompt: "p", cwd: dir, mustRead: ["read.txt"] },
+      { id: "partial", model: "sonnet", prompt: "p", cwd: dir, mustRead: ["{{resultPath:x}}"] },
+    ];
+    const est = estimateRun(tasks, null, corpus);
+    equal(est.flatLeaves, 2, "the under-warm model and the partial read are flat-priced");
+    equal(est.tokens, 1000 + (Buffer.byteLength("p") + 3_000) * 5 + 2000);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // ── projectRun ────────────────────────────────────────────────────────────────
 
 test("projectRun: null under 2 completed; linear projection over the rest", () => {
@@ -226,6 +311,15 @@ test("formatEstimate: tokens only, tokens+usd, partial with unknown list, and th
     "estimated ~800k tokens (no history for: glm-5.2:cloud — 12 leaves uncounted)",
   );
   equal(formatEstimate(null), "estimate: none (no run history yet)");
+});
+
+test("formatEstimate: the flat-median caveat appears only when flat-priced leaves were counted", () => {
+  const base = { tokens: 1000, counted: [{ model: "haiku", leaves: 3, perLeaf: 300 }], unknown: [] };
+  equal(formatEstimate({ ...base, flatLeaves: 0 }), "estimated ~1k tokens");
+  equal(
+    formatEstimate({ ...base, flatLeaves: 2 }),
+    "estimated ~1k tokens · 2 leaves at flat per-leaf median — input size not reflected",
+  );
 });
 
 test("estimateRun: manifest nodes count child leaves × maxItems per model; child computes count zero", () => {

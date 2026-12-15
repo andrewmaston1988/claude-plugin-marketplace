@@ -424,6 +424,7 @@ export async function runPlan(plan, cfg, io = makeDefaultIo(), {
         id: t.id,
         // model + costUsd feed the estimate corpus (src/estimate.mjs loadCorpus)
         model: t.model,
+        ...(t.inputBytes > 0 && { inputBytes: t.inputBytes }),
         ...ctx.durableIdentity(t),
         state: ctx.state.get(t.id),
         durationMs: ctx.durations.get(t.id) ?? null,
