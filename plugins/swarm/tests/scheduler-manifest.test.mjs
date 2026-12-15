@@ -86,6 +86,25 @@ test("forEach × child: per-item child copies with {{item}} substituted; one ite
   }
 });
 
+test("summary rows carry inputBytes only when the task was sized", async () => {
+  const dir = tmp();
+  try {
+    const spawn = fakeSpawnFactory(() => ({ output: streamOut("done", "s") }));
+    const io = makeIo(spawn);
+    const p = plan(dir, [
+      task("sized", { inputBytes: 1234 }),
+      task("unsized"),
+    ]);
+    const r = await runPlan(p, CFG, io);
+    const sized = r.summary.tasks.find((t) => t.id === "sized");
+    const unsized = r.summary.tasks.find((t) => t.id === "unsized");
+    equal(sized.inputBytes, 1234, "a sized leaf records the bytes the ratio corpus learns from");
+    equal("inputBytes" in unsized, false, "an unsized leaf writes no key");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("child compute reads deps by local id through aliases", async () => {
   const dir = tmp();
   try {
