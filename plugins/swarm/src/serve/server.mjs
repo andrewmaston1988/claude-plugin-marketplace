@@ -16,7 +16,7 @@ import { rateCardStorePath, rateCards, refreshStaleRateCards } from "../rate-car
 import { modelRoster, refreshRoster } from "../roster.mjs";
 import { defaultProviderRegistry } from "../default-providers.mjs";
 import { mdToHtml } from "../md_to_html.mjs";
-import { renderIconPng, ICON_SIZES, MASKABLE_SIZES } from "./icon.mjs";
+import { iconPng, brandBytes, ICON_SIZES, MASKABLE_SIZES } from "./icon.mjs";
 import { coverage, reliability, leaders, rankCells } from "./perf-views.mjs";
 import { costView } from "../cost-view.mjs";
 import { projectGrouping } from "./grouping.mjs";
@@ -60,10 +60,6 @@ function decodeSegments(pathname) {
   }
   return out;
 }
-
-// PNGs rendered once per process; iOS and Android both want raster icons.
-const icons = new Map();
-const iconPng = (size, maskable) => { const key = `${size}:${maskable}`; if (!icons.has(key)) icons.set(key, renderIconPng(size, { maskable })); return icons.get(key); };
 
 const MANIFEST = {
   name: "swarm",
@@ -371,6 +367,11 @@ export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _
       return send(res, 200, pageHtml(), "text/html; charset=utf-8");
     }
     if (p === "/manifest.webmanifest") return send(res, 200, MANIFEST, "application/manifest+json");
+    // The scalable mark, for browsers that take an SVG favicon; the PNG stays for the rest.
+    if (p === "/favicon.svg") {
+      res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "public, max-age=86400" });
+      return res.end(brandBytes("swarm.svg"));
+    }
     const icon = /^\/icon-(maskable-)?(\d+)\.png$/.exec(p);
     if (icon) {
       const maskable = Boolean(icon[1]);

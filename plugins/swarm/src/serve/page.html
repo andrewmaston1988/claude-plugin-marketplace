@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-title" content="swarm">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png">
-<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
 <title>swarm</title>
 <style>
   :root {
@@ -361,7 +361,7 @@
 </defs></svg>
 <header id="hdr" class="home"></header>
 <main id="main"></main>
-<nav id="nav" class="bnav"><a href="#/overview" data-tab="overview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7.5" height="7.5" rx="1.6"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.6"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.6"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.6"/></svg>overview</a><a href="#/" data-tab="runs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.7 7.2C6.7 13.2 12 12 12 17.8M17.3 7.2C17.3 13.2 12 12 12 17.8M12 7.2v10.6"/><circle cx="6.7" cy="7.2" r="2" fill="currentColor" stroke="none"/><circle cx="12" cy="7.2" r="2" fill="currentColor" stroke="none"/><circle cx="17.3" cy="7.2" r="2" fill="currentColor" stroke="none"/><circle cx="12" cy="18" r="2.6" fill="currentColor" stroke="none"/></svg>swarm<span class="navcount" id="nav-count"></span></a><a href="#/usage" data-tab="usage"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18.5 5.5l-13 13"/><circle cx="7" cy="7" r="2.5"/><circle cx="17" cy="17" r="2.5"/></svg>usage</a><a href="#/perf" data-tab="perf"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16h16"/><path d="M7.5 15l3.5-4 3 2.5 5-6"/></svg>performance</a><a href="#/cost" data-tab="cost"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="10" rx="1.5"/><circle cx="12" cy="9.5" r="2.2"/><path d="M4.5 17.5h15M6.5 20.5h11"/></svg>cost</a><div class="navfoot" id="nav-foot"><span class="nf-conn" id="nav-conn">connecting</span><span class="nf-seen" id="nav-seen"></span></div></nav>
+<nav id="nav" class="bnav"><div class="brand"><img src="/icon-512.png" alt="swarm" width="32" height="32"><span>swarm</span></div><a href="#/overview" data-tab="overview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7.5" height="7.5" rx="1.6"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.6"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.6"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.6"/></svg>overview</a><a href="#/" data-tab="runs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.7 7.2C6.7 13.2 12 12 12 17.8M17.3 7.2C17.3 13.2 12 12 12 17.8M12 7.2v10.6"/><circle cx="6.7" cy="7.2" r="2" fill="currentColor" stroke="none"/><circle cx="12" cy="7.2" r="2" fill="currentColor" stroke="none"/><circle cx="17.3" cy="7.2" r="2" fill="currentColor" stroke="none"/><circle cx="12" cy="18" r="2.6" fill="currentColor" stroke="none"/></svg>swarm<span class="navcount" id="nav-count"></span></a><a href="#/usage" data-tab="usage"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18.5 5.5l-13 13"/><circle cx="7" cy="7" r="2.5"/><circle cx="17" cy="17" r="2.5"/></svg>usage</a><a href="#/perf" data-tab="perf"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16h16"/><path d="M7.5 15l3.5-4 3 2.5 5-6"/></svg>performance</a><a href="#/cost" data-tab="cost"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="10" rx="1.5"/><circle cx="12" cy="9.5" r="2.2"/><path d="M4.5 17.5h15M6.5 20.5h11"/></svg>cost</a><div class="navfoot" id="nav-foot"><span class="nf-conn" id="nav-conn">connecting</span><span class="nf-seen" id="nav-seen"></span></div></nav>
 <script>/*@inline components.js*/</script><script src="/logos.js"></script><script>
 (() => {
   const TOKEN = new URLSearchParams(location.search).get("t");
@@ -512,11 +512,11 @@
   }
   // One header on every screen: a title over one small line — the summary on a tab
   // screen, the tappable trail on a child — so the bar never changes shape.
-  const headerHtml = (title, sub, extra = "") => `<div class="title"><b>${title}</b><small>${sub || "&nbsp;"}</small></div>${extra}`;
-  const TAB_TITLE = { overview: "overview", runs: "swarm", usage: "usage", perf: "performance", cost: "cost" };
+  const headerHtml = (title, sub, extra = "") => `<img class="brand-mobile" src="/icon-512.png" alt="swarm"><div class="title"><b>${title}</b><small>${sub || "&nbsp;"}</small></div>${extra}`;
+  const TAB_TITLE = { overview: "overview", runs: "", usage: "usage", perf: "performance", cost: "cost" }; // runs leaves the word to the logo
   function trailOf(v) {
-    if (v.name === "run") return [[TAB_TITLE.runs, "#/"]];
-    if (["leaf", "node", "digest", "report"].includes(v.name)) return [[TAB_TITLE.runs, "#/"], [v.run, `#/run/${enc(v.project)}/${enc(v.run)}`]];
+    if (v.name === "run") return [["swarm", "#/"]];
+    if (["leaf", "node", "digest", "report"].includes(v.name)) return [["swarm", "#/"], [v.run, `#/run/${enc(v.project)}/${enc(v.run)}`]];
     if (v.name === "perf" && v.kind) return [[TAB_TITLE.perf, "#/perf"]];
     return null;
   }
@@ -1482,7 +1482,7 @@
   // already showing keeps its content.
   const sameView = (a, b) => ["name", "project", "run", "leaf", "node", "kind", "which"].every((k) => (a[k] ?? null) === (b[k] ?? null));
   function skeletonFor(v) {
-    const title = TAB_TITLE[v.name] || { run: v.run, leaf: v.leaf, node: v.node, digest: "digest", report: "report" }[v.name];
+    const title = TAB_TITLE[v.name] ?? { run: v.run, leaf: v.leaf, node: v.node, digest: "digest", report: "report" }[v.name];
     const blocks = v.name === "usage" ? '<div class="sk hero"></div>' + '<div class="sk"></div>'.repeat(3)
       : v.name === "runs" ? '<div class="sk label"></div>' + '<div class="sk"></div>'.repeat(4)
         : '<div class="sk"></div>'.repeat(5);

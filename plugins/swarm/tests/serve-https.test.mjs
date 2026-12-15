@@ -83,9 +83,16 @@ test("maskable icon route returns a 512 PNG", async () => {
       });
       const maskable = iconPixels(result.body);
       const ordinary = iconPixels(ordinaryPng);
+      // A maskable tile must be opaque: Android crops it to its own shape, and a
+      // transparent field would leave the launcher's wallpaper showing through.
       for (let y = 0; y < 512; y++) for (let x = 0; x < 512; x++) assert.equal(maskable.pixel(x, y)[3], 255, `alpha at ${x},${y}`);
-      for (const [x, y] of [[256, 154], [256, 256], [256, 379]]) assert.deepEqual(maskable.pixel(x, y), ordinary.pixel(x, y), `mark at ${x},${y}`);
+      // The ordinary icon keeps the uploaded cut-out's transparent field for the
+      // dashboard header; the maskable pads that mark into an opaque, central 80% tile.
       assert.equal(ordinary.pixel(0, 0)[3], 0);
+      assert.notDeepEqual(maskable.pixel(256, 256), ordinary.pixel(256, 256), "the maskable tile's padding is opaque, the cut-out's gap is not");
+      const colours = new Set();
+      for (let y = 0; y < 512; y += 16) for (let x = 0; x < 512; x += 16) colours.add(maskable.pixel(x, y).join(","));
+      assert.ok(colours.size > 2, `the maskable tile carries the mark, not a flat square (${colours.size} colours)`);
     });
   } finally { rmSync(home, { recursive: true, force: true }); }
 });

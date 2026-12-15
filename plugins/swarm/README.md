@@ -1,3 +1,5 @@
+<p><img src="docs/assets/swarm.svg" alt="swarm" width="96"></p>
+
 # swarm
 
 **Run work on other AI models without leaving Claude Code.**

@@ -18,6 +18,7 @@ import { loadPage, listData, listRow, serialize } from "./helpers/page-harness.m
 const BRAND = fileURLToPath(new URL("../src/serve/brand/", import.meta.url));
 const SCRIPT = fileURLToPath(new URL("../scripts/render-brand-icons.mjs", import.meta.url));
 const PAGE_SRC = fileURLToPath(new URL("../src/serve/page.html", import.meta.url));
+const CSS_SRC = fileURLToPath(new URL("../src/serve/desktop.css", import.meta.url));
 const brandBytes = (name) => readFileSync(join(BRAND, name));
 
 // Every icon the manifest declares, in one list: path, committed file, declared size.
@@ -106,14 +107,17 @@ test("the page links the SVG favicon, brands the desktop sidebar, and gives ever
   assert.match(src, /function runHeaderHtml\([^)]*\) \{\s*return childHeader\(/, "the run screen uses headerHtml");
 
   // Neither layout shows the mark twice: the desktop header is desktop-only, the
-  // mobile logo is hidden at the same breakpoint desktop.css sets --layout at.
-  assert.match(src, /\.brand\s*\{[^}]*display:\s*none/, "the sidebar brand is hidden by default");
-  assert.match(src, /@media \(min-width: 68\.75em\)[^]*?\.brand\s*\{[^}]*display:\s*flex/, "and shown on desktop");
-  assert.match(src, /@media \(min-width: 68\.75em\)[^]*?\.brand-mobile\s*\{[^}]*display:\s*none/, "the mobile logo is hidden on desktop");
+  // mobile logo is hidden on desktop. The breakpoint's one home stays desktop.css,
+  // so the styles live there and page.html declares none.
+  const css = readFileSync(CSS_SRC, "utf8");
+  assert.match(css, /\.brand\s*\{[^}]*display:\s*none/, "the sidebar brand is hidden by default");
+  assert.match(css, /@media \(min-width: 68\.75em\)[^]*?\.brand\s*\{[^}]*display:\s*flex/, "and shown on desktop");
+  assert.match(css, /@media \(min-width: 68\.75em\)[^]*?\.brand-mobile\s*\{[^}]*display:\s*none/, "the mobile logo is hidden on desktop");
+  assert.doesNotMatch(src, /@media[^{]*(min-width|max-width)\s*:/, "no second breakpoint in page.html");
 
   // The runs title drops the wordmark; breadcrumbs keep the word "swarm".
   assert.doesNotMatch(src, /runs:\s*"swarm"/, "TAB_TITLE.runs no longer says swarm");
-  assert.match(src, /const RUNS_CRUMB = "swarm"/, "the crumb label still says swarm");
+  assert.match(src, /return \[\["swarm", "#\/"\]\]/, "the crumb label still says swarm");
 });
 
 test("the runs view renders the logo and no wordmark in its header", async () => {

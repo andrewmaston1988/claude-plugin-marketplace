@@ -7,7 +7,7 @@ import { writeFileSync, renameSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pidPath, ensureShim } from "./daemon.mjs";
-import { renderTrayIconPng } from "./icon.mjs";
+import { trayIconPng } from "./icon.mjs";
 
 export async function launchTray({ home, port, shimPath = join(home, "serve.mjs"), tray = true, disabled = false, nodeExe = process.execPath, platform = process.platform, env = process.env } = {}) {
   if (tray === false) return { ok: true, skipped: true };
@@ -21,7 +21,7 @@ export async function launchTray({ home, port, shimPath = join(home, "serve.mjs"
     // disable path reaches here without one; writing it here covers every caller.
     ensureShim({ home, resolverSrc: fileURLToPath(new URL("../../statusline/resolver.mjs", import.meta.url)) });
     const iconPath = join(home, "dashboard-icon.png");
-    writeFileSync(`${iconPath}.tmp`, renderTrayIconPng());
+    writeFileSync(`${iconPath}.tmp`, trayIconPng());
     renameSync(`${iconPath}.tmp`, iconPath);
     const trayScript = fileURLToPath(new URL("./tray.ps1", import.meta.url));
     // The tray needs a console — powershell.exe's WinForms loop dies without one — and
