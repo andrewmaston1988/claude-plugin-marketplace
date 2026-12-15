@@ -417,12 +417,16 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
     } else if (cmd === "wait" && (code === EXIT_CLEAN || code === EXIT_FAILED)) {
       // A concurrent cleanup can replace or remove the record while the wait polls, so read the
       // settled one exactly once: an absent record means no branches to hand back, not a failure.
-      // A record whose transfers cannot be trusted is refused, but the engine's own code still stands.
+      // A record that fails validation or transfer is refused, so nothing was handed back — the
+      // engine's clean exit must not stand as the wait's. The client already turns one of its
+      // own branch-fetch failures against an engine's 0 into the same exit.
       try {
         const settled = recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace, transferOnly: true });
         emitTransfers({ emit, rec: settled.rec, resultsDir, cfg, git, inPlace });
       } catch (e) {
-        if (!(e instanceof NoRunRecordError)) say("err", e.message);
+        if (e instanceof NoRunRecordError) return code;
+        say("err", e.message);
+        return EXIT_FAILED;
       }
     } else if (cmd === "prune" && !argv.includes("--dry-run")) {
       if (code === 0) dropSnapshots(rec.pathMap, (e) => say("err", `swarm: ${e.message}`));

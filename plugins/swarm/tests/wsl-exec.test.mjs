@@ -301,6 +301,25 @@ test("a forwarded wait on a dead or timed-out engine emits no transfers and keep
   }
 });
 
+test("a forwarded wait whose settled record stops validating returns a transfer failure, not the engine's clean code", async () => {
+  const { f } = await askFixture("");
+  const stub = `
+    import { writeFileSync } from "node:fs";
+    import { join } from "node:path";
+    writeFileSync(join(${JSON.stringify(f.resultsDir)}, "wsl.json"), JSON.stringify({
+      host: ${JSON.stringify(hostId())}, requester: ${JSON.stringify(f.requesterDir)},
+      pathMap: [{ logical: ${JSON.stringify(f.logical)}, physical: "/nowhere/gone", head: ${JSON.stringify(f.head)}, snapshot: null }],
+    }));
+    console.log("settled");
+  `;
+
+  const { code, lines } = await call(f, { cmd: "wait", argv: [f.requesterDir], stub, pushed: false });
+
+  equal(code, EXIT_FAILED, JSON.stringify(lines));
+  match(text(lines, "err").join("\n"), /refusing/);
+  equal(lines.some((message) => message.git), false, JSON.stringify(lines));
+});
+
 test("a forwarded wait whose record is deleted after the engine settles keeps its clean code and emits nothing", async () => {
   const { f } = await askFixture("");
   const stub = `

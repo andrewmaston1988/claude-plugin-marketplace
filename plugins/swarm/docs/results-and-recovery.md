@@ -115,6 +115,10 @@ says how:
 | 2 | the engine died |
 | 3 | the wait timed out |
 
+A forwarded wait adds one rule: when the settled run's record cannot be validated, no
+branch is handed back, the refusal is named on stderr, and the exit is 1 — the same
+failure a failed branch fetch gives the engine's clean exit.
+
 ## One engine per results dir
 
 A results dir is owned by one engine. `run` and `ask` claim it (`engine.lock`) before they
