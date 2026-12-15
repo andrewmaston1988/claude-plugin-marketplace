@@ -6,7 +6,7 @@ import { deepEqual, equal, ok } from "node:assert/strict";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { parseArgs } from "./merge.mjs";
+import { parseArgs, step5SquashMerge } from "./merge.mjs";
 import {
   dirtyTreeVerdict, mergeWriteSet, partitionDirtyPaths, resetProjectHead, step7CommitProject,
 } from "./project-commit.mjs";
@@ -218,6 +218,68 @@ test("a --keep-open merge leaves the active plan in plans/ with its Current Stat
       archived: existsSync(join(plansDir, "complete", "orphan.md")),
     },
     { inPlans: true, currentStatus: before, archived: false },
+  );
+});
+
+// The keep-open exclusion lives only in the invocation that passed --keep-open. Step 5
+// marks the row done, so the NEXT ordinary merge of another branch sees it as an orphan.
+// The decision has to persist on the row itself, not just in this run's arguments.
+function makeTwoMergeFixture(t) {
+  const tmp = mkdtempSync(join(tmpdir(), "merge-keep-open-later-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const projectDir = join(tmp, "project");
+  mkdirSync(projectDir, { recursive: true });
+  runGit(["init", "-q"], projectDir);
+  runGit(["config", "user.email", "test@example.com"], projectDir);
+  runGit(["config", "user.name", "Test"], projectDir);
+  writeFileSync(join(projectDir, "base.txt"), "base\n");
+  runGit(["add", "-A"], projectDir);
+  runGit(["commit", "-q", "-m", "fixture"], projectDir);
+  const target = runGit(["rev-parse", "--abbrev-ref", "HEAD"], projectDir).stdout.trim();
+
+  for (const slug of ["a", "b"]) {
+    runGit(["checkout", "-q", "-b", `autonomous/${slug}`, target], projectDir);
+    writeFileSync(join(projectDir, `${slug}.txt`), `${slug}\n`);
+    runGit(["add", "-A"], projectDir);
+    runGit(["commit", "-q", "-m", slug], projectDir);
+    runGit(["checkout", "-q", target], projectDir);
+  }
+
+  const plansDir = join(tmp, "plans");
+  mkdirSync(plansDir, { recursive: true });
+  const planA = join(plansDir, "a.md");
+  const planB = join(plansDir, "b.md");
+  writeFileSync(planA, "# Plan: a\n\n## Current Status\n\nin progress\n");
+  writeFileSync(planB, "# Plan: b\n\n## Current Status\n\nin progress\n");
+
+  const db = connectPath(":memory:");
+  t.after(() => close(db));
+  rowAdd(db, "X", { feature: "a", planFile: planA, stage: "merge" });
+  rowAdd(db, "X", { feature: "b", planFile: planB, stage: "merge" });
+  return { db, projectDir, target, plansDir, planA, planB };
+}
+
+// gh is absent in the fixture: a non-zero status means no open PR.
+const noPR = () => ({ status: 1, stdout: "", stderr: "" });
+
+test("a --keep-open merge's plan survives a later ordinary merge of another branch", async (t) => {
+  const { db, projectDir, target, plansDir, planA, planB } = makeTwoMergeFixture(t);
+  const before = readFileSync(planA, "utf8");
+
+  await step5SquashMerge(db, "X", projectDir, ["autonomous/a"], { "autonomous/a": planA }, target,
+    { spawn: noPR, keepOpen: true });
+  await step5SquashMerge(db, "X", projectDir, ["autonomous/b"], { "autonomous/b": planB }, target,
+    { spawn: noPR });
+  step6bArchiveOrphanedPlans(db, "X", { plansDir });
+
+  const stayedInPlans = existsSync(planA);
+  deepEqual(
+    {
+      inPlans: stayedInPlans,
+      text: stayedInPlans ? readFileSync(planA, "utf8") : null,
+      archived: existsSync(join(plansDir, "complete", "a.md")),
+    },
+    { inPlans: true, text: before, archived: false },
   );
 });
 
