@@ -123,11 +123,22 @@ test("N5 a held usage reading paints the Claude provider by its product name", a
   }
 });
 
+test("N6 the logo script reuses the provider-names mapping instead of a second regex", async () => {
+  const { logosScript } = await import("../src/serve/logos.mjs");
+  const logos = readFileSync(new URL("../src/serve/logos.js", import.meta.url), "utf8");
+  const providerNames = readFileSync(new URL("../src/serve/provider-names.js", import.meta.url), "utf8");
+  const script = logosScript();
+  ok(script.includes(providerNames), "the generated logo script prepends provider-names.js");
+  equal((script.match(/replace\(\/\^anthropic\$\//g) || []).length, 1,
+    "the generated logo script carries the legacy mapping once");
+  equal(/replace\(\/\^anthropic\$\//.test(logos), false,
+    "logos.js uses the provider-names function rather than its own regex");
+});
+
 // Every `anthropic` that survives must be on this list, with its reason. A line
 // is allowed only for the file it lives in; a miss anywhere else is a leftover.
 const ALLOWED = [
   { file: "src/legacy-names.mjs", match: /anthropic/i, why: "the one read-side map for persisted legacy values" },
-  { file: "src/serve/logos.js", match: /anthropic/i, why: "browser script; cannot import the normaliser, keeps its one-line regex" },
   { file: "src/serve/provider-names.js", match: /anthropic/i, why: "inline browser script; maps the legacy provider name at page boot" },
   { file: "scripts/swarm.mjs", match: /`anthropic`$/, why: "--provider anthropic is a documented input alias" },
   { file: "src/providers.mjs", match: /ANTHROPIC_(API_KEY|BASE_URL|MODEL)/, why: "external env contract" },
