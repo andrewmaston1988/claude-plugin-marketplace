@@ -369,12 +369,9 @@ export function step6MovePlans(planFiles, { keepOpen = false } = {}) {
 
 // ── Step 6b — Archive orphaned done plans ──────────────────────────────────────
 
-// The renames step 6b would make, without making them: { src, dest } for every
-// done-row plan (and its test plan) still sitting in plans/. The merge pre-check
-// and step 7's pathspec both need these paths before and after the move.
-// `excludeSlugs` keeps a --keep-open merge's own branches out: step 5 marked their
-// rows done, so they would otherwise look like orphans. The row's keep-open marker
-// carries that exclusion forward — a later merge no longer has the flag to consult.
+// Enumerate the orphan plan and test-plan moves shared by the pre-check, step 6b, and step 7.
+// Exclude the current keep-open branches via excludeSlugs and preserve that exclusion
+// on later merges via the row's keep-open marker.
 export function orphanArchiveMoves(db, project, { plansDir, excludeSlugs = [] } = {}) {
   if (!db || !project) return [];
   const rows = rowsList(db, project);
