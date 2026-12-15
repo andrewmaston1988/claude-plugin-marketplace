@@ -1,5 +1,4 @@
-// Which spent limit the exhaustion line names, and what it says about it. Split
-// from usage.test.mjs, which is over the 500-line bar.
+// Which spent limit the exhaustion line names, and what it says about it.
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { equal } from "node:assert/strict";
