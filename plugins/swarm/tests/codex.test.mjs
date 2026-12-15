@@ -326,11 +326,17 @@ test("Codex parser: a reconnect error does not seal the stream", () => {
   equal(terminals.length, 1);
   equal(terminals[0].type, "completed");
 
-  // Never recovered: the held error is what the leaf failed with.
+  // Never recovered: the held error is what the leaf failed with — as a
+  // structured { code, message }. The scheduler's failure line reads
+  // `leaf ended with a runner error: ${error.message || error.code}`, so a
+  // bare string reaches it as `undefined` and loses the reconnect text.
   const orphan = createCodexStreamParser();
   orphan.feed('{"type":"error","message":"Reconnecting... 5/5 (request timed out)"}\n');
   orphan.end();
-  equal(orphan.result().error, "Reconnecting... 5/5 (request timed out)");
+  deepEqual(orphan.result().error, { code: "reconnect", message: "Reconnecting... 5/5 (request timed out)" });
+  const failure = `leaf ended with a runner error: ${orphan.result().error.message || orphan.result().error.code}`;
+  ok(failure.includes("Reconnecting... 5/5"), `the scheduler-visible failure must carry the reconnect text: ${failure}`);
+  ok(!failure.includes("undefined"), `it must never read 'undefined': ${failure}`);
 });
 
 test("Codex parser output is the final agent message, never reasoning or interim items", () => {

@@ -76,6 +76,16 @@ test("matchRateLimit: 429 counts only as a whole number, never inside a token co
   ok(!matchRateLimit('{"usage":{"inputTokens":14290,"outputTokens":4291}}', { provider: "cursor" }));
 });
 
+// Some providers report a throttle as a compact structured status — the 429 rides
+// a status or code key — and a leaf must retry those as rate limits, not die.
+// A source location (`src/foo.py:429:`) and a token count are still not throttles.
+test("matchRateLimit: a 429 after a status/code key is a rate limit; a source location is not", () => {
+  ok(matchRateLimit('{"status":429}'), "compact JSON status");
+  ok(matchRateLimit("status:429"), "bare status key");
+  ok(matchRateLimit('"code": 429'), "quoted code key");
+  ok(!matchRateLimit("src/foo.py:429: error"), "a source location is not a rate limit");
+});
+
 // The raw line ends `PM."}`, so only the unanchored fallback regex can read it; the
 // bare sentence ends `PM.` and matches the anchored one. Both must give the same time.
 test("parseQuotaReset: reads Codex's 'try again at' reset from the raw JSONL and the bare sentence", () => {

@@ -1,5 +1,6 @@
 // The mark that names a mirrored run: `<dir>/.wsl-mirror.json`. It lives in its own module, with no
-// imports, so core readers (status) can tell a WSL mirror from a wrong path without loading the client.
+// project-local imports, so core readers (status) can tell a WSL mirror from a wrong path without
+// loading the client.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 

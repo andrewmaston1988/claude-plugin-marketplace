@@ -9,6 +9,7 @@
 import { join, resolve } from "node:path";
 import { readRun } from "./runlog.mjs";
 import { renderRun } from "./results.mjs";
+import { readMirrorMark } from "./wsl/mirror-mark.mjs";
 
 // The exit codes are the contract: 0 every leaf settled clean, 1 something did
 // not, 2 the engine died before it settled anything, 3 --timeout ran out first.
@@ -53,23 +54,30 @@ export async function waitForRun(dir, {
   for (;;) {
     const at = now();
     const run = read(abs, { now: at, quietWarnMs, heartbeatMs });
-    if (!run) {
+    // A WSL mirror marks itself before its engine has written anything — readRun
+    // then sees no run.log, exactly as it does at a wrong path. The same mark the
+    // status view reads as "starting", so wait reads it as starting too: the run
+    // may still write run.log, so this polls like any other run and reports the
+    // missing run.log only at a wrong (unmarked) path.
+    if (!run && !readMirrorMark(abs)) {
       return {
         code: EXIT_FAILED,
         run: null,
         message: `swarm: no run.log at ${join(abs, "run.log")} — pass the absolute resultsDir printed at dispatch.`,
       };
     }
-    // readRun falls back to run.log's own mtime when no heartbeat exists yet,
-    // which is true of every run's first seconds — so an engine that has not had
-    // time to tick is starting, not dead.
-    const dead = run.abortedMs != null && at - run.abortedMs >= aliveGraceMs;
-    if (dead || run.finishedMs != null || run.stoppedMs != null) {
-      return {
-        code: dead ? EXIT_DEAD : settledCode(run),
-        run,
-        roster: render(run, { now: at, quietWarnMs }),
-      };
+    if (run) {
+      // readRun falls back to run.log's own mtime when no heartbeat exists yet,
+      // which is true of every run's first seconds — so an engine that has not had
+      // time to tick is starting, not dead.
+      const dead = run.abortedMs != null && at - run.abortedMs >= aliveGraceMs;
+      if (dead || run.finishedMs != null || run.stoppedMs != null) {
+        return {
+          code: dead ? EXIT_DEAD : settledCode(run),
+          run,
+          roster: render(run, { now: at, quietWarnMs }),
+        };
+      }
     }
     if (timeoutMs != null && at - startMs >= timeoutMs) {
       return { code: EXIT_TIMEOUT, run, message: `swarm: still running after ${Math.round((at - startMs) / 1000)}s — the run is untouched; wait again or check status.` };

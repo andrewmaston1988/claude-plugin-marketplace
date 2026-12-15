@@ -114,11 +114,15 @@ function modelFrom(event) {
   return event.model || event.real_model || event.realModel || event.turn?.model;
 }
 
-function errorFrom(event) {
+// Every error is normalized to { code, message }: the scheduler's failure line
+// reads `error.message || error.code`, so a bare string reaches it as `undefined`
+// and the reconnect text is lost. `fallbackCode` names the report site — a held
+// reconnect notice is a reconnect; a hard turn failure is a runner error.
+function errorFrom(event, fallbackCode) {
   const value = event.error || event.reason || event.message || event;
-  if (typeof value === "string") return value;
-  if (!value || typeof value !== "object") return "Codex runner failed";
-  return value.message || value.code || "Codex runner failed";
+  if (typeof value === "string") return { code: fallbackCode, message: value };
+  if (!value || typeof value !== "object") return { code: fallbackCode, message: "Codex runner failed" };
+  return { code: value.code || fallbackCode, message: value.message || value.code || "Codex runner failed" };
 }
 
 function activityFrom(item) {
@@ -292,10 +296,10 @@ export function createCodexStreamParser({ emit: emitCallback, onEvent, onSession
       // turn: hold it, and let end() fail the leaf only if nothing terminal follows.
       // Emitting a canonical error here would latch the first one for the process.
       if (type === "error") {
-        pendingError = errorFrom(event);
+        pendingError = errorFrom(event, "reconnect");
         return;
       }
-      error = errorFrom(event);
+      error = errorFrom(event, "runner_error");
       finish({ error });
     }
   };
