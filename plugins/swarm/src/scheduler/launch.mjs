@@ -249,7 +249,10 @@ export function createLaunch(ctx) {
       };
       if (tokenTotal(r.tokens) > 0) result.tokens = r.tokens;
       if (r.costUsd != null) result.costUsd = r.costUsd;
-      if (r.numTurns != null) result.numTurns = ctx.turnsMap.get(task.id);
+      // A spawn error on a retry carries no count of its own, but the attempts
+      // before it were charged: write what is banked, not just what this attempt
+      // reported, so the result and the terminal run.log line agree.
+      if (ctx.turnsMap.has(task.id)) result.numTurns = ctx.turnsMap.get(task.id);
       // interrogation fields: `swarm ask` resumes this session in this cwd;
       // originalCwd (pre worktree redirect) is the governance identity
       if (r.sessionId) result.sessionId = r.sessionId;
