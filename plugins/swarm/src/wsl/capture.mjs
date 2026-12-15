@@ -68,10 +68,17 @@ export function captureRepo(toplevel, runId) {
     gitOrThrow(runGit, toplevel, ["read-tree", head], opts);
     gitOrThrow(runGit, toplevel, ["add", "-A"], opts);
     const tree = gitOrThrow(runGit, toplevel, ["write-tree"], opts);
-    const commit = gitOrThrow(runGit, toplevel, [
-      "-c", "user.name=Swarm", "-c", "user.email=swarm@localhost",
-      "commit-tree", tree, "-p", head, "--no-gpg-sign", "-m", "Swarm snapshot",
-    ], opts);
+    let commit;
+    if (tree === gitOrThrow(runGit, toplevel, ["rev-parse", head + "^{tree}"])) {
+      // A clean tree needs no snapshot: the ref is HEAD itself, since committing would make an
+      // empty "Swarm snapshot" commit on every writer leaf's branch that says nothing new.
+      commit = head;
+    } else {
+      commit = gitOrThrow(runGit, toplevel, [
+        "-c", "user.name=Swarm", "-c", "user.email=swarm@localhost",
+        "commit-tree", tree, "-p", head, "--no-gpg-sign", "-m", "Swarm snapshot",
+      ], opts);
+    }
     gitOrThrow(runGit, toplevel, ["update-ref", snapshot, commit], opts);
     return { logical, head, branch, snapshot };
   } finally {

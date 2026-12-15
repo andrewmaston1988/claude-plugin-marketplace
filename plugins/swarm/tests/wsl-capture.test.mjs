@@ -34,6 +34,18 @@ function canon(dir) {
   return realpathSync.native(dir).replace(/\\/g, "/");
 }
 
+test("a clean tree points the snapshot ref at HEAD instead of an empty snapshot commit", () => {
+  const repo = makeRepo(join(root(), "repo"), { "a.txt": "a\n" });
+  const head = git(repo, ["rev-parse", "HEAD"]).trim();
+  const status = git(repo, ["--no-optional-locks", "status", "--porcelain"]);
+  const { snapshot } = captureRepo(repo, "run-clean");
+  equal(snapshot, "refs/swarm/snapshot/run-clean");
+  equal(git(repo, ["rev-parse", snapshot]).trim(), head,
+    "a tree equal to HEAD's must be captured as HEAD itself, never an empty commit on top of it");
+  deepEqual(git(repo, ["for-each-ref", "--format=%(refname)", "refs/swarm/snapshot"]).trim().split(/\r?\n/), [snapshot]);
+  equal(git(repo, ["--no-optional-locks", "status", "--porcelain"]), status);
+});
+
 test("metadata-only capture creates no snapshot ref", () => {
   const repo = makeRepo(join(root(), "repo"), { "a.txt": "a\n" });
   writeFileSync(join(repo, "a.txt"), "edited\n");
@@ -82,6 +94,22 @@ test("snapshot captures the working tree and leaves the requester index and file
     deepEqual(git(repo, ["cat-file", "blob", `${snapshot}:${name}`], "buffer"), files[name]);
   }
   match(git(repo, ["ls-tree", snapshot, "script.sh"]), /^100755 blob /);
+});
+
+test("a clean snapshot checked out through the service clone is the requester's HEAD itself", () => {
+  const base = root();
+  const repo = makeRepo(join(base, "requester"), { "tracked.txt": "original\n" });
+  git(repo, ["commit", "-qm", "second", "--allow-empty"]);
+  const physical = ensureClone({ logical: repo, name: "requester" }, { cloneRoot: join(base, "clones"), create: true });
+  const { head, snapshot } = captureRepo(repo, "run-clean-push");
+  equal(git(repo, ["rev-parse", snapshot]).trim(), head);
+  git(repo, ["push", "--quiet", physical, snapshot + ":" + snapshot]);
+  const dir = join(base, "worktree");
+  equal(buildSnapshot(physical, head, snapshot, dir), dir);
+  equal(readFileSync(join(dir, "tracked.txt"), "utf8"), "original\n");
+  equal(git(dir, ["rev-parse", "HEAD"]).trim(), head);
+  removeSnapshot(physical, dir);
+  ok(!existsSync(dir));
 });
 
 test("service clone checks out a pushed snapshot ref detached", () => {

@@ -67,8 +67,11 @@ export function syncClone(physical, head, snapshot, { git = runGit } = {}) {
   if (typeof snapshot !== "string" || !snapshot.startsWith(SNAPSHOT_REF_PREFIX)) throw new Error("invalid snapshot ref");
   gitOrThrow(git, physical, ["check-ref-format", snapshot]);
   const commit = gitOrThrow(git, physical, ["rev-parse", "--verify", snapshot + "^{commit}"]);
-  const parent = gitOrThrow(git, physical, ["rev-parse", "--verify", commit + "^"]);
-  if (parent !== head) throw new Error("pushed snapshot " + snapshot + " does not have " + head + " as its parent");
+  // A clean tree captures the ref at head itself; a dirty one at a commit whose parent is head.
+  if (commit !== head) {
+    const parent = gitOrThrow(git, physical, ["rev-parse", "--verify", commit + "^"]);
+    if (parent !== head) throw new Error("pushed snapshot " + snapshot + " does not have " + head + " as its parent");
+  }
   return commit;
 }
 
