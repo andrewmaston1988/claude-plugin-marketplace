@@ -71,7 +71,9 @@ function blockAt(text) {
   const rest = reads === null ? tail : tail.slice(0, reads.index);
   // An unusable sandbox drops the tool line, not the read list: that block is head + reads alone.
   if (reads !== null && rest === "") return at;
-  const sandbox = (/your sandbox is (\S+)\.$/.exec(rest) || [])[1];
+  // A workspace-write line appends its commit sentence after the sandbox word, so the
+  // word is cut out mid-tail; the exact equality below is what vouches for the block.
+  const sandbox = (/your sandbox is (\S+)\./.exec(rest) || [])[1];
   if (sandbox === undefined) return -1;
   return PLATFORMS.some((p) => rest === `\n${codexToolLine(sandbox, p)}`) ? at : -1;
 }
