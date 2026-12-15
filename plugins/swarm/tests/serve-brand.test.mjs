@@ -89,6 +89,19 @@ test("a token-protected page emits brand URLs carrying the token, and each one s
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
+test("/swarm-32.png serves the display-sized mark the sidebar and header wear", async () => {
+  const { home } = seedHome();
+  try {
+    await withServer({ home }, async ({ port }) => {
+      const got = await getBinary(port, "/swarm-32.png");
+      assert.equal(got.status, 200);
+      assert.equal(got.headers["content-type"], "image/png");
+      assert.deepEqual(got.body, brandBytes("swarm-32.png"), "the served bytes are brand/swarm-32.png");
+      assert.ok(got.body.length < brandBytes("icon-512.png").length, "the page's chrome does not fetch the master");
+    });
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
 test("render-brand-icons.mjs into a temp dir reproduces every committed icon byte for byte", () => {
   const out = mkdtempSync(join(tmpdir(), "swarm-brand-render-"));
   try {
@@ -126,11 +139,11 @@ test("the page links the SVG favicon, brands the desktop sidebar, and gives ever
   assert.ok(brandAt >= 0, "the nav carries a brand header");
   assert.ok(brandAt < firstTab, "the brand header precedes the tabs");
   const brand = nav[0].slice(brandAt, firstTab);
-  assert.match(brand, /<img[^>]*src="\/icon-512\.png"[^>]*alt="swarm"/, "the 512 PNG, named");
+  assert.match(brand, /<img[^>]*src="\/swarm-32\.png"[^>]*alt="swarm"/, "the 32px mark, named");
   assert.match(brand, />swarm</, "the word follows the logo");
 
   // Mobile: the one header builder every view routes through carries the logo.
-  assert.match(src, /const headerHtml = \(title, sub, extra = ""\) => `<img class="brand-mobile"[^`]*src="\$\{q\("\/icon-512\.png"\)\}"[^`]*alt="swarm">/, "headerHtml prefixes every header with the logo, token-aware");
+  assert.match(src, /const headerHtml = \(title, sub, extra = ""\) => `<img class="brand-mobile"[^`]*src="\$\{q\("\/swarm-32\.png"\)\}"[^`]*alt="swarm">/, "headerHtml prefixes every header with the 32px mark, token-aware");
   assert.match(src, /const childHeader = .*headerHtml\(/, "child screens use headerHtml");
   assert.match(src, /function runHeaderHtml\([^)]*\) \{\s*return childHeader\(/, "the run screen uses headerHtml");
 
@@ -154,6 +167,6 @@ test("the runs view renders the logo and no wordmark in its header", async () =>
   P.respondList(listData(listRow()));
   await P.flush();
   const hdr = serialize(P.hdr);
-  assert.match(hdr, /<img class="brand-mobile"[^>]*src="\/icon-512\.png"[^>]*alt="swarm">/, "the mobile header renders the logo");
+  assert.match(hdr, /<img class="brand-mobile"[^>]*src="\/swarm-32\.png"[^>]*alt="swarm">/, "the mobile header renders the 32px mark");
   assert.doesNotMatch(hdr, />\s*swarm\s*</, "the runs title no longer renders the word");
 });
