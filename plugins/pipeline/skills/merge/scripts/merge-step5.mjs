@@ -94,6 +94,23 @@ export async function step5SquashMerge(db, project, projectRoot, branches, planF
   const paths = getPaths();
   const onMergeHook = resolveHookFirstToken(cfg?.hooks?.on_merge, paths.configDir);
 
+  // Persist the orphan-sweep exclusion for every branch before merging any of them.
+  if (keepOpen) {
+    for (const branch of branches) {
+      const slug = branchSlug(branch);
+      const row = db && rowGet(db, project, slug);
+      if (!row) throw new Error(`Cannot keep ${slug} open: pipeline row is missing`);
+
+      const notes = row.notes_extra || "";
+      if (!notes.includes(KEEP_OPEN_MARKER)) {
+        const updated = rowUpdate(db, project, slug, {
+          notes_extra: notes ? `${notes} ${KEEP_OPEN_MARKER}` : KEEP_OPEN_MARKER,
+        });
+        if (!updated) throw new Error(`Cannot keep ${slug} open: pipeline row is missing`);
+      }
+    }
+  }
+
   for (const branch of branches) {
     const slug = branchSlug(branch);
 
@@ -211,20 +228,10 @@ export async function step5SquashMerge(db, project, projectRoot, branches, planF
       }
     }
 
-    // Advance pipeline row to done — shared regardless of merge path. Under
-    // --keep-open the plan stays in plans/, so record that decision on the row:
-    // a later merge's orphan sweep has no flag to consult and would archive it.
+    // Advance pipeline row to done across all merge paths.
     if (db) {
       try {
-        if (keepOpen) {
-          const existing = (rowGet(db, project, slug)?.notes_extra || "").trim();
-          const notes = existing.includes(KEEP_OPEN_MARKER)
-            ? existing
-            : (existing ? `${existing} ${KEEP_OPEN_MARKER}` : KEEP_OPEN_MARKER);
-          rowUpdate(db, project, slug, { stage: "done", notes_extra: notes });
-        } else {
-          rowUpdate(db, project, slug, { stage: "done" });
-        }
+        rowUpdate(db, project, slug, { stage: "done" });
       } catch (e) {
         logErr(`[5] WARN: could not advance ${slug} to done: ${e.message}`);
       }
