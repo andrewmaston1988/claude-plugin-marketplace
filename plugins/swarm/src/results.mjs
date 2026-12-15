@@ -97,7 +97,7 @@ function withoutDuplicateOutput(obj) {
     return obj;
   }
   if (!isDeepStrictEqual(parsed, obj.outputJson)) return obj;
-  const { output, ...rest } = obj;
+  const { output: _output, ...rest } = obj;
   return rest;
 }
 
