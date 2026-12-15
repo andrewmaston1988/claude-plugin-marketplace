@@ -66,6 +66,13 @@ function stale(dir, owner, heartbeatMs, isAlive, self) {
   return hb.pid !== owner.pid;
 }
 
+// The takeover's staleness judgement, read-only: whether the claim on `dir` still looks held.
+// A viewer that must not take over — `status` above all — needs the same verdict claimEngine
+// makes, without touching the lock a live owner could still be writing.
+export function engineClaimStale(dir, owner, { heartbeatMs = 15_000, _isAlive = engineAlive, _hostId = hostId } = {}) {
+  return stale(dir, owner, heartbeatMs, _isAlive, _hostId());
+}
+
 // { ok: true } when this process owns the dir; { ok: false, pid } when it does not —
 // `pid` is the owner to name in the refusal (null if the lock was unreadable).
 export function claimEngine(dir, { heartbeatMs = 15_000, _fs = REAL_FS, _isAlive = engineAlive, _hostId = hostId } = {}) {

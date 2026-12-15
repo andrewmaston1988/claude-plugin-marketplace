@@ -338,7 +338,7 @@ test("a cursor manifest preview prints the Cursor shell allowlist line", async (
     const r = await runCliInProcess(["run", w.path], { cwd: w.dir, env: w.env, config: { providers: { cursor: { enabled: true, allowedRoots: [w.dir] } } } });
     equal(r.status, 0, r.stdout + r.stderr);
     match(r.stdout, /cursor shell: allows Shell\(git\)/);
-    match(r.stdout, /any other program a leaf runs is refused/);
+    match(r.stdout, /swarm grants Shell\(\*\) to each leaf/);
   } finally { cleanup(w); }
 });
 

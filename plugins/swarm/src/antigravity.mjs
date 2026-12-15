@@ -8,6 +8,7 @@ import { providerConfig, readNow } from "./providers.mjs";
 import { normalizeForCompare } from "./roots.mjs";
 import { antigravityExhausted, staleNotes } from "./usage.mjs";
 import { classifyAntigravityStreamError, createAntigravityStreamParser } from "./antigravity-stream.mjs";
+import { hasWriteTools } from "./manifest-task-policy.mjs";
 
 // First-party Gemini 4 models only; orchestrators and 3P Claude rows are never seated.
 const GEMINI4_RE = /^gemini-4-(?:neon|carbon|hydrogen)-(?:low|medium|high|xhigh)$/;
@@ -45,6 +46,11 @@ export function resolveAntigravityExecutable({
   );
 }
 
+// Headless `agy -p` auto-denies a tool that needs confirmation; a writer needs
+// run_command to work, so it gets the wildcard shell allow rule. Never passed for a
+// read-only leaf, and never `--dangerously-skip-permissions`.
+const SHELL_GRANT_SETTINGS = JSON.stringify({ permissions: { allow: ["command(*)"] } });
+
 /** Build `agy -p --output-format stream-json` argv. Never passes --mode or --dangerously-skip-permissions. */
 export function buildAntigravityArgs(task, { prompt, sessionId, schemaPath, additionalDirs } = {}) {
   const args = [
@@ -54,6 +60,7 @@ export function buildAntigravityArgs(task, { prompt, sessionId, schemaPath, addi
     "--sandbox",
     "--disable-slash-commands",
   ];
+  if (hasWriteTools(task.allowedTools)) args.push("--settings", SHELL_GRANT_SETTINGS);
   if (sessionId) args.push("--resume", sessionId);
   if (task.returns && schemaPath) args.push("--json-schema", schemaPath);
   const seen = new Set();

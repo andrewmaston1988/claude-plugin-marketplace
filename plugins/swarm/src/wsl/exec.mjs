@@ -157,6 +157,15 @@ function engineConfig(cfg, entries, paths) {
   return engineCfg;
 }
 
+// Landing bases a requester named for a prune: only a commit one of the run's own clones holds is
+// passed on. The client pushes the requester's default-branch tips first; anything else is no proof
+// and is dropped, so an unheld sha can never make a branch read landed.
+function heldBases(bases, entries, git) {
+  if (!Array.isArray(bases)) return [];
+  const wanted = [...new Set(bases.filter((sha) => typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha)))];
+  return wanted.filter((sha) => entries.some((entry) => git(["cat-file", "-e", `${sha}^{commit}`], { cwd: entry.physical }).status === 0));
+}
+
 function withNodeFirst(env) {
   const key = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
   return { ...env, [key]: [dirname(process.execPath), env[key]].filter(Boolean).join(delimiter) };
@@ -244,10 +253,11 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
       }
       if (cmd === "wait") {
         // A wait may follow a run whose record was never written; its transfers are then simply none.
-        // A record that is there is requester-placeable, so it passes the checks ask and prune apply.
+        // A record that is there is requester-placeable, so its clone paths pass the checks ask and
+        // prune apply; its snapshot may already be pruned and is not needed to fetch the branches.
         entries = [];
         if (readWslRecord(resultsDir) !== null) {
-          ({ rec, entries } = recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace }));
+          ({ rec, entries } = recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace, transferOnly: true }));
         }
       } else {
         ({ rec, entries } = recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace }));
@@ -260,7 +270,8 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
     }
 
     paths = createPathTranslator(entries, { toLocal, distro: settings.distro });
-    const cwd = paths.inboundPath(req.cwd);
+    // A wait runs against the clone, not a snapshot a concurrent prune may have removed.
+    const cwd = paths.inboundPath(req.cwd, { snapshot: cmd !== "wait" });
     const translatedArgv = [...argv];
     const argsAt = cmd === "run" || cmd === "validate" ? argv.indexOf("--args") : -1;
     let args;
@@ -312,6 +323,11 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
       SWARM_LEAF_PLUGIN_DIR: copy,
     });
     delete env.SWARM_PATH_MAP;
+    delete env.SWARM_LANDED_BASES;
+    if (cmd === "prune") {
+      const bases = heldBases(req.bases, entries, git);
+      if (bases.length) env.SWARM_LANDED_BASES = JSON.stringify(bases);
+    }
     if (sessionId) env.CLAUDE_CODE_SESSION_ID = sessionId;
     else delete env.CLAUDE_CODE_SESSION_ID;
 
@@ -401,11 +417,16 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
     } else if (cmd === "wait" && (code === EXIT_CLEAN || code === EXIT_FAILED)) {
       // A concurrent cleanup can replace or remove the record while the wait polls, so read the
       // settled one exactly once: an absent record means no branches to hand back, not a failure.
+      // A record that fails validation or transfer is refused, so nothing was handed back — the
+      // engine's clean exit must not stand as the wait's. The client already turns one of its
+      // own branch-fetch failures against an engine's 0 into the same exit.
       try {
-        const settled = recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace });
+        const settled = recordedPathMap(resultsDir, cmd, { settings, cfg, git, inPlace, transferOnly: true });
         emitTransfers({ emit, rec: settled.rec, resultsDir, cfg, git, inPlace });
       } catch (e) {
-        if (!(e instanceof NoRunRecordError)) throw e;
+        if (e instanceof NoRunRecordError) return code;
+        say("err", e.message);
+        return EXIT_FAILED;
       }
     } else if (cmd === "prune" && !argv.includes("--dry-run")) {
       if (code === 0) dropSnapshots(rec.pathMap, (e) => say("err", `swarm: ${e.message}`));

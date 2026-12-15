@@ -274,8 +274,8 @@ export function keptWorktreesOnDisk(dir, { heartbeatMs = 15_000 } = {}) {
 
 // The status view plus a finished run's kept trees, which are otherwise named only in its
 // closing block — one a backgrounded dispatch never shows its session.
-export function renderStatus(dir, now, quietWarnMs, costOf) {
-  const status = renderRunStatus(dir, now, quietWarnMs, costOf);
+export function renderStatus(dir, now, quietWarnMs, costOf, heartbeatMs) {
+  const status = renderRunStatus(dir, now, quietWarnMs, costOf, heartbeatMs);
   const kept = keptWorktreesOnDisk(resolve(dir));
   return kept.length ? `${status}\n${formatKeptWorktrees(kept, { resultsDir: resolve(dir), engine: enginePath() })}` : status;
 }

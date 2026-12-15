@@ -1,19 +1,24 @@
 // The Windows side of the WSL swarm service: sends an engine subcommand to the service in the
 // distro, streams its output back with paths translated, and keeps the distro up while it runs.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { posix, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { join, posix, resolve } from "node:path";
 import { enginePath, getConfig, swarmHome, userConfigPath, wslSettings } from "../config.mjs";
+import { defaultCommits } from "../landed.mjs";
 import { argsFingerprint, defaultResultsDir, readManifestJson, realRepoToplevel } from "../manifest.mjs";
 import { manifestCwd } from "../manifest-top.mjs";
+import { makeGit } from "../prune.mjs";
 import { resolveRef } from "../registry.mjs";
 import { out as defaultOut, err as defaultErr } from "../ui.mjs";
+import { WSL_RECORD } from "../wsl-record.mjs";
 import { captureRepo, collectLogicalRepos } from "./capture.mjs";
 import { readToken, tokenPath as tokenPathOf } from "./distro.mjs";
 import { SERVICE_SHIM, isWindowsPath, winToWsl, wslToWin } from "./paths.mjs";
 import { PLUGIN_DIR as PLUGIN_ROOT, pluginIdentity } from "./plugin-copy.mjs";
 import { PROTOCOL, refusalOf } from "./service.mjs";
 import { cloneOrigin, gitRemoteUrl, runRemoteGit } from "./remote.mjs";
+import { SNAPSHOT_REF_PREFIX } from "./repos.mjs";
 import { fetchRunBranches } from "./push-back.mjs";
 import { mirrorRuns, readMirrorMark, stopMirroredRun } from "./run-mirror.mjs";
 import { FORWARDED, STAYS_PUT, affinityFor, readManifestHost, shouldForward, startedRefusal } from "./route.mjs";
@@ -72,6 +77,61 @@ async function pushRepos(ref, args, cwd, { base, token, fetchImpl, remoteGit }) 
   return repos;
 }
 
+// The default-branch tips of the repos a run used, read here on Windows and pushed into the
+// service's clones under transient snapshot refs: a clone only ever receives snapshot refs, so
+// without them a forwarded prune can never see a squash landing on the requester's default
+// branch. Every failure drops that repo's proof: without a base the row stays unlanded.
+async function pushLandedBases(dir, { base, token, remoteGit, git }, err) {
+  let record;
+  try {
+    record = JSON.parse(readFileSync(join(dir, WSL_RECORD), "utf8"));
+  } catch {
+    return { bases: [], refs: [] };
+  }
+  const repos = new Map();
+  for (const entry of Array.isArray(record?.pathMap) ? record.pathMap : []) {
+    if (typeof entry?.logical !== "string") continue;
+    let remote;
+    try {
+      remote = cloneOrigin(entry.logical);
+    } catch {
+      continue;
+    }
+    if (!repos.has(remote.name)) repos.set(remote.name, { ...remote, dir: entry.logical, shas: new Set() });
+    for (const sha of defaultCommits(entry.logical, git)) repos.get(remote.name).shas.add(sha);
+  }
+  const id = randomUUID();
+  const bases = [];
+  const refs = [];
+  for (const repo of repos.values()) {
+    const url = gitRemoteUrl(base, repo.name);
+    let index = 0;
+    for (const sha of repo.shas) {
+      const ref = `${SNAPSHOT_REF_PREFIX}prune-${id}-${index++}`;
+      try {
+        await remoteGit(["push", "--no-verify", "--no-follow-tags", "--recurse-submodules=no", url, `${sha}:${ref}`], { cwd: repo.dir, token, url });
+        bases.push(sha);
+        refs.push({ url, ref, cwd: repo.dir });
+      } catch (error) {
+        err(`swarm: could not push a landing base for ${repo.name} — ${error.message}`);
+      }
+    }
+  }
+  return { bases, refs };
+}
+
+// The pushed refs are transient: the objects outlive them, so prune keeps its proof while the
+// clone does not accumulate one ref per prune. A failed delete is harmless and not reported.
+async function dropLandedRefs(refs, { remoteGit, token }) {
+  for (const { url, ref, cwd } of refs) {
+    try {
+      await remoteGit(["push", "--no-verify", "--no-follow-tags", url, ":" + ref], { cwd, token, url });
+    } catch {
+      // Left for the clone's next prune; an unreachable ref costs only space.
+    }
+  }
+}
+
 async function* lines(body) {
   const decoder = new TextDecoder();
   let pending = "";
@@ -101,6 +161,7 @@ export async function forward(cmd, rest, opts = {}) {
     fetchImpl = fetch,
     spawnImpl = spawn,
     remoteGit = runRemoteGit,
+    git = makeGit(spawnSync),
     out = defaultOut,
     err = defaultErr,
     resolveManifestRef,
@@ -153,6 +214,13 @@ export async function forward(cmd, rest, opts = {}) {
     err("swarm: could not push the WSL snapshot — " + error.message);
     return 1;
   }
+  // A prune can only prove a branch landed against a default branch its clones hold, so the
+  // requester's tips are pushed first and named in the request. Fail-closed: without them prune
+  // behaves exactly as before.
+  let landed = { bases: [], refs: [] };
+  if (cmd === "prune" && at !== -1) {
+    landed = await pushLandedBases(named[at], { base, token, remoteGit, git }, err);
+  }
   const body = {
     cmd,
     argv,
@@ -162,8 +230,10 @@ export async function forward(cmd, rest, opts = {}) {
     configPath: resolve(userConfigPath(env.SWARM_CONFIG, env)),
     sessionId: env.CLAUDE_CODE_SESSION_ID || null,
     repos,
+    ...(landed.bases.length && { bases: landed.bases }),
   };
 
+  const access = { remoteGit, token };
   let reply;
   try {
     reply = await fetchImpl(`${base}/exec`, {
@@ -172,10 +242,12 @@ export async function forward(cmd, rest, opts = {}) {
       body: JSON.stringify(body),
     });
   } catch (e) {
+    await dropLandedRefs(landed.refs, access);
     err(`swarm: lost the WSL service while sending the request — ${e.message}`);
     return 1;
   }
   if (!reply.ok) {
+    await dropLandedRefs(landed.refs, access);
     err(`swarm: the WSL service refused the request — ${await refusalOf(reply)}`);
     return 1;
   }
@@ -186,51 +258,55 @@ export async function forward(cmd, rest, opts = {}) {
   // Only a read that throws is a dropped stream; a bad frame or a failed writer is reported as itself.
   let streamError = null;
   try {
-    const stream = lines(reply.body);
-    for (;;) {
-      let next;
-      try {
-        next = await stream.next();
-      } catch (error) {
-        // A restarted service cuts the stream. Only a run keeps working without us, and its
-        // resultsDir is the handle to follow it with.
-        streamError = error;
-        break;
-      }
-      if (next.done) break;
-      const line = next.value;
-      if (!line.trim()) continue;
-      const msg = JSON.parse(line);
-      if (msg.exit !== undefined) {
-        exit = msg.exit;
-        // The service delivered the exit code; a failure to close the response must not replace it.
+    try {
+      const stream = lines(reply.body);
+      for (;;) {
+        let next;
         try {
-          await stream.return?.();
+          next = await stream.next();
         } catch (error) {
-          err(`swarm: could not close the WSL service stream — ${error.message}`);
+          // A restarted service cuts the stream. Only a run keeps working without us, and its
+          // resultsDir is the handle to follow it with.
+          streamError = error;
+          break;
         }
-        break;
+        if (next.done) break;
+        const line = next.value;
+        if (!line.trim()) continue;
+        const msg = JSON.parse(line);
+        if (msg.exit !== undefined) {
+          exit = msg.exit;
+          // The service delivered the exit code; a failure to close the response must not replace it.
+          try {
+            await stream.return?.();
+          } catch (error) {
+            err(`swarm: could not close the WSL service stream — ${error.message}`);
+          }
+          break;
+        }
+        if (msg.git) transfers.push(msg.git);
+        else {
+          const results = RESULTS_LINE.exec(msg.line);
+          if (cmd === "run" && results && resultsDir === null) resultsDir = results[2];
+          if (msg.line.startsWith("confirm: ")) previewed = true;
+          (msg.s === "err" ? err : out)(translate(msg.line));
+        }
       }
-      if (msg.git) transfers.push(msg.git);
-      else {
-        const results = RESULTS_LINE.exec(msg.line);
-        if (cmd === "run" && results && resultsDir === null) resultsDir = results[2];
-        if (msg.line.startsWith("confirm: ")) previewed = true;
-        (msg.s === "err" ? err : out)(translate(msg.line));
+    } catch (error) {
+      err(`swarm: ${error.message}`);
+      return 1;
+    }
+    if (exit === null) {
+      // A preview dispatched nothing to follow: its `confirm:` line is the whole reply.
+      if (streamError !== null && cmd === "run" && resultsDir !== null && !previewed) {
+        err(`swarm: lost the WSL service stream — the client is following the run's state with swarm wait ${wslToWin(resultsDir) ?? resultsDir}`);
+        return forward("wait", [wslToWin(resultsDir) ?? resultsDir], opts);
       }
+      err("swarm: the WSL service ended the stream without an exit code");
+      return 1;
     }
-  } catch (error) {
-    err(`swarm: ${error.message}`);
-    return 1;
-  }
-  if (exit === null) {
-    // A preview dispatched nothing to follow: its `confirm:` line is the whole reply.
-    if (streamError !== null && cmd === "run" && resultsDir !== null && !previewed) {
-      err(`swarm: lost the WSL service stream — the client is following the run's state with swarm wait ${wslToWin(resultsDir) ?? resultsDir}`);
-      return forward("wait", [wslToWin(resultsDir) ?? resultsDir], opts);
-    }
-    err("swarm: the WSL service ended the stream without an exit code");
-    return 1;
+  } finally {
+    await dropLandedRefs(landed.refs, access);
   }
   for (const transfer of transfers) {
     try {

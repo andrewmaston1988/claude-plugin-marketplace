@@ -23,8 +23,10 @@ const codexLinePosix = (sandbox) =>
   `You have no Read/Grep/Glob/Edit/Write tools here — a shell only. Where this prompt names them, use shell commands (type/cat, rg/findstr, sed -n); your sandbox is ${sandbox}.`;
 const codexLineWin32 = (sandbox) =>
   `You have no Read/Grep/Glob/Edit/Write tools here — a shell only. Where this prompt names them, use PowerShell (Get-Content, rg, findstr) — Git's bash, sed, cat and grep cannot start in the codex sandbox; your sandbox is ${sandbox}.`;
+// A writer is told to commit without escalation: codex exec rejects an escalated command unrun.
+const COMMIT = " Your git directory is already writable: run git add and git commit as plain commands, and never request escalation (require_escalated) — codex exec rejects it without running the command.";
 const codexLine = (sandbox, platform = process.platform) =>
-  platform === "win32" ? codexLineWin32(sandbox) : codexLinePosix(sandbox);
+  (platform === "win32" ? codexLineWin32(sandbox) : codexLinePosix(sandbox)) + (sandbox === "workspace-write" ? COMMIT : "");
 
 const CFG = {
   provider: { mode: "env", url: "http://127.0.0.1:1", authToken: "ollama", allowedRoots: [] },
@@ -285,6 +287,16 @@ test("a codex prompt carrying its block is neither told twice nor left unstrippe
   const told = `author text\n\n${FINAL}\n${codexLine("read-only")}`;
   equal(withLeafNotices(told, { allowedTools: "Read,Grep,Glob" }, {}, "codex"), told);
   equal(withoutLeafNotices(told), "author text");
+});
+
+// The workspace-write tool line carries the commit sentence after the sandbox word —
+// the block that generated it must still be recognized on strip and reapply.
+test("a workspace-write codex block with its commit sentence strips whole, and is never told twice", () => {
+  for (const platform of ["win32", "linux"]) {
+    const told = `author text\n\n${FINAL}\n${codexLine("workspace-write", platform)}`;
+    equal(withoutLeafNotices(told), "author text", `${platform}: stripped`);
+    equal(withLeafNotices(told, { allowedTools: "Read,Grep,Glob,Bash" }, {}, "codex"), told, `${platform}: not told twice`);
+  }
 });
 
 test("results/<id>.json records the prompt the leaf actually saw", async () => {

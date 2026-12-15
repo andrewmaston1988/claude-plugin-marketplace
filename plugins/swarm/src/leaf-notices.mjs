@@ -10,12 +10,16 @@ const FINAL_MESSAGE =
 // PowerShell and rg run. The host that runs codex is the one that decides.
 const PLATFORMS = ["win32", "linux"];
 
+// A writer's model asks to escalate its git commit, believing the git dir read-only; codex exec
+// rejects that unseen, so the commit never runs even though the dir is an --add-dir root.
+const commitLine = (sandbox) => (sandbox === "workspace-write" ? " Your git directory is already writable: run git add and git commit as plain commands, and never request escalation (require_escalated) — codex exec rejects it without running the command." : "");
+
 const codexToolLine = (sandbox, platform = process.platform) =>
-  platform === "win32"
+  (platform === "win32"
     ? "You have no Read/Grep/Glob/Edit/Write tools here — a shell only. Where this prompt names them, use PowerShell " +
       `(Get-Content, rg, findstr) — Git's bash, sed, cat and grep cannot start in the codex sandbox; your sandbox is ${sandbox}.`
     : "You have no Read/Grep/Glob/Edit/Write tools here — a shell only. Where this prompt names them, use shell " +
-      `commands (type/cat, rg/findstr, sed -n); your sandbox is ${sandbox}.`;
+      `commands (type/cat, rg/findstr, sed -n); your sandbox is ${sandbox}.`) + commitLine(sandbox);
 
 // A codex leaf batches its first command past the model-visible cap and never sees
 // the files it was told to read, so the engine writes the read plan to part files and
@@ -67,7 +71,9 @@ function blockAt(text) {
   const rest = reads === null ? tail : tail.slice(0, reads.index);
   // An unusable sandbox drops the tool line, not the read list: that block is head + reads alone.
   if (reads !== null && rest === "") return at;
-  const sandbox = (/your sandbox is (\S+)\.$/.exec(rest) || [])[1];
+  // A workspace-write line appends its commit sentence after the sandbox word, so the
+  // word is cut out mid-tail; the exact equality below is what vouches for the block.
+  const sandbox = (/your sandbox is (\S+)\./.exec(rest) || [])[1];
   if (sandbox === undefined) return -1;
   return PLATFORMS.some((p) => rest === `\n${codexToolLine(sandbox, p)}`) ? at : -1;
 }

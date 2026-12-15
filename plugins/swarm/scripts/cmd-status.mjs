@@ -38,6 +38,9 @@ export async function cmdStatus(rest) {
   await refreshForReader(rest.includes("--mine") ? null : rest[0], err);
   if (rest.includes("--mine")) return await mine();
   const quietWarnMs = (getConfig().quietWarnSecs ?? 60) * 1000;
+  // The heartbeat bound a stale claim is judged against, the same one every reader of run
+  // liveness uses from config.
+  const heartbeatMs = Math.max(50, (getConfig().heartbeatSecs ?? 15) * 1000);
   if (rest.includes("--watch")) {
     const ivIdx = rest.indexOf("--interval");
     const secs = ivIdx >= 0 ? Math.max(1, Number(rest[ivIdx + 1]) || 5) : 5;
@@ -46,12 +49,12 @@ export async function cmdStatus(rest) {
     for (let i = 0; i < maxTicks; i++) {
       if (i > 0) await refreshForReader(rest[0], err);
       process.stdout.write("\x1b[2J\x1b[H");
-      out(renderStatus(rest[0], Date.now(), quietWarnMs, costOfFor(getConfig())));
+      out(renderStatus(rest[0], Date.now(), quietWarnMs, costOfFor(getConfig()), heartbeatMs));
       out(dim(`(watch: refreshing every ${secs}s — Ctrl-C to exit)`));
       await new Promise((r) => setTimeout(r, secs * 1000));
     }
     return 0;
   }
-  out(renderStatus(rest[0], Date.now(), quietWarnMs, costOfFor(getConfig())));
+  out(renderStatus(rest[0], Date.now(), quietWarnMs, costOfFor(getConfig()), heartbeatMs));
   return 0;
 }

@@ -18,7 +18,7 @@
  *
  * Usage:
  *   node run-merge.mjs --branches b1,b2 [--project-dir <path>]
- *                      [--skip-testing] [--dry-run]
+ *                      [--skip-testing] [--keep-open] [--dry-run]
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -31,24 +31,24 @@ import { resolvePlansDir, PLANS_DIR_KEYS } from "../../../src/plans-resolver.mjs
 import { unresolvedPlaceholders } from "../../../src/worktree-paths.mjs";
 import { connectUnified, close, listEnabledProjects, projectGetByName } from "../../../src/db/index.mjs";
 import { resolveProjectFromPath } from "../../../src/project-from-path.mjs";
+import {
+  gitQuery as git, parseRemoteHead, staleDefaultRefusal, unconfirmedDefaultRefusal,
+} from "./rebase.mjs";
 
 // merge.mjs is our sibling in the PLUGIN tree. Deriving it from projectDir would
 // point into the repo being merged, which does not contain the plugin.
 const MERGE_MJS = fileURLToPath(new URL("./merge.mjs", import.meta.url));
 
-// No `shell: true`: with an args array it concatenates unescaped (DEP0190), and
-// branch names reach here from the caller.
+// No `shell: true` with an args array (DEP0190) — branch names reach here from the caller.
 const SPAWN = { encoding: "utf8", windowsHide: true };
 
-// Emitted commands are copied and run by a human or an agent; mixed separators
-// in one line are a readability trap on Windows.
+// Emitted commands are copied and run by a human or agent; avoid mixed separators on Windows.
 const posix = (p) => String(p).split("\\").join("/");
 
 // ── Exit modes ────────────────────────────────────────────────────────────────
 
-// A pause carries three things: what to decide, the state needed to decide it,
-// and the literal command to re-run. A pause that makes the reader go hunting
-// for context has failed its purpose.
+// A pause carries what to decide, the state to decide it, and the literal re-run command;
+// one that makes the reader go hunting for context has failed its purpose.
 export function banner(what, lines, rerun) {
   const bar = "=".repeat(78);
   return [
@@ -95,11 +95,6 @@ export function chooseModel({ diverged, needsTesting, dirty }) {
 
 // ── Resolution helpers (Steps 1, 1.5) ─────────────────────────────────────────
 
-function git(args, cwd) {
-  const r = spawnSync("git", args, { ...SPAWN, cwd });
-  return r.status === 0 ? (r.stdout ?? "").trim() : "";
-}
-
 // The plan's annotation, read from the file the row points at (else <feature>.md), in the
 // plans dir and then complete/ — a resumed merge runs after the archival move. Null when
 // there is no plans dir, no plan file, or no annotation.
@@ -132,9 +127,19 @@ export function resolveTarget(project, feature, projectDir, explicit, opts = {})
     return { branch: planBranch, tier: "plan" };
   }
 
-  const head = git(["symbolic-ref", "refs/remotes/origin/HEAD"], projectDir);
-  if (head) return { branch: head.split("/").pop(), tier: "default" };
-  return { branch: git(["config", "init.defaultBranch"], projectDir) || "main", tier: "default" };
+  // Confirm the default with the remote (`ls-remote --symref`, no gh dependency): a
+  // local origin/HEAD can be stale, and the remote's answer wins on disagreement.
+  const runGit = opts.git ?? git;
+  const remote = parseRemoteHead(runGit(["ls-remote", "--symref", "origin", "HEAD"], projectDir));
+  if (remote) return { branch: remote, tier: "default" };
+  // Only a local ref and no remote answer: it may be the stale value this guards against.
+  const localRef = runGit(["symbolic-ref", "refs/remotes/origin/HEAD"], projectDir);
+  if (localRef) return { branch: null, tier: "default", error: staleDefaultRefusal(localRef.split("/").pop()) };
+  // An origin that gave no answer has no confirmed default; fall back only when none exists.
+  if (runGit(["remote"], projectDir).split(/\r?\n/).includes("origin")) {
+    return { branch: null, tier: "default", error: unconfirmedDefaultRefusal() };
+  }
+  return { branch: runGit(["config", "init.defaultBranch"], projectDir) || "main", tier: "default" };
 }
 
 // The branch alone, for callers with no use for the tier.
@@ -167,9 +172,8 @@ export function collectSignals(project, branches, projectDir, targetBranch) {
   const missing = [];
 
   for (const branch of branches) {
-    // Distinguish "not an ancestor" (exit 1 — genuinely diverged) from a git
-    // error such as an unknown revision (exit 128), which must not read as
-    // diverged and silently pick a model.
+    // Distinguish "not an ancestor" (exit 1 — diverged) from a git error such as an
+    // unknown revision (exit 128), which must not read as diverged and pick a model.
     const anc = spawnSync(
       "git",
       ["rev-parse", "--verify", "--quiet", `${branch}^{commit}`],
@@ -234,12 +238,10 @@ export function mutexConflict({ existingSubject, requested }) {
 
 // Read the world for each guarded step.
 export function observeWorld(projectDir, branches, targetBranch, plansDir, project) {
-  // Two probes, in the order the orchestrator uses: `ancestor` is fast but blind to
-  // squashes, and a squash merge is the normal case here — it rewrites the commits,
-  // so the branch never becomes an ancestor. `git cherry` compares patch-ids and
-  // prefixes an already-applied commit with "-", which is what actually detects a
-  // landed squash. Checking ancestry alone reports a completed merge as pending and
-  // the resume re-squashes it.
+  // Two probes: `ancestor` is fast but blind to a squash, which rewrites the commits so
+  // the branch never becomes an ancestor. `git cherry` compares patch-ids and prefixes an
+  // already-applied commit with "-", which is what detects a landed squash. Ancestry alone
+  // reports a completed merge as pending, and the resume re-squashes it.
   const merged = branches.every((b) => {
     const anc = spawnSync("git", ["merge-base", "--is-ancestor", b, targetBranch],
       { ...SPAWN, cwd: projectDir });
@@ -290,7 +292,7 @@ function resolveMergeProject(dir, projectRow) {
 
 // Exported with a dependency seam so the resolution and PAUSE paths are testable: they
 // depend on live config and the project row, neither of which a test can otherwise supply.
-export async function main({ _argv, _config, _projectRow } = {}) {
+export async function main({ _argv, _config, _projectRow, _git } = {}) {
   const argv = _argv ?? process.argv.slice(2);
   const out = (s) => process.stdout.write(s);
 
@@ -316,6 +318,7 @@ export async function main({ _argv, _config, _projectRow } = {}) {
   const { project, projectRoot, projectPlansDir } = resolved;
   const projectDir = explicitDir ? posix(resolve(explicitDir)) : projectRoot;
   const skipTesting = argv.includes("--skip-testing");
+  const keepOpen = argv.includes("--keep-open");
   const dryRun = argv.includes("--dry-run");
 
   // Step 2.4 — hard refusal, before anything else runs.
@@ -344,13 +347,10 @@ export async function main({ _argv, _config, _projectRow } = {}) {
     plansDir = join(projectDir, "plans").replace(/\\/g, "/");
   }
 
-  const { branch: targetBranch, tier: targetTier } = resolveTarget(
-    project,
-    featureOf(branches[0]),
-    projectDir,
-    getFlag("target-branch", argv),
-    { plansDir, sourceBranch: branches[0] },
-  );
+  const target = resolveTarget(project, featureOf(branches[0]), projectDir, getFlag("target-branch", argv),
+    { plansDir, sourceBranch: branches[0], git: _git });
+  if (target.error) { process.stderr.write(`${target.error}\n`); return 1; }
+  const { branch: targetBranch, tier: targetTier } = target;
 
   // A target nothing can resolve otherwise surfaces inside collectSignals as a MISSING
   // SOURCE branch — `merge-base --is-ancestor <target> <branch>` exits 128 on an unknown
@@ -406,9 +406,8 @@ export async function main({ _argv, _config, _projectRow } = {}) {
     return 0;
   }
 
-  // Resume: ask the WORLD what is already done before proposing any work. A merge
-  // half-completes routinely — the squash lands and the plan move fails — and the
-  // re-run must pick up at the plan move rather than squashing twice.
+  // Resume: ask the WORLD what is already done before proposing work. A merge half-completes
+  // routinely — squash lands, plan move fails — so the re-run must not squash twice.
   const world = observeWorld(projectDir, branches, targetBranch, plansDir, project);
   const next = resumeFrom(world);
   if (next === null) {
@@ -431,7 +430,7 @@ export async function main({ _argv, _config, _projectRow } = {}) {
   if (signals.needsTesting && !skipTesting) {
     const rerun =
       `node "${posix(process.argv[1])}" --branches "${branches.join(",")}" ` +
-      `--project-dir "${projectDir}" --skip-testing`;
+      `--project-dir "${projectDir}" --skip-testing${keepOpen ? " --keep-open" : ""}`;
     out(
       banner(
         "Untested items in the plan",
@@ -456,10 +455,11 @@ export async function main({ _argv, _config, _projectRow } = {}) {
   // carrying a template with placeholders for a model to fill in.
   const plansFlag = plansDir ? ` --plans-dir "${plansDir}"` : "";
   const skipFlag = skipTesting ? " --skip-testing" : "";
+  const keepFlag = keepOpen ? " --keep-open" : "";
   const mergeCmd =
     `node "${posix(MERGE_MJS)}" ` +
     `--branches "${branches.join(",")}" --project-dir "${projectDir}" ` +
-    `--target-branch "${targetBranch}"${plansFlag}${skipFlag}`;
+    `--target-branch "${targetBranch}"${plansFlag}${skipFlag}${keepFlag}`;
 
   out(
     [

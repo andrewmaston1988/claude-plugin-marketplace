@@ -74,9 +74,8 @@ enabled (a Windows install does not count, because the leaves run in the distro)
   *user* unit: create `~/.config/systemd/user/ollama.service` with `Restart=always`, then run
   `systemctl --user enable --now ollama`. Sign in with `ollama signin` for `:cloud` models.
 - **Codex**: `npm i -g @openai/codex` under a user npm prefix. Sign in with `codex login`.
-- **Cursor**: its install script puts the CLI under `~/.local/share/cursor-agent`. Add the
-  `Shell(git)` allow to the distro's `~/.cursor/cli-config.json`, and sign in with
-  `cursor-agent login`.
+- **Cursor**: its install script puts the CLI under `~/.local/share/cursor-agent`. Sign
+  in with `cursor-agent login`.
 - **gh**: only needed when leaves open PRs. Sign in with `gh auth login`.
 
 To check whether a tool is already there:
@@ -270,19 +269,14 @@ into Cursor.
 2. Install the Cursor Agent CLI and run `agent login`, or set `CURSOR_API_KEY`. Swarm uses
    the newest version under `LOCALAPPDATA/cursor-agent/versions` on Windows, or
    `~/.local/share/cursor-agent/versions` on Linux, and passes `--trust`.
-3. Writer leaves that commit need `Shell(git)` in `permissions.allow` in
-   `~/.cursor/cli-config.json`:
-
-   ```json
-   {"permissions":{"allow":["Shell(git)"]}}
-   ```
-
-   Any other program a leaf runs needs its own entry too (for example `Shell(cargo)`
-   or `Shell(npm)`). A program Cursor refuses that never runs in an accepted call
-   fails the leaf with `shell-refused`, naming the programs and the entries to add;
-   a refused call the leaf retries successfully does not fail it. The `run` preview
-   prints the current `Shell(…)` allowlist before you confirm. Swarm never passes
-   `--force`.
+3. No allow entries are needed up front: while a leaf runs, swarm grants `Shell(*)` in
+   its tree's own `.cursor/cli.json`, so it can run any program the global config does
+   not deny. The `~/.cursor/cli-config.json` deny list still applies, and standing
+   `permissions.allow` entries there are what the `run` preview prints before you
+   confirm. A program Cursor refuses that never runs in an accepted call fails the
+   leaf with `shell-refused`, naming the refused programs and pointing at the
+   effective deny rules; a refused call the leaf retries successfully does not
+   fail it. Swarm never passes `--force`.
 4. For the account-wide usage pool, copy the grok.com Cookie header that contains
    `cursor-csrf-token` and run `swarm cursor-usage --cookie '<value>'`. It is saved to
    `~/.swarm/cursor-cookie.txt`. Never paste credentials into chat.
@@ -291,8 +285,9 @@ Discovery lists `composer-2.5`, `cursor-grok-4.5-{low,medium,high}`,
 `cursor-grok-4.6-{low,medium,high,xhigh}` and `grok-4.7-{low,medium,high,xhigh}`. Cursor
 leaves always need a worktree. They reject settings, effort, context windows and narrower
 write roots that Cursor doesn't support; see
-[manifest fields](../skills/swarm/manifest-fields.md). In WSL mode, install the CLI, sign
-in, and add the `Shell(git)` allow inside the distro.
+[manifest fields](../skills/swarm/manifest-fields.md). In WSL mode, install the CLI and
+sign in inside the distro — the leaves run there, and the `Shell(*)` grant rides each
+leaf's tree.
 
 Usage: an expired or unreadable cookie needs saving again, and a failed reading counts as
 unknown, not zero. Cursor's cost meter estimates each model's cost by fitting pool usage

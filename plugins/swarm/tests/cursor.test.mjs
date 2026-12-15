@@ -275,13 +275,18 @@ test("a shell program that never ran fails an otherwise clean leaf as shell-refu
   equal(result.terminal, false);
 });
 
-test("the shell-refused message names each program, an example command and the Shell(<program>) fix", () => {
+test("the shell-refused message names each program, an example command and points at the deny rules", () => {
   const { error } = runner().classifyExit({ code: 0 }, { output: "x", shellRefused: REFUSED },
     { model: "composer-2.5" }, { stdout: read("refused", "stdout") });
   match(error.message, /refused shell programs that never ran: cargo, npm/);
-  match(error.message, /add Shell\(cargo\), Shell\(npm\) to permissions\.allow/);
-  match(error.message, /~\/\.cursor\/cli-config\.json/);
+  match(error.message, /check the effective Cursor deny rules for these commands/);
   match(error.message, /refused: "cargo build"/);
+});
+
+test("the shell-refused message uses the singular when one program was refused", () => {
+  const { error } = runner().classifyExit({ code: 0 }, { output: "x", shellRefused: [{ program: "cargo", command: "cargo build" }] },
+    { model: "composer-2.5" }, { stdout: read("refused", "stdout") });
+  match(error.message, /deny rules for this command\b/);
 });
 
 test("the refused example command is truncated to 120 characters", () => {
@@ -305,14 +310,15 @@ test("cursorShellAllowLine lists the Shell(…) entries from permissions.allow",
     const line = cursorShellAllowLine({ home });
     match(line, /allows Shell\(git\), Shell\(cargo\)/);
     ok(!line.includes("Read("), "only Shell(…) entries are shown");
-    match(line, /~\/\.cursor\/cli-config\.json permissions\.allow/);
+    match(line, /swarm grants Shell\(\*\) to each leaf in its tree's \.cursor\/cli\.json/);
+    match(line, /~\/\.cursor\/cli-config\.json deny list/);
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
-test("cursorShellAllowLine warns every shell command is refused when the file is missing, broken or has no Shell entry", () => {
+test("cursorShellAllowLine says swarm grants Shell(*) when the file is missing, broken or has no Shell entry", () => {
   const home = mkdtempSync(join(tmpdir(), "cursor-allow-"));
   const file = join(home, ".cursor", "cli-config.json");
-  const refusal = /no Shell\(…\) allow.*every shell command.*is refused and fails the leaf/;
+  const refusal = /no Shell\(…\) allow.*swarm grants Shell\(\*\) to each leaf.*the global deny list still applies/;
   try {
     match(cursorShellAllowLine({ home }), refusal, "missing file");
     mkdirSync(join(home, ".cursor"), { recursive: true });

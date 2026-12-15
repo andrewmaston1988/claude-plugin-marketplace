@@ -38,6 +38,37 @@ export function installCursorHooks(tree, { fs = nodeFs, node = process.execPath,
   };
 }
 
+// Cursor reads `<tree>/.cursor/cli.json` for project permissions. Swarm grants Shell(*)
+// there so a leaf can run any program (the global ~/.cursor/cli-config.json deny list
+// still applies). Same write-then-restore contract as the hooks file.
+export function installCursorShellGrant(tree, { fs = nodeFs } = {}) {
+  const dir = join(tree, ".cursor");
+  const file = join(dir, "cli.json");
+  const hadDir = fs.existsSync(dir);
+  const original = fs.existsSync(file) ? fs.readFileSync(file) : null;
+  let config = {};
+  if (original) {
+    try { config = JSON.parse(original.toString("utf8")); } catch { /* unreadable: replaced, then restored */ }
+  }
+  if (!isObject(config)) config = {};
+  const permissions = isObject(config.permissions) ? config.permissions : {};
+  const allow = Array.isArray(permissions.allow) ? permissions.allow : [];
+  const merged = { ...config, permissions: { ...permissions, allow: [...allow.filter((entry) => entry !== "Shell(*)"), "Shell(*)"] } };
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(merged, null, 2));
+  return () => {
+    if (original) return fs.writeFileSync(file, original);
+    fs.rmSync(hadDir ? file : dir, { recursive: true, force: true });
+  };
+}
+
+// Both files live in `<tree>/.cursor/`; restore in reverse so the installer that created
+// the directory is the one that removes it, never the other's file.
+export function installCursorTreeConfig(tree, options = {}) {
+  const restores = [installCursorHooks(tree, options), installCursorShellGrant(tree, { fs: options.fs })];
+  return () => { for (const restore of [...restores].reverse()) restore(); };
+}
+
 // The included Grok / Composer set; -fast, 500k, auto and
 // third-party rows are never seated, so the catalog is filtered by this list.
 const INCLUDED_IDS = [
@@ -135,10 +166,10 @@ export function validateCursorTask(task, { _readFileSync = nodeFs.readFileSync, 
   return problems.length ? problems.join("; ") : null;
 }
 
-// One line for the `run` preview: what the shell allowlist will let a leaf run.
-// Cursor's allowlist is the only control (swarm never passes --force), so a missing
-// file or no Shell(…) entry means every shell command a leaf tries is refused.
-const NO_SHELL_ALLOW = "cursor shell: no Shell(…) allow in ~/.cursor/cli-config.json — every shell command a leaf runs is refused and fails the leaf";
+// One line for the `run` preview: the global allowlist plus the per-leaf grant.
+// Cursor's allowlist is the only control (swarm never passes --force); swarm grants
+// Shell(*) in `<tree>/.cursor/cli.json`, while the global deny list still applies.
+const NO_SHELL_ALLOW = "cursor shell: no Shell(…) allow in ~/.cursor/cli-config.json — swarm grants Shell(*) to each leaf; the global deny list still applies";
 
 export function cursorShellAllowLine({ home = homedir(), readFileSync = nodeFs.readFileSync } = {}) {
   const file = join(home, ".cursor", "cli-config.json");
@@ -150,14 +181,15 @@ export function cursorShellAllowLine({ home = homedir(), readFileSync = nodeFs.r
   }
   const shells = Array.isArray(allow) ? allow.filter((entry) => typeof entry === "string" && /^Shell\(/.test(entry)) : [];
   if (!shells.length) return NO_SHELL_ALLOW;
-  return `cursor shell: allows ${shells.join(", ")} — any other program a leaf runs is refused and fails the leaf (~/.cursor/cli-config.json permissions.allow)`;
+  return `cursor shell: allows ${shells.join(", ")} — swarm grants Shell(*) to each leaf in its tree's .cursor/cli.json; the ~/.cursor/cli-config.json deny list still applies`;
 }
 
-// Names each program, one example command, and the exact allowlist fix.
+// Names each program and one example command: the leaf already holds Shell(*), so
+// only an effective deny rule can have refused them.
 function shellRefusedMessage(refused) {
   const programs = refused.map((entry) => entry.program);
   const example = String(refused[0]?.command ?? "").slice(0, 120);
-  return `Cursor refused shell programs that never ran: ${programs.join(", ")} — add ${programs.map((program) => `Shell(${program})`).join(", ")} to permissions.allow in ~/.cursor/cli-config.json${example ? ` (e.g. refused: "${example}")` : ""}`;
+  return `Cursor refused shell programs that never ran: ${programs.join(", ")} — the leaf already holds Shell(*), so check the effective Cursor deny rules for ${programs.length === 1 ? "this command" : "these commands"}${example ? ` (e.g. refused: "${example}")` : ""}`;
 }
 
 function streamErrored(stdout) {
@@ -233,7 +265,7 @@ function cursorRunner(options = {}) {
       return {
         argv: [exe.node, exe.script, ...argv],
         env: { ...(cfg.env || {}), ...shellEnv },
-        prepare: (tree) => installCursorHooks(tree, { platform: options.platform ?? process.platform }),
+        prepare: (tree) => installCursorTreeConfig(tree, { platform: options.platform ?? process.platform }),
       };
     },
     classifyExit(exit = {}, parsed = {}, task = {}, streams = {}) {

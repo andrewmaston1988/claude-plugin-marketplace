@@ -1,13 +1,13 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
-import { deepEqual, equal, match } from "node:assert/strict";
+import { deepEqual, equal, match, ok } from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { toLeafGuardPayload, toCursorResponse } from "../hooks/cursor-hook.mjs";
-import { installCursorHooks } from "../src/cursor.mjs";
+import { installCursorHooks, installCursorShellGrant, installCursorTreeConfig } from "../src/cursor.mjs";
 
 const hook = fileURLToPath(new URL("../hooks/cursor-hook.mjs", import.meta.url));
 const runHook = (payload, extra = {}) => {
@@ -71,4 +71,44 @@ test("the Cursor hook process denies a ! alias and allows an ordinary command", 
   const allowed = runHook({ command: "git status", cwd: process.cwd() });
   equal(allowed.status, 0, allowed.stderr);
   equal(JSON.parse(allowed.stdout).permission, "allow");
+});
+
+test("a Cursor leaf gets a per-tree cli.json granting Shell(*)", () => {
+  const tree = mkdtempSync(join(tmpdir(), "cursor-grant-"));
+  try {
+    const restore = installCursorShellGrant(tree);
+    const config = JSON.parse(readFileSync(join(tree, ".cursor", "cli.json"), "utf8"));
+    deepEqual(config.permissions.allow, ["Shell(*)"]);
+    restore();
+    equal(existsSync(join(tree, ".cursor")), false, "the created directory is removed");
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+test("an existing cli.json is merged and restored byte-exact", () => {
+  const tree = mkdtempSync(join(tmpdir(), "cursor-grant-"));
+  const original = '{\n  "permissions": {\n    "deny": [\n      "Shell(rm)"\n    ],\n    "allow": [\n      "Read(**)"\n    ]\n  },\n  "editor": { "tabSize": 2 }\n}\n';
+  try {
+    mkdirSync(join(tree, ".cursor"), { recursive: true });
+    writeFileSync(join(tree, ".cursor", "cli.json"), original);
+    const restore = installCursorShellGrant(tree);
+    const merged = JSON.parse(readFileSync(join(tree, ".cursor", "cli.json"), "utf8"));
+    deepEqual(merged.permissions.allow, ["Read(**)", "Shell(*)"], "existing allows are kept");
+    deepEqual(merged.permissions.deny, ["Shell(rm)"], "the deny list is untouched");
+    deepEqual(merged.editor, { tabSize: 2 }, "other keys are kept");
+    restore();
+    equal(readFileSync(join(tree, ".cursor", "cli.json"), "utf8"), original, "the prior bytes are restored");
+  } finally { rmSync(tree, { recursive: true, force: true }); }
+});
+
+test("hooks.json and cli.json are both restored when installed together", () => {
+  const tree = mkdtempSync(join(tmpdir(), "cursor-grant-"));
+  try {
+    const restore = installCursorTreeConfig(tree, { node: "/usr/bin/node" });
+    ok(existsSync(join(tree, ".cursor", "hooks.json")), "hooks written");
+    ok(existsSync(join(tree, ".cursor", "cli.json")), "grant written");
+    restore();
+    equal(existsSync(join(tree, ".cursor", "hooks.json")), false, "hooks removed");
+    equal(existsSync(join(tree, ".cursor", "cli.json")), false, "grant removed");
+    equal(existsSync(join(tree, ".cursor")), false, "the created directory is removed");
+  } finally { rmSync(tree, { recursive: true, force: true }); }
 });

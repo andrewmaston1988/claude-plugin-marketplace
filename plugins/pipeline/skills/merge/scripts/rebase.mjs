@@ -103,6 +103,47 @@ export async function gitCheckoutWithRetry(cwd, ...args) {
 
 // ── Branch detection ───────────────────────────────────────────────────────────
 
+// `git ls-remote --symref origin HEAD` names the remote's default branch, e.g.
+// "ref: refs/heads/master\tHEAD". Null when origin is unreachable or silent.
+export function parseRemoteHead(output) {
+  const m = /^ref:\s+refs\/heads\/(\S+)\s+HEAD\s*$/m.exec(String(output ?? ""));
+  return m ? m[1] : null;
+}
+
+// A local refs/remotes/origin/HEAD whose remote cannot be reached may be stale — it
+// named `main` while the remote's default was `master` — so refusing names the one
+// command that refreshes it.
+export function staleDefaultRefusal(branch) {
+  return `REFUSED: cannot reach origin to confirm the default branch, and the local ` +
+    `refs/remotes/origin/HEAD names '${branch}', which may be stale. ` +
+    `Run \`git remote set-head origin --auto\`, or pass --target-branch. Nothing was merged.`;
+}
+
+// An origin remote exists but gave no answer and no origin/HEAD remains to fall back
+// on. init.defaultBranch would be a guess: origin's default may be another branch, and
+// a local tracking ref of the guessed name would pass the existence check.
+export function unconfirmedDefaultRefusal() {
+  return `REFUSED: cannot reach origin to confirm the default branch, and no ` +
+    `refs/remotes/origin/HEAD is set. Name the branch explicitly with ` +
+    `--target-branch, or run \`git remote set-head origin --auto\`. Nothing was merged.`;
+}
+
+// ── Driver git queries ─────────────────────────────────────────────────────────
+
+// Bound the remote-default probe: a slow or unreachable origin must not stall the
+// driver before it emits its command. A timeout is a "no answer", which the target
+// resolver refuses on rather than guessing.
+export const REMOTE_PROBE_TIMEOUT_MS = 10_000;
+export function gitTimeoutMs(args) {
+  return args[0] === "ls-remote" ? REMOTE_PROBE_TIMEOUT_MS : undefined;
+}
+
+// Trimmed stdout, empty on any failure. A killed probe (timeout) reads as no answer.
+export function gitQuery(args, cwd, timeoutMs = gitTimeoutMs(args)) {
+  const r = spawnSync("git", args, { encoding: "utf8", windowsHide: true, cwd, timeout: timeoutMs });
+  return r.status === 0 ? (r.stdout ?? "").trim() : "";
+}
+
 export function branchExists(projectDir, branch) {
   const r = spawnSync("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], {
     cwd: projectDir,

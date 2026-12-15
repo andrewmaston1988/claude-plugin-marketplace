@@ -53,14 +53,17 @@ Agent(
 
       <the command the driver printed>
 
-    1. If the working tree is dirty, `git stash --include-untracked` first and pop it at the end.
-    2. Ensure you are on the target branch before running.
-    3. Non-zero exit → report the BLOCKER lines from stderr and stop.
-    4. Zero exit → report branch(es) merged, plan location(s), and the squash commit hash.
-    5. For each merged branch, prune resolved bullets from the completed plan's
+    The driver's pre-check already refuses dirty paths this merge would write. Do not
+    stash the checkout: a shared working tree can hold another session's edits, and
+    stashing them would take them out from under it.
+
+    1. Ensure you are on the target branch before running.
+    2. Non-zero exit → report the BLOCKER lines from stderr and stop.
+    3. Zero exit → report branch(es) merged, plan location(s), and the squash commit hash.
+    4. For each merged branch, prune resolved bullets from the completed plan's
        `## Open Questions` — those the branch demonstrably answered. Leave genuinely
        open ones. This is judgement; read the plan, do not pattern-match.
-    6. Clean up stale progress entries:
+    5. Clean up stale progress entries:
          pipeline progress-list-active <PROJECT>
        and for each slug containing the feature stem: `pipeline progress-delete <PROJECT> <slug>`.
 
@@ -79,7 +82,12 @@ lists them. Put it to the user — skip and force through, or stop? Only they ca
 answer. `--skip-testing` rewrites those markers to `(skipped)` and logs a WARNING,
 so the override stays visible; never pass it without being told to.
 
-**Resolved Open Questions** (in the spawn prompt, step 5). Judge whether the branch
+**Keeping a plan open.** `--keep-open` is for a branch that only advances an existing
+plan: the work lands, but the plan stays in `plans/` and no completion status is written,
+so it keeps tracking what remains. Pass it only when the user asks for it; the driver
+carries it into the command it prints.
+
+**Resolved Open Questions** (in the spawn prompt, step 4). Judge whether the branch
 actually answered a question, not whether it touched nearby code.
 
 **Squash-merged history.** `step0aRebase` runs `git rebase <target>` on each branch

@@ -104,6 +104,9 @@ than `quietWarnSecs` (default 60) shows `⚠ quiet Ns` instead.
 for a live redraw (`--interval <secs>`). If the engine has been silent past the staleness
 window, every `running`/`retrying` row is relabelled `interrupted` and the view adds
 `⚠ engine dead — no heartbeat since <iso>`, so a crashed engine reads as dead, not quiet.
+When only `engine.lock` is there — the logless window a run opens in — the same liveness
+and heartbeat checks a takeover makes decide whether it says `starting`, or names an
+engine gone without writing `run.log`, whose stale claim a re-run takes over.
 
 `swarm wait <resultsDir> [--timeout <secs>]` blocks until the run settles. Its exit code
 says how:
@@ -114,6 +117,10 @@ says how:
 | 1 | a leaf did not finish `ok` |
 | 2 | the engine died |
 | 3 | the wait timed out |
+
+A forwarded wait adds one rule: when the settled run's record cannot be validated, no
+branch is handed back, the refusal is named on stderr, and the exit is 1 — the same
+failure a failed branch fetch gives the engine's clean exit.
 
 ## One engine per results dir
 

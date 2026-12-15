@@ -36,7 +36,7 @@ queued → dev → review → merge → done
 | `branch` | Git branch name (`—` placeholder until one is declared) |
 | `pr_title` | PR title for GitHub PR; set at queue time from the `--title` flag, else the plan's `*Title:*` annotation |
 | `qa_pass` | Test result: true, false, or null (untested) |
-| `notes_extra` | Operator notes |
+| `notes_extra` | Operator notes and markers such as `[merge-ready-fired]` and `[keep-open]` |
 | `rebase_required` | Flag if branch needs rebase before merge |
 | `depends_on` | Comma-separated prerequisite feature slugs; the row holds until all are `done` (soft list gate). A slug may be cross-project as `project:feature` (resolved against that project's row). |
 | `waits_on` | Single prerequisite feature slug; the row holds until it is `done` AND its branch is an ancestor of `target_branch` (strict chain gate) |
@@ -359,6 +359,8 @@ If `pr_title` is empty (old rows), the feature slug is used as the subject — i
 
 Fires once per row when it reaches `stage=merge` — unconditionally, whether or not `autoMerge` is set (a `[merge-ready-fired]` marker in `notes_extra` stops a second firing). The hook decides what to do: push the branch, open a GitHub PR, post a Slack ping. `autoMerge` gates only the orchestrator's own merge *session*, not this hook.
 
+A `/merge --keep-open` writes `[keep-open]` to `notes_extra` before merging. The orphan sweep never archives a done row's plan while the row carries this token.
+
 ```json
 { "hooks": { "on_merge_ready": "/abs/path/to/hook.mjs" } }
 ```
@@ -669,7 +671,7 @@ node plugins/pipeline/skills/merge/scripts/merge.mjs \
 
 Plan file paths are read from the pipeline DB row (stored at queue time). `--plans-dir` is used only as a fallback for rows that predate DB-stored paths. Default: `<project-dir>/plans/`.
 
-**Where steps 2 and 3 write.** Both edit the plan's copy in the branch's feature worktree and commit it there: step 2's `--skip-testing` rewrite and step 3's `✓ Merged` status line. A plan that lives inside the merged repo is located by its repo-relative path, resolved through `realpathSync.native` so the path carries the on-disk case git tracks. When such a plan has no branch copy (the worktree is gone, or the branch never carried it), the edit is skipped with a `WARN` and the target checkout is never written. A plan outside the merged repo is edited in place in its own repo. Step 2's read-only definition-of-done check reads an in-repo plan's branch copy too, so a `(needs testing)` item on the branch blocks the merge even when the main checkout's copy has none. Step 7 stages the plans directory by its repo-relative path, in on-disk case, so a plans dir spelled in the wrong case (for example `repos/claude/plans` on a checkout that tracks `repos/Claude/plans`) cannot silently stage nothing.
+**Where steps 2 and 3 write.** Both edit the plan's copy in the branch's feature worktree and commit it there: step 2's `--skip-testing` rewrite and step 3's `✓ Merged` status line. A plan that lives inside the merged repo is located by its repo-relative path, resolved through `realpathSync.native` so the path carries the on-disk case git tracks. When such a plan has no branch copy (the worktree is gone, or the branch never carried it), the edit is skipped with a `WARN` and the target checkout is never written. A plan outside the merged repo is edited in place in its own repo. Step 2's read-only definition-of-done check reads an in-repo plan's branch copy too, so a `(needs testing)` item on the branch blocks the merge even when the main checkout's copy has none. Step 7 stages only the paths this merge writes, each one individually rather than sweeping the plans directory: the plans step 3 edits and step 6 moves (source and `complete/` destination), plus both sides of every step-6b orphan archive rename. Each path is resolved to its repo-relative form in on-disk case, so a plans dir spelled in the wrong case (for example `repos/claude/plans` on a checkout that tracks `repos/Claude/plans`) cannot silently stage nothing. Another session's dirty files in the same directory are left out of the commit.
 
 **Config:**
 

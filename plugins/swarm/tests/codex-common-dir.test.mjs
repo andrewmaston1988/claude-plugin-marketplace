@@ -28,12 +28,27 @@ function linkedWorktree() {
   return { dir, repo, tree };
 }
 
-test("Codex: a writer in a linked worktree gets the repo's git common dir as --add-dir", () => {
+// Codex keeps a linked worktree's own git dir read-only even when its parent (the
+// common dir) is granted, so `git commit` needs the worktree dir granted as well.
+test("Codex: a writer in a linked worktree gets both the git common dir and its own git dir as --add-dir", () => {
   const { dir, repo, tree } = linkedWorktree();
   try {
     const inv = buildCodexInvocation({ model: "gpt-5-codex", allowedTools: "Read,Edit,Bash", cwd: tree }, "go", {});
     const dirs = addDirsOf(inv.argv).map(normalizeForCompare);
     ok(dirs.includes(normalizeForCompare(join(repo, ".git"))), inv.argv.join(" "));
+    const ownDir = git(["rev-parse", "--path-format=absolute", "--git-dir"], tree);
+    ok(dirs.includes(normalizeForCompare(ownDir)), inv.argv.join(" "));
+    equal(dirs.filter((d) => d === normalizeForCompare(ownDir)).length, 1, inv.argv.join(" "));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// The two dirs coincide in a primary checkout, so neither is outside the cwd and no
+// duplicate --add-dir is emitted for either.
+test("Codex: a main-checkout writer in a plain repo gets no git-dir --add-dir", () => {
+  const { dir, repo } = linkedWorktree();
+  try {
+    const inv = buildCodexInvocation({ model: "gpt-5-codex", allowedTools: "Read,Edit", cwd: repo }, "go", {});
+    deepEqual(addDirsOf(inv.argv), []);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

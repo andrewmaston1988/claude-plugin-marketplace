@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 
-import { rowUpdate } from "../../../src/db/index.mjs";
+import { rowAppendNoteMarker, rowGet, rowUpdate } from "../../../src/db/rows.mjs";
 import {
   GitError,
   runGit,
@@ -12,7 +12,7 @@ import {
   gitCheckoutWithRetry,
   worktreeFor,
 } from "./rebase.mjs";
-import { branchSlug } from "./plan-files.mjs";
+import { branchSlug, KEEP_OPEN_MARKER } from "./plan-files.mjs";
 import { cleanupBranch } from "./land.mjs";
 import { loadPipelineConfig } from "../../../src/pipeline-config.mjs";
 import { getPaths } from "../../../src/paths.mjs";
@@ -78,7 +78,7 @@ export function verifyAlreadyIntegrated(planPath, projectDir) {
 // the imported spawnSync.
 const _defaultSpawn = (...args) => spawnSync(...args);
 
-export async function step5SquashMerge(db, project, projectRoot, branches, planFiles, targetBranch = "main", { spawn = _defaultSpawn } = {}) {
+export async function step5SquashMerge(db, project, projectRoot, branches, planFiles, targetBranch = "main", { spawn = _defaultSpawn, keepOpen = false } = {}) {
   const co = await gitCheckoutWithRetry(projectRoot, targetBranch);
   if (co.code !== 0) {
     const worktree = worktreeFor(projectRoot, targetBranch);
@@ -93,6 +93,18 @@ export async function step5SquashMerge(db, project, projectRoot, branches, planF
   const cfg = loadPipelineConfig();
   const paths = getPaths();
   const onMergeHook = resolveHookFirstToken(cfg?.hooks?.on_merge, paths.configDir);
+
+  // Persist the orphan-sweep exclusion for every tracked branch before merging any of
+  // them. A branch with no pipeline row (e.g. interactive/*) has nothing for the sweep
+  // to archive, so it needs no marker — merge it normally. A marker write that throws
+  // still aborts the whole merge.
+  if (keepOpen) {
+    for (const branch of branches) {
+      const slug = branchSlug(branch);
+      if (!db || !rowGet(db, project, slug)) continue;
+      rowAppendNoteMarker(db, project, slug, KEEP_OPEN_MARKER);
+    }
+  }
 
   for (const branch of branches) {
     const slug = branchSlug(branch);
@@ -211,7 +223,7 @@ export async function step5SquashMerge(db, project, projectRoot, branches, planF
       }
     }
 
-    // Advance pipeline row to done — shared regardless of merge path
+    // Advance pipeline row to done across all merge paths.
     if (db) {
       try {
         rowUpdate(db, project, slug, { stage: "done" });

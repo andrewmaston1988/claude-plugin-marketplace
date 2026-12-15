@@ -14,10 +14,9 @@
  * Usage:
  *   node merge.mjs --branches b1,b2,... --project-dir <path>
  *                  [--plans-dir <path>] [--session-slug <slug>]
- *                  [--dry-run] [--skip-smoke] [--skip-testing]
+ *                  [--dry-run] [--skip-smoke] [--skip-testing] [--keep-open]
  *                  [--target-branch <branch>] [--parent <slug>]
  */
-import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -29,8 +28,6 @@ import {
 } from "../../../src/db/index.mjs";
 import {
   runGit,
-  gitAddWithRetry,
-  gitCommitWithRetry,
   detectDefaultBranch,
   step0aRebase,
 } from "./rebase.mjs";
@@ -41,13 +38,19 @@ import {
   step3UpdateStatus,
   step6MovePlans,
   step6bArchiveOrphanedPlans,
-  repoRelativePath,
+  orphanArchiveMoves,
 } from "./plan-files.mjs";
 import { step0bProgress, step9Cleanup } from "./progress.mjs";
 import { readSmokeCommand, step8Smoke } from "./smoke.mjs";
 import { pushTarget } from "./land.mjs";
 import { resolveProjectFromPath } from "../../../src/project-from-path.mjs";
 import { logOut, logErr, step5SquashMerge } from "./merge-step5.mjs";
+import {
+  dirtyTreeVerdict,
+  mergeWriteSet,
+  resetProjectHead,
+  step7CommitProject,
+} from "./project-commit.mjs";
 
 export { findOpenPR, verifyAlreadyIntegrated, step5SquashMerge } from "./merge-step5.mjs";
 
@@ -86,40 +89,11 @@ class MergeAbort extends Error {
 // Delegated to merge-step5.mjs:step5SquashMerge.
 
 // ── Step 7 — Commit project ───────────────────────────────────────────────────
-// (Renamed from "Commit CLAUDE repo" — commits plan file moves in project repo)
-
-export async function step7CommitProject(projectDir, branches, { plansDir = null } = {}) {
-  // Stage the plans directory — use plansDir if provided, else default to <projectDir>/plans
-  const resolvedPlansDir = plansDir || join(projectDir, "plans");
-  if (existsSync(resolvedPlansDir)) {
-    // Only stage plansDir when it lives inside projectDir. An external plansDir
-    // belongs to a different git repo; staging it from here fails and is not our job.
-    // repoRelativePath returns the on-disk case: a wrong-case add stages nothing.
-    const rel = repoRelativePath(projectDir, resolvedPlansDir);
-    if (rel) {
-      await gitAddWithRetry(projectDir, rel);
-    } else {
-      logOut(`[7] plansDir '${resolvedPlansDir}' is outside projectDir — skipping git add in project repo`);
-    }
-  }
-
-  // Filter ?? (untracked) lines before deciding whether to commit
-  const status = runGit(["status", "--porcelain"], projectDir).stdout;
-  const tracked = status.split("\n").filter(l => l && !l.startsWith("??"));
-  if (!tracked.length) {
-    logOut("[7] Nothing to commit in project repo");
-    return false;
-  }
-
-  const title = `Close ${branches.map(branchSlug).join(", ")}: update plans, move to complete/`;
-  await gitCommitWithRetry(projectDir, "-m", title);
-  logOut(`[7] Committed: ${title}`);
-  return true;
-}
+// Delegated to project-commit.mjs:step7CommitProject.
 
 // ── Arg parsing ───────────────────────────────────────────────────────────────
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const args = {
     branches: null,
     projectDir: null,
@@ -128,6 +102,7 @@ function parseArgs(argv) {
     dryRun: false,
     skipSmoke: false,
     skipTesting: false,
+    keepOpen: false,
     noRebase: false,
     parent: null,
     targetBranch: null,
@@ -143,11 +118,15 @@ function parseArgs(argv) {
       case "--dry-run":       args.dryRun = true; break;
       case "--skip-smoke":    args.skipSmoke = true; break;
       case "--skip-testing":  args.skipTesting = true; break;
+      case "--keep-open":     args.keepOpen = true; break;
       case "--no-rebase":     args.noRebase = true; break;
     }
   }
   return args;
 }
+
+// ── Dirty-tree pre-check ─────────────────────────────────────────────────────
+// Delegated to project-commit.mjs:dirtyTreeVerdict.
 
 // ── Main orchestration ────────────────────────────────────────────────────────
 
@@ -199,22 +178,6 @@ async function main() {
     return exitSoon(0);
   }
 
-  // Pre-check: refuse if project has staged or unstaged changes
-  const staged = runGit(["diff", "--cached", "--name-only"], projectRoot, { check: false }).stdout.trim();
-  if (staged) {
-    logErr(`BLOCKER: project has staged changes — abort to avoid mixing state`);
-    logErr(`  staged files:\n${staged}`);
-    logErr("  Resolve manually (commit or `git restore --staged <files>`) and retry.");
-    return exitSoon(2);
-  }
-  const unstaged = runGit(["diff", "--name-only"], projectRoot, { check: false }).stdout.trim();
-  if (unstaged) {
-    logErr(`BLOCKER: project has unstaged changes — abort to protect working tree`);
-    logErr(`  unstaged files:\n${unstaged}`);
-    logErr("  Stash or commit these changes before merging.");
-    return exitSoon(2);
-  }
-
   // Capture pre-merge HEAD for rollback
   const projectPreSha = runGit(["rev-parse", "HEAD"], projectRoot).stdout.trim();
   const projectPreBranch = runGit(["rev-parse", "--abbrev-ref", "HEAD"], projectRoot).stdout.trim();
@@ -234,6 +197,35 @@ async function main() {
     }
   } catch (e) {
     logErr(`[warn] qa_pass pre-check failed: ${e.message}`);
+  }
+
+  // The plan mapping is needed by the pre-check below — the plan files this merge moves
+  // and edits are part of what it writes. Resolved once here, reused at step 1.
+  const plFiles = step1IdentifyPlans(db, project, branches, { plansDir: args.plansDir });
+
+  // Step 6b's archive renames are this merge's writes, so both sides of each move
+  // join the pre-check. Under --keep-open the merged branches' own rows are excluded:
+  // step 5 marks them done, but their plans must stay in plans/.
+  const keepOpenSlugs = args.keepOpen ? branches.map(branchSlug) : [];
+  const archiveMoves = orphanArchiveMoves(db, project, { plansDir: args.plansDir, excludeSlugs: keepOpenSlugs });
+
+  // Pre-check: any staged path blocks — the squash commit records the whole index, so
+  // an unrelated staged file would ride into it. An unstaged path blocks when this
+  // merge will write it; other sessions' unrelated unstaged edits are left and named.
+  const writeSet = mergeWriteSet(projectRoot, branches, targetBranch, plFiles,
+    archiveMoves.flatMap(({ src, dest }) => [src, dest]));
+  const { staged, blocking, unrelated } = dirtyTreeVerdict(projectRoot, writeSet);
+  if (blocking.length) {
+    logErr(`BLOCKER: project has staged changes, or unstaged changes to files this merge would write`);
+    logErr(`  files:\n${blocking.map((p) => `    ${p}`).join("\n")}`);
+    if (staged.length) {
+      logErr(`  ${staged.length} staged path(s) — the squash commit would record the whole index.`);
+    }
+    logErr("  Commit or stash these changes, then retry.");
+    close(db); return exitSoon(2);
+  }
+  if (unrelated.length) {
+    logOut(`[precheck] leaving ${unrelated.length} unrelated working-tree change(s) untouched: ${unrelated.join(", ")}`);
   }
 
   function mark(idx, state) {
@@ -256,9 +248,8 @@ async function main() {
     }
     mark(0, "done");
 
-    // Step 1 (idx 1)
+    // Step 1 (idx 1) — the mapping was resolved above, before the dirty-tree pre-check
     mark(1, "inprogress");
-    const plFiles = step1IdentifyPlans(db, project, branches, { plansDir: args.plansDir });
     mark(1, "done");
 
     // Step 2 (idx 2)
@@ -275,34 +266,38 @@ async function main() {
 
     // Step 3 (idx 3)
     mark(3, "inprogress");
-    await step3UpdateStatus(plFiles, projectRoot, project);
+    await step3UpdateStatus(plFiles, projectRoot, project, { keepOpen: args.keepOpen });
     mark(3, "done");
 
     // Step 4 (idx 4) — doc-impact removed (fragile LLM call, human judgment preferred)
 
     // Step 5 — squash merge (idx 5)
     mark(5, "inprogress");
-    await step5SquashMerge(db, project, projectRoot, branches, plFiles, targetBranch);
+    await step5SquashMerge(db, project, projectRoot, branches, plFiles, targetBranch, { keepOpen: args.keepOpen });
     mark(5, "done");
 
     // Step 6 — move plans (idx 6)
     mark(6, "inprogress");
-    step6MovePlans(plFiles);
-    // Mark plans complete in the DB
-    for (const branch of branches) {
-      const slug = branchSlug(branch);
-      try {
-        planSetStatus(db, project, slug, 'complete');
-      } catch { /* ignore if plan not in DB */ }
+    step6MovePlans(plFiles, { keepOpen: args.keepOpen });
+    // Mark plans complete in the DB — --keep-open writes no completion status
+    if (!args.keepOpen) {
+      for (const branch of branches) {
+        const slug = branchSlug(branch);
+        try {
+          planSetStatus(db, project, slug, 'complete');
+        } catch { /* ignore if plan not in DB */ }
+      }
     }
     mark(6, "done");
 
     // Step 6b — archive orphaned done plans (no dedicated progress step)
-    step6bArchiveOrphanedPlans(db, project, { plansDir: args.plansDir });
+    const archived = step6bArchiveOrphanedPlans(db, project,
+      { plansDir: args.plansDir, excludeSlugs: keepOpenSlugs });
 
     // Step 7 — commit project (idx 7)
     mark(7, "inprogress");
-    await step7CommitProject(projectRoot, branches, { plansDir: args.plansDir });
+    await step7CommitProject(projectRoot, branches,
+      { plansDir: args.plansDir, planFiles: plFiles, archiveMoves: archived });
     if (!pushTarget(projectRoot, targetBranch, { log: logOut, err: logErr })) throw new MergeAbort(7, "step 7b (push)");
     mark(7, "done");
 
@@ -338,7 +333,7 @@ async function main() {
         }
       }
       logErr(`  project (${projectPreBranch}) -> ${projectPreSha.slice(0, 7)}`);
-      runGit(["reset", "--hard", projectPreSha], projectRoot, { check: false });
+      resetProjectHead(projectRoot, projectPreSha);
     }
 
     // Step 9 — cleanup progress (always runs)

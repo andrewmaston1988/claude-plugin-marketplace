@@ -9,6 +9,11 @@ import { featureWorktreePath } from "../../../src/worktree-paths.mjs";
 
 // ── Path helpers ───────────────────────────────────────────────────────────────
 
+// Written to the row's notes by a --keep-open merge. The flag is caller state and
+// dies with the invocation; the marker survives so a later, ordinary merge does not
+// archive the still-open plan of a row that is legitimately done.
+export const KEEP_OPEN_MARKER = "[keep-open]";
+
 export function branchSlug(branch) {
   return branch.startsWith("autonomous/") ? branch.slice("autonomous/".length) : branch;
 }
@@ -301,7 +306,12 @@ export function applyPlanStatusEdit(planPath, newStatusLine, oqRemovals = []) {
   writeFileSync(planPath, text, "utf8");
 }
 
-export async function step3UpdateStatus(planFiles, projectRoot, project, { testRefs = {}, mergeDate = null } = {}) {
+export async function step3UpdateStatus(planFiles, projectRoot, project, { testRefs = {}, mergeDate = null, keepOpen = false } = {}) {
+  // --keep-open: the plan keeps tracking what remains, so no completion status is written.
+  if (keepOpen) {
+    process.stdout.write("[3] --keep-open: Current Status left unchanged\n");
+    return;
+  }
   const today = mergeDate || new Date().toISOString().slice(0, 10);
 
   for (const [branch, plan] of Object.entries(planFiles)) {
@@ -333,7 +343,13 @@ export async function step3UpdateStatus(planFiles, projectRoot, project, { testR
 
 // ── Step 6 — Move plans to complete/ ──────────────────────────────────────────
 
-export function step6MovePlans(planFiles) {
+export function step6MovePlans(planFiles, { keepOpen = false } = {}) {
+  // --keep-open: a branch that only ADVANCES its plan still has to land, so the plan
+  // stays in plans/ and no completion status is written.
+  if (keepOpen) {
+    process.stdout.write("[5] --keep-open: plan(s) left in plans/; no completion status written\n");
+    return;
+  }
   for (const [_branch, plan] of Object.entries(planFiles)) {
     if (!plan || !existsSync(plan)) continue;
     const completeDir = join(dirname(plan), "complete");
@@ -353,52 +369,71 @@ export function step6MovePlans(planFiles) {
 
 // ── Step 6b — Archive orphaned done plans ──────────────────────────────────────
 
-// Walk distinct plan dirs from done-rows' plan_files. Within each dir, move
-// any .md file matching a done-slug into <dir>/complete/ if not already there.
-export function step6bArchiveOrphanedPlans(db, project, { plansDir } = {}) {
-  if (!db || !project) return;
+// Enumerate the orphan plan and test-plan moves shared by the pre-check, step 6b, and step 7.
+// Exclude the current keep-open branches via excludeSlugs and preserve that exclusion
+// on later merges via the row's keep-open marker.
+export function orphanArchiveMoves(db, project, { plansDir, excludeSlugs = [] } = {}) {
+  if (!db || !project) return [];
   const rows = rowsList(db, project);
   const doneRows = rows.filter(r => r.stage === "done" && r.plan_file);
-  if (!doneRows.length) return;
+  if (!doneRows.length) return [];
 
   const doneSlugs = new Set(doneRows.map(r => r.feature));
+  const keptOpen = new Set(
+    doneRows.filter(r => (r.notes_extra || "").includes(KEEP_OPEN_MARKER)).map(r => r.feature),
+  );
+  const excluded = new Set(excludeSlugs);
   const plansDirs = plansDir
     ? new Set([plansDir])
     : new Set(doneRows.map(r => dirname(r.plan_file)).filter(d => basename(d) !== "complete"));
 
-  const archived = [];
-  for (const plansDir of plansDirs) {
-    if (!existsSync(plansDir)) continue;
-    const completeDir = join(plansDir, "complete");
-    mkdirSync(completeDir, { recursive: true });
+  const moves = [];
+  for (const dir of plansDirs) {
+    if (!existsSync(dir)) continue;
 
     let entries;
-    try { entries = readdirSync(plansDir).filter(f => f.endsWith(".md")); }
+    try { entries = readdirSync(dir).filter(f => f.endsWith(".md")); }
     catch { continue; }
 
     let completed;
-    try { completed = new Set(readdirSync(completeDir)); }
+    try { completed = new Set(readdirSync(join(dir, "complete"))); }
     catch { completed = new Set(); }
 
     for (const file of entries) {
       if (completed.has(file)) continue;
       const slug = file.slice(0, -3);
-      if (!doneSlugs.has(slug)) continue;
+      if (!doneSlugs.has(slug) || excluded.has(slug) || keptOpen.has(slug)) continue;
 
-      const src = join(plansDir, file);
-      const dest = join(completeDir, file);
-      renameSync(src, dest);
-      archived.push(file);
+      // Never overwrite an archived plan: an existing complete/ copy is authoritative.
+      const dest = join(dir, "complete", file);
+      if (existsSync(dest)) continue;
+      moves.push({ src: join(dir, file), dest });
 
-      const testPlan = join(plansDir, `${slug}-test-plan.md`);
-      if (existsSync(testPlan)) {
-        renameSync(testPlan, join(completeDir, `${slug}-test-plan.md`));
+      const testPlan = `${slug}-test-plan.md`;
+      const testDest = join(dir, "complete", testPlan);
+      if (existsSync(join(dir, testPlan)) && !completed.has(testPlan) && !existsSync(testDest)) {
+        moves.push({ src: join(dir, testPlan), dest: testDest });
       }
     }
   }
+  return moves;
+}
 
+// Walk distinct plan dirs from done-rows' plan_files. Within each dir, move
+// any .md file matching a done-slug into <dir>/complete/ if not already there.
+// Returns the moves it performed so the caller can stage both sides of each.
+export function step6bArchiveOrphanedPlans(db, project, { plansDir, excludeSlugs = [] } = {}) {
+  const moves = orphanArchiveMoves(db, project, { plansDir, excludeSlugs });
+  for (const { src, dest } of moves) {
+    mkdirSync(dirname(dest), { recursive: true });
+    renameSync(src, dest);
+  }
+
+  const archived = moves.filter(m => !basename(m.src).endsWith("-test-plan.md"));
   if (archived.length) {
-    const preview = archived.slice(0, 5).join(", ") + (archived.length > 5 ? "..." : "");
+    const preview = archived.slice(0, 5).map(m => basename(m.src)).join(", ") +
+      (archived.length > 5 ? "..." : "");
     process.stdout.write(`[5b] Archived ${archived.length} orphaned done plans: ${preview}\n`);
   }
+  return moves;
 }

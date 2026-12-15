@@ -66,6 +66,13 @@ function gitCommonDir(cwd) {
   return r.status === 0 && r.stdout ? r.stdout : null;
 }
 
+// The absolute git dir for this checkout — for a linked worktree the per-worktree
+// dir under the common dir's worktrees/ — or null when cwd is not inside a repo.
+function gitDir(cwd) {
+  const r = git(["rev-parse", "--path-format=absolute", "--git-dir"], cwd, { timeout: 10000 });
+  return r.status === 0 && r.stdout ? r.stdout : null;
+}
+
 /** Build native `codex exec --json` argv. */
 export function buildCodexInvocation(task, prompt, context = {}) {
   const cfg = providerConfig(context.config || context.cfg || {}, "codex");
@@ -90,10 +97,16 @@ export function buildCodexInvocation(task, prompt, context = {}) {
     writable.add(normalizeForCompare(dir));
   }
   // A linked worktree commits into the main checkout's .git, outside the cwd, so a
-  // writer needs it granted or `git commit` is refused by the sandbox.
-  const commonDir = sandbox === "read-only" || !task.cwd ? null : (context._gitCommonDir ?? gitCommonDir)(task.cwd);
+  // writer needs it granted or `git commit` is refused by the sandbox. Codex also
+  // keeps the worktree's own git dir read-only even when the common dir is granted,
+  // so that dir is granted too when the two differ.
+  const mayWrite = sandbox !== "read-only" && task.cwd;
+  const commonDir = mayWrite ? (context._gitCommonDir ?? gitCommonDir)(task.cwd) : null;
+  const ownDir = mayWrite ? (context._gitDir ?? gitDir)(task.cwd) : null;
   const outsideCwd = commonDir && !isUnderRoot(commonDir, task.cwd);
-  for (const dir of [...writeTargetDirs(task), ...(outsideCwd ? [commonDir] : [])]) {
+  const ownOutsideCwd = ownDir &&
+    normalizeForCompare(ownDir) !== normalizeForCompare(commonDir) && !isUnderRoot(ownDir, task.cwd);
+  for (const dir of [...writeTargetDirs(task), ...(outsideCwd ? [commonDir] : []), ...(ownOutsideCwd ? [ownDir] : [])]) {
     const key = normalizeForCompare(dir);
     if (writable.has(key)) continue;
     writable.add(key);

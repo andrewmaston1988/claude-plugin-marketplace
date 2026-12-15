@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from "node:
 import { basename, join, delimiter } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
-import { main, resolveTargetBranch } from "./run-merge.mjs";
+import { main, resolveTarget, resolveTargetBranch } from "./run-merge.mjs";
 
 // Fixture precondition, load-bearing: the repo must NOT contain a plans/ directory, or the
 // <projectDir>/plans fallback swallows the RED.
@@ -61,20 +61,63 @@ test("resolveTargetBranch: explicit target beats the pipeline row override", () 
   }
 });
 
-test("resolveTargetBranch: absent or empty explicit target preserves origin/HEAD", () => {
+// The target resolver's git seam: answer ls-remote and nothing else. Injected at call
+// time (never a definition-time default), so these tests never touch the network.
+function fakeRemote(symrefOutput) {
+  return (args) => (args[0] === "ls-remote" ? symrefOutput : "");
+}
+
+// Real local git, for the cases that need symbolic-ref to read the fixture's refs.
+function localGit(dir) {
+  return (args) => {
+    const r = spawnSync("git", ["-c", "core.hooksPath=", ...args], { cwd: dir, encoding: "utf8" });
+    return r.status === 0 ? (r.stdout ?? "").trim() : "";
+  };
+}
+
+test("resolveTargetBranch: absent or empty explicit target falls back to the remote's default", () => {
   const dir = tmpRepo();
   try {
-    const g = (...a) => spawnSync("git", ["-c", "core.hooksPath=", ...a], { cwd: dir, encoding: "utf8" });
-    g("update-ref", "refs/remotes/origin/main", "HEAD");
-    g("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
-    equal(resolveTargetBranch("noproj", "feat-x", dir, undefined), "main");
-    equal(resolveTargetBranch("noproj", "feat-x", dir, ""), "main");
+    const git = fakeRemote("ref: refs/heads/main\tHEAD\n0123456789abcdef\tHEAD");
+    equal(resolveTargetBranch("noproj", "feat-x", dir, undefined, { git }), "main");
+    equal(resolveTargetBranch("noproj", "feat-x", dir, "", { git }), "main");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-async function runMain(dir, config, { branch = "autonomous/feat-x", projectRow = null, extraArgs = [] } = {}) {
+// The defect: a repo whose origin/HEAD still pointed at `main` while the remote's default
+// was `master` would have squashed into the wrong branch. The remote's answer wins.
+test("resolveTarget: the remote's default beats a stale local origin/HEAD", () => {
+  const dir = tmpRepo();
+  try {
+    originHead(dir, "main");
+    const git = fakeRemote("ref: refs/heads/master\tHEAD\n0123456789abcdef\tHEAD");
+    const { branch, tier } = resolveTarget("noproj", "feat-x", dir, undefined, { git });
+    equal(branch, "master");
+    equal(tier, "default");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// No remote answer and only the local ref: that ref may be exactly the stale value, so
+// the resolver refuses and names the command that refreshes it.
+test("resolveTarget: refuses a local-only origin/HEAD when the remote cannot be reached", () => {
+  const dir = tmpRepo();
+  try {
+    originHead(dir, "main");
+    const local = localGit(dir);
+    const git = (args) => (args[0] === "ls-remote" ? "" : local(args));
+    const target = resolveTarget("noproj", "feat-x", dir, undefined, { git });
+    equal(target.branch, null);
+    match(target.error, /git remote set-head origin --auto/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+async function runMain(dir, config, { branch = "autonomous/feat-x", projectRow = null, extraArgs = [], git } = {}) {
   let buf = "";
   const write = process.stdout.write;
   const ewrite = process.stderr.write;
@@ -85,6 +128,7 @@ async function runMain(dir, config, { branch = "autonomous/feat-x", projectRow =
       _argv:       ["--branches", branch, "--dry-run", ...(dir ? ["--project-dir", dir] : []), ...extraArgs],
       _config:     config,
       _projectRow: projectRow,
+      _git:        git,
     });
   } finally {
     process.stdout.write = write;
@@ -158,6 +202,16 @@ test("main: explicit target is reported and carried into the merge command", asy
     const outText = await runMain(dir, { plansDir: "{root}/plans" }, { extraArgs: ["--target-branch", "release"] });
     match(outText, /targetBranch:\s+release/);
     match(outText, /--target-branch "release"/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("main: --keep-open is carried into the merge command", async () => {
+  const dir = tmpRepo();
+  try {
+    const outText = await runMain(dir, { plansDir: "{root}/plans" }, { extraArgs: ["--keep-open"] });
+    match(outText, /--keep-open/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -313,7 +367,9 @@ test("main: an annotation naming the source branch is ignored, not merged onto i
   try {
     originHead(dir, "main");
     writePlan(dir, "*Target-Branch:* autonomous/feat-x\n");
-    const outText = await runMain(dir, { plansDir: "{root}/plans" });
+    const outText = await runMain(dir, { plansDir: "{root}/plans" }, {
+      git: fakeRemote("ref: refs/heads/main\tHEAD\n0123456789abcdef\tHEAD"),
+    });
     match(outText, /targetBranch:\s+main \(tier: default\)/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
