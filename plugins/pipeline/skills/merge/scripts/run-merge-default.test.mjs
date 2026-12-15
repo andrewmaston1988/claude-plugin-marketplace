@@ -1,9 +1,5 @@
 // run-merge-default.test.mjs — the automatic target when the remote cannot confirm it.
-//
-// `git ls-remote --symref origin HEAD` is the only authoritative answer for the remote's
-// default branch. With an origin configured but silent, and no local origin/HEAD left to
-// read, init.defaultBranch is a guess that can name a branch origin does not use — and a
-// local tracking ref of that name passes the existence check. Refuse and ask for --target.
+// A silent origin with no origin/HEAD refuses rather than guessing init.defaultBranch.
 import "../../../tests/helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { equal, match } from "node:assert/strict";

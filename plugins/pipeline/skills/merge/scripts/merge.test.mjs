@@ -9,7 +9,7 @@ import { join, dirname } from "node:path";
 import {
   dirtyTreeVerdict, mergeWriteSet, parseArgs, partitionDirtyPaths, resetProjectHead, step7CommitProject,
 } from "./merge.mjs";
-import { orphanArchiveMoves, step6bArchiveOrphanedPlans } from "./plan-files.mjs";
+import { orphanArchiveMoves, step3UpdateStatus, step6bArchiveOrphanedPlans } from "./plan-files.mjs";
 import { close, connectPath, rowAdd } from "../../../src/db/index.mjs";
 import { runGit } from "./rebase.mjs";
 
@@ -181,6 +181,60 @@ test("step7 commits the orphan plans step 6b archived outside this merge", async
   const names = runGit(["show", "--name-only", "--format=", "--no-renames", "HEAD"], projectDir).stdout;
   ok(names.includes("repos/X/plans/complete/orphan.md"), "the archived plan lands in the commit");
   ok(names.includes("repos/X/plans/complete/orphan-test-plan.md"), "its test plan lands too");
+});
+
+// Step 5 marks the merged branch's row done, so under --keep-open step 6b would see the
+// still-active plan as an orphan. The plan must stay in plans/ with its status intact.
+function makeKeepOpenFixture(t) {
+  const tmp = mkdtempSync(join(tmpdir(), "merge-keep-open-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const projectDir = join(tmp, "project");
+  mkdirSync(projectDir, { recursive: true });
+  const plansDir = join(tmp, "plans");
+  mkdirSync(plansDir, { recursive: true });
+  const plan = join(plansDir, "orphan.md");
+  writeFileSync(plan, "# Plan: orphan\n\n## Current Status\n\nin progress\n");
+  const db = connectPath(":memory:");
+  t.after(() => close(db));
+  rowAdd(db, "X", { feature: "orphan", planFile: plan, stage: "done" });
+  return { db, projectDir, plansDir, plan };
+}
+
+test("a --keep-open merge leaves the active plan in plans/ with its Current Status unchanged", async (t) => {
+  const { db, projectDir, plansDir, plan } = makeKeepOpenFixture(t);
+  const before = readFileSync(plan, "utf8");
+
+  await step3UpdateStatus({ "autonomous/orphan": plan }, projectDir, "X", {
+    keepOpen: true, mergeDate: "2026-11-30",
+  });
+  step6bArchiveOrphanedPlans(db, "X", { plansDir, excludeSlugs: ["orphan"] });
+
+  const stayedInPlans = existsSync(plan);
+  deepEqual(
+    {
+      inPlans: stayedInPlans,
+      currentStatus: stayedInPlans ? readFileSync(plan, "utf8") : null,
+      archived: existsSync(join(plansDir, "complete", "orphan.md")),
+    },
+    { inPlans: true, currentStatus: before, archived: false },
+  );
+});
+
+// An archived test plan is authoritative: a later orphan sweep must never replace it.
+test("step 6b never overwrites an existing completed test plan", (t) => {
+  const { db, projectDir, plansDir } = makeOrphanFixture(t);
+  const completeTest = join(plansDir, "complete", "orphan-test-plan.md");
+  mkdirSync(dirname(completeTest), { recursive: true });
+  const archived = "# Test plan: orphan (completed earlier)\n";
+  writeFileSync(completeTest, archived);
+  runGit(["add", "-A"], projectDir);
+  runGit(["commit", "-q", "-m", "completed test plan"], projectDir);
+
+  step6bArchiveOrphanedPlans(db, "X", { plansDir });
+
+  equal(readFileSync(completeTest, "utf8"), archived, "the archived test plan is not overwritten");
+  ok(existsSync(join(plansDir, "orphan-test-plan.md")), "the test plan whose destination exists stays put");
+  ok(existsSync(join(plansDir, "complete", "orphan.md")), "the plan itself still archives");
 });
 
 test("the dirty pre-check blocks a local edit to a plan step 6b would archive", (t) => {
