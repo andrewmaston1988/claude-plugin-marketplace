@@ -160,6 +160,33 @@ test("row 4: a WSL run with a dirty row stays silent", () => {
   } finally { f.cleanup(); }
 });
 
+test("row 7: a WSL lane with an unmeasurable dirty count is admitted", () => {
+  const f = portFixture();
+  const port = f.porting();
+  try {
+    const leaf = f.leaf("run-1", "leaf");
+    const dir = wslRun(f, "run-1", [leaf]);
+    const absent = `${LINUX_REPO}-absent-${process.pid}`;
+    const summaryPath = join(dir, "summary.json");
+    const summary = JSON.parse(fs.readFileSync(summaryPath, "utf8"));
+    summary.worktreesKept = summary.worktreesKept.map((wt) => ({ ...wt, repo: absent }));
+    fs.writeFileSync(summaryPath, JSON.stringify(summary));
+    const recPath = join(dir, "trees", `${leaf.id}.json`);
+    const rec = JSON.parse(fs.readFileSync(recPath, "utf8"));
+    rec.repo = absent;
+    fs.writeFileSync(recPath, JSON.stringify(rec));
+    const repo = summary.worktreesKept[0].repo;
+    ok(!fs.existsSync(repo), `precondition: ${repo} must be absent so dirty is unmeasurable`);
+    touch(f, leaf.branch);
+
+    const out = fire(f, port, "git commit -m port");
+    notEqual(out, "", "an unmeasurable dirty count must not keep the WSL run silent");
+    const context = JSON.parse(out).hookSpecificOutput.additionalContext;
+    ok(context.includes("`run-1`"), context);
+    ok(/WSL/.test(context), context);
+  } finally { f.cleanup(); }
+});
+
 test("row 6: a mirrored WSL run resolves its distro-path lanes from the records", () => {
   const f = portFixture();
   const port = f.porting();
