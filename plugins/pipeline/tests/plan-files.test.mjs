@@ -60,6 +60,32 @@ test("step1 maps a configured session branch type to its plan", (t) => {
   equal(mapping[branch], join(plansDir, "tooltips.md"));
 });
 
+const EMPTY_SESSION_TYPES = { session_branch_types: [] };
+
+// Non-interactive setup can persist an empty prefix list. Merge must treat it the
+// way the queue lint does: an empty list falls back to the default session types.
+function fakeRowDb(rows) {
+  return { prepare: () => ({ get: (_project, feature) => rows[feature] ?? null }) };
+}
+
+test("step1 row lookup falls back to the default session types for an empty list", (t) => {
+  const plansDir = mkdtempSync(join(tmpdir(), "merge-plan-files-"));
+  t.after(() => rmSync(plansDir, { recursive: true, force: true }));
+  const planFile = join(plansDir, "feat.md");
+  writeFileSync(planFile, "# Plan\n");
+
+  const branch = "autonomous/feat";
+  const mapping = step1IdentifyPlans(fakeRowDb({ feat: { plan_file: planFile } }), "proj", [branch], {
+    plansDir, _config: EMPTY_SESSION_TYPES,
+  });
+
+  equal(mapping[branch], planFile);
+});
+
+test("featureOf falls back to the default session types for an empty list", () => {
+  equal(featureOf("autonomous/feat", EMPTY_SESSION_TYPES), "feat");
+});
+
 test("step1 does not pick a sibling plan for an operator release branch", (t) => {
   const plansDir = mkdtempSync(join(tmpdir(), "merge-plan-files-"));
   t.after(() => rmSync(plansDir, { recursive: true, force: true }));

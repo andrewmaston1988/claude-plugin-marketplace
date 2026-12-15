@@ -119,3 +119,24 @@ test("wizard: --worktree-layout 2 writes custom template; unknown placeholders p
   equal(cfg.report_publish_branch_template, PIPELINE_DEFAULTS.report_publish_branch_template);
   cleanup(ctx.tmp);
 });
+
+// Non-interactive setup may be handed an empty prefix list. Writing `[]` leaves
+// autonomous/<feature> intact downstream, so the default list is persisted instead.
+test("wizard: an empty --recognised-branch-types list writes the defaults", async () => {
+  const ctx = freshPaths();
+  try {
+    await runWizard({
+      paths: ctx.paths,
+      log: () => {},
+      opts: {
+        ...baseOpts,
+        registerProjects: [{ name: "demo", rootPath: ctx.projectRoot }],
+        recognisedBranchTypes: [],
+      },
+    });
+    const cfg = JSON.parse(readFileSync(join(ctx.paths.configDir, "config.json"), "utf8"));
+    deepEqual(cfg.recognised_branch_types, PIPELINE_DEFAULTS.recognised_branch_types);
+  } finally {
+    cleanup(ctx.tmp);
+  }
+});
