@@ -16,8 +16,8 @@
     return svg.replace(/\bid="([^"]+)"/g, (_, id) => `id="${id}${tag}"`).replace(/url\(#([^)]+)\)/g, (_, id) => `url(#${id}${tag})`);
   };
   const escapeAttr = (value) => String(value).replace(/[&<>\"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  // The provider's logo key, also its chip class: anthropic is claude's legacy id.
-  const providerKey = (provider) => String(provider ?? "").toLowerCase().replace(/^anthropic$/, "claude");
+  // The provider's logo key, also its chip class.
+  const providerKey = window.swarmProviderKey;
   function providerLogo(provider, { chip, label } = {}) {
     const name = providerKey(provider);
     const source = logos[name];

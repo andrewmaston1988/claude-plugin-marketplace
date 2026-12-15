@@ -15,6 +15,7 @@ export function logosScript() {
     readFileSync(fileURLToPath(new URL(`./logos/${name}.svg`, import.meta.url)), "utf8"),
   ]));
   const template = readFileSync(fileURLToPath(new URL("./logos.js", import.meta.url)), "utf8");
-  cached = template.replace("__SWARM_LOGO_SVGS__", JSON.stringify(marks));
+  const names = readFileSync(fileURLToPath(new URL("./provider-names.js", import.meta.url)), "utf8");
+  cached = `${names}\n${template.replace("__SWARM_LOGO_SVGS__", JSON.stringify(marks))}`;
   return cached;
 }
