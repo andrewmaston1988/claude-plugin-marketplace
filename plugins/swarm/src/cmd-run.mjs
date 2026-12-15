@@ -16,6 +16,7 @@ import { getFlag } from "./flags.mjs";
 import { validatePlan } from "./validate-plan.mjs";
 import { issueToken, consumeToken, confirmLine, validationKey } from "./validated.mjs";
 import { out, err } from "./ui.mjs";
+import { ITEM_TEMPLATE_RE } from "./manifest-relations.mjs";
 
 // A second engine on the same resultsDir resumes each leaf's recorded session
 // alongside the first — two processes driving one Claude session. Only a real
@@ -100,12 +101,20 @@ export async function cmdRun(rest, { parseArgsFlag, resolveManifestRef, usageHea
     return 1;
   }
 
-  // Size each leaf once at plan time: estimateRun prices from the stamp and the
-  // scheduler writes it on the summary row, so the ratio corpus learns from the
-  // same figure the operator consented to.
-  for (const t of plan.tasks) {
+  // Size top-level and child-plan leaves once at plan time; prompts expanded at
+  // runtime from a dependency result or a forEach item stay unstamped. The
+  // estimate and the summary row then record the same figure.
+  const stamp = (t) => {
     const bytes = inputBytesOf(t);
     if (bytes > 0) t.inputBytes = bytes;
+  };
+  const runtimeExpanded = (t) =>
+    /\{\{(?:result|resultPath):/.test(String(t.prompt ?? "")) ||
+    ITEM_TEMPLATE_RE.test(String(t.prompt ?? ""));
+  for (const t of plan.tasks) {
+    for (const leaf of t.childPlan ? t.childPlan.tasks : [t]) {
+      if (!runtimeExpanded(leaf)) stamp(leaf);
+    }
   }
   plan.estimate = estimateRun(plan.tasks, plan.digest, loadCorpus(join(swarmHome(), "runs")));
 
