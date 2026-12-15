@@ -135,12 +135,8 @@ export function candidateRuns({ home, toplevel, sessionId, touched = [], cfg, fs
     .sort((a, b) => runFinishedAt(b, fs) - runFinishedAt(a, fs));
 }
 
-// A WSL run's results dir carries wsl.json, and its tree record names the service's Linux
-// snapshot repo: on Windows prune cannot measure that lane, so `unlanded` (and often
-// `dirty`) are Infinity. Such a run is admitted only when this session named one of its
-// lane branches and every blocker is that unmeasurable-unlanded row — dirty either known
-// clean or unmeasurable, nothing held back. Unmeasurable rows rest on the operator's
-// confirmation and service-side checks.
+// An unmeasurable dirty count cannot be verified on Windows, so admitting its lane rests
+// on the operator's confirmation.
 function wslRunAdmissible(rows, touched) {
   const blocked = blockers(rows);
   if (!blocked.length) return false;
