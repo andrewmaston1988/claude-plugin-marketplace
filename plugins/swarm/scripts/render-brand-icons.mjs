@@ -161,8 +161,9 @@ const writeAtomic = (path, bytes) => {
   renameSync(`${path}.tmp`, path);
 };
 
-// Every file the brand surface reads: the plain downscales, the uploaded 512 copied
-// through untouched, the two maskable tiles, and the 16/32/512 marks the page and tray use.
+// Every file the brand surface reads: the plain downscales, the two maskable tiles, the
+// 32px mark the page and tray wear, and the 512px master a logo swap replaces (written
+// as both icon-512.png and swarm-512.png).
 export function renderBrandIcons(markBytes, outDir) {
   const mark = decodePng(markBytes);
   const background = backgroundOf(mark);
@@ -173,11 +174,10 @@ export function renderBrandIcons(markBytes, outDir) {
   writeAtomic(join(outDir, "icon-512.png"), markBytes);
   writeAtomic(join(outDir, "icon-maskable-192.png"), encodePng(192, 192, maskable(mark, 192, background)));
   writeAtomic(join(outDir, "icon-maskable-512.png"), encodePng(512, 512, maskable(mark, 512, background)));
-  write("swarm-16.png", 16);
   write("swarm-32.png", 32);
   writeAtomic(join(outDir, "swarm-512.png"), markBytes);
   return ["icon-180.png", "icon-192.png", "icon-512.png", "icon-maskable-192.png", "icon-maskable-512.png",
-    "swarm-16.png", "swarm-32.png", "swarm-512.png"];
+    "swarm-32.png", "swarm-512.png"];
 }
 
 const isEntry = () => {
