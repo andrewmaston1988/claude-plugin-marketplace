@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { bold, dim, green, red, cyan, magenta, yellow, paint } from "./ui.mjs";
 import { workTokens } from "./stream.mjs";
 import { readRun } from "./runlog.mjs";
-import { readEngineLock } from "./engine-lock.mjs";
+import { readEngineLock, engineClaimStale } from "./engine-lock.mjs";
 
 // ── stdout contract ───────────────────────────────────────────────────────────
 // The run repaints a full roster snapshot (header, one row per task, counts
@@ -162,8 +162,10 @@ export function renderRoster({ title, tasks, now, startedMs, quietWarnMs, maxLin
 }
 
 // One-shot progress view for `swarm.mjs status <resultsDir>` — read-only,
-// rebuilt from run.log so it matches the live snapshot exactly.
-export function renderStatus(dir, now = Date.now(), quietWarnMs = 60000, costOf) {
+// rebuilt from run.log so it matches the live snapshot exactly. heartbeatMs is the
+// engine's own tick bound, threaded from config, so the claim below is judged the
+// way a takeover would judge it.
+export function renderStatus(dir, now = Date.now(), quietWarnMs = 60000, costOf, heartbeatMs = 15_000) {
   // Absolutise first: a relative resultsDir silently resolves against the
   // *viewer's* cwd (watch terminal), not the run's — the classic mismatch.
   dir = resolve(dir);
@@ -171,8 +173,15 @@ export function renderStatus(dir, now = Date.now(), quietWarnMs = 60000, costOf)
   if (!run) {
     // The engine claims the dir before its estimate walk and writes run.log only after, so a
     // status taken in that window finds a lock and no log: a starting run, not a wrong path.
+    // An engine gone under the engine's own liveness and heartbeat checks is a crash in that
+    // window, not a run to wait on — the retry wording is only for a claim that looks held.
     const lock = readEngineLock(dir);
-    if (lock) return `starting — an engine claimed ${dir}${lock.iso ? ` at ${lock.iso}` : ""} and has not written run.log yet; check again in a few seconds.`;
+    if (lock) {
+      if (engineClaimStale(dir, lock, { heartbeatMs })) {
+        return `the engine that claimed ${dir}${lock.iso ? ` at ${lock.iso}` : ""}${lock.pid ? ` (pid ${lock.pid})` : ""} is gone without writing ${join(dir, "run.log")} (absolute) — its claim is stale; re-running the manifest takes it over.`;
+      }
+      return `starting — an engine claimed ${dir}${lock.iso ? ` at ${lock.iso}` : ""} and has not written run.log yet; check again in a few seconds.`;
+    }
     return `no run.log at ${join(dir, "run.log")} (absolute) — either the run has not started or this is not the run's resultsDir; pass the absolute path printed at dispatch.`;
   }
   return renderRun(run, { now, quietWarnMs, costOf });
