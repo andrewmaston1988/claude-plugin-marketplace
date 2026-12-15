@@ -301,7 +301,12 @@ export function applyPlanStatusEdit(planPath, newStatusLine, oqRemovals = []) {
   writeFileSync(planPath, text, "utf8");
 }
 
-export async function step3UpdateStatus(planFiles, projectRoot, project, { testRefs = {}, mergeDate = null } = {}) {
+export async function step3UpdateStatus(planFiles, projectRoot, project, { testRefs = {}, mergeDate = null, keepOpen = false } = {}) {
+  // --keep-open: the plan keeps tracking what remains, so no completion status is written.
+  if (keepOpen) {
+    process.stdout.write("[3] --keep-open: Current Status left unchanged\n");
+    return;
+  }
   const today = mergeDate || new Date().toISOString().slice(0, 10);
 
   for (const [branch, plan] of Object.entries(planFiles)) {
@@ -362,13 +367,16 @@ export function step6MovePlans(planFiles, { keepOpen = false } = {}) {
 // The renames step 6b would make, without making them: { src, dest } for every
 // done-row plan (and its test plan) still sitting in plans/. The merge pre-check
 // and step 7's pathspec both need these paths before and after the move.
-export function orphanArchiveMoves(db, project, { plansDir } = {}) {
+// `excludeSlugs` keeps a --keep-open merge's own branches out: step 5 marked their
+// rows done, so they would otherwise look like orphans.
+export function orphanArchiveMoves(db, project, { plansDir, excludeSlugs = [] } = {}) {
   if (!db || !project) return [];
   const rows = rowsList(db, project);
   const doneRows = rows.filter(r => r.stage === "done" && r.plan_file);
   if (!doneRows.length) return [];
 
   const doneSlugs = new Set(doneRows.map(r => r.feature));
+  const excluded = new Set(excludeSlugs);
   const plansDirs = plansDir
     ? new Set([plansDir])
     : new Set(doneRows.map(r => dirname(r.plan_file)).filter(d => basename(d) !== "complete"));
@@ -388,12 +396,17 @@ export function orphanArchiveMoves(db, project, { plansDir } = {}) {
     for (const file of entries) {
       if (completed.has(file)) continue;
       const slug = file.slice(0, -3);
-      if (!doneSlugs.has(slug)) continue;
+      if (!doneSlugs.has(slug) || excluded.has(slug)) continue;
 
-      moves.push({ src: join(dir, file), dest: join(dir, "complete", file) });
+      // Never overwrite an archived plan: an existing complete/ copy is authoritative.
+      const dest = join(dir, "complete", file);
+      if (existsSync(dest)) continue;
+      moves.push({ src: join(dir, file), dest });
+
       const testPlan = `${slug}-test-plan.md`;
-      if (existsSync(join(dir, testPlan))) {
-        moves.push({ src: join(dir, testPlan), dest: join(dir, "complete", testPlan) });
+      const testDest = join(dir, "complete", testPlan);
+      if (existsSync(join(dir, testPlan)) && !completed.has(testPlan) && !existsSync(testDest)) {
+        moves.push({ src: join(dir, testPlan), dest: testDest });
       }
     }
   }
@@ -403,8 +416,8 @@ export function orphanArchiveMoves(db, project, { plansDir } = {}) {
 // Walk distinct plan dirs from done-rows' plan_files. Within each dir, move
 // any .md file matching a done-slug into <dir>/complete/ if not already there.
 // Returns the moves it performed so the caller can stage both sides of each.
-export function step6bArchiveOrphanedPlans(db, project, { plansDir } = {}) {
-  const moves = orphanArchiveMoves(db, project, { plansDir });
+export function step6bArchiveOrphanedPlans(db, project, { plansDir, excludeSlugs = [] } = {}) {
+  const moves = orphanArchiveMoves(db, project, { plansDir, excludeSlugs });
   for (const { src, dest } of moves) {
     mkdirSync(dirname(dest), { recursive: true });
     renameSync(src, dest);

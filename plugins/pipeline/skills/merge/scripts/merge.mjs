@@ -356,13 +356,17 @@ async function main() {
   // and edits are part of what it writes. Resolved once here, reused at step 1.
   const plFiles = step1IdentifyPlans(db, project, branches, { plansDir: args.plansDir });
 
-  // Step 6b's archive renames are this merge's writes, so their sources join the pre-check.
-  const archiveMoves = orphanArchiveMoves(db, project, { plansDir: args.plansDir });
+  // Step 6b's archive renames are this merge's writes, so both sides of each move
+  // join the pre-check. Under --keep-open the merged branches' own rows are excluded:
+  // step 5 marks them done, but their plans must stay in plans/.
+  const keepOpenSlugs = args.keepOpen ? branches.map(branchSlug) : [];
+  const archiveMoves = orphanArchiveMoves(db, project, { plansDir: args.plansDir, excludeSlugs: keepOpenSlugs });
 
   // Pre-check: any staged path blocks — the squash commit records the whole index, so
   // an unrelated staged file would ride into it. An unstaged path blocks when this
   // merge will write it; other sessions' unrelated unstaged edits are left and named.
-  const writeSet = mergeWriteSet(projectRoot, branches, targetBranch, plFiles, archiveMoves.map(m => m.src));
+  const writeSet = mergeWriteSet(projectRoot, branches, targetBranch, plFiles,
+    archiveMoves.flatMap(({ src, dest }) => [src, dest]));
   const { staged, blocking, unrelated } = dirtyTreeVerdict(projectRoot, writeSet);
   if (blocking.length) {
     logErr(`BLOCKER: project has staged changes, or unstaged changes to files this merge would write`);
@@ -415,7 +419,7 @@ async function main() {
 
     // Step 3 (idx 3)
     mark(3, "inprogress");
-    await step3UpdateStatus(plFiles, projectRoot, project);
+    await step3UpdateStatus(plFiles, projectRoot, project, { keepOpen: args.keepOpen });
     mark(3, "done");
 
     // Step 4 (idx 4) — doc-impact removed (fragile LLM call, human judgment preferred)
@@ -440,7 +444,8 @@ async function main() {
     mark(6, "done");
 
     // Step 6b — archive orphaned done plans (no dedicated progress step)
-    const archived = step6bArchiveOrphanedPlans(db, project, { plansDir: args.plansDir });
+    const archived = step6bArchiveOrphanedPlans(db, project,
+      { plansDir: args.plansDir, excludeSlugs: keepOpenSlugs });
 
     // Step 7 — commit project (idx 7)
     mark(7, "inprogress");
