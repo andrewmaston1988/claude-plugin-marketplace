@@ -20,8 +20,8 @@ export const KEEP_OPEN_MARKER = "[keep-open]";
 
 // Worktree the orchestrator created for the autonomous/<slug> branch. Internal
 // to the merge layer — public worktree resolution lives in worktree-paths.mjs.
-function planWorktree(projectRoot, project, slug) {
-  return featureWorktreePath({ project, projectRoot, feature: slug });
+function planWorktree(projectRoot, project, slug, _config) {
+  return featureWorktreePath({ project, projectRoot, feature: slug, _config });
 }
 
 // Per-row plan path lookup. After queue-plan started storing absolute paths,
@@ -54,8 +54,8 @@ export function repoRelativePath(root, file) {
 
 // Return the plan file path inside the rebased branch's worktree, or null.
 // `plan_file` is the absolute path stored on the row; `slug` is the row key.
-export function branchPlanPath(projectRoot, project, slug, planFile) {
-  const wt = planWorktree(projectRoot, project, slug);
+export function branchPlanPath(projectRoot, project, slug, planFile, { _config } = {}) {
+  const wt = planWorktree(projectRoot, project, slug, _config);
   if (!existsSync(wt)) return null;
   // A plan inside the repo resolves repo-relative, in true case. A plan outside
   // it keeps the old guess at its location (repo-local plans/).
@@ -209,7 +209,7 @@ export async function step2VerifyDone(db, planFiles, projectRoot, project, { ski
 
   for (const [branch, plan] of Object.entries(planFiles)) {
     const slug = branchSlug(branch, cfg);
-    const bp = branchPlanPath(projectRoot, project, slug, plan);
+    const bp = branchPlanPath(projectRoot, project, slug, plan, { _config: cfg });
     const planToRead = bp || plan;
 
     if (planToRead && existsSync(planToRead)) {
@@ -228,7 +228,7 @@ export async function step2VerifyDone(db, planFiles, projectRoot, project, { ski
             writeFileSync(planToRead, newText, "utf8");
             const count = (text.match(/^\s*[-*]\s+.*\(needs testing\)/gim) || []).length;
             if (bp && planToRead === bp) {
-              const wt = planWorktree(projectRoot, project, slug);
+              const wt = planWorktree(projectRoot, project, slug, cfg);
               await gitAddWithRetry(wt, relative(wt, planToRead));
               await gitCommitWithRetry(wt, "-m", `[merge --skip-testing] mark (needs testing) -> (skipped) in ${slug} plan`);
             }
@@ -320,11 +320,11 @@ export async function step3UpdateStatus(planFiles, projectRoot, project, { testR
   for (const [branch, plan] of Object.entries(planFiles)) {
     if (!plan) continue;
     const slug = branchSlug(branch, cfg);
-    const bp = branchPlanPath(projectRoot, project, slug, plan);
+    const bp = branchPlanPath(projectRoot, project, slug, plan, { _config: cfg });
     const planToEdit = bp || plan;
 
     if (!bp && repoRelativePath(projectRoot, plan)) {
-      process.stdout.write(`[3] WARN: ${branch}: plan is inside the merged repo but no branch copy was found under ${planWorktree(projectRoot, project, slug)} — status line skipped; target checkout left clean\n`);
+      process.stdout.write(`[3] WARN: ${branch}: plan is inside the merged repo but no branch copy was found under ${planWorktree(projectRoot, project, slug, cfg)} — status line skipped; target checkout left clean\n`);
       continue;
     }
 
@@ -337,7 +337,7 @@ export async function step3UpdateStatus(planFiles, projectRoot, project, { testR
     applyPlanStatusEdit(planToEdit, statusLine, []);
 
     if (bp && planToEdit === bp) {
-      const wt = planWorktree(projectRoot, project, slug);
+      const wt = planWorktree(projectRoot, project, slug, cfg);
       await gitAddWithRetry(wt, relative(wt, planToEdit));
       await gitCommitWithRetry(wt, "-m", `[merge] update ${slug} Current Status post-test`);
     }
