@@ -18,9 +18,12 @@ export const KEEP_OPEN_MARKER = "[keep-open]";
 // The pipeline creates session branches only under a recognised branch type. A
 // branch outside them is an operator branch whose whole name is the feature, not
 // a <type>/<feature> pair.
+//
+// `recognised_branch_types` is the target-branch warning list, so it is not read
+// here: a target convention such as release/ must not become a session prefix.
 function sessionBranchPrefixes(_config) {
   const cfg = _config ?? loadPipelineConfig();
-  const types = cfg?.recognised_branch_types ?? PIPELINE_DEFAULTS.recognised_branch_types;
+  const types = cfg?.session_branch_types ?? PIPELINE_DEFAULTS.recognised_branch_types;
   return types
     .map((type) => String(type).trim().replace(/\/+$/, ""))
     .filter(Boolean)
