@@ -56,6 +56,32 @@ test("readResult rebuilds output for a record the old writer left with outputJso
   }
 });
 
+test("pretty-printed output for a structured leaf is kept on disk", () => {
+  const dir = runDir();
+  try {
+    const outputJson = { verdict: "pass", sites: [{ f: "a.mjs" }, { f: "b.mjs" }] };
+    const output = JSON.stringify(outputJson, null, 2) + "\n";
+    writeResult(dir, "pretty", { id: "pretty", model: "m", ok: true, output, outputJson });
+    equal(onDisk(dir, "pretty").output, output, "a pretty-printed answer keeps its own output");
+    deepEqual(onDisk(dir, "pretty").outputJson, outputJson);
+    equal(readResult(dir, "pretty").output, output);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("compact output byte-identical to outputJson is dropped", () => {
+  const dir = runDir();
+  try {
+    const outputJson = { verdict: "pass", sites: [{ f: "a.mjs" }, { f: "b.mjs" }] };
+    writeResult(dir, "compact", { id: "compact", model: "m", ok: true, output: JSON.stringify(outputJson), outputJson });
+    equal(onDisk(dir, "compact").output, undefined, "a compact duplicate is stored once");
+    deepEqual(onDisk(dir, "compact").outputJson, outputJson);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("prose around the JSON is kept byte-for-byte", () => {
   const dir = runDir();
   try {

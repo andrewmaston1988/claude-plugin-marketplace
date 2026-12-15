@@ -39,6 +39,12 @@ test("digest is told to treat a truncated leaf input as unverified", () => {
     "digest must be told such findings are OPEN, never PROVEN");
 });
 
+test("digest is told a structured leaf's answer may be in outputJson", () => {
+  const p = buildDigestTask(plan()).prompt;
+  ok(p.includes('"output"'), "the digest must still name output");
+  ok(p.includes('"outputJson"'), "the digest must name outputJson for structured leaves");
+});
+
 test("digest leaf is read-only — the ENGINE writes digest.md", () => {
   const t = buildDigestTask(plan());
   equal(t.allowedTools, "Read");
