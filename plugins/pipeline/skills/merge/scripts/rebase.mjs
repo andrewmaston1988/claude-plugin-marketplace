@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { featureWorktreePath } from "../../../src/worktree-paths.mjs";
+import { branchSlug } from "./branch-slug.mjs";
 
 export class GitError extends Error {}
 
@@ -195,11 +196,11 @@ export function worktreeFor(projectRoot, branch) {
   return null;
 }
 
-export async function step0aRebase(projectRoot, project, branches, targetBranch) {
+export async function step0aRebase(projectRoot, project, branches, targetBranch, { _config } = {}) {
   for (const branch of branches) {
-    const slug = branch.startsWith("autonomous/") ? branch.slice("autonomous/".length) : branch;
+    const slug = branchSlug(branch, _config);
     const wt = worktreeFor(projectRoot, branch)
-      ?? featureWorktreePath({ project, projectRoot, feature: slug });
+      ?? featureWorktreePath({ project, projectRoot, feature: slug, _config });
     const target = existsSync(wt) ? wt : projectRoot;
 
     process.stdout.write(`[0a] Rebasing ${branch} on ${targetBranch} (in ${target})\n`);

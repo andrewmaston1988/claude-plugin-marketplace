@@ -6,7 +6,10 @@ import { join, basename, relative, dirname, isAbsolute, sep } from "node:path";
 import { runGit, gitAddWithRetry, gitCommitWithRetry } from "./rebase.mjs";
 import { rowGet, rowsList, rowUpdate } from "../../../src/db/index.mjs";
 import { featureWorktreePath } from "../../../src/worktree-paths.mjs";
-import { loadPipelineConfig, PIPELINE_DEFAULTS } from "../../../src/pipeline-config.mjs";
+import { loadPipelineConfig } from "../../../src/pipeline-config.mjs";
+import { branchSlug } from "./branch-slug.mjs";
+
+export { branchSlug, sessionBranchFeature } from "./branch-slug.mjs";
 
 // ── Path helpers ───────────────────────────────────────────────────────────────
 
@@ -14,35 +17,6 @@ import { loadPipelineConfig, PIPELINE_DEFAULTS } from "../../../src/pipeline-con
 // dies with the invocation; the marker survives so a later, ordinary merge does not
 // archive the still-open plan of a row that is legitimately done.
 export const KEEP_OPEN_MARKER = "[keep-open]";
-
-// A session branch is created under one of the pipeline's session-branch types.
-// Any other branch is an operator branch whose whole name is the feature.
-//
-// `session_branch_types` supplies the prefixes stripped here. Target-branch
-// warning prefixes (`recognised_branch_types`) are not session prefixes.
-function sessionBranchPrefixes(_config) {
-  const cfg = _config ?? loadPipelineConfig();
-  const configured = cfg?.session_branch_types;
-  const types = (configured && configured.length)
-    ? configured
-    : PIPELINE_DEFAULTS.session_branch_types;
-  return types
-    .map((type) => String(type).trim().replace(/\/+$/, ""))
-    .filter(Boolean)
-    .map((type) => `${type}/`);
-}
-
-export function sessionBranchFeature(branch, _config) {
-  const s = String(branch ?? "");
-  for (const prefix of sessionBranchPrefixes(_config)) {
-    if (s.startsWith(prefix)) return s.slice(prefix.length);
-  }
-  return s;
-}
-
-export function branchSlug(branch, _config) {
-  return sessionBranchFeature(branch, _config);
-}
 
 // Worktree the orchestrator created for the autonomous/<slug> branch. Internal
 // to the merge layer — public worktree resolution lives in worktree-paths.mjs.

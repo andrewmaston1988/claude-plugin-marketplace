@@ -245,7 +245,7 @@ async function main() {
     if (args.noRebase) {
       logOut("[0a] --no-rebase: skipping rebase as requested by operator");
     } else {
-      const rebaseOk = await step0aRebase(projectRoot, project, branches, targetBranch);
+      const rebaseOk = await step0aRebase(projectRoot, project, branches, targetBranch, { _config: cfg });
       if (!rebaseOk) throw new MergeAbort(3, "step 0a (rebase)");
     }
     mark(0, "done");
