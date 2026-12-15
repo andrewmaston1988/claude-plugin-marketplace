@@ -49,6 +49,30 @@ function wslRun(f, name, leaves, { launcher = SESSION } = {}) {
   return dir;
 }
 
+// A mirrored WSL run: the mirror preserves distro paths byte for byte, so the tree and
+// repo paths the records carry do not exist on the requester.
+function mirrorRun(f, name, leaves, { launcher = SESSION } = {}) {
+  const dir = wslRun(f, name, leaves, { launcher });
+  const repoRoot = `${LINUX_REPO}-mirror-${process.pid}`;
+  const treeOf = (id) => `/home/ubuntu/.swarm/worktrees/mirror-${process.pid}/${name}/${id}`;
+  const summaryPath = join(dir, "summary.json");
+  const summary = JSON.parse(fs.readFileSync(summaryPath, "utf8"));
+  summary.worktreesKept = summary.worktreesKept.map((wt) => ({ ...wt, path: treeOf(wt.name), repo: repoRoot }));
+  fs.writeFileSync(summaryPath, JSON.stringify(summary));
+  for (const leaf of leaves) {
+    const recPath = join(dir, "trees", `${leaf.id}.json`);
+    const rec = JSON.parse(fs.readFileSync(recPath, "utf8"));
+    rec.path = treeOf(leaf.id);
+    rec.repo = repoRoot;
+    fs.writeFileSync(recPath, JSON.stringify(rec));
+  }
+  const manifestPath = join(dir, "manifest.json");
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  manifest.cwd = repoRoot;
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+  return dir;
+}
+
 const pruneCommandOf = (reason) => {
   const match = /`(cd [^`]*prune [^`]*)`/.exec(reason);
   ok(match, `no prune command in: ${reason}`);
@@ -131,6 +155,27 @@ test("row 4: a WSL run with a dirty row stays silent", () => {
 
     equal(fire(f, port, "git commit -m port"), "", "a dirty WSL row must keep the run silent");
     ok(!fs.existsSync(portMarkerPath(dir)), "a dirty run must not be marked");
+  } finally { f.cleanup(); }
+});
+
+test("row 6: a mirrored WSL run resolves its distro-path lanes from the records", () => {
+  const f = portFixture();
+  const port = f.porting();
+  try {
+    const leaf = f.leaf("run-1", "leaf");
+    const dir = mirrorRun(f, "run-1", [leaf]);
+    const summary = JSON.parse(fs.readFileSync(join(dir, "summary.json"), "utf8"));
+    const wt = summary.worktreesKept[0];
+    ok(!fs.existsSync(wt.path), `precondition: ${wt.path} must be absent on this host`);
+    ok(!fs.existsSync(wt.repo), `precondition: ${wt.repo} must be absent on this host`);
+    touch(f, leaf.branch);
+
+    const out = fire(f, port, `git cherry-pick ${leaf.sha}`);
+    notEqual(out, "", "a mirrored WSL run must be nudged");
+    const context = JSON.parse(out).hookSpecificOutput.additionalContext;
+    ok(context.includes("`run-1`"), context);
+    ok(context.includes(leaf.branch), `the line must name the lane branch: ${context}`);
+    equal(fs.readFileSync(portMarkerPath(dir), "utf8"), SESSION);
   } finally { f.cleanup(); }
 });
 
