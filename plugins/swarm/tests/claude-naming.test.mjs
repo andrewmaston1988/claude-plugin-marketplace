@@ -1,10 +1,5 @@
 // The naming contract: swarm names the Claude provider by the product, the way it
-// names Ollama, Codex, Cursor and Antigravity. "anthropic" survives only where it is
-// someone else's contract (the API env vars, host and header), a documented input
-// alias, or the company named as the data-agreement party.
-//
-// The three value assertions are read-side: writers emit `claude`, and one
-// normaliser accepts the values swarm already persisted before the rename.
+// names Ollama, Codex, Cursor and Antigravity.
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { deepEqual, equal, ok } from "node:assert/strict";
