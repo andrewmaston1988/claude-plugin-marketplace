@@ -189,7 +189,74 @@ test("a double registration failure keeps the first error reachable", async () =
     equal(puts, 2);
     equal(second.firstError, first);
     equal(second.cause?.code, "UND_ERR_SOCKET");
+    match(stderr.join("\n"), /ECONNRESET/);
     match(stderr.join("\n"), /UND_ERR_SOCKET/);
+  } finally {
+    process.chdir(previous);
+    await close(server);
+  }
+});
+
+test("a snapshot push that fails once on a reset connection is retried and the run proceeds", async () => {
+  const home = writeToken();
+  const dir = join(root(), "repo");
+  const repo = makeRepo(dir, { "sweep.json": JSON.stringify({ cwd: dir, tasks: [] }) + "\n" });
+  const server = await serve(async () => 0);
+  const previous = process.cwd();
+  process.chdir(dir);
+  let pushes = 0;
+  const remoteGit = async () => {
+    if (++pushes === 1) throw new Error("error: RPC failed; curl 56 Recv failure: Connection was reset");
+  };
+  const stderr = [];
+  try {
+    const { spawnImpl } = fakeSpawn();
+    const code = await forward("run", [join(repo, "sweep.json")], {
+      cfg: cfgFor(server.address().port),
+      env: { ...process.env, SWARM_HOME: home },
+      spawnImpl,
+      remoteGit,
+      out: () => {},
+      err: (line) => stderr.push(line),
+      resolveManifestRef: (ref) => ({ path: ref, source: "path" }),
+      parseArgsFlag: () => undefined,
+    });
+    equal(code, 0, stderr.join("\n"));
+    equal(pushes, 2);
+  } finally {
+    process.chdir(previous);
+    await close(server);
+  }
+});
+
+test("a rejected snapshot push is not retried", async () => {
+  const home = writeToken();
+  const dir = join(root(), "repo");
+  const repo = makeRepo(dir, { "sweep.json": JSON.stringify({ cwd: dir, tasks: [] }) + "\n" });
+  const server = await serve(async () => 0);
+  const previous = process.cwd();
+  process.chdir(dir);
+  let pushes = 0;
+  const remoteGit = async () => {
+    pushes += 1;
+    throw new Error("! [rejected]        snapshot -> snapshot (non-fast-forward)");
+  };
+  const stderr = [];
+  try {
+    const { spawnImpl } = fakeSpawn();
+    const code = await forward("run", [join(repo, "sweep.json")], {
+      cfg: cfgFor(server.address().port),
+      env: { ...process.env, SWARM_HOME: home },
+      spawnImpl,
+      remoteGit,
+      out: () => {},
+      err: (line) => stderr.push(line),
+      resolveManifestRef: (ref) => ({ path: ref, source: "path" }),
+      parseArgsFlag: () => undefined,
+    });
+    equal(code, 1);
+    equal(pushes, 1);
+    match(stderr.join("\n"), /non-fast-forward/);
   } finally {
     process.chdir(previous);
     await close(server);
