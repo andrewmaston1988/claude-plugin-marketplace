@@ -106,7 +106,12 @@ async function pushWithRetry(remoteGit, args, access) {
     return await remoteGit(args, access);
   } catch (error) {
     if (!GIT_TRANSPORT_FAILURE.test(error?.message ?? "")) throw error;
-    return remoteGit(args, access);
+    try {
+      return await remoteGit(args, access);
+    } catch (retryError) {
+      retryError.firstError = error;
+      throw retryError;
+    }
   }
 }
 
@@ -244,8 +249,10 @@ export async function forward(cmd, rest, opts = {}) {
   try {
     if (ref) repos = await pushRepos(ref, parseArgsFlag(rest), process.cwd(), { base, token, fetchImpl, remoteGit });
   } catch (error) {
-    const codes = [...new Set([error.firstError?.cause?.code, error.cause?.code].filter(Boolean))];
-    err("swarm: could not push the WSL snapshot — " + error.message + (codes.length ? ` (${codes.join(", ")})` : ""));
+    const first = error.firstError;
+    const codes = [...new Set([first?.cause?.code, error.cause?.code].filter(Boolean))];
+    const earlier = first && first.message !== error.message ? ` — the first attempt: ${first.message}` : "";
+    err("swarm: could not push the WSL snapshot — " + error.message + (codes.length ? ` (${codes.join(", ")})` : "") + earlier);
     return 1;
   }
   // A prune can only prove a branch landed against a default branch its clones hold, so the
