@@ -31,11 +31,11 @@ function _readPlanGoal(planPath) {
   return m[1].trim().split("\n\n")[0];
 }
 
-function _writeCommitMessage(projectDir, branch, planPath, targetBranch = "main") {
+function _writeCommitMessage(projectDir, branch, planPath, targetBranch = "main", _config) {
   const goal = _readPlanGoal(planPath);
   const diff = runGit(["diff", "--name-only", `${targetBranch}...${branch}`], projectDir, { check: false });
   const fileCount = diff.stdout.split("\n").filter(l => l.trim()).length;
-  const slug = branchSlug(branch);
+  const slug = branchSlug(branch, _config);
   const title = goal ? goal.split("\n")[0].slice(0, 72) : `Merge ${slug}`;
   return fileCount ? `${title}\n\n- ${fileCount} file(s) changed` : title;
 }
@@ -78,7 +78,7 @@ export function verifyAlreadyIntegrated(planPath, projectDir) {
 // the imported spawnSync.
 const _defaultSpawn = (...args) => spawnSync(...args);
 
-export async function step5SquashMerge(db, project, projectRoot, branches, planFiles, targetBranch = "main", { spawn = _defaultSpawn, keepOpen = false } = {}) {
+export async function step5SquashMerge(db, project, projectRoot, branches, planFiles, targetBranch = "main", { spawn = _defaultSpawn, keepOpen = false, _config } = {}) {
   const co = await gitCheckoutWithRetry(projectRoot, targetBranch);
   if (co.code !== 0) {
     const worktree = worktreeFor(projectRoot, targetBranch);
@@ -90,7 +90,7 @@ export async function step5SquashMerge(db, project, projectRoot, branches, planF
     throw new GitError(`checkout ${targetBranch} failed`);
   }
 
-  const cfg = loadPipelineConfig();
+  const cfg = _config ?? loadPipelineConfig();
   const paths = getPaths();
   const onMergeHook = resolveHookFirstToken(cfg?.hooks?.on_merge, paths.configDir);
 
@@ -100,14 +100,14 @@ export async function step5SquashMerge(db, project, projectRoot, branches, planF
   // still aborts the whole merge.
   if (keepOpen) {
     for (const branch of branches) {
-      const slug = branchSlug(branch);
+      const slug = branchSlug(branch, cfg);
       if (!db || !rowGet(db, project, slug)) continue;
       rowAppendNoteMarker(db, project, slug, KEEP_OPEN_MARKER);
     }
   }
 
   for (const branch of branches) {
-    const slug = branchSlug(branch);
+    const slug = branchSlug(branch, cfg);
 
     // Always check for an open PR first, regardless of whether hooks.on_merge
     // is configured. Operator hooks are unreliable for PR merges (branch-name
@@ -213,7 +213,7 @@ export async function step5SquashMerge(db, project, projectRoot, branches, planF
       }
 
       if (!alreadyIntegrated) {
-        const message = _writeCommitMessage(projectRoot, branch, planFiles[branch], targetBranch);
+        const message = _writeCommitMessage(projectRoot, branch, planFiles[branch], targetBranch, cfg);
         await gitCommitWithRetry(projectRoot, "-m", message);
         const commitHash = runGit(["rev-parse", "--short", "HEAD"], projectRoot).stdout.trim();
         logOut(`[5] Committed ${commitHash}`);

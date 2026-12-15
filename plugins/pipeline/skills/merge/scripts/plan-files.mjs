@@ -228,13 +228,14 @@ function verifyPlanFilesInDiff(planText, branch, projectRoot, targetBranch, proj
 
 // ── Step 2 — Verify definition of done ────────────────────────────────────────
 
-export async function step2VerifyDone(db, planFiles, projectRoot, project, { skipTesting = false, targetBranch = "main" } = {}) {
+export async function step2VerifyDone(db, planFiles, projectRoot, project, { skipTesting = false, targetBranch = "main", _config } = {}) {
+  const cfg = _config ?? loadPipelineConfig();
   const blockers = [];
   const rows = db ? rowsList(db, project) : [];
   const rowMap = Object.fromEntries(rows.map(r => [r.feature, r]));
 
   for (const [branch, plan] of Object.entries(planFiles)) {
-    const slug = branchSlug(branch);
+    const slug = branchSlug(branch, cfg);
     const bp = branchPlanPath(projectRoot, project, slug, plan);
     const planToRead = bp || plan;
 
@@ -334,17 +335,18 @@ export function applyPlanStatusEdit(planPath, newStatusLine, oqRemovals = []) {
   writeFileSync(planPath, text, "utf8");
 }
 
-export async function step3UpdateStatus(planFiles, projectRoot, project, { testRefs = {}, mergeDate = null, keepOpen = false } = {}) {
+export async function step3UpdateStatus(planFiles, projectRoot, project, { testRefs = {}, mergeDate = null, keepOpen = false, _config } = {}) {
   // --keep-open: the plan keeps tracking what remains, so no completion status is written.
   if (keepOpen) {
     process.stdout.write("[3] --keep-open: Current Status left unchanged\n");
     return;
   }
+  const cfg = _config ?? loadPipelineConfig();
   const today = mergeDate || new Date().toISOString().slice(0, 10);
 
   for (const [branch, plan] of Object.entries(planFiles)) {
     if (!plan) continue;
-    const slug = branchSlug(branch);
+    const slug = branchSlug(branch, cfg);
     const bp = branchPlanPath(projectRoot, project, slug, plan);
     const planToEdit = bp || plan;
 
