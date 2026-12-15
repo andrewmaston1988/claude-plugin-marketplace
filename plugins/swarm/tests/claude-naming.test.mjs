@@ -66,7 +66,7 @@ test("N3 legacy and current graded rows form one Claude cost domain", async () =
 const ALLOWED = [
   { file: "src/legacy-names.mjs", match: /anthropic/i, why: "the one read-side map for persisted legacy values" },
   { file: "src/serve/logos.js", match: /anthropic/i, why: "browser script; cannot import the normaliser, keeps its one-line regex" },
-  { file: "scripts/swarm.mjs", match: /selected === "anthropic"|`anthropic`, so either name selects it/, why: "--provider anthropic is a documented input alias" },
+  { file: "scripts/swarm.mjs", match: /`anthropic`$/, why: "--provider anthropic is a documented input alias" },
   { file: "src/providers.mjs", match: /ANTHROPIC_(API_KEY|BASE_URL|MODEL)/, why: "external env contract" },
   { file: "src/claude-invocation.mjs", match: /ANTHROPIC_MODEL/, why: "external env contract" },
   { file: "src/quota.mjs", match: /api\.anthropic\.com|anthropic-beta/, why: "external host and header contract" },

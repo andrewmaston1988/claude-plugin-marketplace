@@ -6,10 +6,11 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { swarmHome } from "./config.mjs";
+import { normalizeLegacyName } from "./legacy-names.mjs";
 
 export const USAGE_TTL_MS = 5 * 60_000;
 
-// Anthropic's quota TTL is the same five minutes with a config override. It
+// Claude's quota TTL is the same five minutes with a config override. It
 // lives here, beside the constant it defaults to, because two readers compare
 // against it — the live path and the cache-only adapter branch — and they must
 // expire together.
@@ -74,7 +75,9 @@ function flatten(envelope, fallbackProvider, provenance) {
     && (envelope.lastErrorAt ?? 0) >= envelope.fetchedAt;
   return {
     ...envelope.result,
-    provider: envelope.result.provider ?? fallbackProvider,
+    // A cache written before the rename still names the old provider; the one
+    // read-side map lands it under the product name.
+    provider: normalizeLegacyName(envelope.result.provider ?? fallbackProvider),
     provenance,
     fetchedAt: envelope.fetchedAt,
     asOf: new Date(envelope.fetchedAt).toISOString(),

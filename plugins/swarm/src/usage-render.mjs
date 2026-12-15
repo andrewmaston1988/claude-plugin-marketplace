@@ -1,6 +1,7 @@
 // The rendering half of usage.mjs: figure lines, provenance banners and the
 // notable-lines verdicts, all drawn from normalized snapshots. Split out so
 // usage.mjs stays under the 500-line gate; usage.mjs re-exports every name.
+import { normalizeLegacyName } from "./legacy-names.mjs";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -26,12 +27,12 @@ export function formatResetTime(iso, { timeZone } = {}) {
 }
 
 // `<provider> <kind>: <pct>% — resets <when>` — the line shape `quota` already
-// printed for Anthropic, now every provider's.
+// printed for Claude, now every provider's.
 //
 // The provider is already the line's first token, so a bucket that restates it
-// renders it once — in a leading `kind` token or in the scope. Anthropic's rows
+// renders it once — in a leading `kind` token or in the scope. Claude's rows
 // read clean today only because its bucket names happen not to repeat
-// "anthropic"; Codex's `codex primary (codex)` does, three times over.
+// "claude"; Codex's `codex primary (codex)` does, three times over.
 function restatesProvider(provider, value) {
   return typeof value === "string" && value.toLowerCase() === String(provider).toLowerCase();
 }
@@ -100,7 +101,7 @@ export function usageLines(usages, { timeZone, now = Date.now() } = {}) {
       const label = [kind, l.window && `(${l.window})`, scope && `(${scope})`].filter(Boolean).join(" ");
       const formatted = formatResetTime(l.resetsAt, { timeZone });
       const resets = formatted ? ` — resets ${formatted}` : "";
-      const name = u.provider === "anthropic" ? "claude" : u.provider;
+      const name = normalizeLegacyName(u.provider);
       lines.push(`${name}${label ? ` ${label}` : ""}: ${l.percent}%${resets}${stale}`);
     }
   }
@@ -161,8 +162,8 @@ export function provenanceBanner(usage, { now = Date.now() } = {}) {
   return [`/!\\ ${title} — no cached reading available.`, refresh];
 }
 
-// `weekly` (Ollama, Cursor, Antigravity, Anthropic's per-model bucket) and
-// `weekly_all` / `weekly_scoped` (Anthropic's account windows) are the same
+// `weekly` (Ollama, Cursor, Antigravity, Claude's per-model bucket) and
+// `weekly_all` / `weekly_scoped` (Claude's account windows) are the same
 // window to the reader: the week, whichever name the provider gave it.
 function isWeeklyKind(kind) {
   return typeof kind === "string" && /week/i.test(kind);

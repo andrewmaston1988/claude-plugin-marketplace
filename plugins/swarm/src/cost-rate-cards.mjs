@@ -1,6 +1,7 @@
 // Rate-card normalization and row derivation, kept strictly acyclic below cost.mjs
 // so both modules stay well under the 500-line file-size bar with zero circular imports.
 import { costObservation as validateCostObservation } from "./contracts.mjs";
+import { normalizeLegacyName } from "./legacy-names.mjs";
 import { RATE_CARD_SOURCES, rateCards, resolveCardPrice } from "./rate-card.mjs";
 
 export { rateCards };
@@ -36,7 +37,10 @@ export function normalizeCostObservation(value, defaults = {}) {
 }
 
 export function relativeCostRows(rows, { baseModel, baseModels = {} } = {}) {
-  const domainOf = (row) => row.costDomain || `${row.provider || "legacy"}:${row.unit || "relative"}:${row.source || "unknown"}:${row.classification || UNPRICED_CLASSIFICATION}`;
+  // A grade written before the rename names the provider and source with the old
+  // strings; both must land in the domain a current row lands in, or one model
+  // ranks twice against itself.
+  const domainOf = (row) => row.costDomain || `${normalizeLegacyName(row.provider) || "legacy"}:${row.unit || "relative"}:${normalizeLegacyName(row.source) || "unknown"}:${row.classification || UNPRICED_CLASSIFICATION}`;
   const groups = new Map();
   for (const row of rows) {
     const domain = domainOf(row);
