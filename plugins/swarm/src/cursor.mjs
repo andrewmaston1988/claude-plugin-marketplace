@@ -181,7 +181,7 @@ export function cursorShellAllowLine({ home = homedir(), readFileSync = nodeFs.r
   }
   const shells = Array.isArray(allow) ? allow.filter((entry) => typeof entry === "string" && /^Shell\(/.test(entry)) : [];
   if (!shells.length) return NO_SHELL_ALLOW;
-  return `cursor shell: allows ${shells.join(", ")} — swarm grants Shell(*) to each leaf (~/.cursor/cli-config.json permissions.allow); the global deny list still applies`;
+  return `cursor shell: allows ${shells.join(", ")} — swarm grants Shell(*) to each leaf in its tree's .cursor/cli.json; the ~/.cursor/cli-config.json deny list still applies`;
 }
 
 // Names each program, one example command, and the exact allowlist fix.

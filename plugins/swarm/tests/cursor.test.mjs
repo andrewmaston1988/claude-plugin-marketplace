@@ -305,7 +305,8 @@ test("cursorShellAllowLine lists the Shell(…) entries from permissions.allow",
     const line = cursorShellAllowLine({ home });
     match(line, /allows Shell\(git\), Shell\(cargo\)/);
     ok(!line.includes("Read("), "only Shell(…) entries are shown");
-    match(line, /~\/\.cursor\/cli-config\.json permissions\.allow/);
+    match(line, /swarm grants Shell\(\*\) to each leaf in its tree's \.cursor\/cli\.json/);
+    match(line, /~\/\.cursor\/cli-config\.json deny list/);
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
