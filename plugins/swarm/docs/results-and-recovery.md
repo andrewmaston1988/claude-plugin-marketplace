@@ -104,6 +104,9 @@ than `quietWarnSecs` (default 60) shows `⚠ quiet Ns` instead.
 for a live redraw (`--interval <secs>`). If the engine has been silent past the staleness
 window, every `running`/`retrying` row is relabelled `interrupted` and the view adds
 `⚠ engine dead — no heartbeat since <iso>`, so a crashed engine reads as dead, not quiet.
+When only `engine.lock` is there — the logless window a run opens in — the same liveness
+and heartbeat checks a takeover makes decide whether it says `starting`, or names an
+engine gone without writing `run.log`, whose stale claim a re-run takes over.
 
 `swarm wait <resultsDir> [--timeout <secs>]` blocks until the run settles. Its exit code
 says how:
