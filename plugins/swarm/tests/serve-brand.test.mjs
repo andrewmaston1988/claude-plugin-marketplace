@@ -81,6 +81,17 @@ test("a token-protected page emits brand URLs carrying the token, and each one s
         assert.match(u, /[?&]t=s3cret$/, `${u} carries the token the page was loaded with`);
         assert.equal((await getBinary(port, u)).status, 200, `${u} is served with the token`);
       }
+      // An installed dashboard launches from the manifest, so its start URL and every
+      // icon it names must carry the token the manifest itself was loaded with.
+      const manifestUrl = emitted.find((u) => u.startsWith("/manifest.webmanifest"));
+      assert.ok(manifestUrl, "the page links the manifest");
+      const manifestRes = await getBinary(port, manifestUrl);
+      assert.equal(manifestRes.status, 200, `${manifestUrl} is served with the token`);
+      const manifest = JSON.parse(manifestRes.body.toString("utf8"));
+      for (const u of [manifest.start_url, ...manifest.icons.map((i) => i.src)]) {
+        assert.match(u, /[?&]t=s3cret$/, `${u} carries the token the manifest was loaded with`);
+        assert.equal((await getBinary(port, u)).status, 200, `${u} is served with the token`);
+      }
       // The mobile header's logo is built at runtime, so no static rewrite reaches it:
       // the page has to put the token on it itself.
       const P = loadPage({ search: "?t=s3cret" });
