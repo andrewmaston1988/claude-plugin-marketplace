@@ -184,13 +184,9 @@ export function notableLines(usages, { timeZone, now = Date.now() } = {}) {
       // Name the limit actually spent, from every kind the reading carries: a
       // session-only 100% is not the week gone, Anthropic's account week is
       // `weekly_all`, and Codex's own window may be known only by its id. Each
-      // wording keeps that limit's own reset.
-      //
-      // An unscoped limit (account-wide session, `weekly_all`) blocks every
-      // leaf; a scoped one (`weekly_scoped`, a model's own bucket) blocks only
-      // its model. So the account-wide limits are tried first: a spent
-      // Fable-scoped week must not outrank a spent account session. Within a
-      // tier the old order stands — week, then session, then whatever reported.
+      // wording keeps that limit's own reset. An unscoped limit (an account
+      // session, `weekly_all`) blocks every leaf, a scoped one only its model —
+      // so unscoped limits are picked before any scoped one.
       const widest = (pool) => pool.find((l) => isWeeklyKind(l.kind))
         ?? pool.find((l) => l.kind === "session")
         ?? pool[0];
