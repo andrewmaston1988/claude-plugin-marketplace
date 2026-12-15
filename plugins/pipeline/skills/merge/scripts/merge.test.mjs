@@ -6,9 +6,10 @@ import { deepEqual, equal, ok } from "node:assert/strict";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
+import { parseArgs } from "./merge.mjs";
 import {
-  dirtyTreeVerdict, mergeWriteSet, parseArgs, partitionDirtyPaths, resetProjectHead, step7CommitProject,
-} from "./merge.mjs";
+  dirtyTreeVerdict, mergeWriteSet, partitionDirtyPaths, resetProjectHead, step7CommitProject,
+} from "./project-commit.mjs";
 import { orphanArchiveMoves, step3UpdateStatus, step6bArchiveOrphanedPlans } from "./plan-files.mjs";
 import { close, connectPath, rowAdd } from "../../../src/db/index.mjs";
 import { runGit } from "./rebase.mjs";
