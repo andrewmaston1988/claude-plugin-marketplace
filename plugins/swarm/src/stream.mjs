@@ -114,11 +114,15 @@ function modelFrom(event) {
   return event.model || event.real_model || event.realModel || event.turn?.model;
 }
 
-function errorFrom(event) {
+// Every error is normalized to { code, message }: the scheduler's failure line
+// reads `error.message || error.code`, so a bare string reaches it as `undefined`
+// and the reconnect text is lost. `fallbackCode` names the report site — a held
+// reconnect notice is a reconnect; a hard turn failure is a runner error.
+function errorFrom(event, fallbackCode) {
   const value = event.error || event.reason || event.message || event;
-  if (typeof value === "string") return value;
-  if (!value || typeof value !== "object") return "Codex runner failed";
-  return value.message || value.code || "Codex runner failed";
+  if (typeof value === "string") return { code: fallbackCode, message: value };
+  if (!value || typeof value !== "object") return { code: fallbackCode, message: "Codex runner failed" };
+  return { code: value.code || fallbackCode, message: value.message || value.code || "Codex runner failed" };
 }
 
 function activityFrom(item) {
@@ -179,6 +183,9 @@ export function createCodexStreamParser({ emit: emitCallback, onEvent, onSession
   let realModel;
   let usage = emptyTokens();
   let error;
+  // Codex reports a retried request as a plain `error` event and then completes
+  // the turn. Held here until end(): a reconnect that recovered is not a failure.
+  let pendingError;
   // Codex reports no turn count of its own, and the scheduler declines to resume
   // a session whose prior attempt completed no turn — so the count has to come
   // from here. A turn is counted on its first CONTENT (an item, text or usage),
@@ -285,7 +292,14 @@ export function createCodexStreamParser({ emit: emitCallback, onEvent, onSession
     }
 
     if (type === "turn.failed" || type === "response.failed" || type === "error" || event.error) {
-      error = errorFrom(event);
+      // A `type: "error"` record is Codex's reconnect notice, not a verdict on the
+      // turn: hold it, and let end() fail the leaf only if nothing terminal follows.
+      // Emitting a canonical error here would latch the first one for the process.
+      if (type === "error") {
+        pendingError = errorFrom(event, "reconnect");
+        return;
+      }
+      error = errorFrom(event, "runner_error");
       finish({ error });
     }
   };
@@ -305,7 +319,11 @@ export function createCodexStreamParser({ emit: emitCallback, onEvent, onSession
       if (buf) handleLine(buf);
       buf = "";
       ended = true;
-      if (!terminal) finish({ error: { code: "missing_terminal", message: "Codex stream ended without a terminal event" } });
+      if (!terminal) {
+        finish({
+          error: pendingError ?? { code: "missing_terminal", message: "Codex stream ended without a terminal event" },
+        });
+      }
       return this;
     },
     events() {

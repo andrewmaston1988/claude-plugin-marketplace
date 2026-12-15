@@ -208,6 +208,10 @@ test("classifyFailure matrix", () => {
   equal(classifyFailure({ timedOut: false, output: "You hit a rate limit" }), "rate-limited");
   equal(classifyFailure({ timedOut: false, output: "too many requests" }), "rate-limited");
   equal(classifyFailure({ timedOut: false, output: "segfault" }), "failed");
+  // A source line number is not an HTTP status: `\b` matched the `:429:` in a
+  // lint diagnostic and retried a leaf that would fail identically every time.
+  equal(classifyFailure({ timedOut: false, output: "tests/test_tv_title_cache.py:429: trailing whitespace" }), "failed");
+  equal(classifyFailure({ timedOut: false, output: "Request rejected (429)" }), "rate-limited");
   // quota outranks rate-limit: exhaustion is temporal, not transient
   equal(classifyFailure({ timedOut: false, output: "Claude AI usage limit reached|1751210400" }), "quota");
   equal(classifyFailure({ timedOut: false, output: "You've hit your limit; rate limit? no — resets at 3pm" }), "quota");
@@ -286,6 +290,76 @@ test("retry: rate-limited leaf retries with backoff and succeeds; dependents unh
     ok(io.snapshots.some((s) => s.includes("↻ retry")), "retrying visible in roster");
     const logLines = readFileSync(join(p.resultsDir, "run.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
     ok(logLines.some((l) => l.id === "flaky" && l.state === "retrying"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// A claude stream-json result event that reports its turn count — success or
+// failure — so the engine has a number to bank per attempt.
+const resultStream = (result, numTurns, isError = false) => JSON.stringify({
+  type: "result", subtype: isError ? "error" : "success", is_error: isError,
+  result, num_turns: numTurns, usage: { input_tokens: 10, output_tokens: 2 },
+}) + "\n";
+
+test("retry: a retried leaf's durationMs and numTurns sum every attempt", async () => {
+  const dir = tmp();
+  try {
+    let clock = 0;
+    let attempts = 0;
+    // Each attempt's time is spent before its child exits: 40s rate-limited, then 0.5s ok.
+    const spawn = fakeSpawnFactory(() => {
+      attempts += 1;
+      clock += attempts === 1 ? 40_000 : 500;
+      return attempts === 1
+        ? { exit: 1, output: resultStream("429 rate limit", 3, true) }
+        : { output: resultStream("recovered", 2) };
+    });
+    const io = makeIo(spawn, { now: () => clock });
+    const p = plan(dir, [task("flaky")]);
+    const r = await runPlan(p, { ...CFG, retry: { rateLimited: 2, backoffMs: 5 } }, io);
+    const res = readResult(p.resultsDir, "flaky");
+    equal(res.durationMs, 40_500);
+    // The turn count is the sum of the attempts, not just the last one: every
+    // attempt's requests were charged.
+    equal(res.numTurns, 5);
+    const summaryRows = Object.fromEntries(r.summary.tasks.map((t) => [t.id, t]));
+    equal(summaryRows.flaky.durationMs, 40_500);
+    equal(summaryRows.flaky.numTurns, 5);
+    const logLines = readFileSync(join(p.resultsDir, "run.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    const okLine = logLines.find((l) => l.id === "flaky" && l.state === "ok");
+    equal(okLine?.durationMs, 40_500);
+    equal(okLine?.numTurns, 5);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("retry: a spawn error on a retry keeps the turns already banked", async () => {
+  const dir = tmp();
+  try {
+    let attempts = 0;
+    const spawn = fakeSpawnFactory(() => {
+      attempts += 1;
+      if (attempts === 2) {
+        const e = new Error("spawn EFAULT");
+        e.code = "EFAULT";
+        throw e;
+      }
+      return { exit: 1, output: resultStream("429 rate limit", 3, true) };
+    });
+    const io = makeIo(spawn);
+    const p = plan(dir, [task("flaky")]);
+    await runPlan(p, { ...CFG, retry: { rateLimited: 2, spawnError: 1, backoffMs: 5 } }, io);
+    equal(attempts, 2);
+    const res = readResult(p.resultsDir, "flaky");
+    equal(res.ok, false);
+    // The retry never started, but the first attempt's turns were spent and
+    // must survive into the saved result, matching the terminal run.log line.
+    equal(res.numTurns, 3);
+    const logLines = readFileSync(join(p.resultsDir, "run.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    const failedLine = logLines.find((l) => l.id === "flaky" && l.state === "failed");
+    equal(failedLine?.numTurns, 3);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

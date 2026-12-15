@@ -310,6 +310,35 @@ test("Codex parser normalizes JSONL text, usage, and terminal failure", () => {
   match(String(classified.error.code), /missing_terminal/);
 });
 
+// A reconnect notice is not the turn's verdict: Codex reports
+// `{"type":"error"}` while it retries a request, then completes the turn. The
+// parser must hold that error until the stream ends — never seal itself on it.
+test("Codex parser: a reconnect error does not seal the stream", () => {
+  const events = [];
+  const parser = createCodexStreamParser({ emit: (event) => events.push(event) });
+  parser.feed('{"type":"error","message":"Reconnecting... 2/5 (request timed out)"}\n');
+  parser.feed('{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":2}}\n');
+  parser.end();
+  const result = parser.result();
+  ok(!("error" in result), `a reconnect that recovered still failed the leaf: ${JSON.stringify(result.error)}`);
+  equal(result.terminal, true);
+  const terminals = events.filter((event) => event.terminal === true);
+  equal(terminals.length, 1);
+  equal(terminals[0].type, "completed");
+
+  // Never recovered: the held error is what the leaf failed with — as a
+  // structured { code, message }. The scheduler's failure line reads
+  // `leaf ended with a runner error: ${error.message || error.code}`, so a
+  // bare string reaches it as `undefined` and loses the reconnect text.
+  const orphan = createCodexStreamParser();
+  orphan.feed('{"type":"error","message":"Reconnecting... 5/5 (request timed out)"}\n');
+  orphan.end();
+  deepEqual(orphan.result().error, { code: "reconnect", message: "Reconnecting... 5/5 (request timed out)" });
+  const failure = `leaf ended with a runner error: ${orphan.result().error.message || orphan.result().error.code}`;
+  ok(failure.includes("Reconnecting... 5/5"), `the scheduler-visible failure must carry the reconnect text: ${failure}`);
+  ok(!failure.includes("undefined"), `it must never read 'undefined': ${failure}`);
+});
+
 test("Codex parser output is the final agent message, never reasoning or interim items", () => {
   const parser = createCodexStreamParser();
   parser.feed([

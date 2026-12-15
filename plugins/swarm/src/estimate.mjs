@@ -9,7 +9,11 @@ import { workTokens } from "./stream.mjs";
 import { formatTokens } from "./results.mjs";
 import { modelKey, identityOf } from "./contracts.mjs";
 import { isAgentless } from "./manifest.mjs";
+import { sizeReads } from "./manifest-context-fit.mjs";
 import { createDefaultProviderRegistry } from "./providers.mjs";
+
+// A ratio learned from fewer rows is not a trend; those models keep the flat median.
+export const MIN_RATIO_SAMPLES = 3;
 
 export function median(nums) {
   const s = [...nums].sort((a, b) => a - b);
@@ -47,6 +51,17 @@ function keyOf(identity) {
   return identity.provider ? modelKey(identity.provider, identity.model) : JSON.stringify([null, identity.model]);
 }
 
+// Bytes a leaf is given to read at plan time: its prompt plus its mustRead.
+// Undefined when any of that can only be sized at dispatch (a {{resultPath:}},
+// a worktree leaf, an unreadable path) — guessing there would under-price the
+// verifiers that read the most.
+export function inputBytesOf(t) {
+  if (isAgentless(t)) return undefined;
+  const { bytes, partial } = sizeReads(t);
+  if (partial) return undefined;
+  return Buffer.byteLength(String(t.prompt ?? "")) + bytes;
+}
+
 function shownIdentity(identity) {
   return identity.explicit && identity.provider ? `${identity.provider}/${identity.model}` : identity.model;
 }
@@ -71,8 +86,9 @@ export function loadCorpus(runsRoot, { providerRegistry } = {}) {
   const registry = providerRegistry || createDefaultProviderRegistry();
   const tokens = new ProviderModelMap();
   const costUsd = new ProviderModelMap();
+  const ratio = new ProviderModelMap();
   let l1 = [];
-  try { l1 = readdirSync(runsRoot); } catch { return { tokens, costUsd }; }
+  try { l1 = readdirSync(runsRoot); } catch { return { tokens, costUsd, ratio }; }
   for (const a of l1) {
     let l2 = [];
     try { l2 = readdirSync(join(runsRoot, a)); } catch { continue; }
@@ -82,7 +98,11 @@ export function loadCorpus(runsRoot, { providerRegistry } = {}) {
       for (const row of summary?.tasks || []) {
         if (row?.state !== "ok" || typeof row.model !== "string" || isAgentless(row) || !row.tokens) continue;
         const identity = identityOf(row);
-        push(tokens, keyOf(identity), workTokens(row.tokens));
+        const work = workTokens(row.tokens);
+        push(tokens, keyOf(identity), work);
+        // Rows from before inputBytes existed still feed tokens; they cannot
+        // teach a per-byte ratio, so the ratio path warms up as runs land.
+        if (row.inputBytes > 0) push(ratio, keyOf(identity), work / row.inputBytes);
         // costUsd is real only for a provider that bills in USD — its adapter's
         // billsInUsd capability, the registry being the single home of that
         // fact. On a :cloud row the CLI applies its own price table
@@ -100,7 +120,7 @@ export function loadCorpus(runsRoot, { providerRegistry } = {}) {
       }
     }
   }
-  return { tokens, costUsd };
+  return { tokens, costUsd, ratio };
 }
 
 // Worst-case leaf counts per model: forEach counts maxItems (the cap IS the
@@ -155,9 +175,18 @@ export function estimateRun(tasks, digest, corpus) {
     if (isAgentless(task)) return;
     const identity = identityOf(task);
     const key = keyOf(identity);
+    // A plan-time stamp lets the run's estimate and its summary share one
+    // sizing; a task the caller did not stamp is sized here.
+    const bytes = task?.inputBytes > 0 ? task.inputBytes : inputBytesOf(task);
+    const sized = bytes > 0 ? leaves : 0;
     const current = counts.get(key);
-    if (current) current.leaves += leaves;
-    else counts.set(key, { ...identity, leaves });
+    if (current) {
+      current.leaves += leaves;
+      current.sizedLeaves += sized;
+      current.inputBytes += sized ? bytes * leaves : 0;
+    } else {
+      counts.set(key, { ...identity, leaves, sizedLeaves: sized, inputBytes: sized ? bytes * leaves : 0 });
+    }
   };
   for (const t of tasks) {
     if (isAgentless(t)) continue;
@@ -176,18 +205,24 @@ export function estimateRun(tasks, digest, corpus) {
     // borrow another provider's samples.
     return identity.explicit ? undefined : map?.get(identity.model);
   };
+  let flatLeaves = 0;
+  let tokens = 0;
   for (const identity of counts.values()) {
     const samples = lookup(corpus.tokens, identity);
     const output = identity.explicit && identity.provider ? { provider: identity.provider, model: identity.model } : { model: identity.model };
-    if (samples?.length) counted.push({ ...output, leaves: identity.leaves, perLeaf: median(samples) });
-    else unknown.push({ ...output, leaves: identity.leaves });
+    if (!samples?.length) {
+      unknown.push({ ...output, leaves: identity.leaves });
+      continue;
+    }
+    const ratios = lookup(corpus.ratio, identity);
+    const ratioPriced = identity.sizedLeaves > 0 && ratios?.length >= MIN_RATIO_SAMPLES;
+    const flat = ratioPriced ? identity.leaves - identity.sizedLeaves : identity.leaves;
+    flatLeaves += flat;
+    tokens += flat * median(samples) + (ratioPriced ? median(ratios) * identity.inputBytes : 0);
+    counted.push({ ...output, leaves: identity.leaves, perLeaf: median(samples) });
   }
   if (!counted.length) return null;
-  const est = {
-    tokens: counted.reduce((n, c) => n + c.leaves * c.perLeaf, 0),
-    counted,
-    unknown,
-  };
+  const est = { tokens, counted, unknown, flatLeaves };
   if (!unknown.length && counted.every((c) => lookup(corpus.costUsd, identityOf(c))?.length)) {
     est.usd = counted.reduce((n, c) => n + c.leaves * median(lookup(corpus.costUsd, identityOf(c))), 0);
   }
@@ -205,12 +240,10 @@ export function formatEstimate(est) {
   if (!est) return "estimate: none (no run history yet)";
   let line = `estimated ~${formatTokens(est.tokens)} tokens`;
   if (est.usd != null) line += ` · ~$${est.usd.toFixed(2)}`;
+  if (est.flatLeaves > 0) line += ` · ${est.flatLeaves} leaves at flat per-leaf median — input size not reflected`;
   if (est.unknown.length) {
     const leaves = est.unknown.reduce((n, u) => n + u.leaves, 0);
     line += ` (no history for: ${est.unknown.map((u) => u.provider ? `${u.provider}/${u.model}` : u.model).join(", ")} — ${leaves} leaves uncounted)`;
   }
-  // History rows record token totals, not each leaf's prompt/mustRead size, so
-  // the per-leaf median cannot be scaled by this manifest's input. Say so: an
-  // unchanged figure beside a smaller manifest is otherwise read as "smaller".
-  return `${line} · flat per-leaf median — does not reflect input size`;
+  return line;
 }

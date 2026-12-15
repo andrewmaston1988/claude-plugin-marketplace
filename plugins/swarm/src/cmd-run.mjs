@@ -8,7 +8,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import { getConfig, swarmHome, enginePath } from "./config.mjs";
 import { costOfFor } from "./run-cost.mjs";
 import { runPlan, makeDefaultIo } from "./scheduler.mjs";
-import { loadCorpus, estimateRun } from "./estimate.mjs";
+import { loadCorpus, estimateRun, inputBytesOf } from "./estimate.mjs";
 import { formatClosing, readResult, writeDigestMd, readHeartbeat } from "./results.mjs";
 import { runLiveness } from "./runlog.mjs";
 import { claimEngine, lockRefusal } from "./engine-lock.mjs";
@@ -16,6 +16,7 @@ import { getFlag } from "./flags.mjs";
 import { validatePlan } from "./validate-plan.mjs";
 import { issueToken, consumeToken, confirmLine, validationKey } from "./validated.mjs";
 import { out, err } from "./ui.mjs";
+import { ITEM_TEMPLATE_RE } from "./manifest-relations.mjs";
 
 // A second engine on the same resultsDir resumes each leaf's recorded session
 // alongside the first — two processes driving one Claude session. Only a real
@@ -100,6 +101,21 @@ export async function cmdRun(rest, { parseArgsFlag, resolveManifestRef, usageHea
     return 1;
   }
 
+  // Size top-level and child-plan leaves once at plan time; prompts expanded at
+  // runtime from a dependency result or a forEach item stay unstamped. The
+  // estimate and the summary row then record the same figure.
+  const stamp = (t) => {
+    const bytes = inputBytesOf(t);
+    if (bytes > 0) t.inputBytes = bytes;
+  };
+  const runtimeExpanded = (t) =>
+    /\{\{(?:result|resultPath):/.test(String(t.prompt ?? "")) ||
+    ITEM_TEMPLATE_RE.test(String(t.prompt ?? ""));
+  for (const t of plan.tasks) {
+    for (const leaf of t.childPlan ? t.childPlan.tasks : [t]) {
+      if (!runtimeExpanded(leaf)) stamp(leaf);
+    }
+  }
   plan.estimate = estimateRun(plan.tasks, plan.digest, loadCorpus(join(swarmHome(), "runs")));
 
   // Ground truth, up front: a session that has to reconstruct the run directory

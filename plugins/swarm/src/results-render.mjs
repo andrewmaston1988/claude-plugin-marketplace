@@ -5,6 +5,7 @@ import { bold, dim, green, red, cyan, magenta, yellow, paint } from "./ui.mjs";
 import { workTokens } from "./stream.mjs";
 import { readRun } from "./runlog.mjs";
 import { readEngineLock, engineClaimStale } from "./engine-lock.mjs";
+import { readMirrorMark } from "./wsl/mirror-mark.mjs";
 
 // ── stdout contract ───────────────────────────────────────────────────────────
 // The run repaints a full roster snapshot (header, one row per task, counts
@@ -170,6 +171,11 @@ export function renderStatus(dir, now = Date.now(), quietWarnMs = 60000, costOf,
   // *viewer's* cwd (watch terminal), not the run's — the classic mismatch.
   dir = resolve(dir);
   const run = readRun(dir, { now, quietWarnMs });
+  // A WSL run's dir is a mirror the service fills. The service records the run (wsl.json) when its
+  // engine prints resultsDir:, before that engine writes run.log, so the mark can be there alone.
+  if (!run && readMirrorMark(dir)) {
+    return `starting — ${dir} mirrors a WSL run whose engine has not written run.log yet; check again in a few seconds.`;
+  }
   if (!run) {
     // The engine claims the dir before its estimate walk and writes run.log only after, so a
     // status taken in that window finds a lock and no log: a starting run, not a wrong path.

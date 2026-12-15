@@ -87,6 +87,38 @@ test("swarm wait reports a missing run.log immediately", async () => {
   equal(s.slept.length, 0, "it must not poll a directory that has no run");
 });
 
+// A WSL mirror reports itself with a .wsl-mirror.json mark before its engine has
+// written anything — readRun then finds no run.log, exactly as it does for a
+// wrong path. The same mark the status view reads as "starting", so wait must
+// read it as starting too: keep polling until the timeout expires, fail only there.
+test("swarm wait polls a marked WSL mirror whose run.log has not landed, failing only on the timeout", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "swarm-wait-mirror-"));
+  try {
+    writeFileSync(join(dir, ".wsl-mirror.json"), JSON.stringify({ id: "run-9", files: {} }));
+    const s = scripted([null]); // readRun's answer until run.log exists
+    const r = await waitForRun(dir, { ...s.opts, timeoutMs: 4000 });
+    equal(r.code, EXIT_TIMEOUT, "a marked mirror with no run.log is starting, not a wrong path");
+    ok(s.reads.length >= 2, `it kept polling (read ${s.reads.length}x) instead of failing at once`);
+    equal(s.slept.length, s.reads.length - 1, "one sleep between the polls");
+    ok(/still running/.test(r.message || ""), `the timeout is what ended it (got ${JSON.stringify(r.message)})`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("swarm wait reads a marked mirror's run normally once run.log arrives", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "swarm-wait-mirror-"));
+  try {
+    writeFileSync(join(dir, ".wsl-mirror.json"), JSON.stringify({ id: "run-9", files: {} }));
+    const s = scripted([null, runOf({ finishedMs: NOW, states: { a: "ok" } })]);
+    const r = await waitForRun(dir, s.opts);
+    equal(r.code, EXIT_CLEAN, "once run.log has landed the run reads normally");
+    equal(s.reads.length, 2, "the starting read did not settle it");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("swarm wait prints the final roster exactly once", async () => {
   const s = scripted([runOf({ states: { a: "running" } }), runOf({ finishedMs: NOW, stoppedMs: null, states: { a: "ok" } })]);
   let renders = 0;

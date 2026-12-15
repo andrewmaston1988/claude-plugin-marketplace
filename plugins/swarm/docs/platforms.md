@@ -121,8 +121,9 @@ With Antigravity enabled, install also registers the plugin with the distro's `a
 ### How code and results move
 
 Git carries the code in both directions, and the service is the only remote. Before a forward,
-the client commits your working tree (tracked edits, untracked files and the rest) as a snapshot
-commit under `refs/swarm/snapshot/<run>` in your repo, and pushes that ref to the service. The
+the client records your working tree (tracked edits, untracked files and the rest) under
+`refs/swarm/snapshot/<run>` in your repo, and pushes that ref to the service. A clean tree makes
+the ref point at HEAD itself; a dirty one adds a snapshot commit on top of HEAD. The
 service cuts the leaves' detached worktree from it. Swarm's own branches come back the same way:
 the client fetches `swarm/<run>/…` from the service. Both directions use the service's git
 endpoint, which needs the bearer token in `~/.swarm/wsl-token`; an unauthenticated request is

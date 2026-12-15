@@ -36,7 +36,7 @@ function rangeBytes(path, ranges) {
 }
 
 // { bytes, partial } — partial means something the leaf will read could not be sized here.
-function sizeReads(t) {
+export function sizeReads(t) {
   // A worktree leaf reads the tree cut at dispatch, not the checkout sized here.
   let partial = t.worktreeName !== undefined;
   const substitute = (s) => {
