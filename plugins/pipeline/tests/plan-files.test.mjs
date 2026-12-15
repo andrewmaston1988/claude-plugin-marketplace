@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { branchSlug, step1IdentifyPlans } from "../skills/merge/scripts/plan-files.mjs";
 import { featureOf } from "../skills/merge/scripts/run-merge.mjs";
+import { PIPELINE_DEFAULTS } from "../src/config-defaults.mjs";
 
 test("step1 maps an interactive/<slug> branch to <plans-dir>/<slug>.md", (t) => {
   const plansDir = mkdtempSync(join(tmpdir(), "merge-plan-files-"));
@@ -104,6 +105,16 @@ test("step1 row lookup falls back to the default session types for an empty list
 
 test("featureOf falls back to the default session types for an empty list", () => {
   equal(featureOf("autonomous/feat", EMPTY_SESSION_TYPES), "feat");
+});
+
+test("widening the warning default does not widen merge's stripping", () => {
+  const original = PIPELINE_DEFAULTS.recognised_branch_types;
+  PIPELINE_DEFAULTS.recognised_branch_types = [...original, "release"];
+  try {
+    equal(branchSlug("release/v2", {}), "release/v2");
+  } finally {
+    PIPELINE_DEFAULTS.recognised_branch_types = original;
+  }
 });
 
 test("step1 does not pick a sibling plan for an operator release branch", (t) => {
