@@ -373,6 +373,12 @@ export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _
       return send(res, 200, tokenised(pageHtml(), dash.token), "text/html; charset=utf-8");
     }
     if (p === "/manifest.webmanifest") return send(res, 200, MANIFEST, "application/manifest+json");
+    // The display-sized mark the page's own chrome wears — 22px in the header, 32px in
+    // the sidebar. The master is only for the contexts that use its resolution.
+    if (p === "/swarm-32.png") {
+      res.writeHead(200, { "content-type": "image/png", "cache-control": "public, max-age=86400" });
+      return res.end(brandBytes("swarm-32.png"));
+    }
     // The scalable mark, for browsers that take an SVG favicon; the PNG stays for the rest.
     if (p === "/favicon.svg") {
       res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "public, max-age=86400" });
