@@ -1,4 +1,5 @@
 import { mkdirSync, writeFileSync, readFileSync, existsSync, statSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { join, basename, resolve } from "node:path";
 import { tokenTotal } from "./stream.mjs";
 import { inferStoredIdentity } from "./contracts.mjs";
@@ -87,9 +88,27 @@ export function normalizeStoredIdentity(record) {
   return out;
 }
 
+function withoutDuplicateOutput(obj) {
+  if (!obj || typeof obj !== "object" || typeof obj.output !== "string" || obj.outputJson === undefined) return obj;
+  let parsed;
+  try {
+    parsed = JSON.parse(obj.output);
+  } catch {
+    return obj;
+  }
+  if (!isDeepStrictEqual(parsed, obj.outputJson)) return obj;
+  const { output, ...rest } = obj;
+  return rest;
+}
+
+function withStoredOutput(record) {
+  if (!record || typeof record !== "object" || record.output !== undefined || record.outputJson === undefined) return record;
+  return { ...record, output: JSON.stringify(record.outputJson) };
+}
+
 export function writeResult(dir, id, obj) {
   const p = resultPath(dir, id);
-  writeFileSync(p, JSON.stringify(obj, null, 2) + "\n");
+  writeFileSync(p, JSON.stringify(withoutDuplicateOutput(obj), null, 2) + "\n");
   return p;
 }
 
@@ -97,7 +116,7 @@ export function readResult(dir, id) {
   const p = resultPath(dir, id);
   if (!existsSync(p)) return null;
   try {
-    return normalizeStoredIdentity(JSON.parse(readFileSync(p, "utf8")));
+    return normalizeStoredIdentity(withStoredOutput(JSON.parse(readFileSync(p, "utf8"))));
   } catch {
     return null; // corrupt result — treat as absent so resume re-runs it
   }

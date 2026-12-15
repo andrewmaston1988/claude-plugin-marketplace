@@ -8,6 +8,7 @@ import { readFileSync, readdirSync, existsSync, statSync, watch as fsWatch } fro
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readRun, projectKeys, resultSuperseded, resolveTaskId } from "../runlog.mjs";
+import { readResult } from "../results.mjs";
 import { DIGEST_ID } from "../digest.mjs";
 import { readRows, hideDisabledRows, dedupe, aggregate, overall, scoresPath, PRIOR_WEIGHT } from "../scores.mjs";
 import { ASPECTS, UNIVERSAL } from "../aspects.mjs";
@@ -483,8 +484,8 @@ export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _
         const prompt = authoredPrompt(dir, seg[3]);
         return prompt ? send(res, 200, { id: seg[3], prompt, authored: true }) : notFound(res);
       }
-      let r;
-      try { r = JSON.parse(readFileSync(file, "utf8")); } catch { return notFound(res); }
+      const r = readResult(dir, seg[3]);
+      if (!r) return notFound(res);
       // `prompt` is exposed deliberately — the leaf view renders it as a collapsed
       // accordion, and it is the one field that says what the leaf was actually asked.
       // Priced from the run's own row, never `r.costUsd`: the Claude runner reports an
