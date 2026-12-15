@@ -217,6 +217,13 @@ export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _
     res.end(typeof body === "string" ? body : JSON.stringify(body));
   };
   const notFound = (res) => send(res, 404, { error: "not found" });
+  // A token in the URI names a credential, so an authorized asset response must stay
+  // out of shared caches; an untokened one keeps the public caching it had.
+  const sendAsset = (res, url, type, bytes) => {
+    const tokened = Boolean(dash.token && url.searchParams.get("t"));
+    res.writeHead(200, { "content-type": type, "cache-control": tokened ? "private, no-store" : "public, max-age=86400" });
+    res.end(bytes);
+  };
 
   // The prompt a task was authored with, from the run's manifest snapshot, resolved by
   // the same id parser topology() uses. Null when the run has no snapshot or the id is
@@ -384,22 +391,15 @@ export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _
     if (p === "/manifest.webmanifest") return send(res, 200, manifestFor(dash.token), "application/manifest+json");
     // The display-sized mark the page's own chrome wears — 22px in the header, 32px in
     // the sidebar. The master is only for the contexts that use its resolution.
-    if (p === "/swarm-32.png") {
-      res.writeHead(200, { "content-type": "image/png", "cache-control": "public, max-age=86400" });
-      return res.end(brandBytes("swarm-32.png"));
-    }
+    if (p === "/swarm-32.png") return sendAsset(res, url, "image/png", brandBytes("swarm-32.png"));
     // The scalable mark, for browsers that take an SVG favicon; the PNG stays for the rest.
-    if (p === "/favicon.svg") {
-      res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "public, max-age=86400" });
-      return res.end(brandBytes("swarm.svg"));
-    }
+    if (p === "/favicon.svg") return sendAsset(res, url, "image/svg+xml", brandBytes("swarm.svg"));
     const icon = /^\/icon-(maskable-)?(\d+)\.png$/.exec(p);
     if (icon) {
       const maskable = Boolean(icon[1]);
       const size = Number(icon[2]);
       if (!(maskable ? MASKABLE_SIZES : ICON_SIZES).includes(size)) return notFound(res);
-      res.writeHead(200, { "content-type": "image/png", "cache-control": "public, max-age=86400" });
-      return res.end(iconPng(size, maskable));
+      return sendAsset(res, url, "image/png", iconPng(size, maskable));
     }
     if (p === "/events") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
