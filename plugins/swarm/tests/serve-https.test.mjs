@@ -24,7 +24,29 @@ function iconPixels(png) {
     i += length + 12;
   }
   const raw = inflateSync(Buffer.concat(chunks));
-  return { size, pixel: (x, y) => raw.subarray(y * (size * 4 + 1) + 1 + x * 4, y * (size * 4 + 1) + 5 + x * 4) };
+  const bpp = 4;
+  const stride = size * bpp;
+  const pixels = Buffer.alloc(size * size * bpp);
+  const paeth = (a, b, c) => {
+    const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+    return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+  };
+  for (let y = 0; y < size; y++) {
+    const row = y * (stride + 1);
+    const kind = raw[row];
+    for (let x = 0; x < stride; x++) {
+      const left = x >= bpp ? pixels[y * stride + x - bpp] : 0;
+      const up = y ? pixels[(y - 1) * stride + x] : 0;
+      const upLeft = y && x >= bpp ? pixels[(y - 1) * stride + x - bpp] : 0;
+      let v = raw[row + 1 + x];
+      if (kind === 1) v += left;
+      else if (kind === 2) v += up;
+      else if (kind === 3) v += (left + up) >> 1;
+      else if (kind === 4) v += paeth(left, up, upLeft);
+      pixels[y * stride + x] = v & 0xff;
+    }
+  }
+  return { size, pixel: (x, y) => pixels.subarray((y * size + x) * bpp, (y * size + x) * bpp + bpp) };
 }
 
 test("the icon helper undoes the committed master's scanline filters", () => {

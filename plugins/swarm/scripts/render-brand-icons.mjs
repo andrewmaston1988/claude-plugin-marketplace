@@ -1,13 +1,6 @@
-// Render a plugin's brand icons from one committed 512px mark. Re-running reproduces
-// every output byte for byte, so the icons are committed and the dashboard serves them
-// directly — no image work at request time and no image dependency.
-//
-//     node scripts/render-brand-icons.mjs <mark-512.png> <out-dir>
-//
-// The mark is a square 8-bit RGBA, non-interlaced PNG. Anything else exits 1 naming the
-// format it found. The script holds no path and no colour of its own: another plugin
-// swaps its mark in and re-runs it.
-import { readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
+// Render a plugin's brand icons from one committed 512px PNG: node scripts/render-brand-icons.mjs <mark-512.png> <out-dir>
+// The mark must be a square 8-bit RGBA, non-interlaced PNG; anything else exits 1 naming the format it found.
+import { readFileSync, writeFileSync, renameSync, mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { deflateSync, inflateSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
@@ -134,10 +127,10 @@ export function downscale({ width, height, pixels }, size) {
 }
 
 // The colour behind the mark: the corner pixel's own, which is the field a mark drawn on
-// a textured square carries. A maskable tile must be opaque, so a cut-out mark's
-// transparent corner lends its RGB (black, in premultiplied alpha) and an opaque alpha.
+// a textured square carries. A maskable tile must be opaque, so a fully transparent
+// corner — whose RGB is hidden — fills black instead of lending that hidden colour.
 export function backgroundOf({ pixels }) {
-  return [pixels[0], pixels[1], pixels[2], 255];
+  return pixels[3] === 0 ? [0, 0, 0, 255] : [pixels[0], pixels[1], pixels[2], 255];
 }
 
 // The mark scaled into the central 80% of an opaque tile — Android's adaptive-icon safe
@@ -168,8 +161,8 @@ const writeAtomic = (path, bytes) => {
   renameSync(`${path}.tmp`, path);
 };
 
-// The icon set the dashboard declares: the plain downscales, the uploaded 512 copied
-// through untouched, and the two maskable tiles.
+// Every file the brand surface reads: the plain downscales, the uploaded 512 copied
+// through untouched, the two maskable tiles, and the 16/32/512 marks the page and tray use.
 export function renderBrandIcons(markBytes, outDir) {
   const mark = decodePng(markBytes);
   const background = backgroundOf(mark);
@@ -180,10 +173,21 @@ export function renderBrandIcons(markBytes, outDir) {
   writeAtomic(join(outDir, "icon-512.png"), markBytes);
   writeAtomic(join(outDir, "icon-maskable-192.png"), encodePng(192, 192, maskable(mark, 192, background)));
   writeAtomic(join(outDir, "icon-maskable-512.png"), encodePng(512, 512, maskable(mark, 512, background)));
-  return ["icon-180.png", "icon-192.png", "icon-512.png", "icon-maskable-192.png", "icon-maskable-512.png"];
+  write("swarm-16.png", 16);
+  write("swarm-32.png", 32);
+  writeAtomic(join(outDir, "swarm-512.png"), markBytes);
+  return ["icon-180.png", "icon-192.png", "icon-512.png", "icon-maskable-192.png", "icon-maskable-512.png",
+    "swarm-16.png", "swarm-32.png", "swarm-512.png"];
 }
 
-const isEntry = () => process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+const isEntry = () => {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]);
+  } catch {
+    return false;
+  }
+};
 
 if (isEntry()) {
   const [markPath, outDir] = process.argv.slice(2);
