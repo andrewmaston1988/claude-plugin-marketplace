@@ -35,20 +35,21 @@ test("featureOf strips only the pipeline's session-branch prefixes", () => {
   equal(featureOf("bare"), "bare");
 });
 
-const CONFIGURED_TYPES = { recognised_branch_types: ["autonomous", "interactive", "wip"] };
+const CONFIGURED_TYPES = { session_branch_types: ["autonomous", "interactive", "wip"] };
+const RELEASE_WARNING_TYPES = { recognised_branch_types: ["autonomous", "interactive", "release"] };
 
-test("branchSlug strips a branch type added to recognised_branch_types", () => {
+test("branchSlug strips a branch type added to session_branch_types", () => {
   equal(branchSlug("wip/tooltips", CONFIGURED_TYPES), "tooltips");
   equal(branchSlug("wip/tooltips"), "wip/tooltips");
   equal(branchSlug("autonomous/x", {}), "x");
 });
 
-test("featureOf strips a branch type added to recognised_branch_types", () => {
+test("featureOf strips a branch type added to session_branch_types", () => {
   equal(featureOf("wip/tooltips", CONFIGURED_TYPES), "tooltips");
   equal(featureOf("wip/tooltips"), "wip/tooltips");
 });
 
-test("step1 maps a configured recognised branch type to its plan", (t) => {
+test("step1 maps a configured session branch type to its plan", (t) => {
   const plansDir = mkdtempSync(join(tmpdir(), "merge-plan-files-"));
   t.after(() => rmSync(plansDir, { recursive: true, force: true }));
   writeFileSync(join(plansDir, "tooltips.md"), "# Plan\n");
@@ -65,7 +66,8 @@ test("step1 does not pick a sibling plan for an operator release branch", (t) =>
   writeFileSync(join(plansDir, "v2-migration.md"), "# Plan\n");
 
   const branch = "release/v2";
-  const mapping = step1IdentifyPlans(null, "proj", [branch], { plansDir });
-
-  equal(mapping[branch], null);
+  for (const _config of [undefined, RELEASE_WARNING_TYPES]) {
+    const mapping = step1IdentifyPlans(null, "proj", [branch], { plansDir, _config });
+    equal(mapping[branch], null);
+  }
 });
