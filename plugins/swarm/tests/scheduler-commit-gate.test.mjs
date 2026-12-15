@@ -101,6 +101,31 @@ test("an unmeasurable tree is treated as dirty: re-asked, then failed saying it 
   }
 });
 
+// The commit gate cannot verify anything about a tree its first `git status` could not measure,
+// so a re-ask that ends clean with nothing committed is an unverified transition: the work may
+// have been stashed or committed elsewhere. It is failed, and never worded as a proven revert.
+test("a re-asked writer ending clean with no commit after an unmeasurable status fails as unverified", async () => {
+  const dir = tmp();
+  try {
+    const states = [{ files: null, commitsAhead: 0 }, { files: 0, commitsAhead: 0 }];
+    const spawn = fakeSpawnFactory((call, i) => ({ output: streamOut(i ? "tidied" : "answer", "sess-unverified") }));
+    const wt = worktreeWith(null);
+    let n = 0;
+    const io = makeIo(spawn, { worktree: { ...wt, collect: (t, cfg, w) => ({ ...wt.collect(t, cfg, w), uncommitted: states[Math.min(n++, 1)] }) } });
+    const p = plan(dir, [task("impl", { worktreeName: "impl", allowedTools: "Read,Edit,Bash" })]);
+    const r = await runPlan(p, CFG, io);
+    equal(r.summary.tasks[0].state, "failed", "an unmeasurable first status proves nothing about the tree's work");
+    equal(spawn.calls.length, 2, "one commit re-ask before failing");
+    const result = readResult(p.resultsDir, "impl");
+    equal(result.errorCode, "UNCOMMITTED_WORK");
+    ok(/no commit/.test(result.output), result.output, "the observed commit state is reported");
+    ok(!/revert/i.test(result.output), `must not claim a definite revert: ${result.output}`);
+    equal(runLog(p.resultsDir).find((e) => e.id === "impl" && e.state === "failed").note, "unverified: no commit");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a Bash-only leaf with uncommitted files is never re-asked or failed", async () => {
   const dir = tmp();
   const collects = [];

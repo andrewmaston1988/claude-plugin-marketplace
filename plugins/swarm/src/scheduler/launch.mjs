@@ -17,7 +17,7 @@ import { isAgentless } from "../manifest.mjs";
 import * as defaultWorktree from "../worktree.mjs";
 import { runTask, classifyFailure, substituteTemplates } from "./run-task.mjs";
 import { tryParseJson, enforceLeafContract } from "./leaf-contract.mjs";
-import { enforceCommitted, uncommittedNote, UNCOMMITTED_WORK } from "./commit-gate.mjs";
+import { enforceCommitted, gateNote, UNCOMMITTED_WORK } from "./commit-gate.mjs";
 import { priorOk, keepPriorOnQuota } from "./finished-leaf.mjs";
 
 // A codex leaf's first command is usually a batch, and past the model-visible cap codex
@@ -448,7 +448,7 @@ export function createLaunch(ctx) {
         else ctx.digestFailed = true;
       }
 
-      ctx.record(task, st, r.durationMs, r.tokens, r.errorCode === UNCOMMITTED_WORK ? uncommittedNote(r.uncommitted) : undefined);
+      ctx.record(task, st, r.durationMs, r.tokens, r.errorCode === UNCOMMITTED_WORK ? gateNote(r) : undefined);
 
       // Projection warn: this leaf is terminal (retry/fallback paths returned
       // above). Track spend, project over the worst-case remainder, warn once.
