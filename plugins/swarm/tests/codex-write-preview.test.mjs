@@ -1,5 +1,5 @@
-// The preview has to name a write Codex's sandbox will refuse before the operator
-// confirms — and stay quiet about an outputDir the runner does grant as --add-dir.
+// The write preview names writes Codex's sandbox will refuse, and stays quiet about
+// an outputDir the runner grants as --add-dir.
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { deepEqual, equal, ok } from "node:assert/strict";

@@ -275,12 +275,11 @@ test("a shell program that never ran fails an otherwise clean leaf as shell-refu
   equal(result.terminal, false);
 });
 
-test("the shell-refused message names each program, an example command and the Shell(<program>) fix", () => {
+test("the shell-refused message names each program, an example command and points at the deny rules", () => {
   const { error } = runner().classifyExit({ code: 0 }, { output: "x", shellRefused: REFUSED },
     { model: "composer-2.5" }, { stdout: read("refused", "stdout") });
   match(error.message, /refused shell programs that never ran: cargo, npm/);
-  match(error.message, /add Shell\(cargo\), Shell\(npm\) to permissions\.allow/);
-  match(error.message, /~\/\.cursor\/cli-config\.json/);
+  match(error.message, /check the effective Cursor deny rules for these commands/);
   match(error.message, /refused: "cargo build"/);
 });
 

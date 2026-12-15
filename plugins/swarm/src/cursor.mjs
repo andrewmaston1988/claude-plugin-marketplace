@@ -184,11 +184,12 @@ export function cursorShellAllowLine({ home = homedir(), readFileSync = nodeFs.r
   return `cursor shell: allows ${shells.join(", ")} — swarm grants Shell(*) to each leaf in its tree's .cursor/cli.json; the ~/.cursor/cli-config.json deny list still applies`;
 }
 
-// Names each program, one example command, and the exact allowlist fix.
+// Names each program and one example command: the leaf already holds Shell(*), so
+// only an effective deny rule can have refused them.
 function shellRefusedMessage(refused) {
   const programs = refused.map((entry) => entry.program);
   const example = String(refused[0]?.command ?? "").slice(0, 120);
-  return `Cursor refused shell programs that never ran: ${programs.join(", ")} — add ${programs.map((program) => `Shell(${program})`).join(", ")} to permissions.allow in ~/.cursor/cli-config.json${example ? ` (e.g. refused: "${example}")` : ""}`;
+  return `Cursor refused shell programs that never ran: ${programs.join(", ")} — the leaf already holds Shell(*), so check the effective Cursor deny rules for ${programs.length === 1 ? "this command" : "these commands"}${example ? ` (e.g. refused: "${example}")` : ""}`;
 }
 
 function streamErrored(stdout) {
