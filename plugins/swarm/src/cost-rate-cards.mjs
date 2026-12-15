@@ -40,7 +40,9 @@ export function relativeCostRows(rows, { baseModel, baseModels = {} } = {}) {
   // A grade written before the rename names the provider and source with the old
   // strings; both must land in the domain a current row lands in, or one model
   // ranks twice against itself.
-  const domainOf = (row) => row.costDomain || `${normalizeLegacyName(row.provider) || "legacy"}:${row.unit || "relative"}:${normalizeLegacyName(row.source) || "unknown"}:${row.classification || UNPRICED_CLASSIFICATION}`;
+  const domainOf = (row) => (row.costDomain
+    || `${row.provider || "legacy"}:${row.unit || "relative"}:${row.source || "unknown"}:${row.classification || UNPRICED_CLASSIFICATION}`)
+    .split(":").map((part) => normalizeLegacyName(part)).join(":");
   const groups = new Map();
   for (const row of rows) {
     const domain = domainOf(row);
@@ -51,7 +53,7 @@ export function relativeCostRows(rows, { baseModel, baseModels = {} } = {}) {
   const out = rows.map((row) => {
     const domain = domainOf(row);
     const group = groups.get(domain) || [];
-    const provider = row.provider || "legacy";
+    const provider = normalizeLegacyName(row.provider) || "legacy";
     const chosen = typeof baseModel === "string" ? baseModel : baseModels[provider] || baseModels[domain];
     const base = group.find((candidate) => candidate.model === chosen && Number.isFinite(candidate.value) && candidate.value > 0);
     const mult = base && Number.isFinite(row.value) && row.value >= 0 ? row.value / base.value : null;
@@ -70,13 +72,13 @@ function rateCardObservation(card, model) {
   const found = resolveCardPrice(card, model);
   const listed = Boolean(found);
   return normalizeCostObservation({
-    provider: card.provider,
+    provider: normalizeLegacyName(card.provider),
     model,
     unit: card.unit,
-    source: card.source,
+    source: normalizeLegacyName(card.source),
     classification: listed ? API_EQUIVALENT_CLASSIFICATION : UNPRICED_CLASSIFICATION,
     asOf: card.asOf,
-    costDomain: `${card.provider}:${card.unit}`,
+    costDomain: `${normalizeLegacyName(card.provider)}:${card.unit}`,
     // The input column is the basis: swarm work is input- and cache-read dominated.
     ...(listed ? { value: found.price.input } : {}),
     ...(listed && found.price.via ? { pricedVia: found.price.via } : {}),
@@ -103,6 +105,6 @@ export function rateCardRows(card, models = []) {
   const named = [...new Set(asked.length ? [card.baseModel, ...asked] : fallback)];
   return relativeCostRows(
     named.map((model) => rateCardObservation(card, model)),
-    { baseModels: { [card.provider]: card.baseModel } },
+    { baseModels: { [normalizeLegacyName(card.provider)]: card.baseModel } },
   );
 }
