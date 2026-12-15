@@ -120,8 +120,8 @@ test("wizard: --worktree-layout 2 writes custom template; unknown placeholders p
   cleanup(ctx.tmp);
 });
 
-// Non-interactive setup may be handed an empty prefix list. Writing `[]` leaves
-// autonomous/<feature> intact downstream, so the default list is persisted instead.
+// Non-interactive setup may be handed an empty prefix list. The wizard persists
+// the effective warning defaults rather than writing `[]`.
 test("wizard: an empty --recognised-branch-types list writes the defaults", async () => {
   const ctx = freshPaths();
   try {
