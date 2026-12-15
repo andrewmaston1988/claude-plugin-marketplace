@@ -6,6 +6,7 @@ import { join, basename, relative, dirname, isAbsolute, sep } from "node:path";
 import { runGit, gitAddWithRetry, gitCommitWithRetry } from "./rebase.mjs";
 import { rowGet, rowsList, rowUpdate } from "../../../src/db/index.mjs";
 import { featureWorktreePath } from "../../../src/worktree-paths.mjs";
+import { loadPipelineConfig, PIPELINE_DEFAULTS } from "../../../src/pipeline-config.mjs";
 
 // ── Path helpers ───────────────────────────────────────────────────────────────
 
@@ -14,21 +15,28 @@ import { featureWorktreePath } from "../../../src/worktree-paths.mjs";
 // archive the still-open plan of a row that is legitimately done.
 export const KEEP_OPEN_MARKER = "[keep-open]";
 
-// The pipeline creates only these session-branch namespaces. A branch outside
-// them (release/v2, wip/tooltips) is an operator branch whose whole name is the
-// feature, not a <type>/<feature> pair.
-const SESSION_BRANCH_PREFIXES = ["autonomous/", "interactive/"];
+// The pipeline creates session branches only under a recognised branch type. A
+// branch outside them is an operator branch whose whole name is the feature, not
+// a <type>/<feature> pair.
+function sessionBranchPrefixes(_config) {
+  const cfg = _config ?? loadPipelineConfig();
+  const types = cfg?.recognised_branch_types ?? PIPELINE_DEFAULTS.recognised_branch_types;
+  return types
+    .map((type) => String(type).trim().replace(/\/+$/, ""))
+    .filter(Boolean)
+    .map((type) => `${type}/`);
+}
 
-export function sessionBranchFeature(branch) {
+export function sessionBranchFeature(branch, _config) {
   const s = String(branch ?? "");
-  for (const prefix of SESSION_BRANCH_PREFIXES) {
+  for (const prefix of sessionBranchPrefixes(_config)) {
     if (s.startsWith(prefix)) return s.slice(prefix.length);
   }
   return s;
 }
 
-export function branchSlug(branch) {
-  return sessionBranchFeature(branch);
+export function branchSlug(branch, _config) {
+  return sessionBranchFeature(branch, _config);
 }
 
 // Worktree the orchestrator created for the autonomous/<slug> branch. Internal
@@ -92,11 +100,12 @@ function escapeRegex(str) {
 // Look each branch's plan_file up from the row. Falls back to scanning the
 // directory of the FIRST resolved plan file for unrelated branches that lack
 // a registered row (rare — predates pipeline tracking).
-export function step1IdentifyPlans(db, project, branches, { plansDir } = {}) {
+export function step1IdentifyPlans(db, project, branches, { plansDir, _config } = {}) {
+  const cfg = _config ?? loadPipelineConfig();
   const mapping = {};
   let fallbackDir = plansDir ?? null;
   for (const branch of branches) {
-    const slug = branchSlug(branch);
+    const slug = branchSlug(branch, cfg);
     const planFile = lookupPlanFile(db, project, slug);
     if (planFile && existsSync(planFile)) {
       mapping[branch] = planFile;
