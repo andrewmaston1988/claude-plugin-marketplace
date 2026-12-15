@@ -215,8 +215,10 @@ export async function runWizard({ paths, log, opts = {} }) {
       } else {
         say("    No project registered yet — detected default will be computed per-project at queue time.");
       }
-      say(`    recognised_branch_types — comma-separated prefixes treated as orchestration branches.`);
-      say(`    Unrecognised prefixes warn (not error) at queue time.\n`);
+      say(`    recognised_branch_types — comma-separated prefixes exempt from the target-branch warning.`);
+      say(`    They do not change which prefixes merge strips to a feature slug.`);
+      say(`    Unrecognised target prefixes warn (not error) at queue time.`);
+      say(`    session_branch_types (config.json) lists the prefixes merge strips; default autonomous,interactive.\n`);
     }
     const typesRaw = nonInteractive
       ? (opts.recognisedBranchTypes !== undefined ? opts.recognisedBranchTypes : defTypes.join(","))
