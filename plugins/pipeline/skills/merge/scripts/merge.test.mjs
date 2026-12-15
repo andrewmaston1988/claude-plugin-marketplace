@@ -309,6 +309,28 @@ test("step5 appends the keep-open marker once and preserves an intervening note"
   equal(rowGet(db, "X", "a").notes_extra, "operator note another note [keep-open]");
 });
 
+// Interactive branches are merged with --keep-open but were never queued, so they
+// have no pipeline row. With no row the orphan sweep has nothing to exclude, so the
+// missing marker must not refuse the merge.
+test("--keep-open squash-merges a branch that has no pipeline row", async (t) => {
+  const { db, projectDir, target, plansDir, planA } = makeTwoMergeFixture(t);
+  const branch = "autonomous/interactive-feature";
+  runGit(["checkout", "-q", "-b", branch, target], projectDir);
+  writeFileSync(join(projectDir, "interactive.txt"), "interactive\n");
+  runGit(["add", "-A"], projectDir);
+  runGit(["commit", "-q", "-m", "interactive"], projectDir);
+  runGit(["checkout", "-q", target], projectDir);
+  const before = runGit(["rev-parse", target], projectDir).stdout.trim();
+
+  await step5SquashMerge(db, "X", projectDir, [branch], {}, target,
+    { spawn: noPR, keepOpen: true });
+
+  ok(runGit(["rev-parse", target], projectDir).stdout.trim() !== before, "the target branch gains the squash commit");
+  equal(runGit(["show", `${target}:interactive.txt`], projectDir).stdout, "interactive\n");
+  ok(existsSync(planA), "the plan stays in plans/");
+  equal(existsSync(join(plansDir, "complete", "a.md")), false, "nothing is archived");
+});
+
 test("a --keep-open merge's plan survives a later ordinary merge of another branch", async (t) => {
   const { db, projectDir, target, plansDir, planA, planB } = makeTwoMergeFixture(t);
   const before = readFileSync(planA, "utf8");
