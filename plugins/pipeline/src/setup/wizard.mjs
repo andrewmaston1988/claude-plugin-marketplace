@@ -221,8 +221,10 @@ export async function runWizard({ paths, log, opts = {} }) {
     const typesRaw = nonInteractive
       ? (opts.recognisedBranchTypes !== undefined ? opts.recognisedBranchTypes : defTypes.join(","))
       : ((await ask(`  recognised_branch_types [${defTypes.join(",")}]: `)).trim() || defTypes.join(","));
-    config.recognised_branch_types = String(typesRaw)
+    const parsedTypes = String(typesRaw)
       .split(",").map(s => s.trim()).filter(Boolean);
+    const fallbackTypes = (defTypes && defTypes.length) ? defTypes : PIPELINE_DEFAULTS.recognised_branch_types;
+    config.recognised_branch_types = parsedTypes.length ? parsedTypes : fallbackTypes;
 
     // Step 5 — Slack notification channels
     hr();

@@ -23,7 +23,10 @@ export const KEEP_OPEN_MARKER = "[keep-open]";
 // here: a target convention such as release/ must not become a session prefix.
 function sessionBranchPrefixes(_config) {
   const cfg = _config ?? loadPipelineConfig();
-  const types = cfg?.session_branch_types ?? PIPELINE_DEFAULTS.recognised_branch_types;
+  const configured = cfg?.session_branch_types;
+  const types = (configured && configured.length)
+    ? configured
+    : PIPELINE_DEFAULTS.recognised_branch_types;
   return types
     .map((type) => String(type).trim().replace(/\/+$/, ""))
     .filter(Boolean)
