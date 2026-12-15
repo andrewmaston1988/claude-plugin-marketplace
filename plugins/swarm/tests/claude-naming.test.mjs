@@ -44,21 +44,49 @@ test("N2 a stored envelope written with provider anthropic reads back as claude"
 });
 
 test("N3 legacy and current graded rows form one Claude cost domain", async () => {
-  const { relativeCostRows } = await import("../src/cost-rate-cards.mjs");
-  const base = {
+  const { rateCardRows, relativeCostRows } = await import("../src/cost-rate-cards.mjs");
+  const card = (provider, source) => ({
+    provider,
+    baseModel: "claude-sonnet-5",
     unit: "published-price-relative",
+    source,
+    asOf: T0,
+    prices: {
+      "claude-sonnet-5": { input: 2, output: 10 },
+      "claude-opus-5": { input: 5, output: 25 },
+    },
+  });
+  const legacy = rateCardRows(card("anthropic", "anthropic-rate-card"), ["claude-opus-5"]);
+  const current = rateCardRows(card("claude", "claude-rate-card"), ["claude-opus-5"]);
+  const legacyOpus = legacy.find((row) => row.model === "claude-opus-5");
+  const currentOpus = current.find((row) => row.model === "claude-opus-5");
+  equal(legacyOpus.costDomain, currentOpus.costDomain,
+    "a legacy card and a current card stamp one cost domain");
+  equal(legacyOpus.mult, 2.5, "the legacy card prices against its own named base");
+  equal(currentOpus.mult, 2.5, "the current card prices against its own named base");
+
+  const row = (provider, model, source, value) => ({
+    provider,
+    model,
+    unit: "published-price-relative",
+    source,
     classification: "api-equivalent estimate",
-  };
+    value,
+    costDomain: `${provider}:published-price-relative:${source}:api-equivalent estimate`,
+  });
   const rows = relativeCostRows([
-    { ...base, provider: "claude", model: "claude-sonnet-5", source: "anthropic-rate-card", value: 2 },
-    { ...base, provider: "claude", model: "claude-opus-5", source: "claude-rate-card", value: 5 },
-    { ...base, provider: "anthropic", model: "claude-haiku-4-5", source: "claude-rate-card", value: 1 },
-  ], { baseModel: "claude-sonnet-5" });
-  const domainOf = (model) => rows.find((row) => row.model === model).costDomain;
-  equal(domainOf("claude-opus-5"), domainOf("claude-sonnet-5"),
-    "a legacy source lands in the same domain as the current one");
-  equal(domainOf("claude-haiku-4-5"), domainOf("claude-sonnet-5"),
-    "a legacy provider lands in the same domain as the current one");
+    row("anthropic", "claude-sonnet-5", "anthropic-rate-card", 2),
+    row("claude", "claude-opus-5", "claude-rate-card", 5),
+    row("claude", "claude-haiku-4-5", "claude-rate-card", 1),
+  ], { baseModels: { claude: "claude-sonnet-5" } });
+  const find = (model) => rows.find((r) => r.model === model);
+  equal(find("claude-opus-5").costDomain, find("claude-sonnet-5").costDomain,
+    "a row stamped from a legacy source lands in the current domain");
+  equal(find("claude-haiku-4-5").costDomain, find("claude-sonnet-5").costDomain,
+    "a row stamped with a legacy provider lands in the current domain");
+  equal(find("claude-sonnet-5").mult, 1, "the legacy base prices its own domain");
+  equal(find("claude-opus-5").mult, 2.5, "a current row divides by the legacy base");
+  equal(find("claude-haiku-4-5").mult, 0.5);
 });
 
 // Every `anthropic` that survives must be on this list, with its reason. A line
