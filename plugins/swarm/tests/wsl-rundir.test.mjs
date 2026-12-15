@@ -9,6 +9,7 @@ import { call, fixture, git } from "./helpers/wsl-exec-fixture.mjs";
 import { runsKeyFor, swarmHome } from "../src/config.mjs";
 import { realRepoToplevel } from "../src/manifest-leaf-guard.mjs";
 import { stopPath } from "../src/results.mjs";
+import { renderStatus } from "../src/results-render.mjs";
 import { readRun } from "../src/runlog.mjs";
 import { readWslRecord, writeWslRecord } from "../src/wsl-record.mjs";
 import { MIRROR_MARK, mirrorRuns, stopMirroredRun } from "../src/wsl/run-mirror.mjs";
@@ -154,6 +155,49 @@ test("the mirror fetches only files that changed, and drops files the service no
   } finally {
     await close(server);
   }
+});
+
+// A service whose listing and file bodies are handed in, so no network is touched. The service
+// records a run (wsl.json) as soon as the engine prints resultsDir:, before run.log exists.
+function fakeRunService(requesterDir, { files, bodies }) {
+  return async (url) => {
+    if (url.endsWith("/runs")) {
+      return { ok: true, json: async () => ({ runs: [{ id: "key/sweep-1", dir: requesterDir, files }] }) };
+    }
+    const rel = decodeURIComponent(url.slice(url.indexOf("/runs/") + "/runs/".length)).split("/").slice(2).join("/");
+    if (!(rel in bodies)) return { ok: false, status: 404, json: async () => ({ error: "no such run file" }) };
+    return { ok: true, arrayBuffer: async () => Buffer.from(bodies[rel]) };
+  };
+}
+
+test("a mirror whose run has not written run.log yet reads as starting, then shows the roster", async () => {
+  const { requesterDir } = runDirs();
+  const record = JSON.stringify({ host: "wsl:ubuntu", requester: requesterDir, pathMap: [] });
+  const ts = new Date().toISOString();
+  const runLog = [
+    { ts, event: "run-start", pid: 4242, tasks: [{ id: "one", deps: [] }] },
+    { ts, id: "one", state: "running" },
+  ].map((e) => JSON.stringify(e)).join("\n") + "\n";
+  const stage = (withLog) => ({
+    files: { "wsl.json": [Buffer.byteLength(record), 1_000], ...(withLog ? { "run.log": [Buffer.byteLength(runLog), 2_000] } : {}) },
+    bodies: { "wsl.json": record, ...(withLog ? { "run.log": runLog } : {}) },
+  });
+  const base = "http://127.0.0.1:1/v1";
+
+  await mirrorRuns({ base, token: TOKEN, fetchImpl: fakeRunService(requesterDir, stage(false)) });
+  ok(existsSync(join(requesterDir, MIRROR_MARK)), "the first fetch left no mirror mark");
+  equal(existsSync(join(requesterDir, "run.log")), false, "the engine has written no run.log yet");
+  // The observed bug: status blamed the path instead of reporting a run that is still starting.
+  const before = renderStatus(requesterDir, Date.now());
+  ok(before.startsWith("starting —"), before);
+  ok(!before.includes("not the run's resultsDir"), before);
+
+  // The engine writes run.log: the next refresh fetches it and status renders the roster.
+  await mirrorRuns({ base, token: TOKEN, fetchImpl: fakeRunService(requesterDir, stage(true)) });
+  const after = renderStatus(requesterDir, Date.now());
+  ok(after.includes("run:"), after);
+  ok(after.includes("one"), after);
+  ok(!after.includes("starting"), after);
 });
 
 test("a dir holding a local run is never overwritten by a mirror", async () => {

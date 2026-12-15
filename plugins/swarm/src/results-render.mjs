@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { bold, dim, green, red, cyan, magenta, yellow, paint } from "./ui.mjs";
 import { workTokens } from "./stream.mjs";
 import { readRun } from "./runlog.mjs";
+import { readMirrorMark } from "./wsl/mirror-mark.mjs";
 
 // ── stdout contract ───────────────────────────────────────────────────────────
 // The run repaints a full roster snapshot (header, one row per task, counts
@@ -167,6 +168,11 @@ export function renderStatus(dir, now = Date.now(), quietWarnMs = 60000, costOf)
   // *viewer's* cwd (watch terminal), not the run's — the classic mismatch.
   dir = resolve(dir);
   const run = readRun(dir, { now, quietWarnMs });
+  // A WSL run's dir is a mirror the service fills. The service records the run (wsl.json) when its
+  // engine prints resultsDir:, before that engine writes run.log, so the mark can be there alone.
+  if (!run && readMirrorMark(dir)) {
+    return `starting — ${dir} mirrors a WSL run whose engine has not written run.log yet; check again in a few seconds.`;
+  }
   if (!run) {
     return `no run.log at ${join(dir, "run.log")} (absolute) — either the run has not started or this is not the run's resultsDir; pass the absolute path printed at dispatch.`;
   }
