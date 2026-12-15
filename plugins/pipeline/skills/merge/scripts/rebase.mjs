@@ -119,6 +119,22 @@ export function staleDefaultRefusal(branch) {
     `Run \`git remote set-head origin --auto\`, or pass --target-branch. Nothing was merged.`;
 }
 
+// ── Driver git queries ─────────────────────────────────────────────────────────
+
+// Bound the remote-default probe: a slow or unreachable origin must not stall the
+// driver before it emits its command. A timeout is a "no answer", which the target
+// resolver refuses on rather than guessing.
+export const REMOTE_PROBE_TIMEOUT_MS = 10_000;
+export function gitTimeoutMs(args) {
+  return args[0] === "ls-remote" ? REMOTE_PROBE_TIMEOUT_MS : undefined;
+}
+
+// Trimmed stdout, empty on any failure. A killed probe (timeout) reads as no answer.
+export function gitQuery(args, cwd, timeoutMs = gitTimeoutMs(args)) {
+  const r = spawnSync("git", args, { encoding: "utf8", windowsHide: true, cwd, timeout: timeoutMs });
+  return r.status === 0 ? (r.stdout ?? "").trim() : "";
+}
+
 export function branchExists(projectDir, branch) {
   const r = spawnSync("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], {
     cwd: projectDir,

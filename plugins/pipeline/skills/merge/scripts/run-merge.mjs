@@ -31,7 +31,9 @@ import { resolvePlansDir, PLANS_DIR_KEYS } from "../../../src/plans-resolver.mjs
 import { unresolvedPlaceholders } from "../../../src/worktree-paths.mjs";
 import { connectUnified, close, listEnabledProjects, projectGetByName } from "../../../src/db/index.mjs";
 import { resolveProjectFromPath } from "../../../src/project-from-path.mjs";
-import { parseRemoteHead, staleDefaultRefusal } from "./rebase.mjs";
+import {
+  gitQuery as git, parseRemoteHead, staleDefaultRefusal,
+} from "./rebase.mjs";
 
 // merge.mjs is our sibling in the PLUGIN tree. Deriving it from projectDir would
 // point into the repo being merged, which does not contain the plugin.
@@ -92,11 +94,6 @@ export function chooseModel({ diverged, needsTesting, dirty }) {
 }
 
 // ── Resolution helpers (Steps 1, 1.5) ─────────────────────────────────────────
-
-function git(args, cwd) {
-  const r = spawnSync("git", args, { ...SPAWN, cwd });
-  return r.status === 0 ? (r.stdout ?? "").trim() : "";
-}
 
 // The plan's annotation, read from the file the row points at (else <feature>.md), in the
 // plans dir and then complete/ — a resumed merge runs after the archival move. Null when
