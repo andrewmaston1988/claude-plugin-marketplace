@@ -15,12 +15,11 @@ import { loadPipelineConfig, PIPELINE_DEFAULTS } from "../../../src/pipeline-con
 // archive the still-open plan of a row that is legitimately done.
 export const KEEP_OPEN_MARKER = "[keep-open]";
 
-// The pipeline creates session branches only under a recognised branch type. A
-// branch outside them is an operator branch whose whole name is the feature, not
-// a <type>/<feature> pair.
+// A session branch is created under one of the pipeline's session-branch types.
+// Any other branch is an operator branch whose whole name is the feature.
 //
-// `recognised_branch_types` is the target-branch warning list, so it is not read
-// here: a target convention such as release/ must not become a session prefix.
+// `session_branch_types` supplies the prefixes stripped here. Target-branch
+// warning prefixes (`recognised_branch_types`) are not session prefixes.
 function sessionBranchPrefixes(_config) {
   const cfg = _config ?? loadPipelineConfig();
   const configured = cfg?.session_branch_types;
