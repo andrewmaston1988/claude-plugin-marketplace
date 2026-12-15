@@ -30,12 +30,9 @@ const PROVIDER_QUOTA_PATTERNS = {
   cursor: ["free_user_usage_limit", "pro_user_usage_limit", "usage limit"],
 };
 
-// 429 as a whole number only: a token count like 14290, and a source location like
-// `file.py:429:`, are not rate limits. The trailing colon is still allowed, so
-// "HTTP 429: slow down" stays a rate limit; only a colon BEFORE 429 marks a
-// source location — except when the 429 is the value after a status or code key,
-// where that colon is the key's separator (`{"status":429}`, `status:429`) and
-// the compact structured status is the throttle itself.
+// 429 as a whole number only: a token count like 14290 and a `file.py:429:` source
+// location are not rate limits (only a colon BEFORE it marks a location); after a
+// status or code key that colon is the key's separator, so `{"status":429}` counts.
 const RATE_LIMIT_RE = /rate.?limit|(?<![:\w])429(?![\w])|(?:status|code)"?\s*[:=]\s*429(?!\w)|too many requests/i;
 // gRPC RESOURCE_EXHAUSTED is Cursor's HTTP 429; on another provider it can mean anything.
 const PROVIDER_RATE_LIMIT_PATTERNS = {

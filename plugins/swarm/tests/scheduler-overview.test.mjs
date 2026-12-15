@@ -317,12 +317,15 @@ test("retry: a retried leaf's durationMs and numTurns sum every attempt", async 
     });
     const io = makeIo(spawn, { now: () => clock });
     const p = plan(dir, [task("flaky")]);
-    await runPlan(p, { ...CFG, retry: { rateLimited: 2, backoffMs: 5 } }, io);
+    const r = await runPlan(p, { ...CFG, retry: { rateLimited: 2, backoffMs: 5 } }, io);
     const res = readResult(p.resultsDir, "flaky");
     equal(res.durationMs, 40_500);
     // The turn count is the sum of the attempts, not just the last one: every
     // attempt's requests were charged.
     equal(res.numTurns, 5);
+    const summaryRows = Object.fromEntries(r.summary.tasks.map((t) => [t.id, t]));
+    equal(summaryRows.flaky.durationMs, 40_500);
+    equal(summaryRows.flaky.numTurns, 5);
     const logLines = readFileSync(join(p.resultsDir, "run.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
     const okLine = logLines.find((l) => l.id === "flaky" && l.state === "ok");
     equal(okLine?.durationMs, 40_500);
