@@ -167,7 +167,7 @@ For Antigravity, ask whether to enable `providers.antigravity.enabled` (shipped 
 
 **Every provider is gated, Claude included, and an empty list permits nothing.** Code under a
 listed root may be dispatched; anything else fails validation. A swarm-made worktree under `~/.swarm`
-is judged by the repo it was cut from. For a non-Anthropic provider the
+is judged by the repo it was cut from. For a non-Claude provider the
 reason is the data agreement, which may cover Anthropic only. For Claude it is containment:
 swarm runs nothing outside its configured roots.
 

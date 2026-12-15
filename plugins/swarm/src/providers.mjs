@@ -284,7 +284,7 @@ async function preflightClaude({ config: cfg = {}, fetch, now, io, env, tasks = 
       // still catches a genuine exhaustion on the first leaf.
       if (q.source !== "stale") {
         throw new Error(
-          `Anthropic usage exhausted (${what}` +
+          `Claude usage exhausted (${what}` +
           `${hit.resetsAt ? `, resets ${hit.resetsAt}` : ""}) — ` +
           `${doomed.length} Claude leaf(s) cannot dispatch: ${doomed.map((t) => t.id).join(", ")}. ` +
           `Recast to :cloud models, add fallbackModel, or re-run after reset.`
@@ -292,14 +292,14 @@ async function preflightClaude({ config: cfg = {}, fetch, now, io, env, tasks = 
       }
       const nowMs = readNow(now);
       const held = staleNotes(q, nowMs).join(" · ");
-      io.stdout(`⚠ Anthropic usage reads exhausted (${what}) on a stale reading${held ? ` — ${held}` : ""} — dispatching anyway`);
+      io.stdout(`⚠ Claude usage reads exhausted (${what}) on a stale reading${held ? ` — ${held}` : ""} — dispatching anyway`);
     }
   }
   if (q && !q.exhausted && q.worst.percent >= (cfg.quotaWarnPct ?? 80)) {
     const nowMs = readNow(now);
     const held = staleNotes(q, nowMs);
     io?.stdout?.(
-      `⚠ Anthropic usage at ${q.worst.percent}% (${q.worst.kind}` +
+      `⚠ Claude usage at ${q.worst.percent}% (${q.worst.kind}` +
       `${q.worst.resetsAt ? `, resets ${q.worst.resetsAt}` : ""}) — Claude leaves may hit quota mid-run` +
       (held.length ? ` · ${held.join(" · ")}` : "")
     );
@@ -308,7 +308,7 @@ async function preflightClaude({ config: cfg = {}, fetch, now, io, env, tasks = 
 }
 
 // Ollama reaches open models through the Claude CLI: env mode points it at the
-// provider's Anthropic-format endpoint, launch mode wraps it in a launcher template.
+// provider's Claude-compatible endpoint, launch mode wraps it in a launcher template.
 function buildOllamaInvocation(task, prompt, cfg, env = {}) {
   const ollama = providerConfig(cfg, "ollama");
   const { args, cliModel } = claudeCliArgs(task, prompt, cfg, { env });

@@ -462,7 +462,7 @@ export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _
       // `prompt` is exposed deliberately — the leaf view renders it as a collapsed
       // accordion, and it is the one field that says what the leaf was actually asked.
       // Priced from the run's own row, never `r.costUsd`: the Claude runner reports an
-      // Anthropic-rate figure for a subscription or `:cloud` leaf, which is no bill.
+      // Claude-rate figure for a subscription or `:cloud` leaf, which is no bill.
       const { id, provider, runner, model, ok, exit, durationMs, tokens, numTurns, prompt, output, outputJson, citations, worktree, cwd, coverage } = r;
       return send(res, 200, { id, provider, runner, model, ok, exit, durationMs, tokens, numTurns, prompt, output, outputJson, citations, worktree, cwd, coverage, costText: leafRow ? costText([leafRow], { home, money, cloudSuffix }) : "" });
     }

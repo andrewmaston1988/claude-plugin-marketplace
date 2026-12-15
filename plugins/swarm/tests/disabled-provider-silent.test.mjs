@@ -35,7 +35,7 @@ const recorder = () => {
   const urls = [];
   const _fetch = async (url) => {
     urls.push(String(url));
-    return { ok: true, text: async () => fixture(url.includes("openai") ? "openai-pricing.md" : "anthropic-pricing.md") };
+    return { ok: true, text: async () => fixture(url.includes("openai") ? "openai-pricing.md" : "claude-pricing.md") };
   };
   return { urls, _fetch };
 };
@@ -208,7 +208,7 @@ test("/api/cost with codex disabled carries no codex section and the dashboard f
   ok(rec.urls.some((u) => CLAUDE_HOSTS.test(u)), `an enabled vendor is still refreshed by the dashboard: ${rec.urls}`);
 });
 
-test("/api/cost with only codex enabled carries no claude section and no anthropic request", async () => {
+test("/api/cost with only codex enabled carries no claude section and no claude request", async () => {
   const rec = recorder();
   const body = await getCost({ ...cfgWith(["codex"]), grading: { enabled: true } }, rec);
   ok(body.sections.some((s) => s.provider === "codex"));

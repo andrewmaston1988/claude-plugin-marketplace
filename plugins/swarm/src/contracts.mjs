@@ -38,7 +38,7 @@ export const AVAILABILITY_STATES = new Set(["available", "unavailable", "unknown
 // token — the banner suppresses itself for `live`, the headroom gate trusts only
 // `live` — so an undeclared token would render as an unverified reading with no
 // caveat. `live` this process fetched it, `partial` it fetched half, `cached`
-// from a store this process did not fill, `cache` Anthropic's self-healing TTL
+// from a store this process did not fill, `cache` Claude's self-healing TTL
 // cache, `none` no reading, `unknown` a provider that never declared one.
 export const PROVENANCE_STATES = new Set(["live", "partial", "cached", "cache", "none", "unknown", "stale"]);
 // What makes an ollama model a cloud one. Discovery and the provider descriptor each

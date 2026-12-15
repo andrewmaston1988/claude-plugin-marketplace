@@ -4,7 +4,7 @@ import { equal, ok, match, rejects } from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { decide, modeFor, standingBlock, KEYWORD_LINE, MODE_ARMED, MODE_UNARMED } from "../hooks/ultraswarm.mjs";
-import { normalizeOllama, normalizeAnthropic } from "../src/usage.mjs";
+import { normalizeOllama, normalizeClaude } from "../src/usage.mjs";
 
 const E = ["claude", "ollama"];
 const armed = { swarm: { always: true }, provider: { allowedRoots: ["C:/code"] } };
@@ -24,7 +24,7 @@ ${standingBlock(MODE_UNARMED, E)}`);
   equal(await decide({ enabled: E, event: "PreToolUse", prompt: "ultraswarm", cwd: "C:/code/x", config: armed }), null);
 });
 
-test("modeFor: cloud under an allowed root (either slash style, any case), Anthropic otherwise", async () => {
+test("modeFor: cloud under an allowed root (either slash style, any case), Claude otherwise", async () => {
   const cfg = { provider: { allowedRoots: ["C:/code"] } };
   equal(await modeFor({ cwd: "C:/code/claude-plugin-marketplace", config: cfg }), MODE_ARMED);
   // Windows spellings are case-insensitive on every platform, and Linux spellings stay
@@ -67,7 +67,7 @@ Solo ONLY for a conversational reply, a single one-read question, or a trivial e
 | "A leaf will do it worse" | You verify every leaf; committee judgement beats one pass. |
 | "I'll check with the operator first" | They answered in advance. Asking back is the defect. |
 | "I know the command, I can skip the skill" | The command arrives without the rules that govern it. |
-| "An Agent/Workflow will do" | Swarm is the fan-out tier (${tier}); Agent only for one run that ${/claude/.test(tier) ? "must be on Anthropic" : "must stay on this host"}. |
+| "An Agent/Workflow will do" | Swarm is the fan-out tier (${tier}); Agent only for one run that ${/claude/.test(tier) ? "must be on Claude" : "must stay on this host"}. |
 | "I'll peek at the leaf's log" | One status check, then hands-off until the notification. |
 
 Mode: ${mode}
@@ -92,8 +92,8 @@ test("the Agent row lists the enabled providers, never a disabled one", async ()
   equal(row(standingBlock(MODE_ARMED, [])), '| "An Agent/Workflow will do" | Swarm is the fan-out tier (setup pending); Agent only for one run that must stay on this host. |');
   const setup = await decide({ enabled: ["codex"], event: "SessionStart", cwd: "C:/code/x", config: null });
   ok(row(setup).includes("(setup pending)"), row(setup));
-  // The operator-locked Anthropic criterion stands whenever Claude is enabled.
-  equal(row(standingBlock(MODE_ARMED, ["claude", "codex"])), '| "An Agent/Workflow will do" | Swarm is the fan-out tier (claude, codex); Agent only for one run that must be on Anthropic. |');
+  // The operator-locked Claude criterion stands whenever Claude is enabled.
+  equal(row(standingBlock(MODE_ARMED, ["claude", "codex"])), '| "An Agent/Workflow will do" | Swarm is the fan-out tier (claude, codex); Agent only for one run that must be on Claude. |');
 });
 
 test("decide requires the enabled provider list on an armed event", async () => {
@@ -190,11 +190,11 @@ test("decide: U6 every notable provider gets its own lines", async () => {
   const out = await decide({ enabled: E,
     event: "SessionStart", cwd: "C:/code/x", config: ALWAYS,
     usage: [
-      normalizeAnthropic({ limits: [{ kind: "weekly", percent: 100, resetsAt: "A" }], exhausted: true }),
+      normalizeClaude({ limits: [{ kind: "weekly", percent: 100, resetsAt: "A" }], exhausted: true }),
       normalizeOllama({ ...OLLAMA, provenance: "cached", reason: "expired-cookie" }),
     ],
   });
-  ok(/anthropic: weekly allowance exhausted/.test(out), out);
+  ok(/claude: weekly allowance exhausted/.test(out), out);
   ok(out.includes("/!\\ Cookie Expired"), "the ollama banner rides on its own lines");
 });
 

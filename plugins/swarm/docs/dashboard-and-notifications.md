@@ -184,7 +184,7 @@ The Agent nudge deliberately does *not* check whether alternative models are ava
 `Agent` call with no `model` uses the session's model. So an Explore agent searching through
 filenames runs at Opus prices for work Fable or Haiku does just as well. That cost is real
 even on a machine with no alternative provider set up at all. Setting `model` always passes,
-in standing mode too: a deliberate single leaf on Anthropic is a legitimate shape, and the
+in standing mode too: a deliberate single leaf on Claude is a legitimate shape, and the
 limit is only spent on calls that genuinely leave the model unset.
 
 The prune and port nudges that tell you when a finished run can be pruned are covered in

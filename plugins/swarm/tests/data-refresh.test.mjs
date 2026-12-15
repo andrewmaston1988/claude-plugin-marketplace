@@ -143,7 +143,7 @@ test("a tab opened straight on Cost takes its cadence from the estate scan's pay
 // as current however old the held copy is. Past the same 5 minutes the server's
 // own cache uses, the held copy is marked stale — the chip is the only mark the
 // reader gets until the response arrives.
-const USAGE_HELD = { usages: [{ provider: "anthropic", state: "ok", provenance: "live", limits: [] }], errors: {} };
+const USAGE_HELD = { usages: [{ provider: "claude", state: "ok", provenance: "live", limits: [] }], errors: {} };
 const heldAt = (start, ageMs) => memStorage({ "swarm.cache:/api/usage": JSON.stringify({ data: USAGE_HELD, at: start - ageMs }) });
 
 test("a held Usage reading over 5 minutes old paints marked stale, at its own age", async () => {

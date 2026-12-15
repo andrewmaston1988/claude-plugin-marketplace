@@ -11,9 +11,9 @@ import { join } from "node:path";
 import { checkQuota } from "./quota.mjs";
 import { providerUsageSnapshot } from "./contracts.mjs";
 import { swarmHome } from "./config.mjs";
-import { readAnthropicCacheResult } from "./usage.mjs";
+import { readClaudeCacheResult } from "./usage.mjs";
 
-const SOURCE = "anthropic-oauth-usage";
+const SOURCE = "claude-oauth-usage";
 
 // A read that could not answer. `reason` is set only when someone asked for the
 // reading and it failed anyway (live mode) — hook mode stays reason-less
@@ -62,7 +62,7 @@ export async function readClaudeUsage(context = {}) {
   if (context.usageOptIn !== true) {
     // Expiry reads here as "nothing", not as a stale banner: the CLI refills this
     // file unprompted, so a warning would be noise its reader cannot act on.
-    const fresh = readAnthropicCacheResult(cfg, nowMs, cachePath, env);
+    const fresh = readClaudeCacheResult(cfg, nowMs, cachePath, env);
     if (!fresh) return marked(null, new Date(nowMs).toISOString());
     // `cache`, never ollama's `cached`: that token means "cookie may be dead" and
     // the banner it feeds is one this provider's self-healing TTL never earns.
@@ -80,7 +80,7 @@ export async function readClaudeUsage(context = {}) {
     force: context.force === true,
   });
   if (!q || !q.limits?.length) {
-    return marked("anthropic usage endpoint unreachable, or no Claude Code credentials", new Date(nowMs).toISOString());
+    return marked("claude usage endpoint unreachable, or no Claude Code credentials", new Date(nowMs).toISOString());
   }
   const provenance = { cache: "cache", endpoint: "live", stale: "stale" }[q.source] || "unknown";
   return claudeSnapshot(q, provenance, new Date(q.asOfMs ?? nowMs).toISOString(), q.reason);

@@ -11,7 +11,7 @@ import { leafCost, runCost, formatCost, costDeps } from "../src/run-cost.mjs";
 import { snap, seg } from "./helpers/cost-snapshots.mjs";
 import { loadConfig } from "../src/config.mjs";
 import { ANTIGRAVITY_RATE_CARD_SEED, diffPrices } from "../src/rate-card.mjs";
-import { parseOpenAiPricing, parseAnthropicPricing } from "../src/rate-card-parse.mjs";
+import { parseOpenAiPricing, parseClaudePricing } from "../src/rate-card-parse.mjs";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -69,7 +69,7 @@ test("leafCost: a :cloud leaf is requests x points-per-request, never dollars", 
   equal(c.usdKind, undefined);
 });
 
-test("leafCost: a :cloud leaf's costUsd is ignored — the Claude runner prices it at Anthropic rates", () => {
+test("leafCost: a :cloud leaf's costUsd is ignored — the Claude runner prices it at Claude rates", () => {
   deepEqual(leafCost({ ...cloud, costUsd: 2.18 }, deps), leafCost(cloud, deps));
 });
 
@@ -188,10 +188,10 @@ test("openai parser reads the short-context cache-write column; a dash is no pri
   equal(openai["gpt-5.5"].cacheWrite, undefined);
 });
 
-test("anthropic parser reads the 5-minute cache-write column, not the 1-hour one", () => {
-  const anthropic = parseAnthropicPricing(fixture("anthropic-pricing.md"));
-  deepEqual(anthropic["claude-opus-5-5"], { input: 4, cachedInput: 0.2, cacheWrite: 5, output: 20 });
-  equal(anthropic["claude-fable-5"].cacheWrite, 12.5);
+test("claude parser reads the 5-minute cache-write column, not the 1-hour one", () => {
+  const claude = parseClaudePricing(fixture("claude-pricing.md"));
+  deepEqual(claude["claude-opus-5-5"], { input: 4, cachedInput: 0.2, cacheWrite: 5, output: 20 });
+  equal(claude["claude-fable-5"].cacheWrite, 12.5);
 });
 
 test("diffPrices reports a cache-write-only reprice", () => {

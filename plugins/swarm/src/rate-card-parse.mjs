@@ -1,11 +1,11 @@
-// Rate-card vendors (OpenAI, Anthropic, Gemini) publish markdown/Markdoc price
+// Rate-card vendors (OpenAI, Claude, Gemini) publish markdown/Markdoc price
 // tables, so a refresh is a fetch and a pure parse — never HTML scraping or
 // hand transcription. Fixtures in tests/fixtures pin each parser against drift.
 
 /** A markdown table cell → a number, or null where the vendor printed no rate. */
 function money(cell) {
   const text = String(cell)
-    .replace(/<sup>.*?<\/sup>/g, "")     // Anthropic footnote markers
+    .replace(/<sup>.*?<\/sup>/g, "")     // Claude footnote markers
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1") // links → their text
     .replace(/\/\s*MTok/i, "")
     .trim();
@@ -94,10 +94,10 @@ export function parseOpenAiPricing(md) {
   return out;
 }
 
-// Anthropic's table is keyed on display names, so the id is derived. The date
+// Claude's table is keyed on display names, so the id is derived. The date
 // suffix on a dated id (`claude-haiku-4-5-20251001`) has no column to come from —
 // resolveRatePrice below strips a trailing date rather than inventing a key here.
-function anthropicModelId(name) {
+function claudeModelId(name) {
   const clean = name.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\(.*$/, "").trim();
   const match = clean.match(/^Claude\s+([A-Za-z]+)\s+([\d.]+)$/);
   if (!match) return null;
@@ -113,18 +113,18 @@ function anthropicModelId(name) {
  * dominated, and the multiplier is not uniform (0.1x, but 0.05x on Opus 5.5 and
  * 0.025x on Fable 5.1), so it is read rather than derived from the input column.
  */
-export function parseAnthropicPricing(md) {
+export function parseClaudePricing(md) {
   const out = {};
   const tables = tableRows(md, (l) => /cache hits and refreshes/i.test(l));
-  if (!tables.length) throw new Error("no anthropic price table found");
+  if (!tables.length) throw new Error("no claude price table found");
   for (const { header, rows } of tables) {
-    const model = col(header, /^model\b/i, "model", "anthropic");
-    const input = col(header, /^base input/i, "input", "anthropic");
-    const cacheWrite = col(header, /^5m cache write/i, "cache write", "anthropic");
-    const cachedInput = col(header, /^cache hits/i, "cached input", "anthropic");
-    const output = col(header, /^output/i, "output", "anthropic");
+    const model = col(header, /^model\b/i, "model", "claude");
+    const input = col(header, /^base input/i, "input", "claude");
+    const cacheWrite = col(header, /^5m cache write/i, "cache write", "claude");
+    const cachedInput = col(header, /^cache hits/i, "cached input", "claude");
+    const output = col(header, /^output/i, "output", "claude");
     for (const cells of rows) {
-      const id = anthropicModelId(String(cells[model] ?? ""));
+      const id = claudeModelId(String(cells[model] ?? ""));
       if (!id) continue;
       const row = price(money(cells[input]), money(cells[cachedInput]), money(cells[output]), money(cells[cacheWrite]));
       if (row) out[id] = row;

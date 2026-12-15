@@ -1,5 +1,5 @@
 // Swarm's own ollama.com cloud-usage preflight — mirrors src/quota.mjs's role for
-// Anthropic. Fetch, parse and cache are all here, node:* only, so the plugin
+// Claude. Fetch, parse and cache are all here, node:* only, so the plugin
 // carries zero npm dependencies. This does NOT read the operator's private
 // `<claude-base>/skills/ollama-usage` tooling or its files in any way — same
 // upstream page, independent fetch, independent cache, for a different question

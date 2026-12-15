@@ -207,13 +207,13 @@ test("T15 — the gate section branches to dispatch under swarm.always, printing
   // Reading the two skills stays mandatory — dropping them is the opposite failure.
   match(gate, /READ them/);
   // the skip is stated in the mix stanza itself, for the non-standing path
-  match(gate, /Anthropic-only by construction/);
+  match(gate, /Claude-only by construction/);
   // orchestrating-agents and executing-swarms echo the same mode
   ok(read(NEW_SKILL).includes("swarm.always"), "orchestrating-agents knows the mode");
   ok(read(join(SKILLS_DIR, "executing-swarms", "SKILL.md")).includes("swarm.always"), "executing-swarms knows the mode");
 });
 
-// ---- T13: Superpowers discipline-skill house style (Anthropic RED-GREEN template) ----
+// ---- T13: Superpowers discipline-skill house style (Claude RED-GREEN template) ----
 
 test("T13 — skill follows the Superpowers discipline-skill structure", () => {
   const content = read(NEW_SKILL);

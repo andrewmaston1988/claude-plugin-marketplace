@@ -22,7 +22,7 @@ swarm plugins list [--json]  # list installed plugins and off/on state for leave
 swarm plugins set --off <a@m,b@m> [--repo <repo>=<plugins>]…  # set leaf plugin configuration
 swarm ask <resultsDir> <leaf-id> "follow-up?" [--model <m>]   # interrogate a finished leaf [wsl]
 swarm report <resultsDir>   # render the run's digest.md/report.md → digest.html/report.html (backfill for old runs)
-swarm quota                # Anthropic plus cached cloud-provider utilization [wsl]
+swarm quota                # Claude plus cached cloud-provider utilization [wsl]
 swarm usage [--provider X] # live usage from enabled provider capabilities [wsl]
 swarm ollama-usage [--cookie '<value>']  # ollama.com session/weekly usage
 swarm cursor-usage [--cookie '<value>']  # Cursor account-wide usage pool

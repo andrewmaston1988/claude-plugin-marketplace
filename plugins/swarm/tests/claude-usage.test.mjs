@@ -1,4 +1,4 @@
-// readClaudeUsage — the Claude adapter's usage surface. Anthropic was the one
+// readClaudeUsage — the Claude adapter's usage surface. Claude was the one
 // provider read outside the registry (special-cased by id in usage.mjs and
 // scripts/swarm.mjs); these rows pin the canonical readUsage shape it now
 // returns, so the skips can come out.
@@ -54,7 +54,7 @@ test("readClaudeUsage: a live 100% account reading returns the contract-validate
       quotaCheck: async () => ({ ...structuredClone(EXHAUSTED), source: "endpoint" }),
     });
     equal(snap.provider, "claude");
-    equal(snap.source, "anthropic-oauth-usage");
+    equal(snap.source, "claude-oauth-usage");
     equal(snap.provenance, "live");
     equal(snap.exhausted, true, "the account verdict rides the snapshot");
     ok(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(snap.asOf), `asOf is an ISO instant, got ${JSON.stringify(snap.asOf)}`);
@@ -199,7 +199,7 @@ test("readClaudeUsage: a stale cache in hook mode is marked none but carries no 
     withFetchedAt(NOW - 10_000);
     equal((await readClaudeUsage({ env: { SWARM_HOME: home }, now: NOW, usageOptIn: false })).provenance, "cache");
 
-    withFetchedAt(NOW - 400_000); // past the 5-minute Anthropic TTL
+    withFetchedAt(NOW - 400_000); // past the 5-minute Claude TTL
     const snap = await readClaudeUsage({ env: { SWARM_HOME: home }, now: NOW, usageOptIn: false });
     equal(snap.provenance, "none");
     equal(snap.reason, undefined, "the TTL refills silently; a reason would banner the hook");

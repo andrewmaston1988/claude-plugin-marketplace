@@ -21,7 +21,7 @@ const USAGE_FIXTURE = {
   ],
 };
 
-test("matchQuota: recognises Anthropic limit messages, not rate limits", () => {
+test("matchQuota: recognises Claude limit messages, not rate limits", () => {
   ok(matchQuota("Claude AI usage limit reached|1751210400", { patterns: DEFAULT_QUOTA_PATTERNS }));
   ok(matchQuota("You've hit your limit. Your limit will reset at 3pm", { patterns: DEFAULT_QUOTA_PATTERNS }));
   ok(matchQuota("out of extra usage credits", { patterns: DEFAULT_QUOTA_PATTERNS }));
@@ -255,9 +255,9 @@ test("quota: the same spy logs when the app-server IS spawned", async () => {
   }
 });
 
-// A HOME pointing the Anthropic fetch at a local usage endpoint. `quota` reads
+// A HOME pointing the Claude fetch at a local usage endpoint. `quota` reads
 // config and cache only, so no git fixture.
-function anthropicHome(dir, port) {
+function claudeHome(dir, port) {
   const home = join(dir, "home");
   mkdirSync(home, { recursive: true });
   writeFileSync(join(home, "config.json"), JSON.stringify({
@@ -280,7 +280,7 @@ test("quota: prints per-window utilization from the usage endpoint", async () =>
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
-    const home = anthropicHome(dir, server.address().port);
+    const home = claudeHome(dir, server.address().port);
     const creds = join(home, "creds.json");
     writeFileSync(creds, JSON.stringify({ claudeAiOauth: { accessToken: "tok" } }));
     const r = await runCliInProcess(["quota"], { cwd: dir, env: { SWARM_HOME: home, SWARM_CREDENTIALS: creds, TZ: "Europe/London" } });
@@ -308,7 +308,7 @@ test("quota: C0b every line is prefixed claude, the provider id", async () => {
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
-    const home = anthropicHome(dir, server.address().port);
+    const home = claudeHome(dir, server.address().port);
     const creds = join(home, "creds.json");
     writeFileSync(creds, JSON.stringify({ claudeAiOauth: { accessToken: "tok" } }));
     const r = await runCliInProcess(["quota"], { cwd: dir, env: { SWARM_HOME: home, SWARM_CREDENTIALS: creds } });

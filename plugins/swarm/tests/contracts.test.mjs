@@ -103,9 +103,9 @@ test("normalized records name missing required fields", () => {
 // itself for `live`, the headroom gate trusts only `live` — so a typo'd `"Live"`
 // renders as an unverified reading with no caveat and no error.
 // The token list is read off the shipped sources, not memory: live
-// (codex-usage), cached/none (ollama-usage), cache (usage.mjs's Anthropic TTL
+// (codex-usage), cached/none (ollama-usage), cache (usage.mjs's Claude TTL
 // cache read), unknown (normalizeProviderUsage's generic path), partial (a
-// half-failed codex read), stale (quota.mjs's last good Anthropic reading served
+// half-failed codex read), stale (quota.mjs's last good Claude reading served
 // while the endpoint refuses).
 test("providerUsageSnapshot: every shipped provenance token is accepted, a typo is not", () => {
   const SHIPPED = ["live", "cached", "cache", "none", "unknown", "partial", "stale"];
