@@ -30,8 +30,10 @@ const PROVIDER_QUOTA_PATTERNS = {
   cursor: ["free_user_usage_limit", "pro_user_usage_limit", "usage limit"],
 };
 
-// 429 as a whole number only: a token count like 14290 in a usage blob is not a rate limit.
-const RATE_LIMIT_RE = /rate.?limit|\b429\b|too many requests/i;
+// 429 as a whole number only: a token count like 14290 and a `file.py:429:` source
+// location are not rate limits (only a colon BEFORE it marks a location); after a
+// status or code key that colon is the key's separator, so `{"status":429}` counts.
+const RATE_LIMIT_RE = /rate.?limit|(?<![:\w])429(?![\w])|(?:status|code)"?\s*[:=]\s*429(?!\w)|too many requests/i;
 // gRPC RESOURCE_EXHAUSTED is Cursor's HTTP 429; on another provider it can mean anything.
 const PROVIDER_RATE_LIMIT_PATTERNS = {
   cursor: ["resource_exhausted"],

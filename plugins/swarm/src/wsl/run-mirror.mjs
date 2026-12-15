@@ -1,23 +1,14 @@
 // The requester's copy of the service's run dirs. Each run is mirrored at the requester's own spelling
 // of its results dir, so every reader on this side (status, wait, report, the dashboard) reads a WSL run
 // the way it reads a local one. Bytes come only from the service's /runs endpoints.
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { isInsidePath } from "./run-dirs.mjs";
+import { MIRROR_MARK, readMirrorMark } from "./mirror-mark.mjs";
 import { refusalOf } from "./service.mjs";
 
-export const MIRROR_MARK = ".wsl-mirror.json";
+export { MIRROR_MARK, readMirrorMark };
 const LIST_TIMEOUT_MS = 5_000;
-
-/** The mirror record of `dir` (`{ id, files }`), or null when `dir` is not a mirror. */
-export function readMirrorMark(dir) {
-  try {
-    return JSON.parse(readFileSync(join(dir, MIRROR_MARK), "utf8"));
-  } catch (error) {
-    if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
-    return { id: null, files: {} };
-  }
-}
 
 const auth = (token) => ({ authorization: "Bearer " + token });
 const urlOf = (base, id, rel) => base + "/runs/" + [...id.split("/"), ...rel.split("/")].map(encodeURIComponent).join("/");
