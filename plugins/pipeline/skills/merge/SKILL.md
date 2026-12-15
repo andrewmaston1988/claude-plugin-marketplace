@@ -82,7 +82,12 @@ lists them. Put it to the user — skip and force through, or stop? Only they ca
 answer. `--skip-testing` rewrites those markers to `(skipped)` and logs a WARNING,
 so the override stays visible; never pass it without being told to.
 
-**Resolved Open Questions** (in the spawn prompt, step 5). Judge whether the branch
+**Keeping a plan open.** `--keep-open` is for a branch that only advances an existing
+plan: the work lands, but the plan stays in `plans/` and no completion status is written,
+so it keeps tracking what remains. Pass it only when the user asks for it; the driver
+carries it into the command it prints.
+
+**Resolved Open Questions** (in the spawn prompt, step 4). Judge whether the branch
 actually answered a question, not whether it touched nearby code.
 
 **Squash-merged history.** `step0aRebase` runs `git rebase <target>` on each branch
