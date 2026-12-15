@@ -9,6 +9,11 @@ import { featureWorktreePath } from "../../../src/worktree-paths.mjs";
 
 // ── Path helpers ───────────────────────────────────────────────────────────────
 
+// Written to the row's notes by a --keep-open merge. The flag is caller state and
+// dies with the invocation; the marker survives so a later, ordinary merge does not
+// archive the still-open plan of a row that is legitimately done.
+export const KEEP_OPEN_MARKER = "[keep-open]";
+
 export function branchSlug(branch) {
   return branch.startsWith("autonomous/") ? branch.slice("autonomous/".length) : branch;
 }
@@ -368,7 +373,8 @@ export function step6MovePlans(planFiles, { keepOpen = false } = {}) {
 // done-row plan (and its test plan) still sitting in plans/. The merge pre-check
 // and step 7's pathspec both need these paths before and after the move.
 // `excludeSlugs` keeps a --keep-open merge's own branches out: step 5 marked their
-// rows done, so they would otherwise look like orphans.
+// rows done, so they would otherwise look like orphans. The row's keep-open marker
+// carries that exclusion forward — a later merge no longer has the flag to consult.
 export function orphanArchiveMoves(db, project, { plansDir, excludeSlugs = [] } = {}) {
   if (!db || !project) return [];
   const rows = rowsList(db, project);
@@ -376,6 +382,9 @@ export function orphanArchiveMoves(db, project, { plansDir, excludeSlugs = [] } 
   if (!doneRows.length) return [];
 
   const doneSlugs = new Set(doneRows.map(r => r.feature));
+  const keptOpen = new Set(
+    doneRows.filter(r => (r.notes_extra || "").includes(KEEP_OPEN_MARKER)).map(r => r.feature),
+  );
   const excluded = new Set(excludeSlugs);
   const plansDirs = plansDir
     ? new Set([plansDir])
@@ -396,7 +405,7 @@ export function orphanArchiveMoves(db, project, { plansDir, excludeSlugs = [] } 
     for (const file of entries) {
       if (completed.has(file)) continue;
       const slug = file.slice(0, -3);
-      if (!doneSlugs.has(slug) || excluded.has(slug)) continue;
+      if (!doneSlugs.has(slug) || excluded.has(slug) || keptOpen.has(slug)) continue;
 
       // Never overwrite an archived plan: an existing complete/ copy is authoritative.
       const dest = join(dir, "complete", file);

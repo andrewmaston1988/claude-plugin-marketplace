@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 
-import { rowUpdate } from "../../../src/db/index.mjs";
+import { rowGet, rowUpdate } from "../../../src/db/index.mjs";
 import {
   GitError,
   runGit,
@@ -12,7 +12,7 @@ import {
   gitCheckoutWithRetry,
   worktreeFor,
 } from "./rebase.mjs";
-import { branchSlug } from "./plan-files.mjs";
+import { branchSlug, KEEP_OPEN_MARKER } from "./plan-files.mjs";
 import { cleanupBranch } from "./land.mjs";
 import { loadPipelineConfig } from "../../../src/pipeline-config.mjs";
 import { getPaths } from "../../../src/paths.mjs";
@@ -78,7 +78,7 @@ export function verifyAlreadyIntegrated(planPath, projectDir) {
 // the imported spawnSync.
 const _defaultSpawn = (...args) => spawnSync(...args);
 
-export async function step5SquashMerge(db, project, projectRoot, branches, planFiles, targetBranch = "main", { spawn = _defaultSpawn } = {}) {
+export async function step5SquashMerge(db, project, projectRoot, branches, planFiles, targetBranch = "main", { spawn = _defaultSpawn, keepOpen = false } = {}) {
   const co = await gitCheckoutWithRetry(projectRoot, targetBranch);
   if (co.code !== 0) {
     const worktree = worktreeFor(projectRoot, targetBranch);
@@ -211,10 +211,20 @@ export async function step5SquashMerge(db, project, projectRoot, branches, planF
       }
     }
 
-    // Advance pipeline row to done — shared regardless of merge path
+    // Advance pipeline row to done — shared regardless of merge path. Under
+    // --keep-open the plan stays in plans/, so record that decision on the row:
+    // a later merge's orphan sweep has no flag to consult and would archive it.
     if (db) {
       try {
-        rowUpdate(db, project, slug, { stage: "done" });
+        if (keepOpen) {
+          const existing = (rowGet(db, project, slug)?.notes_extra || "").trim();
+          const notes = existing.includes(KEEP_OPEN_MARKER)
+            ? existing
+            : (existing ? `${existing} ${KEEP_OPEN_MARKER}` : KEEP_OPEN_MARKER);
+          rowUpdate(db, project, slug, { stage: "done", notes_extra: notes });
+        } else {
+          rowUpdate(db, project, slug, { stage: "done" });
+        }
       } catch (e) {
         logErr(`[5] WARN: could not advance ${slug} to done: ${e.message}`);
       }

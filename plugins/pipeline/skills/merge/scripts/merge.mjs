@@ -271,7 +271,7 @@ async function main() {
 
     // Step 5 — squash merge (idx 5)
     mark(5, "inprogress");
-    await step5SquashMerge(db, project, projectRoot, branches, plFiles, targetBranch);
+    await step5SquashMerge(db, project, projectRoot, branches, plFiles, targetBranch, { keepOpen: args.keepOpen });
     mark(5, "done");
 
     // Step 6 — move plans (idx 6)
