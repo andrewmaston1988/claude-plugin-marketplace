@@ -5,7 +5,7 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { readFileSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import http from "node:http";
@@ -13,10 +13,12 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { ICON_SIZES, MASKABLE_SIZES } from "../src/serve/icon.mjs";
 import { cfg, seedHome, withServer } from "./helpers/serve-fixture.mjs";
+import { backgroundOf, maskable } from "../scripts/render-brand-icons.mjs";
 import { loadPage, listData, listRow, serialize } from "./helpers/page-harness.mjs";
 
 const BRAND = fileURLToPath(new URL("../src/serve/brand/", import.meta.url));
 const SCRIPT = fileURLToPath(new URL("../scripts/render-brand-icons.mjs", import.meta.url));
+const README_SVG = fileURLToPath(new URL("../docs/assets/swarm.svg", import.meta.url));
 const PAGE_SRC = fileURLToPath(new URL("../src/serve/page.html", import.meta.url));
 const CSS_SRC = fileURLToPath(new URL("../src/serve/desktop.css", import.meta.url));
 const brandBytes = (name) => readFileSync(join(BRAND, name));
@@ -26,6 +28,10 @@ const ICONS = [
   ...ICON_SIZES.map((size) => ({ size, name: `icon-${size}.png`, route: `/icon-${size}.png` })),
   ...MASKABLE_SIZES.map((size) => ({ size, name: `icon-maskable-${size}.png`, route: `/icon-maskable-${size}.png` })),
 ];
+
+// Every file the renderer writes, including the tray and page marks it copies or scales
+// from the master. A master swap must regenerate all of them.
+const OUTPUTS = [...ICONS.map(({ name }) => name), "swarm-16.png", "swarm-32.png", "swarm-512.png"];
 
 const getBinary = (port, path) => new Promise((resolve, reject) => {
   http.get({ host: "127.0.0.1", port, path }, (res) => {
@@ -102,15 +108,29 @@ test("/swarm-32.png serves the display-sized mark the sidebar and header wear", 
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
-test("render-brand-icons.mjs into a temp dir reproduces every committed icon byte for byte", () => {
+test("render-brand-icons.mjs into a temp dir reproduces every committed brand file byte for byte", () => {
   const out = mkdtempSync(join(tmpdir(), "swarm-brand-render-"));
   try {
     const run = spawnSync(process.execPath, [SCRIPT, join(BRAND, "swarm-512.png"), out], { encoding: "utf8" });
     assert.equal(run.status, 0, `render script: ${run.stderr || run.stdout}`);
-    for (const { name } of ICONS) {
+    for (const name of OUTPUTS) {
       assert.deepEqual(readFileSync(join(out, name)), brandBytes(name), `${name} is reproducible`);
     }
   } finally { rmSync(out, { recursive: true, force: true }); }
+});
+
+test("invoking the renderer through a symlink writes every output", { skip: process.platform === "win32" ? "file symlinks need a privilege the Windows runner lacks" : false }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "swarm-brand-link-"));
+  try {
+    const link = join(dir, "render-brand-icons.mjs");
+    symlinkSync(SCRIPT, link);
+    const out = join(dir, "out");
+    const run = spawnSync(process.execPath, [link, join(BRAND, "swarm-512.png"), out], { encoding: "utf8" });
+    assert.equal(run.status, 0, `render script through a symlink: ${run.stderr || run.stdout}`);
+    for (const name of OUTPUTS) {
+      assert.deepEqual(readFileSync(join(out, name)), brandBytes(name), `${name} written through a symlink`);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("every rendered icon decodes to its declared size in IHDR", () => {
@@ -120,6 +140,37 @@ test("every rendered icon decodes to its declared size in IHDR", () => {
     assert.equal(png.readUInt32BE(16), size, `${name} IHDR width`);
     assert.equal(png.readUInt32BE(20), size, `${name} IHDR height`);
   }
+  for (const [name, size] of [["swarm-16.png", 16], ["swarm-32.png", 32], ["swarm-512.png", 512]]) {
+    const png = brandBytes(name);
+    assert.equal(png.readUInt32BE(16), size, `${name} IHDR width`);
+    assert.equal(png.readUInt32BE(20), size, `${name} IHDR height`);
+  }
+});
+
+test("a transparent corner's hidden RGB does not become the maskable fill", () => {
+  const size = 16;
+  const pixels = Buffer.alloc(size * size * 4);
+  for (let i = 0; i < pixels.length; i += 4) pixels.set([0x22, 0x07, 0x53, 255], i);
+  pixels.set([255, 255, 255, 0], 0);
+  const mark = { width: size, height: size, pixels };
+  const background = backgroundOf(mark);
+  assert.deepEqual(background, [0, 0, 0, 255], "a transparent corner lends no colour to the tile");
+  assert.deepEqual([...maskable(mark, size, background).subarray(0, 4)], [0, 0, 0, 255], "the padding is the fill colour");
+});
+
+test("the README's logo and the served favicon are one SVG titled swarm", () => {
+  const served = brandBytes("swarm.svg").toString("utf8");
+  const readme = readFileSync(README_SVG, "utf8");
+  assert.equal(readme.replace(/\r\n/g, "\n"), served.replace(/\r\n/g, "\n"), "docs/assets/swarm.svg is a byte-identical copy of src/serve/brand/swarm.svg");
+  assert.match(served, /<title>swarm<\/title>/, "the served SVG is titled with the product name");
+});
+
+test("the renderer's header states the input contract in at most two lines", () => {
+  const src = readFileSync(SCRIPT, "utf8");
+  const header = src.match(/^(?:\/\/[^\n]*\n)+/);
+  assert.ok(header, "the renderer opens with a comment");
+  const lines = header[0].trimEnd().split("\n").length;
+  assert.ok(lines <= 2, `the header is ${lines} comment lines`);
 });
 
 test("the page links the SVG favicon, brands the desktop sidebar, and gives every mobile header the logo", () => {

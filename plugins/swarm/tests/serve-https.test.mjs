@@ -3,12 +3,17 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import http from "node:http";
 import https from "node:https";
 import { inflateSync } from "node:zlib";
+import { fileURLToPath } from "node:url";
 import { ensureTls } from "../src/serve/tls-ca.mjs";
+import { decodePng } from "../scripts/render-brand-icons.mjs";
 import { cfg, seedHome, withServer } from "./helpers/serve-fixture.mjs";
+
+const BRAND = fileURLToPath(new URL("../src/serve/brand/", import.meta.url));
 
 function iconPixels(png) {
   const size = png.readUInt32BE(16);
@@ -21,6 +26,18 @@ function iconPixels(png) {
   const raw = inflateSync(Buffer.concat(chunks));
   return { size, pixel: (x, y) => raw.subarray(y * (size * 4 + 1) + 1 + x * 4, y * (size * 4 + 1) + 5 + x * 4) };
 }
+
+test("the icon helper undoes the committed master's scanline filters", () => {
+  const png = readFileSync(join(BRAND, "icon-512.png"));
+  const helper = iconPixels(png);
+  const truth = decodePng(png);
+  const got = Buffer.alloc(truth.width * truth.height * 4);
+  for (let y = 0; y < truth.height; y++) {
+    for (let x = 0; x < truth.width; x++) got.set(helper.pixel(x, y), (y * truth.width + x) * 4);
+  }
+  // Buffer.equals, not deepEqual: a failing deepEqual on 1 MB buffers builds a multi-GB diff.
+  assert.ok(got.equals(truth.pixels), "the helper reads a filtered scanline as though it were pixels");
+});
 
 test("CA route with HTTP follows ordinary token and not-found handling", async () => {
   const { home } = seedHome();
@@ -89,6 +106,8 @@ test("maskable icon route returns a 512 PNG", async () => {
       // The ordinary icon keeps the uploaded cut-out's transparent field for the
       // dashboard header; the maskable pads that mark into an opaque, central 80% tile.
       assert.equal(ordinary.pixel(0, 0)[3], 0);
+      assert.equal(ordinary.pixel(5, 5)[3], 0, "the master's padding region is transparent");
+      assert.equal(maskable.pixel(5, 5)[3], 255, "the maskable tile's padding region is opaque");
       assert.notDeepEqual(maskable.pixel(256, 256), ordinary.pixel(256, 256), "the maskable tile's padding is opaque, the cut-out's gap is not");
       const colours = new Set();
       for (let y = 0; y < 512; y += 16) for (let x = 0; x < 512; x += 16) colours.add(maskable.pixel(x, y).join(","));
