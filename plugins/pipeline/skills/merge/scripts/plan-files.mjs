@@ -359,31 +359,30 @@ export function step6MovePlans(planFiles, { keepOpen = false } = {}) {
 
 // ── Step 6b — Archive orphaned done plans ──────────────────────────────────────
 
-// Walk distinct plan dirs from done-rows' plan_files. Within each dir, move
-// any .md file matching a done-slug into <dir>/complete/ if not already there.
-export function step6bArchiveOrphanedPlans(db, project, { plansDir } = {}) {
-  if (!db || !project) return;
+// The renames step 6b would make, without making them: { src, dest } for every
+// done-row plan (and its test plan) still sitting in plans/. The merge pre-check
+// and step 7's pathspec both need these paths before and after the move.
+export function orphanArchiveMoves(db, project, { plansDir } = {}) {
+  if (!db || !project) return [];
   const rows = rowsList(db, project);
   const doneRows = rows.filter(r => r.stage === "done" && r.plan_file);
-  if (!doneRows.length) return;
+  if (!doneRows.length) return [];
 
   const doneSlugs = new Set(doneRows.map(r => r.feature));
   const plansDirs = plansDir
     ? new Set([plansDir])
     : new Set(doneRows.map(r => dirname(r.plan_file)).filter(d => basename(d) !== "complete"));
 
-  const archived = [];
-  for (const plansDir of plansDirs) {
-    if (!existsSync(plansDir)) continue;
-    const completeDir = join(plansDir, "complete");
-    mkdirSync(completeDir, { recursive: true });
+  const moves = [];
+  for (const dir of plansDirs) {
+    if (!existsSync(dir)) continue;
 
     let entries;
-    try { entries = readdirSync(plansDir).filter(f => f.endsWith(".md")); }
+    try { entries = readdirSync(dir).filter(f => f.endsWith(".md")); }
     catch { continue; }
 
     let completed;
-    try { completed = new Set(readdirSync(completeDir)); }
+    try { completed = new Set(readdirSync(join(dir, "complete"))); }
     catch { completed = new Set(); }
 
     for (const file of entries) {
@@ -391,20 +390,31 @@ export function step6bArchiveOrphanedPlans(db, project, { plansDir } = {}) {
       const slug = file.slice(0, -3);
       if (!doneSlugs.has(slug)) continue;
 
-      const src = join(plansDir, file);
-      const dest = join(completeDir, file);
-      renameSync(src, dest);
-      archived.push(file);
-
-      const testPlan = join(plansDir, `${slug}-test-plan.md`);
-      if (existsSync(testPlan)) {
-        renameSync(testPlan, join(completeDir, `${slug}-test-plan.md`));
+      moves.push({ src: join(dir, file), dest: join(dir, "complete", file) });
+      const testPlan = `${slug}-test-plan.md`;
+      if (existsSync(join(dir, testPlan))) {
+        moves.push({ src: join(dir, testPlan), dest: join(dir, "complete", testPlan) });
       }
     }
   }
+  return moves;
+}
 
+// Walk distinct plan dirs from done-rows' plan_files. Within each dir, move
+// any .md file matching a done-slug into <dir>/complete/ if not already there.
+// Returns the moves it performed so the caller can stage both sides of each.
+export function step6bArchiveOrphanedPlans(db, project, { plansDir } = {}) {
+  const moves = orphanArchiveMoves(db, project, { plansDir });
+  for (const { src, dest } of moves) {
+    mkdirSync(dirname(dest), { recursive: true });
+    renameSync(src, dest);
+  }
+
+  const archived = moves.filter(m => !basename(m.src).endsWith("-test-plan.md"));
   if (archived.length) {
-    const preview = archived.slice(0, 5).join(", ") + (archived.length > 5 ? "..." : "");
+    const preview = archived.slice(0, 5).map(m => basename(m.src)).join(", ") +
+      (archived.length > 5 ? "..." : "");
     process.stdout.write(`[5b] Archived ${archived.length} orphaned done plans: ${preview}\n`);
   }
+  return moves;
 }

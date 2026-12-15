@@ -9,6 +9,8 @@ import { join, dirname } from "node:path";
 import {
   dirtyTreeVerdict, mergeWriteSet, parseArgs, partitionDirtyPaths, resetProjectHead, step7CommitProject,
 } from "./merge.mjs";
+import { orphanArchiveMoves, step6bArchiveOrphanedPlans } from "./plan-files.mjs";
+import { close, connectPath, rowAdd } from "../../../src/db/index.mjs";
 import { runGit } from "./rebase.mjs";
 
 test("parseArgs: --keep-open sets keepOpen", () => {
@@ -110,6 +112,57 @@ test("step7 commits only this merge's plan files, leaving another dirty plan alo
   const names = runGit(["show", "--name-only", "--format=", "--no-renames", "HEAD"], projectDir).stdout;
   equal(names.includes("other.md"), false, "the unrelated plan is not in the commit");
   ok(names.includes("repos/X/plans/complete/feat.md"), "the merged plan move is committed");
+});
+
+// ── Step 6b archives — they are this merge's writes too ──────────────────────
+// Step 6b renames other done plans into complete/, but step 7 used to receive only the
+// current merge's plans and scoped its commit to those paths, leaving the archives
+// uncommitted. The moves it performs must reach both the pre-check and the pathspec.
+
+// A repo whose plans dir also holds a plan owned by an already-done row.
+function makeOrphanFixture(t) {
+  const { projectDir, plan } = makeProjectRepo(t);
+  const plansDir = join(projectDir, "repos", "X", "plans");
+  const orphan = join(plansDir, "orphan.md");
+  const orphanTest = join(plansDir, "orphan-test-plan.md");
+  writeFileSync(orphan, "# Plan: orphan\n");
+  writeFileSync(orphanTest, "# Test plan: orphan\n");
+  runGit(["add", "-A"], projectDir);
+  runGit(["commit", "-q", "-m", "orphan plans"], projectDir);
+  const db = connectPath(":memory:");
+  t.after(() => close(db));
+  rowAdd(db, "X", { feature: "orphan", planFile: orphan, stage: "done" });
+  return { db, projectDir, plan, plansDir, orphan };
+}
+
+test("step7 commits the orphan plans step 6b archived outside this merge", async (t) => {
+  const { db, projectDir, plan, plansDir } = makeOrphanFixture(t);
+  const moves = step6bArchiveOrphanedPlans(db, "X", { plansDir });
+  movePlanToComplete(projectDir, plan);
+
+  const committed = await step7CommitProject(projectDir, ["autonomous/feat"], {
+    plansDir,
+    planFiles: { "autonomous/feat": plan },
+    archiveMoves: moves,
+  });
+
+  equal(committed, true);
+  equal(runGit(["status", "--porcelain"], projectDir).stdout.trim(), "", "no archive left uncommitted");
+  const names = runGit(["show", "--name-only", "--format=", "--no-renames", "HEAD"], projectDir).stdout;
+  ok(names.includes("repos/X/plans/complete/orphan.md"), "the archived plan lands in the commit");
+  ok(names.includes("repos/X/plans/complete/orphan-test-plan.md"), "its test plan lands too");
+});
+
+test("the dirty pre-check blocks a local edit to a plan step 6b would archive", (t) => {
+  const { db, projectDir, plansDir, orphan } = makeOrphanFixture(t);
+  writeFileSync(orphan, "# Plan: orphan\n\nedited by another session\n");
+
+  const moves = orphanArchiveMoves(db, "X", { plansDir });
+  const writeSet = mergeWriteSet(projectDir, [], "HEAD", {}, moves.map(m => m.src));
+  const { blocking } = dirtyTreeVerdict(projectDir, writeSet);
+
+  ok(blocking.includes("repos/X/plans/orphan.md"),
+    "an edit the archive would carry into the commit must block, not be renamed along");
 });
 
 test("resetProjectHead: an unrelated unstaged file survives a failed merge's rollback", (t) => {

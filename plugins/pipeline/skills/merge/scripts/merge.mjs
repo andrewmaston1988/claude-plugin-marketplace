@@ -41,6 +41,7 @@ import {
   step3UpdateStatus,
   step6MovePlans,
   step6bArchiveOrphanedPlans,
+  orphanArchiveMoves,
   repoRelativePath,
 } from "./plan-files.mjs";
 import { step0bProgress, step9Cleanup } from "./progress.mjs";
@@ -88,13 +89,15 @@ class MergeAbort extends Error {
 // ── Step 7 — Commit project ───────────────────────────────────────────────────
 // (Renamed from "Commit CLAUDE repo" — commits plan file moves in project repo)
 
-export async function step7CommitProject(projectDir, branches, { plansDir = null, planFiles = null } = {}) {
+export async function step7CommitProject(projectDir, branches, { plansDir = null, planFiles = null, archiveMoves = [] } = {}) {
   // When the caller knows which plans this merge edited or moved, stage only those:
   // a shared checkout may hold another session's edits elsewhere under plans/. Each
   // path is staged individually so `git add` never sweeps the plans directory.
+  // Step 6b's archives are this merge's writes too — stage both sides of each rename.
   let pathspec = null;
-  if (planFiles) {
-    pathspec = [...planWritePaths(projectDir, planFiles)].filter(rel => pathIsKnown(projectDir, rel));
+  if (planFiles || archiveMoves.length) {
+    const archived = archiveMoves.flatMap(({ src, dest }) => [planRelativePath(projectDir, src), planRelativePath(projectDir, dest)]);
+    pathspec = [...planWritePaths(projectDir, planFiles ?? {}), ...archived].filter(rel => rel && pathIsKnown(projectDir, rel));
     if (!pathspec.length) {
       logOut("[7] Nothing to commit in project repo");
       return false;
@@ -240,7 +243,7 @@ function pathIsKnown(projectDir, rel) {
 
 // The paths this merge will write: each branch's changes against the target, plus the
 // plan files step 3 edits and step 6 moves (and their complete/ destinations).
-export function mergeWriteSet(projectDir, branches, targetBranch, planFiles = {}) {
+export function mergeWriteSet(projectDir, branches, targetBranch, planFiles = {}, extraPlanPaths = []) {
   const paths = new Set();
   for (const branch of branches) {
     const diff = runGit(["diff", "--name-only", "--no-renames", `${targetBranch}...${branch}`],
@@ -248,6 +251,10 @@ export function mergeWriteSet(projectDir, branches, targetBranch, planFiles = {}
     for (const line of diff.split("\n")) if (line.trim()) paths.add(line.trim());
   }
   for (const rel of planWritePaths(projectDir, planFiles)) paths.add(rel);
+  for (const abs of extraPlanPaths) {
+    const rel = planRelativePath(projectDir, abs);
+    if (rel) paths.add(rel);
+  }
   return paths;
 }
 
@@ -348,11 +355,14 @@ async function main() {
   // and edits are part of what it writes. Resolved once here, reused at step 1.
   const plFiles = step1IdentifyPlans(db, project, branches, { plansDir: args.plansDir });
 
+  // Step 6b's archive renames are this merge's writes, so their sources join the pre-check.
+  const archiveMoves = orphanArchiveMoves(db, project, { plansDir: args.plansDir });
+
   // Pre-check: any staged path blocks — the squash commit records the whole index, so
   // an unrelated staged file would ride into it. An unstaged path blocks when this
   // merge will write it; other sessions' unrelated unstaged edits are left and named.
-  const { staged, blocking, unrelated } =
-    dirtyTreeVerdict(projectRoot, mergeWriteSet(projectRoot, branches, targetBranch, plFiles));
+  const writeSet = mergeWriteSet(projectRoot, branches, targetBranch, plFiles, archiveMoves.map(m => m.src));
+  const { staged, blocking, unrelated } = dirtyTreeVerdict(projectRoot, writeSet);
   if (blocking.length) {
     logErr(`BLOCKER: project has staged changes, or unstaged changes to files this merge would write`);
     logErr(`  files:\n${blocking.map((p) => `    ${p}`).join("\n")}`);
@@ -429,11 +439,12 @@ async function main() {
     mark(6, "done");
 
     // Step 6b — archive orphaned done plans (no dedicated progress step)
-    step6bArchiveOrphanedPlans(db, project, { plansDir: args.plansDir });
+    const archived = step6bArchiveOrphanedPlans(db, project, { plansDir: args.plansDir });
 
     // Step 7 — commit project (idx 7)
     mark(7, "inprogress");
-    await step7CommitProject(projectRoot, branches, { plansDir: args.plansDir, planFiles: plFiles });
+    await step7CommitProject(projectRoot, branches,
+      { plansDir: args.plansDir, planFiles: plFiles, archiveMoves: archived });
     if (!pushTarget(projectRoot, targetBranch, { log: logOut, err: logErr })) throw new MergeAbort(7, "step 7b (push)");
     mark(7, "done");
 
