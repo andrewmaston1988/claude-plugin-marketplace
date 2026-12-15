@@ -5,7 +5,7 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import http from "node:http";
@@ -31,7 +31,7 @@ const ICONS = [
 
 // Every file the renderer writes, including the tray and page marks it copies or scales
 // from the master. A master swap must regenerate all of them.
-const OUTPUTS = [...ICONS.map(({ name }) => name), "swarm-16.png", "swarm-32.png", "swarm-512.png"];
+const OUTPUTS = [...ICONS.map(({ name }) => name), "swarm-32.png", "swarm-512.png"];
 
 const getBinary = (port, path) => new Promise((resolve, reject) => {
   http.get({ host: "127.0.0.1", port, path }, (res) => {
@@ -150,6 +150,16 @@ test("render-brand-icons.mjs into a temp dir reproduces every committed brand fi
   } finally { rmSync(out, { recursive: true, force: true }); }
 });
 
+test("the renderer writes exactly the committed brand files, and no unread 16px mark ships", () => {
+  const out = mkdtempSync(join(tmpdir(), "swarm-brand-exact-"));
+  try {
+    const run = spawnSync(process.execPath, [SCRIPT, join(BRAND, "swarm-512.png"), out], { encoding: "utf8" });
+    assert.equal(run.status, 0, `render script: ${run.stderr || run.stdout}`);
+    assert.deepEqual(readdirSync(out).sort(), [...OUTPUTS].sort(), "the renderer writes exactly the files the brand surface reads");
+    assert.equal(existsSync(join(BRAND, "swarm-16.png")), false, "the 16px mark has no consumer and is not committed");
+  } finally { rmSync(out, { recursive: true, force: true }); }
+});
+
 test("invoking the renderer through a symlink writes every output", { skip: process.platform === "win32" ? "file symlinks need a privilege the Windows runner lacks" : false }, () => {
   const dir = mkdtempSync(join(tmpdir(), "swarm-brand-link-"));
   try {
@@ -171,7 +181,7 @@ test("every rendered icon decodes to its declared size in IHDR", () => {
     assert.equal(png.readUInt32BE(16), size, `${name} IHDR width`);
     assert.equal(png.readUInt32BE(20), size, `${name} IHDR height`);
   }
-  for (const [name, size] of [["swarm-16.png", 16], ["swarm-32.png", 32], ["swarm-512.png", 512]]) {
+  for (const [name, size] of [["swarm-32.png", 32], ["swarm-512.png", 512]]) {
     const png = brandBytes(name);
     assert.equal(png.readUInt32BE(16), size, `${name} IHDR width`);
     assert.equal(png.readUInt32BE(20), size, `${name} IHDR height`);
