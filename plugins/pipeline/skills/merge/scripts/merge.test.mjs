@@ -11,7 +11,7 @@ import {
   dirtyTreeVerdict, mergeWriteSet, partitionDirtyPaths, resetProjectHead, step7CommitProject,
 } from "./project-commit.mjs";
 import { orphanArchiveMoves, step3UpdateStatus, step6bArchiveOrphanedPlans } from "./plan-files.mjs";
-import { close, connectPath, rowAdd } from "../../../src/db/index.mjs";
+import { close, connectPath, rowAdd, rowGet, rowUpdate } from "../../../src/db/index.mjs";
 import { runGit } from "./rebase.mjs";
 
 test("parseArgs: --keep-open sets keepOpen", () => {
@@ -280,6 +280,33 @@ test("step5 aborts a keep-open merge when the marker write fails", async (t) => 
   );
   equal(runGit(["rev-parse", target], projectDir).stdout.trim(), before);
   equal(runGit(["show-ref", "--verify", "--quiet", "refs/heads/" + branch], projectDir).code, 0);
+});
+
+test("step5 appends the keep-open marker once and preserves an intervening note", async (t) => {
+  const { db, projectDir, target, planA } = makeTwoMergeFixture(t);
+  const branch = "autonomous/a";
+  rowUpdate(db, "X", "a", { notes_extra: "operator note" });
+  let appendPending = true;
+  const interleavedDb = {
+    exec: sql => db.exec(sql),
+    prepare(sql) {
+      if (appendPending && /UPDATE pipeline_rows SET\s+notes_extra/i.test(sql)) {
+        appendPending = false;
+        db.prepare("UPDATE pipeline_rows SET notes_extra = notes_extra || ? WHERE project = ? AND feature = ?")
+          .run(" another note", "X", "a");
+      }
+      return db.prepare(sql);
+    },
+  };
+
+  await step5SquashMerge(interleavedDb, "X", projectDir, [branch], { [branch]: planA }, target,
+    { spawn: noPR, keepOpen: true });
+  runGit(["branch", branch, target], projectDir);
+  await step5SquashMerge(db, "X", projectDir, [branch], { [branch]: planA }, target,
+    { spawn: noPR, keepOpen: true });
+
+  equal(appendPending, false, "the intervening note was appended");
+  equal(rowGet(db, "X", "a").notes_extra, "operator note another note [keep-open]");
 });
 
 test("a --keep-open merge's plan survives a later ordinary merge of another branch", async (t) => {
