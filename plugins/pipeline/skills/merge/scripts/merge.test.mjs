@@ -328,6 +328,8 @@ test("a --keep-open merge's plan survives a later ordinary merge of another bran
     },
     { inPlans: true, text: before, archived: false },
   );
+  equal(existsSync(planB), false, "the ordinary merge's plan leaves plans/");
+  ok(existsSync(join(plansDir, "complete", "b.md")), "the ordinary merge's plan is archived");
 });
 
 // An archived test plan is authoritative: a later orphan sweep must never replace it.
