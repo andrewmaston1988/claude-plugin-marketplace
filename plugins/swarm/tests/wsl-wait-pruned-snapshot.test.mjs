@@ -9,7 +9,7 @@ import { hostId } from "../src/wsl/paths.mjs";
 import { SERVICE_DIR } from "../src/wsl/request-repos.mjs";
 import { readWslRecord, writeWslRecord } from "../src/wsl-record.mjs";
 import { runScopeKey } from "../src/worktree.mjs";
-import { EXIT_CLEAN } from "../src/wait.mjs";
+import { EXIT_CLEAN, EXIT_FAILED } from "../src/wait.mjs";
 import { askFixture, call, fixture, text } from "./helpers/wsl-exec-fixture.mjs";
 
 test("a forwarded wait ignores a snapshot a concurrent prune already removed", async () => {
@@ -51,7 +51,10 @@ test("a forwarded wait refuses a record whose physical clone is outside cloneRoo
   equal(text(lines, "out").includes("settled"), false, "the refused record was not used to start the engine");
 });
 
-test("a forwarded wait keeps the engine's code when the settled record's clone is outside cloneRoot", async () => {
+// The settled record is still read exactly once, and validation still names its refusal —
+// but a settled record whose clone cannot be trusted made no handback happen, so the wait
+// fails rather than reporting the engine's clean exit as its own.
+test("a forwarded wait fails after naming the settled record whose clone is outside cloneRoot", async () => {
   const { f } = await askFixture("");
   const outside = join(f.base, "outside-clone");
   mkdirSync(outside, { recursive: true });
@@ -68,7 +71,7 @@ test("a forwarded wait keeps the engine's code when the settled record's clone i
 
   const { code, lines } = await call(f, { cmd: "wait", argv: [f.requesterDir], stub, pushed: false });
 
-  equal(code, EXIT_CLEAN, JSON.stringify(lines));
+  equal(code, EXIT_FAILED, JSON.stringify(lines));
   ok(text(lines, "out").includes("settled"), JSON.stringify(lines));
   match(text(lines, "err").join("\n"), /is not under /);
   equal(lines.some((message) => message.git), false);
