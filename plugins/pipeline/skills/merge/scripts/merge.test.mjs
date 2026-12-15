@@ -2,7 +2,7 @@
 // nothing, so step 7 must stage the plans dir by its on-disk-case path.
 import "../../../tests/helpers/isolate-home.mjs";
 import { test } from "node:test";
-import { deepEqual, equal, ok } from "node:assert/strict";
+import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -261,6 +261,26 @@ function makeTwoMergeFixture(t) {
 
 // gh is absent in the fixture: a non-zero status means no open PR.
 const noPR = () => ({ status: 1, stdout: "", stderr: "" });
+
+test("step5 aborts a keep-open merge when the marker write fails", async (t) => {
+  const { db, projectDir, target, planA } = makeTwoMergeFixture(t);
+  const branch = "autonomous/a";
+  const before = runGit(["rev-parse", target], projectDir).stdout.trim();
+  db.exec(`
+    CREATE TRIGGER reject_notes_update BEFORE UPDATE OF notes_extra ON pipeline_rows
+    BEGIN
+      SELECT RAISE(ABORT, 'marker write failed');
+    END
+  `);
+
+  await rejects(
+    step5SquashMerge(db, "X", projectDir, [branch], { [branch]: planA }, target,
+      { spawn: noPR, keepOpen: true }),
+    /marker write failed/,
+  );
+  equal(runGit(["rev-parse", target], projectDir).stdout.trim(), before);
+  equal(runGit(["show-ref", "--verify", "--quiet", "refs/heads/" + branch], projectDir).code, 0);
+});
 
 test("a --keep-open merge's plan survives a later ordinary merge of another branch", async (t) => {
   const { db, projectDir, target, plansDir, planA, planB } = makeTwoMergeFixture(t);
