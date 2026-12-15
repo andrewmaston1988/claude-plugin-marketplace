@@ -273,8 +273,9 @@ into Cursor.
    not deny. The `~/.cursor/cli-config.json` deny list still applies, and standing
    `permissions.allow` entries there are what the `run` preview prints before you
    confirm. A program Cursor refuses that never runs in an accepted call fails the
-   leaf with `shell-refused`, naming the programs and the entries to add; a refused
-   call the leaf retries successfully does not fail it. Swarm never passes `--force`.
+   leaf with `shell-refused`, naming the refused programs and pointing at the
+   effective deny rules; a refused call the leaf retries successfully does not
+   fail it. Swarm never passes `--force`.
 4. For the account-wide usage pool, copy the grok.com Cookie header that contains
    `cursor-csrf-token` and run `swarm cursor-usage --cookie '<value>'`. It is saved to
    `~/.swarm/cursor-cookie.txt`. Never paste credentials into chat.

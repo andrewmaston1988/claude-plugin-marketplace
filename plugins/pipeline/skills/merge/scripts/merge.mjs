@@ -89,6 +89,7 @@ class MergeAbort extends Error {
 // Delegated to merge-step5.mjs:step5SquashMerge.
 
 // ── Step 7 — Commit project ───────────────────────────────────────────────────
+// Delegated to project-commit.mjs:step7CommitProject.
 
 // ── Arg parsing ───────────────────────────────────────────────────────────────
 
@@ -125,6 +126,7 @@ export function parseArgs(argv) {
 }
 
 // ── Dirty-tree pre-check ─────────────────────────────────────────────────────
+// Delegated to project-commit.mjs:dirtyTreeVerdict.
 
 // ── Main orchestration ────────────────────────────────────────────────────────
 

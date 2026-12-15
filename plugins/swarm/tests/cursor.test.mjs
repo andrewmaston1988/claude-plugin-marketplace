@@ -283,6 +283,12 @@ test("the shell-refused message names each program, an example command and point
   match(error.message, /refused: "cargo build"/);
 });
 
+test("the shell-refused message uses the singular when one program was refused", () => {
+  const { error } = runner().classifyExit({ code: 0 }, { output: "x", shellRefused: [{ program: "cargo", command: "cargo build" }] },
+    { model: "composer-2.5" }, { stdout: read("refused", "stdout") });
+  match(error.message, /deny rules for this command\b/);
+});
+
 test("the refused example command is truncated to 120 characters", () => {
   const long = "cargo build " + "x".repeat(300);
   const { error } = runner().classifyExit({ code: 0 }, { output: "x", shellRefused: [{ program: "cargo", command: long }] },
