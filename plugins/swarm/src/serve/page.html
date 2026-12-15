@@ -1208,11 +1208,24 @@
   const cadenceOf = (tab) => (tab === "usage" ? tickCfg.usagePollMs : tickCfg.statsPollMs);
   const held = new Map(), tried = new Map();
   try { localStorage.removeItem("swarm.usage"); } catch { /* no storage */ }
+  function normalizeHeldData(path, data) {
+    if (path !== "/api/usage" || !data || typeof data !== "object") return data;
+    const providerName = (value) => (window.swarmLogos ? window.swarmLogos.providerKey(value) : value);
+    return {
+      ...data,
+      ...(Array.isArray(data.usages) && { usages: data.usages.map((u) => ({ ...u, provider: providerName(u.provider) })) }),
+      ...(data.errors && typeof data.errors === "object" && { errors: Object.fromEntries(Object.entries(data.errors).map(([provider, error]) => [providerName(provider), error])) }),
+    };
+  }
   function heldEntry(path) {
     if (!held.has(path)) {
       let e = null;
       try { e = JSON.parse(localStorage.getItem(`swarm.cache:${path}`)); } catch { /* no storage */ }
-      held.set(path, e && "data" in e ? { ...e, json: JSON.stringify(e.data) } : null);
+      if (e && "data" in e) {
+        const data = normalizeHeldData(path, e.data);
+        e = { ...e, data, json: JSON.stringify(data) };
+      } else e = null;
+      held.set(path, e);
     }
     return held.get(path);
   }
