@@ -42,7 +42,6 @@ const baseOpts = {
   continueOnFailedPrechecks: true,
 };
 
-// Step labels test MUST come first — see comment at top of file.
 test("wizard: step labels renumbered to /11 (no stale /10 strings emitted)", async () => {
   const ctx = freshPaths();
   const captured = [];

@@ -115,3 +115,83 @@ test("a push that fails twice prints the transport cause code", async () => {
     await close(server);
   }
 });
+
+test("a non-transient registration error is not retried", async () => {
+  const home = writeToken();
+  const dir = join(root(), "repo");
+  const repo = makeRepo(dir, { "sweep.json": JSON.stringify({ cwd: dir, tasks: [] }) + "\n" });
+  const server = await serve(async () => 0);
+  const previous = process.cwd();
+  process.chdir(dir);
+  const realFetch = globalThis.fetch;
+  let puts = 0;
+  const fetchImpl = (url, init) => {
+    if (init?.method === "PUT") {
+      puts += 1;
+      return Promise.reject(Object.assign(new Error("registration refused"), { cause: { code: "ERR_INVALID_ARG_TYPE" } }));
+    }
+    return realFetch(url, init);
+  };
+  const stderr = [];
+  try {
+    const { spawnImpl } = fakeSpawn();
+    const code = await forward("run", [join(repo, "sweep.json")], {
+      cfg: cfgFor(server.address().port),
+      env: { ...process.env, SWARM_HOME: home },
+      spawnImpl,
+      fetchImpl,
+      out: () => {},
+      err: (line) => stderr.push(line),
+      resolveManifestRef: (ref) => ({ path: ref, source: "path" }),
+      parseArgsFlag: () => undefined,
+    });
+    equal(code, 1);
+    equal(puts, 1);
+    match(stderr.join("\n"), /registration refused \(ERR_INVALID_ARG_TYPE\)/);
+  } finally {
+    process.chdir(previous);
+    await close(server);
+  }
+});
+
+test("a double registration failure keeps the first error reachable", async () => {
+  const home = writeToken();
+  const dir = join(root(), "repo");
+  const repo = makeRepo(dir, { "sweep.json": JSON.stringify({ cwd: dir, tasks: [] }) + "\n" });
+  const server = await serve(async () => 0);
+  const previous = process.cwd();
+  process.chdir(dir);
+  const realFetch = globalThis.fetch;
+  const first = Object.assign(new Error("fetch failed"), { cause: { code: "ECONNRESET" } });
+  const second = Object.assign(new Error("fetch failed"), { cause: { code: "UND_ERR_SOCKET" } });
+  let puts = 0;
+  const fetchImpl = (url, init) => {
+    if (init?.method === "PUT") {
+      puts += 1;
+      return Promise.reject(puts === 1 ? first : second);
+    }
+    return realFetch(url, init);
+  };
+  const stderr = [];
+  try {
+    const { spawnImpl } = fakeSpawn();
+    const code = await forward("run", [join(repo, "sweep.json")], {
+      cfg: cfgFor(server.address().port),
+      env: { ...process.env, SWARM_HOME: home },
+      spawnImpl,
+      fetchImpl,
+      out: () => {},
+      err: (line) => stderr.push(line),
+      resolveManifestRef: (ref) => ({ path: ref, source: "path" }),
+      parseArgsFlag: () => undefined,
+    });
+    equal(code, 1);
+    equal(puts, 2);
+    equal(second.firstError, first);
+    equal(second.cause?.code, "UND_ERR_SOCKET");
+    match(stderr.join("\n"), /UND_ERR_SOCKET/);
+  } finally {
+    process.chdir(previous);
+    await close(server);
+  }
+});

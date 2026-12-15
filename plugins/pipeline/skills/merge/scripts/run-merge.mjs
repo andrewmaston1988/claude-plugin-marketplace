@@ -28,7 +28,8 @@ import { fileURLToPath } from "node:url";
 import { queryRow } from "./pipeline-query.mjs";
 import { planTargetBranch } from "../../../src/plans/target-branch.mjs";
 import { resolvePlansDir, PLANS_DIR_KEYS } from "../../../src/plans-resolver.mjs";
-import { branchLocal, unresolvedPlaceholders } from "../../../src/worktree-paths.mjs";
+import { unresolvedPlaceholders } from "../../../src/worktree-paths.mjs";
+import { branchSlug } from "./plan-files.mjs";
 import { connectUnified, close, listEnabledProjects, projectGetByName } from "../../../src/db/index.mjs";
 import { resolveProjectFromPath } from "../../../src/project-from-path.mjs";
 import {
@@ -148,7 +149,7 @@ export function resolveTargetBranch(project, feature, projectDir, explicit, opts
 }
 
 export function featureOf(branch) {
-  return branchLocal(String(branch));
+  return branchSlug(String(branch));
 }
 
 // ── Pre-checks (Steps 2.4, 2.5) ───────────────────────────────────────────────

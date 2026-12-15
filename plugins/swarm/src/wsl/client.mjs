@@ -30,6 +30,14 @@ const RESULTS_LINE = /^(resultsDir:\s+)(.+)$/;
 const WATCH_LINE = /^(watch:\s+)node \S+ status (.+) --watch$/;
 const MANIFEST_CMDS = new Set(["run", "validate"]);
 const RUN_DIR_CMDS = new Set(["run", "ask", "prune", "wait"]);
+const TRANSIENT_TRANSPORT_CODES = new Set([
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "EPIPE",
+  "ETIMEDOUT",
+  "UND_ERR_SOCKET",
+  "UND_ERR_CONNECT_TIMEOUT",
+]);
 
 const delay = (ms) => new Promise((done) => setTimeout(done, ms));
 const serviceBase = (settings) => `http://127.0.0.1:${settings.port}/${PROTOCOL}`;
@@ -81,8 +89,14 @@ async function registerRepo(url, token, remote, fetchImpl) {
   };
   try {
     return await fetchImpl(url, init);
-  } catch {
-    return fetchImpl(url, init);
+  } catch (error) {
+    if (!TRANSIENT_TRANSPORT_CODES.has(error?.cause?.code)) throw error;
+    try {
+      return await fetchImpl(url, init);
+    } catch (retryError) {
+      retryError.firstError = error;
+      throw retryError;
+    }
   }
 }
 

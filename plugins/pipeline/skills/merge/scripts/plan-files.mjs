@@ -5,7 +5,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync, readdir
 import { join, basename, relative, dirname, isAbsolute, sep } from "node:path";
 import { runGit, gitAddWithRetry, gitCommitWithRetry } from "./rebase.mjs";
 import { rowGet, rowsList, rowUpdate } from "../../../src/db/index.mjs";
-import { branchLocal, featureWorktreePath } from "../../../src/worktree-paths.mjs";
+import { featureWorktreePath } from "../../../src/worktree-paths.mjs";
 
 // ── Path helpers ───────────────────────────────────────────────────────────────
 
@@ -14,8 +14,21 @@ import { branchLocal, featureWorktreePath } from "../../../src/worktree-paths.mj
 // archive the still-open plan of a row that is legitimately done.
 export const KEEP_OPEN_MARKER = "[keep-open]";
 
+// The pipeline creates only these session-branch namespaces. A branch outside
+// them (release/v2, wip/tooltips) is an operator branch whose whole name is the
+// feature, not a <type>/<feature> pair.
+const SESSION_BRANCH_PREFIXES = ["autonomous/", "interactive/"];
+
+export function sessionBranchFeature(branch) {
+  const s = String(branch ?? "");
+  for (const prefix of SESSION_BRANCH_PREFIXES) {
+    if (s.startsWith(prefix)) return s.slice(prefix.length);
+  }
+  return s;
+}
+
 export function branchSlug(branch) {
-  return branchLocal(branch);
+  return sessionBranchFeature(branch);
 }
 
 // Worktree the orchestrator created for the autonomous/<slug> branch. Internal
