@@ -6,13 +6,14 @@ import { basename, join, resolve } from "node:path";
 import { enginePath, runsKeyFor } from "./config.mjs";
 import { realRepoToplevel } from "./manifest-leaf-guard.mjs";
 import { inLeafOrAutonomous, projectRunsHoldingWorktrees } from "./prune-nudge.mjs";
-import { blockers, checkoutBase, discoveredLanes, plan, runForPrune } from "./prune.mjs";
+import { blockers, checkoutBase, discoveredLanes, isHeldBack, plan, runForPrune } from "./prune.mjs";
 import { absorbed, defaultBranchName } from "./landed.mjs";
 import { portInProgress } from "./port-complete.mjs";
 import { appendTaken, readTaken, refreshTaken, takenKey } from "./taken.mjs";
 import { runLiveness } from "./runlog.mjs";
 import { listTreeRecords } from "./worktree.mjs";
 import { normalizeForCompare } from "./roots.mjs";
+import { readWslRecord } from "./wsl-record.mjs";
 
 const CLI = enginePath();
 
@@ -134,8 +135,27 @@ export function candidateRuns({ home, toplevel, sessionId, touched = [], cfg, fs
     .sort((a, b) => runFinishedAt(b, fs) - runFinishedAt(a, fs));
 }
 
+// A WSL run's results dir carries wsl.json, and its tree record names the service's Linux
+// snapshot repo: on Windows prune cannot measure that lane, so `unlanded` (and `dirty`) are
+// Infinity. Such a run is admitted only when this session named one of its lane branches
+// and every blocker is that unmeasurable-unlanded row — no uncommitted work, nothing held back.
+function wslRunAdmissible(rows, touched) {
+  const blocked = blockers(rows);
+  if (!blocked.length) return false;
+  if (!blocked.every((row) =>
+    !Number.isFinite(row.unlanded)
+    && (row.dirty === 0 || !Number.isFinite(row.dirty))
+    && !isHeldBack(row))) return false;
+  return rows.some((row) => row.branch && touched.includes(row.branch));
+}
+
+function carriesWslRecord(dir) {
+  try { return readWslRecord(dir) !== null; } catch { return false; }
+}
+
 // Those runs measured with `plan()` against the porting checkout's HEAD. Silent unless a
-// run is wholly provable. `dirs`, `taken` and `buildRun` are the caller's seams: the hook
+// run is wholly provable, or is a WSL run this session touched whose blockers are only
+// unmeasurable lanes. `dirs`, `taken` and `buildRun` are the caller's seams: the hook
 // reads the log and builds each run once and shares all three with the record pass.
 export function portedRuns({ home, toplevel, sessionId, base, branch, portingTree, touched = [], cfg, git, fs, spawnSync, budgetMs = 20_000, dirs, taken, buildRun }) {
   if (!Array.isArray(dirs)) throw new TypeError("portedRuns requires the candidate run dirs");
@@ -150,13 +170,18 @@ export function portedRuns({ home, toplevel, sessionId, base, branch, portingTre
     if (Date.now() - startedMs > budgetMs) break;
     const built = buildRun(dir);
     if (built.error) continue;
+    // A WSL run must measure every lane to prove its blockers are only unmeasurable rows.
+    const wslDir = carriesWslRecord(dir);
     const planned = plan(built.run, git, fs, {
-      cfg, extraBases: [base], measureBytes: false, stopAtBlocker: true, deadline: startedMs + budgetMs, taken,
+      cfg, extraBases: [base], measureBytes: false, stopAtBlocker: !wslDir, deadline: startedMs + budgetMs, taken,
     });
     // A stopped plan proves nothing; the run is measured again on the next port verb.
     if (planned.stopped) continue;
     const rows = planned.rows;
-    if (!rows.length || blockers(rows).length) continue;
+    if (!rows.length) continue;
+    const blocked = blockers(rows).length > 0;
+    const wsl = blocked && wslDir && wslRunAdmissible(rows, touched);
+    if (blocked && !wsl) continue;
     out.push({
       dir,
       name: basename(dir),
@@ -165,6 +190,7 @@ export function portedRuns({ home, toplevel, sessionId, base, branch, portingTre
       branch,
       portingTree,
       tasks: Array.isArray(built.summary?.tasks) ? built.summary.tasks : [],
+      ...(wsl && { wsl: true }),
     });
   }
   return out;
@@ -172,13 +198,18 @@ export function portedRuns({ home, toplevel, sessionId, base, branch, portingTre
 
 // One line per run: what has landed, where, and the command that frees it from the
 // checkout whose HEAD proves it. An unfinished task is named, never a reason to hide it.
-export function portReason({ dir, name, rows, base, branch, portingTree, tasks }) {
+export function portReason({ dir, name, rows, base, branch, portingTree, tasks, wsl = false }) {
   const n = rows.length;
   const unfinished = tasks.filter((task) => task?.state !== "ok").length;
   const resume = unfinished
     ? ` (${unfinished} task${unfinished === 1 ? "" : "s"} did not finish ok — pruning ends their resume)`
     : "";
-  return `swarm run \`${name}\` is ported — all ${n} branch${n === 1 ? "" : "es"} landed in \`${branch}\`@\`${String(base).slice(0, 7)}\`, trees clean. Prune it now, while git can still prove it: \`cd "${portingTree}" && node ${CLI} prune ${dir}\`${resume}`;
+  const prune = `\`cd "${portingTree}" && node ${CLI} prune ${dir}\``;
+  const at = `\`${branch}\`@\`${String(base).slice(0, 7)}\``;
+  if (wsl) {
+    return `swarm run \`${name}\` is ported — its ${n} branch${n === 1 ? "" : "es"} were taken by this session into ${at}; prune cannot prove a WSL lane from Windows. Confirm each lane's change is in \`${branch}\`, then prune with: ${prune}${resume}`;
+  }
+  return `swarm run \`${name}\` is ported — all ${n} branch${n === 1 ? "" : "es"} landed in ${at}, trees clean. Prune it now, while git can still prove it: ${prune}${resume}`;
 }
 
 // The payload gate, shared by the hook's early exit and the measure path so the two
