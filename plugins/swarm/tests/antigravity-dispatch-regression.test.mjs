@@ -15,6 +15,7 @@ import { treeDirFor } from "../src/worktree.mjs";
 import { runTask } from "../src/scheduler/run-task.mjs";
 import { runPlan } from "../src/scheduler.mjs";
 import { readRunLog } from "../src/runlog.mjs";
+import { readResult } from "../src/results.mjs";
 import { fakeSpawnFactory, makeIo } from "./helpers/fake-io.mjs";
 import { fakeWorktree, usageEnv, codexReading } from "./helpers/scheduler-fixtures.mjs";
 
@@ -119,7 +120,7 @@ test("returns leaf binds --json-schema <path> including strict nullable schemas 
     });
     const io = makeIo(spawn, { worktree: fakeWorktree([]) });
     await runPlan({ cwd: root, resultsDir: run, concurrency: 1, goal: "", tasks: [task] }, cfg, io, { providerRegistry, runnerRegistry });
-    const result = JSON.parse(readFileSync(join(run, "results", "leaf.json"), "utf8"));
+    const result = readResult(run, "leaf");
     equal(result.ok, true, result.output);
     // dropNullOptionals strips the strict-mode null for the optional `note` field.
     deepEqual(JSON.parse(result.output), { name: "apple" });

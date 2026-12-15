@@ -13,6 +13,7 @@ import { buildDispatch, createDispatchRegistry } from "../src/dispatch.mjs";
 import { treeDirFor } from "../src/worktree.mjs";
 import { runTask } from "../src/scheduler/run-task.mjs";
 import { runPlan } from "../src/scheduler.mjs";
+import { readResult } from "../src/results.mjs";
 import { fakeSpawnFactory, makeIo } from "./helpers/fake-io.mjs";
 import { fakeWorktree } from "./helpers/scheduler-fixtures.mjs";
 import { existsSync } from "node:fs";
@@ -81,7 +82,7 @@ test("Cursor schema retry resumes the same session and workspace with the schema
     const spawn = fakeSpawnFactory((_call, index) => ({ output: index === 0 ? fixture("print", "stdout") : corrected }));
     const io = makeIo(spawn, { worktree: fakeWorktree([]) });
     await runPlan({ cwd: root, resultsDir: run, concurrency: 1, goal: "", tasks: [task] }, cfg, io, { providerRegistry, runnerRegistry });
-    const result = JSON.parse(readFileSync(join(run, "results", "leaf.json"), "utf8"));
+    const result = readResult(run, "leaf");
     equal(result.ok, true, result.output);
     equal(result.output, '"OK"');
     equal(spawn.calls.length, 2);
