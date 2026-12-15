@@ -42,9 +42,8 @@ test("run: a composed manifest's statically sized child leaves carry inputBytes 
   }
 });
 
-// Replaces the hand-stamped scheduler test: only the real confirmed run proves
-// cmd-run's stamping is what feeds the ratio corpus. A top-level leaf and a
-// composed child leaf must both land a summary row, and both must teach a ratio.
+// Only a real confirmed run proves the run command's stamping feeds the ratio corpus,
+// for both a top-level leaf and a composed child-plan leaf.
 test("run: a confirmed composed run's summary rows carry inputBytes and contribute ratio samples", async () => {
   const dir = tmp();
   try {
