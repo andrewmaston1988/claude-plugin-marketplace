@@ -7,7 +7,7 @@
 // normaliser accepts the values swarm already persisted before the rename.
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
-import { equal, ok } from "node:assert/strict";
+import { deepEqual, equal, ok } from "node:assert/strict";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -87,6 +87,39 @@ test("N3 legacy and current graded rows form one Claude cost domain", async () =
   equal(find("claude-sonnet-5").mult, 1, "the legacy base prices its own domain");
   equal(find("claude-opus-5").mult, 2.5, "a current row divides by the legacy base");
   equal(find("claude-haiku-4-5").mult, 0.5);
+});
+
+test("N5 a held usage reading paints the Claude provider by its product name", async () => {
+  const { loadPage, listData, listRow } = await import("./helpers/page-harness.mjs");
+  const storage = new Map(Object.entries({
+    "swarm.cache:/api/usage": JSON.stringify({
+      data: {
+        usages: [{ provider: "anthropic", state: "ok", provenance: "live", limits: [] }],
+        errors: { anthropic: "expired" },
+      },
+      at: 1_000_000_000,
+    }),
+  }));
+  const payloads = [];
+  const P = loadPage({
+    logos: true,
+    storage: {
+      getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => { storage.set(k, String(v)); },
+      removeItem: (k) => { storage.delete(k); },
+    },
+    clock: () => 1_000_000_000,
+    perfViews: { usageScreen: (data) => { payloads.push(data); return "<div class=\"stub\"></div>"; } },
+  });
+  await P.flush();
+  P.respondList(listData(listRow()));
+  await P.flush();
+  P.location.hash = "#/usage";
+  P.fireHashchange();
+  await P.flush();
+  equal(payloads.length, 1, "the held reading paints before revalidation");
+  equal(payloads[0].usages[0].provider, "claude", "the held usage record names the product");
+  deepEqual(Object.keys(payloads[0].errors), ["claude"], "the held error key names the product");
 });
 
 // Every `anthropic` that survives must be on this list, with its reason. A line

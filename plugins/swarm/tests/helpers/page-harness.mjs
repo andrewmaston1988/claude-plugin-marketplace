@@ -254,6 +254,7 @@ export function loadPage(opts = {}) {
   // Date.now under the test's control, for cadence tests; `new Date()` stays real.
   if (opts.clock) context.Date = class extends Date { static now() { return opts.clock(); } };
   vm.createContext(context);
+  if (opts.logos) vm.runInContext(LOGOS_JS, context, { filename: "logos.js" });
   for (const script of scripts) vm.runInContext(script, context, { filename: "page.html" });
 
   // One macrotask turn drains every microtask chain (loadScript boot, fetch
