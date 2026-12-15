@@ -36,7 +36,7 @@ queued → dev → review → merge → done
 | `branch` | Git branch name (`—` placeholder until one is declared) |
 | `pr_title` | PR title for GitHub PR; set at queue time from the `--title` flag, else the plan's `*Title:*` annotation |
 | `qa_pass` | Test result: true, false, or null (untested) |
-| `notes_extra` | Operator notes |
+| `notes_extra` | Operator notes and markers such as `[merge-ready-fired]` and `[keep-open]` |
 | `rebase_required` | Flag if branch needs rebase before merge |
 | `depends_on` | Comma-separated prerequisite feature slugs; the row holds until all are `done` (soft list gate). A slug may be cross-project as `project:feature` (resolved against that project's row). |
 | `waits_on` | Single prerequisite feature slug; the row holds until it is `done` AND its branch is an ancestor of `target_branch` (strict chain gate) |
@@ -358,6 +358,8 @@ If `pr_title` is empty (old rows), the feature slug is used as the subject — i
 ### on_merge_ready hook
 
 Fires once per row when it reaches `stage=merge` — unconditionally, whether or not `autoMerge` is set (a `[merge-ready-fired]` marker in `notes_extra` stops a second firing). The hook decides what to do: push the branch, open a GitHub PR, post a Slack ping. `autoMerge` gates only the orchestrator's own merge *session*, not this hook.
+
+A `/merge --keep-open` writes `[keep-open]` to `notes_extra` before merging. The orphan sweep never archives a done row's plan while the row carries this token.
 
 ```json
 { "hooks": { "on_merge_ready": "/abs/path/to/hook.mjs" } }
