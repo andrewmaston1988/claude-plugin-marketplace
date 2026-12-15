@@ -8,7 +8,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import { getConfig, swarmHome, enginePath } from "./config.mjs";
 import { costOfFor } from "./run-cost.mjs";
 import { runPlan, makeDefaultIo } from "./scheduler.mjs";
-import { loadCorpus, estimateRun } from "./estimate.mjs";
+import { loadCorpus, estimateRun, inputBytesOf } from "./estimate.mjs";
 import { formatClosing, readResult, writeDigestMd, readHeartbeat } from "./results.mjs";
 import { runLiveness } from "./runlog.mjs";
 import { claimEngine, lockRefusal } from "./engine-lock.mjs";
@@ -100,6 +100,13 @@ export async function cmdRun(rest, { parseArgsFlag, resolveManifestRef, usageHea
     return 1;
   }
 
+  // Size each leaf once at plan time: estimateRun prices from the stamp and the
+  // scheduler writes it on the summary row, so the ratio corpus learns from the
+  // same figure the operator consented to.
+  for (const t of plan.tasks) {
+    const bytes = inputBytesOf(t);
+    if (bytes > 0) t.inputBytes = bytes;
+  }
   plan.estimate = estimateRun(plan.tasks, plan.digest, loadCorpus(join(swarmHome(), "runs")));
 
   // Ground truth, up front: a session that has to reconstruct the run directory
