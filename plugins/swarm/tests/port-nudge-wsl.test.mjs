@@ -205,6 +205,23 @@ test("row 6: a mirrored WSL run resolves its distro-path lanes from the records"
   } finally { f.cleanup(); }
 });
 
+test("row 8: a two-lane WSL run counts only the lane branches this session named", () => {
+  const f = portFixture();
+  const port = f.porting();
+  try {
+    const one = f.leaf("run-1", "one");
+    const two = f.leaf("run-1", "two");
+    wslRun(f, "run-1", [one, two]);
+    touch(f, one.branch);
+
+    const out = fire(f, port, `git cherry-pick ${one.sha}`);
+    notEqual(out, "", "a WSL run with one named lane must be nudged");
+    const context = JSON.parse(out).hookSpecificOutput.additionalContext;
+    ok(context.includes("its 1 branch was named by this session"), `only one branch was named: ${context}`);
+    ok(!context.includes("its 2 branches"), `the unnamed lane must not be counted: ${context}`);
+  } finally { f.cleanup(); }
+});
+
 test("row 5: the WSL branch requires wsl.json; a Linux-repo run without it stays silent", () => {
   const f = portFixture();
   const port = f.porting();
