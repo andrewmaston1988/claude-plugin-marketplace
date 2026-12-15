@@ -106,6 +106,26 @@ test("a token-protected page emits brand URLs carrying the token, and each one s
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
+test("token-bearing brand assets are private, no-store; untokened ones stay publicly cacheable", async () => {
+  const { home } = seedHome();
+  try {
+    await withServer({ home, cfg: cfg({ token: "s3cret" }) }, async ({ port }) => {
+      for (const p of ["/swarm-32.png?t=s3cret", "/favicon.svg?t=s3cret", "/icon-192.png?t=s3cret", "/icon-maskable-192.png?t=s3cret"]) {
+        const got = await getBinary(port, p);
+        assert.equal(got.status, 200, `${p} status`);
+        assert.equal(got.headers["cache-control"], "private, no-store", `${p} carries a token in its URI and must not enter a shared cache`);
+      }
+    });
+    await withServer({ home }, async ({ port }) => {
+      for (const p of ["/swarm-32.png", "/favicon.svg", "/icon-192.png"]) {
+        const got = await getBinary(port, p);
+        assert.equal(got.status, 200, `${p} status`);
+        assert.equal(got.headers["cache-control"], "public, max-age=86400", `${p} keeps the public caching an untokened asset had`);
+      }
+    });
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
 test("/swarm-32.png serves the display-sized mark the sidebar and header wear", async () => {
   const { home } = seedHome();
   try {
