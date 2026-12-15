@@ -8,11 +8,12 @@ import "../../../tests/helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { ok, equal, deepEqual } from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, realpathSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { step2VerifyDone, isExternalPath, branchPlanPath, step3UpdateStatus, step6MovePlans } from "./plan-files.mjs";
 import * as planFiles from "./plan-files.mjs";
 import { runGit } from "./rebase.mjs";
+import { loadPipelineConfig } from "../../../src/pipeline-config.mjs";
 
 test("step2 reads the plan in the registered project's feature worktree", async (t) => {
   const tmp = mkdtempSync(join(tmpdir(), "merge-plan-files-"));
@@ -162,6 +163,64 @@ test("step2 reads the nested branch copy of an in-repo plan", async (t) => {
   const blockers = await step2VerifyDone(null, { "autonomous/feat": mainCopy }, projectRoot, "proj");
 
   ok(blockers.some(b => b.includes("plan has (needs testing) items")));
+});
+
+// ── Config changes mid-run ────────────────────────────────────────────────────
+// merge.mjs loads the config once at start and hands that snapshot to each step.
+// A reload inside plan lookup would resolve a different worktree than step 0a.
+
+function writeDiskWorktreeBase(t, template) {
+  const configDir = join(homedir(), ".pipeline");
+  const configFile = join(configDir, "config.json");
+  mkdirSync(configDir, { recursive: true });
+  writeFileSync(configFile, JSON.stringify({ worktree_base: template }));
+  t.after(() => rmSync(configFile, { force: true }));
+}
+
+function makeConfigChangeFixture(t) {
+  const { tmp, projectRoot, mainCopy } = makeFixture(t);
+  const startTemplate = join(tmp, "start-wt", "{project}", "{feature}");
+  const laterTemplate = join(tmp, "later-wt", "{project}", "{feature}");
+  writeDiskWorktreeBase(t, startTemplate);
+  const startConfig = loadPipelineConfig();
+  writeDiskWorktreeBase(t, laterTemplate);
+  const startWt = join(tmp, "start-wt", "proj", "feat");
+  const laterWt = join(tmp, "later-wt", "proj", "feat");
+  return { tmp, projectRoot, mainCopy, startConfig, startWt, laterWt };
+}
+
+test("step2 uses the worktree base resolved at merge start when the config changes mid-run", async (t) => {
+  const { projectRoot, mainCopy, startConfig, startWt, laterWt } = makeConfigChangeFixture(t);
+  const startCopy = join(startWt, "repos", "X", "plans", "feat.md");
+  const laterCopy = join(laterWt, "repos", "X", "plans", "feat.md");
+  mkdirSync(dirname(startCopy), { recursive: true });
+  writeFileSync(startCopy, "# Plan: feat\n\n- Run it (needs testing)\n");
+  mkdirSync(dirname(laterCopy), { recursive: true });
+  writeFileSync(laterCopy, "# Plan: feat\n\n## Current Status\n\ndone\n");
+
+  const blockers = await step2VerifyDone(null, { "autonomous/feat": mainCopy }, projectRoot, "proj", {
+    _config: startConfig,
+  });
+
+  ok(blockers.some(b => b.includes("plan has (needs testing) items")),
+    `expected the start-of-run worktree plan to block; got ${JSON.stringify(blockers)}`);
+});
+
+test("step3 uses the worktree base resolved at merge start when the config changes mid-run", async (t) => {
+  const { projectRoot, mainCopy, startConfig, startWt, laterWt } = makeConfigChangeFixture(t);
+  initWorktreeRepo(t, startWt);
+  initWorktreeRepo(t, laterWt);
+  const startCopy = join(startWt, "repos", "X", "plans", "feat.md");
+  const laterCopy = join(laterWt, "repos", "X", "plans", "feat.md");
+  const laterBefore = readFileSync(laterCopy, "utf8");
+
+  await step3UpdateStatus({ "autonomous/feat": mainCopy }, projectRoot, "proj", {
+    mergeDate: "2026-11-30", _config: startConfig,
+  });
+
+  ok(readFileSync(startCopy, "utf8").includes("✓ Merged 2026-11-30"), "the start-of-run worktree plan is updated");
+  equal(readFileSync(laterCopy, "utf8"), laterBefore, "the worktree from the changed config is left untouched");
+  equal(runGit(["log", "-1", "--format=%s"], laterWt).stdout.trim(), "fixture");
 });
 
 // ── Step 6 — --keep-open ──────────────────────────────────────────────────────
