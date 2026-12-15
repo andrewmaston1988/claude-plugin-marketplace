@@ -32,7 +32,7 @@ import { unresolvedPlaceholders } from "../../../src/worktree-paths.mjs";
 import { connectUnified, close, listEnabledProjects, projectGetByName } from "../../../src/db/index.mjs";
 import { resolveProjectFromPath } from "../../../src/project-from-path.mjs";
 import {
-  gitQuery as git, parseRemoteHead, staleDefaultRefusal,
+  gitQuery as git, parseRemoteHead, staleDefaultRefusal, unconfirmedDefaultRefusal,
 } from "./rebase.mjs";
 
 // merge.mjs is our sibling in the PLUGIN tree. Deriving it from projectDir would
@@ -127,15 +127,18 @@ export function resolveTarget(project, feature, projectDir, explicit, opts = {})
     return { branch: planBranch, tier: "plan" };
   }
 
-  // Confirm the default with the remote: a local origin/HEAD can be stale (it named
-  // `main` while the remote's default was `master`). `ls-remote --symref` asks origin
-  // directly, with no gh dependency, and the remote's answer wins on disagreement.
+  // Confirm the default with the remote (`ls-remote --symref`, no gh dependency): a
+  // local origin/HEAD can be stale, and the remote's answer wins on disagreement.
   const runGit = opts.git ?? git;
   const remote = parseRemoteHead(runGit(["ls-remote", "--symref", "origin", "HEAD"], projectDir));
   if (remote) return { branch: remote, tier: "default" };
   // Only a local ref and no remote answer: it may be the stale value this guards against.
   const localRef = runGit(["symbolic-ref", "refs/remotes/origin/HEAD"], projectDir);
   if (localRef) return { branch: null, tier: "default", error: staleDefaultRefusal(localRef.split("/").pop()) };
+  // An origin that gave no answer has no confirmed default; fall back only when none exists.
+  if (runGit(["remote"], projectDir).split(/\r?\n/).includes("origin")) {
+    return { branch: null, tier: "default", error: unconfirmedDefaultRefusal() };
+  }
   return { branch: runGit(["config", "init.defaultBranch"], projectDir) || "main", tier: "default" };
 }
 

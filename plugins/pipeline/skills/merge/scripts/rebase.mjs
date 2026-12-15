@@ -119,6 +119,15 @@ export function staleDefaultRefusal(branch) {
     `Run \`git remote set-head origin --auto\`, or pass --target-branch. Nothing was merged.`;
 }
 
+// An origin remote exists but gave no answer and no origin/HEAD remains to fall back
+// on. init.defaultBranch would be a guess: origin's default may be another branch, and
+// a local tracking ref of the guessed name would pass the existence check.
+export function unconfirmedDefaultRefusal() {
+  return `REFUSED: cannot reach origin to confirm the default branch, and no ` +
+    `refs/remotes/origin/HEAD is set. Name the branch explicitly with ` +
+    `--target-branch, or run \`git remote set-head origin --auto\`. Nothing was merged.`;
+}
+
 // ── Driver git queries ─────────────────────────────────────────────────────────
 
 // Bound the remote-default probe: a slow or unreachable origin must not stall the
