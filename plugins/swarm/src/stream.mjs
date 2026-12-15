@@ -179,6 +179,9 @@ export function createCodexStreamParser({ emit: emitCallback, onEvent, onSession
   let realModel;
   let usage = emptyTokens();
   let error;
+  // Codex reports a retried request as a plain `error` event and then completes
+  // the turn. Held here until end(): a reconnect that recovered is not a failure.
+  let pendingError;
   // Codex reports no turn count of its own, and the scheduler declines to resume
   // a session whose prior attempt completed no turn — so the count has to come
   // from here. A turn is counted on its first CONTENT (an item, text or usage),
@@ -285,6 +288,13 @@ export function createCodexStreamParser({ emit: emitCallback, onEvent, onSession
     }
 
     if (type === "turn.failed" || type === "response.failed" || type === "error" || event.error) {
+      // A `type: "error"` record is Codex's reconnect notice, not a verdict on the
+      // turn: hold it, and let end() fail the leaf only if nothing terminal follows.
+      // Emitting a canonical error here would latch the first one for the process.
+      if (type === "error") {
+        pendingError = errorFrom(event);
+        return;
+      }
       error = errorFrom(event);
       finish({ error });
     }
@@ -305,7 +315,11 @@ export function createCodexStreamParser({ emit: emitCallback, onEvent, onSession
       if (buf) handleLine(buf);
       buf = "";
       ended = true;
-      if (!terminal) finish({ error: { code: "missing_terminal", message: "Codex stream ended without a terminal event" } });
+      if (!terminal) {
+        finish({
+          error: pendingError ?? { code: "missing_terminal", message: "Codex stream ended without a terminal event" },
+        });
+      }
       return this;
     },
     events() {

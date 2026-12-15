@@ -223,6 +223,14 @@ export function createLaunch(ctx) {
       const stampProvider = resultIdentity.provider ?? ctx.resolvedIdentity(task).provider;
       const stampsReal = ctx.providerRegistry.get(stampProvider)?.stampsRealModel === true;
       const stamped = r.realModel && stampsReal && r.realModel !== task.model;
+      // A retried leaf keeps the time it already ran: the retry/park/fallback
+      // returns below never reach ctx.record, and ctx.record REPLACES the map, so
+      // the running total is banked here — before the result is written.
+      const elapsedMs = (ctx.durations.get(task.id) ?? 0) + (r.durationMs ?? 0);
+      ctx.durations.set(task.id, elapsedMs);
+      // Every attempt's turns are requests the meter charged, a retried or parked
+      // one included; the result carries the same summed count.
+      if (r.numTurns != null) ctx.turnsMap.set(task.id, (ctx.turnsMap.get(task.id) ?? 0) + r.numTurns);
       const result = {
         id: task.id,
         model: stamped ? r.realModel : task.model,
@@ -230,7 +238,7 @@ export function createLaunch(ctx) {
         ...(stamped && { modelAlias: task.model }),
         ok: r.ok,
         exit: r.exit,
-        durationMs: r.durationMs,
+        durationMs: elapsedMs,
         prompt, // the exact string sent — with the snapshot, the leaf's full intent
         output: r.errorCode === "schema_error"
           ? `structured output rejected by the runner after its retries (schema_error)\n${r.output}`
@@ -241,7 +249,7 @@ export function createLaunch(ctx) {
       };
       if (tokenTotal(r.tokens) > 0) result.tokens = r.tokens;
       if (r.costUsd != null) result.costUsd = r.costUsd;
-      if (r.numTurns != null) result.numTurns = r.numTurns;
+      if (r.numTurns != null) result.numTurns = ctx.turnsMap.get(task.id);
       // interrogation fields: `swarm ask` resumes this session in this cwd;
       // originalCwd (pre worktree redirect) is the governance identity
       if (r.sessionId) result.sessionId = r.sessionId;
@@ -338,13 +346,10 @@ export function createLaunch(ctx) {
       if (keepPriorOnQuota({ prior, st, force: ctx.cold(task.id) })) {
         appendRunLog(plan.resultsDir, { ts: new Date().toISOString(), event: "kept-ok-on-quota", id: task.id, state: st });
         if (task.isDigest) ctx.digestPath = writeDigestMd(plan.resultsDir, prior.output);
-        ctx.record(task, "ok", r.durationMs, r.tokens);
+        ctx.record(task, "ok", elapsedMs, r.tokens);
         return task.id;
       }
       writeTaskResult(plan.resultsDir, task, result);
-
-      // Every attempt's turns are requests the meter charged, a retried or parked one included.
-      if (r.numTurns != null) ctx.turnsMap.set(task.id, (ctx.turnsMap.get(task.id) ?? 0) + r.numTurns);
 
       // D4/D5: land the valve's kill as a park, not a retry — it never
       // touches attempts, so it can never exhaust a leaf's retry budget.
@@ -448,7 +453,7 @@ export function createLaunch(ctx) {
         else ctx.digestFailed = true;
       }
 
-      ctx.record(task, st, r.durationMs, r.tokens, r.errorCode === UNCOMMITTED_WORK ? uncommittedNote(r.uncommitted) : undefined);
+      ctx.record(task, st, elapsedMs, r.tokens, r.errorCode === UNCOMMITTED_WORK ? uncommittedNote(r.uncommitted) : undefined);
 
       // Projection warn: this leaf is terminal (retry/fallback paths returned
       // above). Track spend, project over the worst-case remainder, warn once.
