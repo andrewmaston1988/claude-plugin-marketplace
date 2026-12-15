@@ -1,5 +1,4 @@
 import { mkdirSync, writeFileSync, readFileSync, existsSync, statSync } from "node:fs";
-import { isDeepStrictEqual } from "node:util";
 import { join, basename, resolve } from "node:path";
 import { tokenTotal } from "./stream.mjs";
 import { inferStoredIdentity } from "./contracts.mjs";
@@ -90,13 +89,13 @@ export function normalizeStoredIdentity(record) {
 
 function withoutDuplicateOutput(obj) {
   if (!obj || typeof obj !== "object" || typeof obj.output !== "string" || obj.outputJson === undefined) return obj;
-  let parsed;
+  let serialized;
   try {
-    parsed = JSON.parse(obj.output);
+    serialized = JSON.stringify(obj.outputJson);
   } catch {
     return obj;
   }
-  if (!isDeepStrictEqual(parsed, obj.outputJson)) return obj;
+  if (obj.output !== serialized) return obj;
   const { output: _output, ...rest } = obj;
   return rest;
 }

@@ -9,7 +9,11 @@ hit quota or left worktrees behind.
 <resultsDir>/                # RESULTS ONLY — default ~/.swarm/runs/<encoded-repo-toplevel>/<stem>-<n>/,
                              # outside the repo; a run's leaf trees live under `treeRoot` instead
   manifest.json              # the effective plan at dispatch (args substituted) — runs record their own intent
-  results/<id>.json          # { id, model, ok, exit, durationMs, tokens?, costUsd?, numTurns?, sessionId?, prompt?, cwd, allowedTools, output, outputJson?, citations?, worktree? }
+  results/<id>.json          # { id, model, ok, exit, durationMs, tokens?, costUsd?, numTurns?, sessionId?, prompt?, cwd, allowedTools, output?, outputJson?, citations?, worktree? }
+                             # a structured leaf stores its answer once in outputJson; output is omitted
+                             # when it would be byte-identical to JSON.stringify(outputJson), and readResult
+                             # rebuilds it from outputJson. A pretty-printed or prose-wrapped answer keeps
+                             # its own output.
   results/<id>.log           # the leaf's stream minus per-token thinking_tokens progress events and inline image
                              # bytes — tail one leaf's tool calls live
   digest.md                  # when a digest block is present — read this, not the raw results
