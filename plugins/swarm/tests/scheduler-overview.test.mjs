@@ -208,6 +208,10 @@ test("classifyFailure matrix", () => {
   equal(classifyFailure({ timedOut: false, output: "You hit a rate limit" }), "rate-limited");
   equal(classifyFailure({ timedOut: false, output: "too many requests" }), "rate-limited");
   equal(classifyFailure({ timedOut: false, output: "segfault" }), "failed");
+  // A source line number is not an HTTP status: `\b` matched the `:429:` in a
+  // lint diagnostic and retried a leaf that would fail identically every time.
+  equal(classifyFailure({ timedOut: false, output: "tests/test_tv_title_cache.py:429: trailing whitespace" }), "failed");
+  equal(classifyFailure({ timedOut: false, output: "Request rejected (429)" }), "rate-limited");
   // quota outranks rate-limit: exhaustion is temporal, not transient
   equal(classifyFailure({ timedOut: false, output: "Claude AI usage limit reached|1751210400" }), "quota");
   equal(classifyFailure({ timedOut: false, output: "You've hit your limit; rate limit? no — resets at 3pm" }), "quota");
@@ -286,6 +290,29 @@ test("retry: rate-limited leaf retries with backoff and succeeds; dependents unh
     ok(io.snapshots.some((s) => s.includes("↻ retry")), "retrying visible in roster");
     const logLines = readFileSync(join(p.resultsDir, "run.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
     ok(logLines.some((l) => l.id === "flaky" && l.state === "retrying"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("retry: a retried leaf's durationMs sums every attempt", async () => {
+  const dir = tmp();
+  try {
+    let clock = 0;
+    let attempts = 0;
+    // Each attempt's time is spent before its child exits: 40s rate-limited, then 0.5s ok.
+    const spawn = fakeSpawnFactory(() => {
+      attempts += 1;
+      clock += attempts === 1 ? 40_000 : 500;
+      return attempts === 1 ? { exit: 1, output: "429 rate limit" } : { output: "recovered" };
+    });
+    const io = makeIo(spawn, { now: () => clock });
+    const p = plan(dir, [task("flaky")]);
+    await runPlan(p, { ...CFG, retry: { rateLimited: 2, backoffMs: 5 } }, io);
+    equal(readResult(p.resultsDir, "flaky").durationMs, 40_500);
+    const logLines = readFileSync(join(p.resultsDir, "run.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    const okLine = logLines.find((l) => l.id === "flaky" && l.state === "ok");
+    equal(okLine?.durationMs, 40_500);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -310,6 +310,29 @@ test("Codex parser normalizes JSONL text, usage, and terminal failure", () => {
   match(String(classified.error.code), /missing_terminal/);
 });
 
+// A reconnect notice is not the turn's verdict: Codex reports
+// `{"type":"error"}` while it retries a request, then completes the turn. The
+// parser must hold that error until the stream ends — never seal itself on it.
+test("Codex parser: a reconnect error does not seal the stream", () => {
+  const events = [];
+  const parser = createCodexStreamParser({ emit: (event) => events.push(event) });
+  parser.feed('{"type":"error","message":"Reconnecting... 2/5 (request timed out)"}\n');
+  parser.feed('{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":2}}\n');
+  parser.end();
+  const result = parser.result();
+  ok(!("error" in result), `a reconnect that recovered still failed the leaf: ${JSON.stringify(result.error)}`);
+  equal(result.terminal, true);
+  const terminals = events.filter((event) => event.terminal === true);
+  equal(terminals.length, 1);
+  equal(terminals[0].type, "completed");
+
+  // Never recovered: the held error is what the leaf failed with.
+  const orphan = createCodexStreamParser();
+  orphan.feed('{"type":"error","message":"Reconnecting... 5/5 (request timed out)"}\n');
+  orphan.end();
+  equal(orphan.result().error, "Reconnecting... 5/5 (request timed out)");
+});
+
 test("Codex parser output is the final agent message, never reasoning or interim items", () => {
   const parser = createCodexStreamParser();
   parser.feed([
