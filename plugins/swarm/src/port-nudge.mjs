@@ -153,6 +153,26 @@ function carriesWslRecord(dir) {
   try { return readWslRecord(dir) !== null; } catch { return false; }
 }
 
+// A mirrored WSL run keeps its distro paths, which no requester can stat, so discovery
+// sees every lane as an orphan. Its records still name each lane's branch and repo.
+function recordedWslRows(dir, built, fs, existing) {
+  const seen = new Set(existing
+    .filter((row) => row.branch && row.repo)
+    .map((row) => `${normalizeForCompare(row.repo)}\n${row.branch}`));
+  const rows = [];
+  const add = (rec) => {
+    if (!rec?.branch || !rec?.repo) return;
+    if (rec.path && fs.existsSync(rec.path)) return;
+    const key = `${normalizeForCompare(rec.repo)}\n${rec.branch}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    rows.push({ path: null, branch: rec.branch, repo: rec.repo, bytes: null, unlanded: Infinity, dirty: Infinity });
+  };
+  for (const wt of built.run.worktreesKept ?? []) add(wt);
+  for (const rec of listTreeRecords(dir)) add(rec);
+  return rows;
+}
+
 // Those runs measured with `plan()` against the porting checkout's HEAD. Silent unless a
 // run is wholly provable, or is a WSL run this session touched whose blockers are only
 // unmeasurable lanes. `dirs`, `taken` and `buildRun` are the caller's seams: the hook
@@ -177,7 +197,9 @@ export function portedRuns({ home, toplevel, sessionId, base, branch, portingTre
     });
     // A stopped plan proves nothing; the run is measured again on the next port verb.
     if (planned.stopped) continue;
-    const rows = planned.rows;
+    const rows = wslDir
+      ? [...planned.rows, ...recordedWslRows(dir, built, fs, planned.rows)]
+      : planned.rows;
     if (!rows.length) continue;
     const blocked = blockers(rows).length > 0;
     const wsl = blocked && wslDir && wslRunAdmissible(rows, touched);

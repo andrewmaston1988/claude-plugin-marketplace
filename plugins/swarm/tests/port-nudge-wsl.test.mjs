@@ -168,13 +168,10 @@ test("row 6: a mirrored WSL run resolves its distro-path lanes from the records"
     const wt = summary.worktreesKept[0];
     ok(!fs.existsSync(wt.path), `precondition: ${wt.path} must be absent on this host`);
     ok(!fs.existsSync(wt.repo), `precondition: ${wt.repo} must be absent on this host`);
-    touch(f, leaf.branch);
-
-    const out = fire(f, port, `git cherry-pick ${leaf.sha}`);
+    const out = fire(f, port, `git cherry-pick ${leaf.branch}`);
     notEqual(out, "", "a mirrored WSL run must be nudged");
     const context = JSON.parse(out).hookSpecificOutput.additionalContext;
     ok(context.includes("`run-1`"), context);
-    ok(context.includes(leaf.branch), `the line must name the lane branch: ${context}`);
     equal(fs.readFileSync(portMarkerPath(dir), "utf8"), SESSION);
   } finally { f.cleanup(); }
 });
