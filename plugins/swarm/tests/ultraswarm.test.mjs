@@ -92,7 +92,6 @@ test("the Agent row lists the enabled providers, never a disabled one", async ()
   equal(row(standingBlock(MODE_ARMED, [])), '| "An Agent/Workflow will do" | Swarm is the fan-out tier (setup pending); Agent only for one run that must stay on this host. |');
   const setup = await decide({ enabled: ["codex"], event: "SessionStart", cwd: "C:/code/x", config: null });
   ok(row(setup).includes("(setup pending)"), row(setup));
-  // The operator-locked Claude criterion stands whenever Claude is enabled.
   equal(row(standingBlock(MODE_ARMED, ["claude", "codex"])), '| "An Agent/Workflow will do" | Swarm is the fan-out tier (claude, codex); Agent only for one run that must be on Claude. |');
 });
 
