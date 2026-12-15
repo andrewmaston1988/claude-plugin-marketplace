@@ -74,6 +74,15 @@ const MANIFEST = {
     ...MASKABLE_SIZES.map((s) => ({ src: `/icon-maskable-${s}.png`, sizes: `${s}x${s}`, type: "image/png", purpose: "maskable" })),
   ],
 };
+// An installed dashboard launches from the manifest, so a protected server signs the
+// start URL and every icon it names with the token the manifest was fetched with.
+const manifestFor = (token) => token
+  ? {
+    ...MANIFEST,
+    start_url: `/?t=${encodeURIComponent(token)}`,
+    icons: MANIFEST.icons.map((icon) => ({ ...icon, src: `${icon.src}?t=${encodeURIComponent(token)}` })),
+  }
+  : MANIFEST;
 
 // The page carries its brand assets as static markup, and a browser starts fetching a
 // <link> or <img> while parsing it — before any script could add a query. A protected
@@ -372,7 +381,7 @@ export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _
       if (!existsSync(PAGE)) return send(res, 500, "page.html missing", "text/plain");
       return send(res, 200, tokenised(pageHtml(), dash.token), "text/html; charset=utf-8");
     }
-    if (p === "/manifest.webmanifest") return send(res, 200, MANIFEST, "application/manifest+json");
+    if (p === "/manifest.webmanifest") return send(res, 200, manifestFor(dash.token), "application/manifest+json");
     // The display-sized mark the page's own chrome wears — 22px in the header, 32px in
     // the sidebar. The master is only for the contexts that use its resolution.
     if (p === "/swarm-32.png") {
