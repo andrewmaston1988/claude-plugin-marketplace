@@ -86,35 +86,41 @@ test("N3 legacy and current graded rows form one Claude cost domain", async () =
 
 test("N5 a held usage reading paints the Claude provider by its product name", async () => {
   const { loadPage, listData, listRow } = await import("./helpers/page-harness.mjs");
-  const storage = new Map(Object.entries({
-    "swarm.cache:/api/usage": JSON.stringify({
-      data: {
-        usages: [{ provider: "anthropic", state: "ok", provenance: "live", limits: [] }],
-        errors: { anthropic: "expired" },
+  const boots = [
+    { name: "with /logos.js available", logos: true },
+    { name: "where /logos.js is unavailable to a token-protected page", logos: false },
+  ];
+  for (const boot of boots) {
+    const storage = new Map(Object.entries({
+      "swarm.cache:/api/usage": JSON.stringify({
+        data: {
+          usages: [{ provider: "anthropic", state: "ok", provenance: "live", limits: [] }],
+          errors: { anthropic: "expired" },
+        },
+        at: 1_000_000_000,
+      }),
+    }));
+    const payloads = [];
+    const P = loadPage({
+      logos: boot.logos,
+      storage: {
+        getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+        setItem: (k, v) => { storage.set(k, String(v)); },
+        removeItem: (k) => { storage.delete(k); },
       },
-      at: 1_000_000_000,
-    }),
-  }));
-  const payloads = [];
-  const P = loadPage({
-    logos: true,
-    storage: {
-      getItem: (k) => (storage.has(k) ? storage.get(k) : null),
-      setItem: (k, v) => { storage.set(k, String(v)); },
-      removeItem: (k) => { storage.delete(k); },
-    },
-    clock: () => 1_000_000_000,
-    perfViews: { usageScreen: (data) => { payloads.push(data); return "<div class=\"stub\"></div>"; } },
-  });
-  await P.flush();
-  P.respondList(listData(listRow()));
-  await P.flush();
-  P.location.hash = "#/usage";
-  P.fireHashchange();
-  await P.flush();
-  equal(payloads.length, 1, "the held reading paints before revalidation");
-  equal(payloads[0].usages[0].provider, "claude", "the held usage record names the product");
-  deepEqual(Object.keys(payloads[0].errors), ["claude"], "the held error key names the product");
+      clock: () => 1_000_000_000,
+      perfViews: { usageScreen: (data) => { payloads.push(data); return "<div class=\"stub\"></div>"; } },
+    });
+    await P.flush();
+    P.respondList(listData(listRow()));
+    await P.flush();
+    P.location.hash = "#/usage";
+    P.fireHashchange();
+    await P.flush();
+    equal(payloads.length, 1, `${boot.name}: the held reading paints before revalidation`);
+    equal(payloads[0].usages[0].provider, "claude", `${boot.name}: the held usage record names the product`);
+    deepEqual(Object.keys(payloads[0].errors), ["claude"], `${boot.name}: the held error key names the product`);
+  }
 });
 
 // Every `anthropic` that survives must be on this list, with its reason. A line
