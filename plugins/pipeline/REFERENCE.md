@@ -205,6 +205,7 @@ Written to `~/.pipeline/config.json` by `pipeline setup`. All keys are optional 
 | `notifications.fallback_dir` | string \| null | `null` | Directory envelope JSON is written to; `null` means `<stateDir>/notifications` |
 | `session_templates_dir` | string \| null | `null` | Directory overriding bundled session templates; per-file fallback to the bundled copy |
 | `recognised_branch_types` | string[] | `["autonomous", "interactive"]` | Branch prefixes `queue-plan` considers recognised; anything else earns a one-line warning |
+| `session_branch_types` | string[] | `["autonomous", "interactive"]` | Branch prefixes merge strips to derive the feature slug. A non-empty list replaces the default — include `autonomous` and `interactive` alongside any custom prefix; an empty list falls back to the default |
 | `worktree_base` | string | `"{root_parent}/.worktrees/{project}/{feature}"` | Per-feature worktree template (see "Worktree paths") |
 | `report_publish_branch_template` | string | `"{kind}/{feature}"` | Side-branch reports are published to after the stash-switchback dance |
 | `web.port` | integer | `8765` | Port `pipeline dashboard web` binds; `--port` overrides for one session |

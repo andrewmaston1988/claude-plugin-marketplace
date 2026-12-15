@@ -53,6 +53,9 @@ export const PIPELINE_DEFAULTS = {
   // queue lint to warn (not error) when --target-branch carries an unfamiliar
   // prefix. Defaults cover orchestrator-spawned and operator-driven sessions.
   recognised_branch_types: ["autonomous", "interactive"],
+  // Branch prefixes merge strips to reach the feature slug. A non-empty
+  // configured list replaces these defaults; an empty list falls back to them.
+  session_branch_types: ["autonomous", "interactive"],
   session_templates_dir: null,
   // Single worktree per feature. The orchestrator creates this on first spawn;
   // review/test sessions create it if missing. Phase 3b default.

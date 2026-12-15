@@ -25,7 +25,7 @@ function sessionBranchPrefixes(_config) {
   const configured = cfg?.session_branch_types;
   const types = (configured && configured.length)
     ? configured
-    : PIPELINE_DEFAULTS.recognised_branch_types;
+    : PIPELINE_DEFAULTS.session_branch_types;
   return types
     .map((type) => String(type).trim().replace(/\/+$/, ""))
     .filter(Boolean)
