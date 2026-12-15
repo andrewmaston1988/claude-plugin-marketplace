@@ -92,7 +92,9 @@ test("row 1: a touched WSL run gets one WSL line naming the Windows prune comman
     const context = JSON.parse(out).hookSpecificOutput.additionalContext;
     ok(context.includes("`run-1`"), context);
     ok(/WSL/.test(context), `the line must name the WSL limitation: ${context}`);
-    ok(/confirm each lane/i.test(context), `the line must ask for confirmation: ${context}`);
+    ok(context.includes("its 1 branch was named by this session"), `n = 1 must use the singular verb: ${context}`);
+    ok(/confirm each lane landed/i.test(context), `the line must ask the operator to confirm each lane landed: ${context}`);
+    ok(!/\b(?:was|were) taken\b/.test(context), `the line must not claim the branch was taken: ${context}`);
 
     const base = must(["rev-parse", "HEAD"], port);
     const windows = portReason({ dir, name: "run-1", rows: [{}], base, branch: "feat", portingTree: port, tasks: [] });
