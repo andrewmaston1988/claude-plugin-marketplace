@@ -90,7 +90,7 @@ function digestPrompt(plan) {
 
 Goal of this run: ${goal}
 
-Result files — Read each one yourself; the JSON "output" field holds the leaf's raw output:
+Result files — Read each one yourself; the JSON "output" field holds the leaf's raw output. A structured leaf may omit "output": its answer is then in the "outputJson" field (readResult reconstructs the compact JSON from it):
 ${pathLines}
 ${report}
 

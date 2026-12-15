@@ -202,3 +202,12 @@ for (const [level, description] of [
     ok(fields.includes(`**${level}** — ${description}`), `Effort must describe ${level} as ${description}`);
   });
 }
+
+test("SKILL.md's leaf-prompt block names the standalone-sleep block and the until-loop wait", () => {
+  const text = skill();
+  const start = text.indexOf("### Three lines every Bash-running leaf's prompt carries");
+  ok(start > -1, "SKILL.md must keep the leaf-prompt block heading");
+  const block = text.slice(start).split(/\n## /)[0];
+  ok(/standalone `?sleep/.test(block), `the leaf-prompt block must name the harness's standalone-sleep block; got: ${block}`);
+  ok(block.includes("until <check>; do sleep 2; done"), "the leaf-prompt block must give the until-loop wait form");
+});

@@ -230,6 +230,62 @@ test("ask of a run started in WSL forwards to the service", async () => {
   }
 });
 
+test("a child manifest that sets host is refused before any request is sent, naming the child", async () => {
+  const home = writeToken();
+  const repo = makeRepo(join(root(), "repo"));
+  const child = join(repo, "child.json");
+  writeFileSync(child, JSON.stringify({ host: "windows", tasks: [{ id: "a", prompt: "x" }] }));
+  const manifest = join(repo, "sweep.json");
+  writeFileSync(manifest, JSON.stringify({ cwd: repo, tasks: [{ id: "c", manifest: "child.json" }] }));
+  const env = { ...process.env, SWARM_HOME: home };
+  const { spawnImpl, calls } = fakeSpawn();
+  let sent = 0;
+  await withPlatform("win32", () => rejects(routeRequest("run", [manifest], {
+    cfg: cfgFor(7332),
+    env,
+    spawnImpl,
+    resolveManifestRef: (ref) => ({ path: ref, source: "path" }),
+    fetchImpl: async (url) => {
+      sent += 1;
+      if (String(url).endsWith("/health")) return new Response("");
+      return new Response("{}");
+    },
+    out: () => {},
+    err: () => {},
+    parseArgsFlag: () => undefined,
+  }), /child manifest .*child\.json may not set host — the parent owns the run/));
+  equal(sent, 0);
+  equal(calls.length, 0);
+});
+
+test("a malformed child manifest is refused before any request is sent, naming its path", async () => {
+  const home = writeToken();
+  const repo = makeRepo(join(root(), "repo"));
+  const child = join(repo, "broken.json");
+  writeFileSync(child, "{ not json");
+  const manifest = join(repo, "sweep.json");
+  writeFileSync(manifest, JSON.stringify({ cwd: repo, tasks: [{ id: "c", manifest: "broken.json" }] }));
+  const env = { ...process.env, SWARM_HOME: home };
+  const { spawnImpl, calls } = fakeSpawn();
+  let sent = 0;
+  await withPlatform("win32", () => rejects(routeRequest("run", [manifest], {
+    cfg: cfgFor(7332),
+    env,
+    spawnImpl,
+    resolveManifestRef: (ref) => ({ path: ref, source: "path" }),
+    fetchImpl: async (url) => {
+      sent += 1;
+      if (String(url).endsWith("/health")) return new Response("");
+      return new Response("{}");
+    },
+    out: () => {},
+    err: () => {},
+    parseArgsFlag: () => undefined,
+  }), /child manifest .*broken\.json is not valid JSON/));
+  equal(sent, 0);
+  equal(calls.length, 0);
+});
+
 test("help is never routed, even with an invalid config.json in place", async () => {
   const home = root();
   writeFileSync(join(home, "config.json"), "{");

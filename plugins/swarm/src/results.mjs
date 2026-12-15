@@ -18,7 +18,8 @@ export { appendRunLog };
 //                       (forEach/child expansion is runtime — reconstruct from run.log + per-leaf prompt)
 //   bases.json          { [repoTop]: sha } — the commit every tree of this run is cut from, pinned at
 //                       dispatch and reused by a resume; --force recaptures it (run-bases.mjs)
-//   results/<id>.json   { id, provider?, runner?, model, ok, exit, durationMs, tokens?, costUsd?, numTurns?, prompt?, output, outputJson?, rawOutput?, schemaRetried?, schemaErrors?, citations?, citationRefuted?, coverage?, checkFailed?, worktree?, asks?, checkoutToplevel?, key? }
+//   results/<id>.json   { id, provider?, runner?, model, ok, exit, durationMs, tokens?, costUsd?, numTurns?, prompt?, output?, outputJson?, rawOutput?, schemaRetried?, schemaErrors?, citations?, citationRefuted?, coverage?, checkFailed?, worktree?, asks?, checkoutToplevel?, key? }
+//                       (output is optional: the writer omits it when it is a string byte-identical to JSON.stringify(outputJson); readResult restores it from outputJson)
 //                       (rawOutput = the leaf's own output on a schema or check failure — `output` then holds
 //                        the validator's or the checker's text; a re-run re-asks from it instead of redoing the work)
 //                       (checkFailed = the author-named `check` command rejected the output after its re-asks,
@@ -87,9 +88,27 @@ export function normalizeStoredIdentity(record) {
   return out;
 }
 
+function withoutDuplicateOutput(obj) {
+  if (!obj || typeof obj !== "object" || typeof obj.output !== "string" || obj.outputJson === undefined) return obj;
+  let serialized;
+  try {
+    serialized = JSON.stringify(obj.outputJson);
+  } catch {
+    return obj;
+  }
+  if (obj.output !== serialized) return obj;
+  const { output: _output, ...rest } = obj;
+  return rest;
+}
+
+function withStoredOutput(record) {
+  if (!record || typeof record !== "object" || record.output !== undefined || record.outputJson === undefined) return record;
+  return { ...record, output: JSON.stringify(record.outputJson) };
+}
+
 export function writeResult(dir, id, obj) {
   const p = resultPath(dir, id);
-  writeFileSync(p, JSON.stringify(obj, null, 2) + "\n");
+  writeFileSync(p, JSON.stringify(withoutDuplicateOutput(obj), null, 2) + "\n");
   return p;
 }
 
@@ -97,7 +116,7 @@ export function readResult(dir, id) {
   const p = resultPath(dir, id);
   if (!existsSync(p)) return null;
   try {
-    return normalizeStoredIdentity(JSON.parse(readFileSync(p, "utf8")));
+    return normalizeStoredIdentity(withStoredOutput(JSON.parse(readFileSync(p, "utf8"))));
   } catch {
     return null; // corrupt result — treat as absent so resume re-runs it
   }

@@ -6,10 +6,11 @@ import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { runGit, gitAddWithRetry, gitCommitWithRetry } from "./rebase.mjs";
 import { branchSlug, repoRelativePath } from "./plan-files.mjs";
 import { logOut, logErr } from "./merge-step5.mjs";
+import { loadPipelineConfig } from "../../../src/pipeline-config.mjs";
 // ── Step 7 — Commit project ───────────────────────────────────────────────────
 // (Renamed from "Commit CLAUDE repo" — commits plan file moves in project repo)
 
-export async function step7CommitProject(projectDir, branches, { plansDir = null, planFiles = null, archiveMoves = [] } = {}) {
+export async function step7CommitProject(projectDir, branches, { plansDir = null, planFiles = null, archiveMoves = [], _config } = {}) {
   // When the caller knows which plans this merge edited or moved, stage only those:
   // a shared checkout may hold another session's edits elsewhere under plans/. Each
   // path is staged individually so `git add` never sweeps the plans directory.
@@ -49,7 +50,8 @@ export async function step7CommitProject(projectDir, branches, { plansDir = null
     return false;
   }
 
-  const title = `Close ${branches.map(branchSlug).join(", ")}: update plans, move to complete/`;
+  const cfg = _config ?? loadPipelineConfig();
+  const title = `Close ${branches.map((branch) => branchSlug(branch, cfg)).join(", ")}: update plans, move to complete/`;
   if (pathspec) {
     await gitCommitWithRetry(projectDir, "-m", title, "--", ...pathspec);
   } else {

@@ -26,14 +26,15 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { queryRow } from "./pipeline-query.mjs";
-import { planTargetBranch } from "../../../src/plans/target-branch.mjs";
 import { resolvePlansDir, PLANS_DIR_KEYS } from "../../../src/plans-resolver.mjs";
+import { loadPipelineConfig } from "../../../src/pipeline-config.mjs";
 import { unresolvedPlaceholders } from "../../../src/worktree-paths.mjs";
 import { connectUnified, close, listEnabledProjects, projectGetByName } from "../../../src/db/index.mjs";
 import { resolveProjectFromPath } from "../../../src/project-from-path.mjs";
-import {
-  gitQuery as git, parseRemoteHead, staleDefaultRefusal, unconfirmedDefaultRefusal,
-} from "./rebase.mjs";
+import { gitQuery as git } from "./rebase.mjs";
+import { featureOf, resolveTarget, resolveTargetBranch } from "./run-merge-resolve.mjs";
+
+export { featureOf, resolveTarget, resolveTargetBranch };
 
 // merge.mjs is our sibling in the PLUGIN tree. Deriving it from projectDir would
 // point into the repo being merged, which does not contain the plugin.
@@ -93,79 +94,22 @@ export function chooseModel({ diverged, needsTesting, dirty }) {
     : { model: "haiku", reason: "all clean" };
 }
 
-// ── Resolution helpers (Steps 1, 1.5) ─────────────────────────────────────────
-
-// The plan's annotation, read from the file the row points at (else <feature>.md), in the
-// plans dir and then complete/ — a resumed merge runs after the archival move. Null when
-// there is no plans dir, no plan file, or no annotation.
-function planTargetOf(project, feature, plansDir) {
-  if (!plansDir) return null;
-  const planFile = queryRow(project, feature, "plan_file");
-  const stem = planFile ? String(planFile).split(/[/\\]/).pop() : `${feature}.md`;
-  for (const dir of [plansDir, join(plansDir, "complete")]) {
-    const path = join(dir, stem);
-    if (!existsSync(path)) continue;
-    try { return planTargetBranch(readFileSync(path, "utf8")); } catch { return null; }
-  }
-  return null;
-}
-
-// The resolved target AND the tier that supplied it. /merge's own order, which is not
-// queue-plan's: the row is the normalised copy of the annotation, so it must not lose to
-// the raw text it may have been set to correct. The tier is named in the refusal below.
-export function resolveTarget(project, feature, projectDir, explicit, opts = {}) {
-  if (typeof explicit === "string" && explicit.length > 0) return { branch: explicit, tier: "flag" };
-
-  const override = queryRow(project, feature, "target_branch");
-  if (override) return { branch: override, tier: "row" };
-
-  // A plan naming the branch it works ON must not become the branch it merges INTO — the
-  // guard merge.mjs applies to a row value and queue.mjs applies before storing one.
-  const planBranch = planTargetOf(project, feature, opts.plansDir);
-  const source = opts.sourceBranch ?? `autonomous/${feature}`;
-  if (planBranch && !planBranch.startsWith("autonomous/") && planBranch !== source) {
-    return { branch: planBranch, tier: "plan" };
-  }
-
-  // Confirm the default with the remote (`ls-remote --symref`, no gh dependency): a
-  // local origin/HEAD can be stale, and the remote's answer wins on disagreement.
-  const runGit = opts.git ?? git;
-  const remote = parseRemoteHead(runGit(["ls-remote", "--symref", "origin", "HEAD"], projectDir));
-  if (remote) return { branch: remote, tier: "default" };
-  // Only a local ref and no remote answer: it may be the stale value this guards against.
-  const localRef = runGit(["symbolic-ref", "refs/remotes/origin/HEAD"], projectDir);
-  if (localRef) return { branch: null, tier: "default", error: staleDefaultRefusal(localRef.split("/").pop()) };
-  // An origin that gave no answer has no confirmed default; fall back only when none exists.
-  if (runGit(["remote"], projectDir).split(/\r?\n/).includes("origin")) {
-    return { branch: null, tier: "default", error: unconfirmedDefaultRefusal() };
-  }
-  return { branch: runGit(["config", "init.defaultBranch"], projectDir) || "main", tier: "default" };
-}
-
-// The branch alone, for callers with no use for the tier.
-export function resolveTargetBranch(project, feature, projectDir, explicit, opts) {
-  return resolveTarget(project, feature, projectDir, explicit, opts).branch;
-}
-
-export function featureOf(branch) {
-  return String(branch).replace(/^autonomous\//, "");
-}
-
 // ── Pre-checks (Steps 2.4, 2.5) ───────────────────────────────────────────────
 
 // Step 2.4 is a refusal, not a pause: there is no decision to make. The dev
 // session aborted its rebase, and the fix is a manual rebase plus an explicit
 // clear.
-export function checkRebaseRequired(project, branches) {
+export function checkRebaseRequired(project, branches, _config) {
   for (const branch of branches) {
-    if (queryRow(project, featureOf(branch), "rebase_required")) {
-      return { branch, feature: featureOf(branch) };
+    const feature = featureOf(branch, _config);
+    if (queryRow(project, feature, "rebase_required")) {
+      return { branch, feature };
     }
   }
   return null;
 }
 
-export function collectSignals(project, branches, projectDir, targetBranch) {
+export function collectSignals(project, branches, projectDir, targetBranch, _config) {
   let diverged = false;
   let needsTesting = false;
   const untested = [];
@@ -191,7 +135,7 @@ export function collectSignals(project, branches, projectDir, targetBranch) {
     if (isAnc.status === 1) diverged = true;
     else if (isAnc.status !== 0) missing.push(branch);
 
-    const planFile = queryRow(project, featureOf(branch), "plan_file");
+    const planFile = queryRow(project, featureOf(branch, _config), "plan_file");
     if (planFile && existsSync(planFile)) {
       const body = readFileSync(planFile, "utf8");
       for (const line of body.split(/\r?\n/)) {
@@ -237,7 +181,7 @@ export function mutexConflict({ existingSubject, requested }) {
 }
 
 // Read the world for each guarded step.
-export function observeWorld(projectDir, branches, targetBranch, plansDir, project) {
+export function observeWorld(projectDir, branches, targetBranch, plansDir, project, _config) {
   // Two probes: `ancestor` is fast but blind to a squash, which rewrites the commits so
   // the branch never becomes an ancestor. `git cherry` compares patch-ids and prefixes an
   // already-applied commit with "-", which is what detects a landed squash. Ancestry alone
@@ -258,8 +202,9 @@ export function observeWorld(projectDir, branches, targetBranch, plansDir, proje
   let planMoved = false;
   if (plansDir) {
     planMoved = branches.every((b) => {
-      const planFile = queryRow(project, featureOf(b), "plan_file");
-      const stem = planFile ? planFile.split(/[/\\]/).pop() : `${featureOf(b)}.md`;
+      const feature = featureOf(b, _config);
+      const planFile = queryRow(project, feature, "plan_file");
+      const stem = planFile ? planFile.split(/[/\\]/).pop() : `${feature}.md`;
       return existsSync(join(plansDir, "complete", stem));
     });
   }
@@ -294,6 +239,7 @@ function resolveMergeProject(dir, projectRow) {
 // depend on live config and the project row, neither of which a test can otherwise supply.
 export async function main({ _argv, _config, _projectRow, _git } = {}) {
   const argv = _argv ?? process.argv.slice(2);
+  const cfg = _config ?? loadPipelineConfig();
   const out = (s) => process.stdout.write(s);
 
   const branchesRaw = getFlag("branches", argv);
@@ -322,7 +268,7 @@ export async function main({ _argv, _config, _projectRow, _git } = {}) {
   const dryRun = argv.includes("--dry-run");
 
   // Step 2.4 — hard refusal, before anything else runs.
-  const flagged = checkRebaseRequired(project, branches);
+  const flagged = checkRebaseRequired(project, branches, cfg);
   if (flagged) {
     process.stderr.write(
       `REFUSED: ${flagged.branch} has rebase_required=1 — the dev session aborted its rebase.\n` +
@@ -336,7 +282,7 @@ export async function main({ _argv, _config, _projectRow, _git } = {}) {
     project,
     projectRoot: projectDir,
     projectPlansDir,
-    _config: _config,
+    _config: cfg,
   });
   // A configured plans dir can legitimately not apply to THIS repo. Falling back to the
   // repo's own plans/ keeps the plan-move guard answerable; without it `planMoved` is
@@ -347,7 +293,7 @@ export async function main({ _argv, _config, _projectRow, _git } = {}) {
     plansDir = join(projectDir, "plans").replace(/\\/g, "/");
   }
 
-  const target = resolveTarget(project, featureOf(branches[0]), projectDir, getFlag("target-branch", argv),
+  const target = resolveTarget(project, featureOf(branches[0], cfg), projectDir, getFlag("target-branch", argv),
     { plansDir, sourceBranch: branches[0], git: _git });
   if (target.error) { process.stderr.write(`${target.error}\n`); return 1; }
   const { branch: targetBranch, tier: targetTier } = target;
@@ -367,7 +313,7 @@ export async function main({ _argv, _config, _projectRow, _git } = {}) {
     return 1;
   }
 
-  const signals = collectSignals(project, branches, projectDir, targetBranch);
+  const signals = collectSignals(project, branches, projectDir, targetBranch, cfg);
   if (signals.missing.length) {
     process.stderr.write(
       `FAILED: branch not found in ${projectDir}: ${signals.missing.join(", ")}\n` +
@@ -408,7 +354,7 @@ export async function main({ _argv, _config, _projectRow, _git } = {}) {
 
   // Resume: ask the WORLD what is already done before proposing work. A merge half-completes
   // routinely — squash lands, plan move fails — so the re-run must not squash twice.
-  const world = observeWorld(projectDir, branches, targetBranch, plansDir, project);
+  const world = observeWorld(projectDir, branches, targetBranch, plansDir, project, cfg);
   const next = resumeFrom(world);
   if (next === null) {
     out(

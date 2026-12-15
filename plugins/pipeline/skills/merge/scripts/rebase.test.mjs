@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { equal, ok, rejects, throws } from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { step0aRebase, worktreeFor, runGit, precheckLockForRebase, GitError } from "./rebase.mjs";
 
 const slashes = (p) => p.replace(/\\/g, "/");
@@ -100,4 +100,40 @@ test("step0a rebases an interactive branch in the linked worktree that has it", 
 
   equal(ok, true);
   equal(runGit(["rev-parse", "--abbrev-ref", "HEAD"], wt).stdout.trim(), "interactive/x");
+});
+
+function makeRepoWithWipBranch(t) {
+  const tmp = mkdtempSync(join(tmpdir(), "merge-step0a-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const projectDir = join(tmp, "project");
+  mkdirSync(projectDir, { recursive: true });
+  runGit(["init", "-q", "-b", "master"], projectDir);
+  runGit(["config", "user.email", "test@example.com"], projectDir);
+  runGit(["config", "user.name", "Test"], projectDir);
+  writeFileSync(join(projectDir, "README.md"), "fixture\n");
+  runGit(["add", "-A"], projectDir);
+  runGit(["commit", "-q", "-m", "fixture"], projectDir);
+
+  const seed = join(tmp, "seed");
+  runGit(["worktree", "add", "-q", "-b", "wip/tooltips", seed, "master"], projectDir);
+  writeFileSync(join(seed, "wip.txt"), "wip\n");
+  runGit(["add", "-A"], seed);
+  runGit(["commit", "-q", "-m", "wip commit"], seed);
+  runGit(["worktree", "remove", "--force", seed], projectDir);
+
+  const featureWt = join(tmp, ".worktrees", "proj", "tooltips");
+  mkdirSync(dirname(featureWt), { recursive: true });
+  runGit(["worktree", "add", "-q", "--detach", featureWt, "master"], projectDir);
+  return { projectDir, featureWt };
+}
+
+test("step0a fallback uses the configured session slug for the feature worktree", async (t) => {
+  const { projectDir, featureWt } = makeRepoWithWipBranch(t);
+  const config = { session_branch_types: ["autonomous", "interactive", "wip"] };
+
+  const ok = await step0aRebase(projectDir, "proj", ["wip/tooltips"], "master", { _config: config });
+
+  equal(ok, true);
+  equal(runGit(["rev-parse", "--abbrev-ref", "HEAD"], featureWt).stdout.trim(), "wip/tooltips");
+  equal(runGit(["rev-parse", "--abbrev-ref", "HEAD"], projectDir).stdout.trim(), "master");
 });

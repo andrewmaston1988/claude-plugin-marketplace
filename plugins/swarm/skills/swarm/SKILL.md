@@ -280,7 +280,7 @@ Name a `workspace` only when leaves must SHARE one tree, and a `branch` only whe
 
 A leaf running long Bash work — a suite, a build, anything else measured in minutes — gets lines 1 and 2; any prompt that asks for an offline test gets line 3 as well. All of them in addition to the leaf's task:
 
-> Never call Bash with `run_in_background`, and never end your turn waiting for a background task. You are a headless session: there is no next turn, the notification never arrives, and your work is lost. For a command that takes minutes, pass `timeout: 600000` on the Bash call and wait for it.
+> Never call Bash with `run_in_background`, and never end your turn waiting for a background task. You are a headless session: there is no next turn, the notification never arrives, and your work is lost. For a command that takes minutes, pass `timeout: 600000` on the Bash call and wait for it. The harness blocks a standalone `sleep` of 25 s or more whatever the timeout, and both `run_in_background` and Monitor are closed to a leaf: wait with `until <check>; do sleep 2; done` and `timeout: 600000`, never a bare long `sleep`.
 
 > Write files and commit as you go rather than holding everything to one long final turn.
 

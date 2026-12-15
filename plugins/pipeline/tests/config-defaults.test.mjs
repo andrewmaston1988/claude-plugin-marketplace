@@ -1,6 +1,6 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
-import { equal, ok } from "node:assert/strict";
+import { deepEqual, equal, ok } from "node:assert/strict";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -22,6 +22,23 @@ test("PIPELINE_DEFAULTS has web.host", () => {
 test("PIPELINE_DEFAULTS proxy values are the shipped literals", () => {
   equal(PIPELINE_DEFAULTS.proxy.url, "http://localhost:18081");
   equal(PIPELINE_DEFAULTS.proxy.auth_token, "dummy-local-key");
+});
+
+test("PIPELINE_DEFAULTS has its own session_branch_types default", () => {
+  deepEqual(PIPELINE_DEFAULTS.session_branch_types, ["autonomous", "interactive"]);
+  ok(PIPELINE_DEFAULTS.session_branch_types !== PIPELINE_DEFAULTS.recognised_branch_types);
+});
+
+test("loadPipelineConfig: a widened warning list leaves session_branch_types at its default", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pipeline-cfg-session-types-"));
+  const file = join(dir, "config.json");
+  writeFileSync(file, JSON.stringify({ recognised_branch_types: ["autonomous", "interactive", "release"] }));
+  try {
+    const cfg = loadPipelineConfig(file);
+    deepEqual(cfg.session_branch_types, ["autonomous", "interactive"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("loadPipelineConfig: web.port default present when no config file", () => {

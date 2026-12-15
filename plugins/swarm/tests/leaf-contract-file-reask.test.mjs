@@ -13,6 +13,7 @@ import { normalizeTasks } from "../src/manifest-normalize.mjs";
 import { createDispatchRegistry } from "../src/dispatch.mjs";
 import { treeDirFor } from "../src/worktree.mjs";
 import { runPlan } from "../src/scheduler.mjs";
+import { readResult } from "../src/results.mjs";
 import { fakeSpawnFactory, makeIo } from "./helpers/fake-io.mjs";
 import { fakeWorktree } from "./helpers/scheduler-fixtures.mjs";
 
@@ -43,7 +44,7 @@ async function cursorRun(dir, answer, { returns = RETURNS, check } = {}) {
     : { output: cursorOut(answer(call, leaf++)) }));
   const io = makeIo(spawn, { worktree: fakeWorktree([]) });
   await runPlan({ cwd: dir, resultsDir, concurrency: 1, goal: "", tasks: [task] }, cfg, io, { providerRegistry, runnerRegistry });
-  return { spawn, tree: task.cwd, result: JSON.parse(readFileSync(join(resultsDir, "results", "leaf.json"), "utf8")) };
+  return { spawn, tree: task.cwd, result: readResult(resultsDir, "leaf") };
 }
 
 test("a Cursor leaf's malformed JSON is saved in its tree and the re-ask names the file and the parse position", async () => {

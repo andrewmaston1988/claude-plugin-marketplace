@@ -8,6 +8,7 @@ import { readFileSync, readdirSync, existsSync, statSync, watch as fsWatch } fro
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readRun, projectKeys, resultSuperseded, resolveTaskId } from "../runlog.mjs";
+import { readResult } from "../results.mjs";
 import { DIGEST_ID } from "../digest.mjs";
 import { readRows, hideDisabledRows, dedupe, aggregate, overall, scoresPath, PRIOR_WEIGHT } from "../scores.mjs";
 import { ASPECTS, UNIVERSAL } from "../aspects.mjs";
@@ -16,7 +17,7 @@ import { rateCardStorePath, rateCards, refreshStaleRateCards } from "../rate-car
 import { modelRoster, refreshRoster } from "../roster.mjs";
 import { defaultProviderRegistry } from "../default-providers.mjs";
 import { mdToHtml } from "../md_to_html.mjs";
-import { renderIconPng, ICON_SIZES, MASKABLE_SIZES } from "./icon.mjs";
+import { iconPng, brandBytes, ICON_SIZES, MASKABLE_SIZES } from "./icon.mjs";
 import { coverage, reliability, leaders, rankCells } from "./perf-views.mjs";
 import { costView } from "../cost-view.mjs";
 import { projectGrouping } from "./grouping.mjs";
@@ -27,6 +28,8 @@ import { logosScript } from "./logos.mjs";
 import { costText, formatCost } from "../run-cost.mjs";
 import { cloudSuffixOf, seatCostProviders } from "../cost-settings.mjs";
 import { PAGE, pageHtml } from "./page-assets.mjs";
+import { manifestFor, tokenised } from "./brand-assets.mjs";
+export { manifestFor, tokenised } from "./brand-assets.mjs";
 
 // The three boot scripts served as-is; /logos.js is generated, so it stays a route.
 const JS_ASSETS = {
@@ -60,24 +63,6 @@ function decodeSegments(pathname) {
   }
   return out;
 }
-
-// PNGs rendered once per process; iOS and Android both want raster icons.
-const icons = new Map();
-const iconPng = (size, maskable) => { const key = `${size}:${maskable}`; if (!icons.has(key)) icons.set(key, renderIconPng(size, { maskable })); return icons.get(key); };
-
-const MANIFEST = {
-  name: "swarm",
-  short_name: "swarm",
-  start_url: "/",
-  display: "standalone",
-  launch_handler: { client_mode: "navigate-existing" },
-  background_color: "#101219",
-  theme_color: "#101219",
-  icons: [
-    ...ICON_SIZES.map((s) => ({ src: `/icon-${s}.png`, sizes: `${s}x${s}`, type: "image/png", purpose: "any" })),
-    ...MASKABLE_SIZES.map((s) => ({ src: `/icon-maskable-${s}.png`, sizes: `${s}x${s}`, type: "image/png", purpose: "maskable" })),
-  ],
-};
 
 export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _watch = fsWatch, _heartbeatMs = 5000, _debounceMs = 250, _pollMs, _projectKeys = projectKeys, _estate, _Worker = Worker, _setTimeout = setTimeout, _firstWaitMs = 5000, _readProviderUsage, _refreshPrices = refreshStaleRateCards, _modelRoster = modelRoster, _refreshRoster = refreshRoster }) {
   const runsRoot = resolve(join(home, "runs"));
@@ -206,6 +191,13 @@ export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _
     res.end(typeof body === "string" ? body : JSON.stringify(body));
   };
   const notFound = (res) => send(res, 404, { error: "not found" });
+  // A token in the URI names a credential, so an authorized asset response must stay
+  // out of shared caches; an untokened one keeps the public caching it had.
+  const sendAsset = (res, url, type, bytes) => {
+    const tokened = Boolean(dash.token && url.searchParams.get("t"));
+    res.writeHead(200, { "content-type": type, "cache-control": tokened ? "private, no-store" : "public, max-age=86400" });
+    res.end(bytes);
+  };
 
   // The prompt a task was authored with, from the run's manifest snapshot, resolved by
   // the same id parser topology() uses. Null when the run has no snapshot or the id is
@@ -368,16 +360,20 @@ export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _
 
     if (p === "/") {
       if (!existsSync(PAGE)) return send(res, 500, "page.html missing", "text/plain");
-      return send(res, 200, pageHtml(), "text/html; charset=utf-8");
+      return send(res, 200, tokenised(pageHtml(), dash.token), "text/html; charset=utf-8");
     }
-    if (p === "/manifest.webmanifest") return send(res, 200, MANIFEST, "application/manifest+json");
+    if (p === "/manifest.webmanifest") return send(res, 200, manifestFor(dash.token), "application/manifest+json");
+    // The display-sized mark the page's own chrome wears — 22px in the header, 32px in
+    // the sidebar. The master is only for the contexts that use its resolution.
+    if (p === "/swarm-32.png") return sendAsset(res, url, "image/png", brandBytes("swarm-32.png"));
+    // The scalable mark, for browsers that take an SVG favicon; the PNG stays for the rest.
+    if (p === "/favicon.svg") return sendAsset(res, url, "image/svg+xml", brandBytes("swarm.svg"));
     const icon = /^\/icon-(maskable-)?(\d+)\.png$/.exec(p);
     if (icon) {
       const maskable = Boolean(icon[1]);
       const size = Number(icon[2]);
       if (!(maskable ? MASKABLE_SIZES : ICON_SIZES).includes(size)) return notFound(res);
-      res.writeHead(200, { "content-type": "image/png", "cache-control": "public, max-age=86400" });
-      return res.end(iconPng(size, maskable));
+      return sendAsset(res, url, "image/png", iconPng(size, maskable));
     }
     if (p === "/events") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
@@ -461,8 +457,8 @@ export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _
         const prompt = authoredPrompt(dir, seg[3]);
         return prompt ? send(res, 200, { id: seg[3], prompt, authored: true }) : notFound(res);
       }
-      let r;
-      try { r = JSON.parse(readFileSync(file, "utf8")); } catch { return notFound(res); }
+      const r = readResult(dir, seg[3]);
+      if (!r) return notFound(res);
       // `prompt` is exposed deliberately — the leaf view renders it as a collapsed
       // accordion, and it is the one field that says what the leaf was actually asked.
       // Priced from the run's own row, never `r.costUsd`: the Claude runner reports an

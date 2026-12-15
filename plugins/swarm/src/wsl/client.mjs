@@ -30,6 +30,15 @@ const RESULTS_LINE = /^(resultsDir:\s+)(.+)$/;
 const WATCH_LINE = /^(watch:\s+)node \S+ status (.+) --watch$/;
 const MANIFEST_CMDS = new Set(["run", "validate"]);
 const RUN_DIR_CMDS = new Set(["run", "ask", "prune", "wait"]);
+const TRANSIENT_TRANSPORT_CODES = new Set([
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "EPIPE",
+  "ETIMEDOUT",
+  "UND_ERR_SOCKET",
+  "UND_ERR_CONNECT_TIMEOUT",
+]);
+const GIT_TRANSPORT_FAILURE = /connection (?:was )?reset|recv failure|failed to connect|empty reply/i;
 
 const delay = (ms) => new Promise((done) => setTimeout(done, ms));
 const serviceBase = (settings) => `http://127.0.0.1:${settings.port}/${PROTOCOL}`;
@@ -64,17 +73,46 @@ async function pushRepos(ref, args, cwd, { base, token, fetchImpl, remoteGit }) 
     const remote = cloneOrigin(dir);
     const repo = captureRepo(dir, index === 0 ? runId : runId + "-" + index);
     const url = gitRemoteUrl(base, remote.name);
-    const reply = await fetchImpl(url, {
-      method: "PUT",
-      headers: { authorization: "Bearer " + token, "content-type": "application/json" },
-      body: JSON.stringify({ logical: remote.logical }),
-    });
+    const reply = await registerRepo(url, token, remote, fetchImpl);
     if (!reply.ok) throw new Error(await refusalOf(reply));
     // The service receives Git objects only. The local pre-push hook may contact LFS or another remote.
-    await remoteGit(["push", "--no-verify", "--no-follow-tags", "--recurse-submodules=no", url, repo.snapshot + ":" + repo.snapshot], { cwd: dir, token, url });
+    await pushWithRetry(remoteGit, ["push", "--no-verify", "--no-follow-tags", "--recurse-submodules=no", url, repo.snapshot + ":" + repo.snapshot], { cwd: dir, token, url });
     repos.push({ ...repo, remote });
   }
   return repos;
+}
+
+async function registerRepo(url, token, remote, fetchImpl) {
+  const init = {
+    method: "PUT",
+    headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+    body: JSON.stringify({ logical: remote.logical }),
+  };
+  try {
+    return await fetchImpl(url, init);
+  } catch (error) {
+    if (!TRANSIENT_TRANSPORT_CODES.has(error?.cause?.code)) throw error;
+    try {
+      return await fetchImpl(url, init);
+    } catch (retryError) {
+      retryError.firstError = error;
+      throw retryError;
+    }
+  }
+}
+
+async function pushWithRetry(remoteGit, args, access) {
+  try {
+    return await remoteGit(args, access);
+  } catch (error) {
+    if (!GIT_TRANSPORT_FAILURE.test(error?.message ?? "")) throw error;
+    try {
+      return await remoteGit(args, access);
+    } catch (retryError) {
+      retryError.firstError = error;
+      throw retryError;
+    }
+  }
 }
 
 // The default-branch tips of the repos a run used, read here on Windows and pushed into the
@@ -211,7 +249,10 @@ export async function forward(cmd, rest, opts = {}) {
   try {
     if (ref) repos = await pushRepos(ref, parseArgsFlag(rest), process.cwd(), { base, token, fetchImpl, remoteGit });
   } catch (error) {
-    err("swarm: could not push the WSL snapshot — " + error.message);
+    const first = error.firstError;
+    const codes = [...new Set([first?.cause?.code, error.cause?.code].filter(Boolean))];
+    const earlier = first && first.message !== error.message ? ` — the first attempt: ${first.message}` : "";
+    err("swarm: could not push the WSL snapshot — " + error.message + (codes.length ? ` (${codes.join(", ")})` : "") + earlier);
     return 1;
   }
   // A prune can only prove a branch landed against a default branch its clones hold, so the

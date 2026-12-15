@@ -238,9 +238,19 @@ Set `web.port` and/or `web.host` in `~/.pipeline/config.json` and confirm with t
 
 ### Question 3e — Branch conventions
 
-**What this does**: tells the queue lint which `<prefix>/...` patterns count as orchestration branches. `--target-branch` values whose prefix isn't on this list trigger a one-line warning (not an error) — useful when an operator passes an unfamiliar destination so they can confirm intent.
+**What this does**: `recognised_branch_types` lists the prefixes exempt from the queue lint's target-branch warning. A `--target-branch` value whose prefix isn't on this list triggers a one-line warning (not an error) — useful when an operator passes an unfamiliar destination so they can confirm intent. This key does not change source-branch identity: merge never treats a target convention such as `release/` as a `<type>/<feature>` pair.
 
-**Default**: `["autonomous", "interactive"]`. Orchestrator-spawned rows live on `autonomous/<slug>`; operator-driven multi-commit work lives on `interactive/<slug>`. The wizard also shows the **detected default branch** of the first registered project (via `git symbolic-ref refs/remotes/origin/HEAD` then `git config init.defaultBranch`, falling back to `main`). That value is what `target_branch` resolves to when neither a flag nor a `*Target-Branch:` plan annotation is set.
+**Source-branch identity is a separate key**: `session_branch_types` (default `["autonomous", "interactive"]`) lists the prefixes merge strips to reach the feature slug. A non-empty list replaces the defaults: with only `["wip"]` configured, `autonomous/tooltips` is looked up under its full name instead of `tooltips`. Include the default prefixes alongside any custom one, and only add a type when the pipeline actually creates session branches under it (e.g. `wip`). An empty list falls back to the default. Never put a target-branch convention such as `release/` here — `release/v2` would then be looked up as feature `v2` and could match an unrelated plan.
+
+Working example for custom `wip/` session branches:
+
+```json
+{
+  "session_branch_types": ["autonomous", "interactive", "wip"]
+}
+```
+
+**Default**: `["autonomous", "interactive"]` for both keys. Orchestrator-spawned rows live on `autonomous/<slug>`; operator-driven multi-commit work lives on `interactive/<slug>`. The wizard also shows the **detected default branch** of the first registered project (via `git symbolic-ref refs/remotes/origin/HEAD` then `git config init.defaultBranch`, falling back to `main`). That value is what `target_branch` resolves to when neither a flag nor a `*Target-Branch:` plan annotation is set.
 
 **If you skip**: defaults stand. The lint still warns on unrecognised prefixes; it never blocks queueing.
 
@@ -251,7 +261,7 @@ Set `web.port` and/or `web.host` in `~/.pipeline/config.json` and confirm with t
 3. `detectDefaultBranch(projectRoot)`.
 4. `DEFAULT_TARGET_BRANCH_FALLBACK` (`"main"`).
 
-**SKIP this question** unless the user volunteers a non-standard branch prefix (e.g. a corporate `feature/` or `release/` convention). If they do, accept a comma-separated list and pass it as `--recognised-branch-types <list>`.
+**SKIP this question** unless the user volunteers a non-standard target-branch prefix (e.g. a corporate `feature/` or `release/` convention). If they do, accept a comma-separated list and pass it as `--recognised-branch-types <list>`. Set `session_branch_types` in `~/.pipeline/config.json` to the full list (the defaults plus the custom prefix) when the pipeline creates session branches under a prefix other than `autonomous/` or `interactive/`.
 
 ### Question 3f — Worktree layout
 

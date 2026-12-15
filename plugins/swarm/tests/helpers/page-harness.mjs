@@ -110,6 +110,9 @@ function makeFragment() {
   return { nodeType: 11, childNodes: [], parentNode: null, get textContent() { return this.childNodes.map((n) => n.textContent).join(""); } };
 }
 
+// HTML voids never take children, whether or not the markup self-closes them.
+const VOID_TAGS = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
+
 function parseHtml(markup, ids) {
   const frag = makeFragment();
   const stack = [frag];
@@ -133,7 +136,7 @@ function parseHtml(markup, ids) {
     const parent = stack[stack.length - 1];
     parent.childNodes.push(el);
     el.parentNode = parent;
-    if (!self) stack.push(el);
+    if (!self && !VOID_TAGS.has(m[1].toLowerCase())) stack.push(el);
   }
   return frag;
 }
@@ -165,7 +168,7 @@ export function loadPage(opts = {}) {
   const chrome = { "#nav a[href='#/perf']": navLink("#/perf") || makeElement("a", ids) };
 
   const location = {
-    hash: "", search: "", origin: "http://localhost",
+    hash: "", search: opts.search || "", origin: "http://localhost",
     // Decision 3's redirects replace the entry; only the fragment matters here.
     replace(u) { const s = String(u), i = s.indexOf("#"); location.hash = i < 0 ? "" : s.slice(i); },
   };

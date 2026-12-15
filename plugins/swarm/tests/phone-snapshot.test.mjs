@@ -112,6 +112,21 @@ const SCREENS = {
   "perf model": () => screen("#/perf/model/glm-5.2%3Acloud"),
 };
 
+test("an img is void: the title and live pill following it are siblings, never children", async () => {
+  const P = loadPage();
+  await P.flush();
+  P.respondList(list);
+  await P.flush();
+  const hdr = serialize(P.hdr);
+  assert.match(hdr, /<img class="brand-mobile"[^>]*><\/img><div class="title">/, "the title follows the logo as a sibling");
+  assert.match(hdr, /<\/div><span class="livepill">/, "the live pill is the header's own child");
+
+  const want = JSON.parse(readFileSync(GOLDEN, "utf8"));
+  for (const [name, markup] of Object.entries(want)) {
+    for (const m of markup.matchAll(/<img\b[^>]*>([\s\S]*?)<\/img>/g)) assert.equal(m[1], "", `${name}: nothing nests inside an img`);
+  }
+});
+
 test("every phone screen renders byte-identical markup to the golden file", async () => {
   const got = {};
   for (const [name, render] of Object.entries(SCREENS)) got[name] = await render();

@@ -44,6 +44,7 @@ import { step0bProgress, step9Cleanup } from "./progress.mjs";
 import { readSmokeCommand, step8Smoke } from "./smoke.mjs";
 import { pushTarget } from "./land.mjs";
 import { resolveProjectFromPath } from "../../../src/project-from-path.mjs";
+import { loadPipelineConfig } from "../../../src/pipeline-config.mjs";
 import { logOut, logErr, step5SquashMerge } from "./merge-step5.mjs";
 import {
   dirtyTreeVerdict,
@@ -132,6 +133,7 @@ export function parseArgs(argv) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
+  const cfg = loadPipelineConfig();
 
   if (!args.branches) { logErr("BLOCKER: --branches required"); return exitSoon(2); }
 
@@ -155,7 +157,7 @@ async function main() {
     // Resolve target branch: CLI > DB > auto-detected default.
     if (!targetBranch) {
       try {
-        const dbTarget = rowGet(registry, project, branchSlug(branches[0]))?.target_branch;
+        const dbTarget = rowGet(registry, project, branchSlug(branches[0], cfg))?.target_branch;
         if (dbTarget && !dbTarget.startsWith("autonomous/") && !branches.includes(dbTarget)) {
           targetBranch = dbTarget;
         }
@@ -186,7 +188,7 @@ async function main() {
   const db = connectUnified();
   try {
     for (const branch of branches) {
-      const slug = branchSlug(branch);
+      const slug = branchSlug(branch, cfg);
       const row = rowGet(db, project, slug);
       if (row && row.stage === "merge" && row.qa_pass == null) {
         logErr(`BLOCKER: row '${slug}' has stage=merge but qa_pass=NULL`);
@@ -201,12 +203,12 @@ async function main() {
 
   // The plan mapping is needed by the pre-check below — the plan files this merge moves
   // and edits are part of what it writes. Resolved once here, reused at step 1.
-  const plFiles = step1IdentifyPlans(db, project, branches, { plansDir: args.plansDir });
+  const plFiles = step1IdentifyPlans(db, project, branches, { plansDir: args.plansDir, _config: cfg });
 
   // Step 6b's archive renames are this merge's writes, so both sides of each move
   // join the pre-check. Under --keep-open the merged branches' own rows are excluded:
   // step 5 marks them done, but their plans must stay in plans/.
-  const keepOpenSlugs = args.keepOpen ? branches.map(branchSlug) : [];
+  const keepOpenSlugs = args.keepOpen ? branches.map((branch) => branchSlug(branch, cfg)) : [];
   const archiveMoves = orphanArchiveMoves(db, project, { plansDir: args.plansDir, excludeSlugs: keepOpenSlugs });
 
   // Pre-check: any staged path blocks — the squash commit records the whole index, so
@@ -243,7 +245,7 @@ async function main() {
     if (args.noRebase) {
       logOut("[0a] --no-rebase: skipping rebase as requested by operator");
     } else {
-      const rebaseOk = await step0aRebase(projectRoot, project, branches, targetBranch);
+      const rebaseOk = await step0aRebase(projectRoot, project, branches, targetBranch, { _config: cfg });
       if (!rebaseOk) throw new MergeAbort(3, "step 0a (rebase)");
     }
     mark(0, "done");
@@ -257,6 +259,7 @@ async function main() {
     const blockers = await step2VerifyDone(db, plFiles, projectRoot, project, {
       skipTesting: args.skipTesting,
       targetBranch,
+      _config: cfg,
     });
     if (blockers.length) {
       for (const b of blockers) logErr(`BLOCKER: ${b}`);
@@ -266,14 +269,14 @@ async function main() {
 
     // Step 3 (idx 3)
     mark(3, "inprogress");
-    await step3UpdateStatus(plFiles, projectRoot, project, { keepOpen: args.keepOpen });
+    await step3UpdateStatus(plFiles, projectRoot, project, { keepOpen: args.keepOpen, _config: cfg });
     mark(3, "done");
 
     // Step 4 (idx 4) — doc-impact removed (fragile LLM call, human judgment preferred)
 
     // Step 5 — squash merge (idx 5)
     mark(5, "inprogress");
-    await step5SquashMerge(db, project, projectRoot, branches, plFiles, targetBranch, { keepOpen: args.keepOpen });
+    await step5SquashMerge(db, project, projectRoot, branches, plFiles, targetBranch, { keepOpen: args.keepOpen, _config: cfg });
     mark(5, "done");
 
     // Step 6 — move plans (idx 6)
@@ -282,7 +285,7 @@ async function main() {
     // Mark plans complete in the DB — --keep-open writes no completion status
     if (!args.keepOpen) {
       for (const branch of branches) {
-        const slug = branchSlug(branch);
+        const slug = branchSlug(branch, cfg);
         try {
           planSetStatus(db, project, slug, 'complete');
         } catch { /* ignore if plan not in DB */ }
@@ -297,7 +300,7 @@ async function main() {
     // Step 7 — commit project (idx 7)
     mark(7, "inprogress");
     await step7CommitProject(projectRoot, branches,
-      { plansDir: args.plansDir, planFiles: plFiles, archiveMoves: archived });
+      { plansDir: args.plansDir, planFiles: plFiles, archiveMoves: archived, _config: cfg });
     if (!pushTarget(projectRoot, targetBranch, { log: logOut, err: logErr })) throw new MergeAbort(7, "step 7b (push)");
     mark(7, "done");
 

@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { close, rowGet, rowAdd, rowUpdate, projectGetByName } from "../db/index.mjs";
 import { getFlag, detectDefaultBranch, formatRow } from "./helpers.mjs";
 import { lookupProjectOrFail } from "./project-lookup.mjs";
-import { loadPipelineConfig } from "../pipeline-config.mjs";
+import { loadPipelineConfig, PIPELINE_DEFAULTS } from "../pipeline-config.mjs";
 import { planTargetBranch } from "../plans/target-branch.mjs";
 
 const QUEUE_STOP_WORDS = new Set([
@@ -178,7 +178,7 @@ function validateTargetBranch(value) {
   return [false, `invalid git branch name: ${value}`];
 }
 
-const DEFAULT_RECOGNISED_BRANCH_TYPES = ["autonomous", "interactive"];
+const DEFAULT_RECOGNISED_BRANCH_TYPES = PIPELINE_DEFAULTS.recognised_branch_types;
 
 const VALID_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
 

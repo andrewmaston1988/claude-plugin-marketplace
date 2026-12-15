@@ -6,6 +6,10 @@ import { join, basename, relative, dirname, isAbsolute, sep } from "node:path";
 import { runGit, gitAddWithRetry, gitCommitWithRetry } from "./rebase.mjs";
 import { rowGet, rowsList, rowUpdate } from "../../../src/db/index.mjs";
 import { featureWorktreePath } from "../../../src/worktree-paths.mjs";
+import { loadPipelineConfig } from "../../../src/pipeline-config.mjs";
+import { branchSlug } from "./branch-slug.mjs";
+
+export { branchSlug, sessionBranchFeature } from "./branch-slug.mjs";
 
 // ── Path helpers ───────────────────────────────────────────────────────────────
 
@@ -14,14 +18,10 @@ import { featureWorktreePath } from "../../../src/worktree-paths.mjs";
 // archive the still-open plan of a row that is legitimately done.
 export const KEEP_OPEN_MARKER = "[keep-open]";
 
-export function branchSlug(branch) {
-  return branch.startsWith("autonomous/") ? branch.slice("autonomous/".length) : branch;
-}
-
 // Worktree the orchestrator created for the autonomous/<slug> branch. Internal
 // to the merge layer — public worktree resolution lives in worktree-paths.mjs.
-function planWorktree(projectRoot, project, slug) {
-  return featureWorktreePath({ project, projectRoot, feature: slug });
+function planWorktree(projectRoot, project, slug, _config) {
+  return featureWorktreePath({ project, projectRoot, feature: slug, _config });
 }
 
 // Per-row plan path lookup. After queue-plan started storing absolute paths,
@@ -54,8 +54,8 @@ export function repoRelativePath(root, file) {
 
 // Return the plan file path inside the rebased branch's worktree, or null.
 // `plan_file` is the absolute path stored on the row; `slug` is the row key.
-export function branchPlanPath(projectRoot, project, slug, planFile) {
-  const wt = planWorktree(projectRoot, project, slug);
+export function branchPlanPath(projectRoot, project, slug, planFile, { _config } = {}) {
+  const wt = planWorktree(projectRoot, project, slug, _config);
   if (!existsSync(wt)) return null;
   // A plan inside the repo resolves repo-relative, in true case. A plan outside
   // it keeps the old guess at its location (repo-local plans/).
@@ -79,11 +79,12 @@ function escapeRegex(str) {
 // Look each branch's plan_file up from the row. Falls back to scanning the
 // directory of the FIRST resolved plan file for unrelated branches that lack
 // a registered row (rare — predates pipeline tracking).
-export function step1IdentifyPlans(db, project, branches, { plansDir } = {}) {
+export function step1IdentifyPlans(db, project, branches, { plansDir, _config } = {}) {
+  const cfg = _config ?? loadPipelineConfig();
   const mapping = {};
   let fallbackDir = plansDir ?? null;
   for (const branch of branches) {
-    const slug = branchSlug(branch);
+    const slug = branchSlug(branch, cfg);
     const planFile = lookupPlanFile(db, project, slug);
     if (planFile && existsSync(planFile)) {
       mapping[branch] = planFile;
@@ -200,14 +201,15 @@ function verifyPlanFilesInDiff(planText, branch, projectRoot, targetBranch, proj
 
 // ── Step 2 — Verify definition of done ────────────────────────────────────────
 
-export async function step2VerifyDone(db, planFiles, projectRoot, project, { skipTesting = false, targetBranch = "main" } = {}) {
+export async function step2VerifyDone(db, planFiles, projectRoot, project, { skipTesting = false, targetBranch = "main", _config } = {}) {
+  const cfg = _config ?? loadPipelineConfig();
   const blockers = [];
   const rows = db ? rowsList(db, project) : [];
   const rowMap = Object.fromEntries(rows.map(r => [r.feature, r]));
 
   for (const [branch, plan] of Object.entries(planFiles)) {
-    const slug = branchSlug(branch);
-    const bp = branchPlanPath(projectRoot, project, slug, plan);
+    const slug = branchSlug(branch, cfg);
+    const bp = branchPlanPath(projectRoot, project, slug, plan, { _config: cfg });
     const planToRead = bp || plan;
 
     if (planToRead && existsSync(planToRead)) {
@@ -226,7 +228,7 @@ export async function step2VerifyDone(db, planFiles, projectRoot, project, { ski
             writeFileSync(planToRead, newText, "utf8");
             const count = (text.match(/^\s*[-*]\s+.*\(needs testing\)/gim) || []).length;
             if (bp && planToRead === bp) {
-              const wt = planWorktree(projectRoot, project, slug);
+              const wt = planWorktree(projectRoot, project, slug, cfg);
               await gitAddWithRetry(wt, relative(wt, planToRead));
               await gitCommitWithRetry(wt, "-m", `[merge --skip-testing] mark (needs testing) -> (skipped) in ${slug} plan`);
             }
@@ -306,22 +308,23 @@ export function applyPlanStatusEdit(planPath, newStatusLine, oqRemovals = []) {
   writeFileSync(planPath, text, "utf8");
 }
 
-export async function step3UpdateStatus(planFiles, projectRoot, project, { testRefs = {}, mergeDate = null, keepOpen = false } = {}) {
+export async function step3UpdateStatus(planFiles, projectRoot, project, { testRefs = {}, mergeDate = null, keepOpen = false, _config } = {}) {
   // --keep-open: the plan keeps tracking what remains, so no completion status is written.
   if (keepOpen) {
     process.stdout.write("[3] --keep-open: Current Status left unchanged\n");
     return;
   }
+  const cfg = _config ?? loadPipelineConfig();
   const today = mergeDate || new Date().toISOString().slice(0, 10);
 
   for (const [branch, plan] of Object.entries(planFiles)) {
     if (!plan) continue;
-    const slug = branchSlug(branch);
-    const bp = branchPlanPath(projectRoot, project, slug, plan);
+    const slug = branchSlug(branch, cfg);
+    const bp = branchPlanPath(projectRoot, project, slug, plan, { _config: cfg });
     const planToEdit = bp || plan;
 
     if (!bp && repoRelativePath(projectRoot, plan)) {
-      process.stdout.write(`[3] WARN: ${branch}: plan is inside the merged repo but no branch copy was found under ${planWorktree(projectRoot, project, slug)} — status line skipped; target checkout left clean\n`);
+      process.stdout.write(`[3] WARN: ${branch}: plan is inside the merged repo but no branch copy was found under ${planWorktree(projectRoot, project, slug, cfg)} — status line skipped; target checkout left clean\n`);
       continue;
     }
 
@@ -334,7 +337,7 @@ export async function step3UpdateStatus(planFiles, projectRoot, project, { testR
     applyPlanStatusEdit(planToEdit, statusLine, []);
 
     if (bp && planToEdit === bp) {
-      const wt = planWorktree(projectRoot, project, slug);
+      const wt = planWorktree(projectRoot, project, slug, cfg);
       await gitAddWithRetry(wt, relative(wt, planToEdit));
       await gitCommitWithRetry(wt, "-m", `[merge] update ${slug} Current Status post-test`);
     }

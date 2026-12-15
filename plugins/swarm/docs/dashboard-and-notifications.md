@@ -28,6 +28,25 @@ Settings live under `dashboard` in `~/.swarm/config.json`: port, bind address, a
 and refresh timings. `/swarm:swarm setup` walks them, and `dashboard.enabled: false` turns
 the dashboard off.
 
+### Rotating the access token
+
+The token is the `dashboard.token` setting in `~/.swarm/config.json`. Change it and restart
+the daemon (`swarm serve restart`) so the server requires the new value.
+
+A dashboard installed as an app keeps the manifest it was installed from: its launch URL and
+icon URLs carry the token that was current at install time. After a rotation those URLs
+answer 401. To recover:
+
+1. Open the dashboard with the new token in a browser: take a URL `swarm serve status`
+   prints and append `?t=<new-token>`, URL-encoding the token if it contains reserved
+   characters. That page and its manifest carry the new token, so the dashboard loads.
+2. Reinstall the app from that URL: remove the old installed app or home-screen icon, then
+   install the dashboard again from the new-token URL. The new install captures launch and
+   icon URLs carrying the new token.
+
+Until you reinstall it, the old installed app keeps opening with the old token and failing
+with 401.
+
 ### https — for the phone app
 
 `dashboard.https: true` serves the dashboard over TLS on the same port, using a certificate

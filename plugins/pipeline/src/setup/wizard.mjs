@@ -16,6 +16,10 @@ import { mergeUnixRc, applyPsProfiles } from "./wizard-profile.mjs";
 import { connectUnified, close as dbClose, projectAdd, projectList } from "../db/index.mjs";
 import { findClaudeSlackPlugin } from "../locators/claude-slack.mjs";
 import { detectDefaultBranch } from "../cli/helpers.mjs";
+import {
+  configureOnMergeReady, configureOnMerge, configureMergeCheck,
+} from "./wizard-hook-config.mjs";
+export { configureOnMergeReady, configureOnMerge, configureMergeCheck } from "./wizard-hook-config.mjs";
 
 // Collects all PowerShell flavors present on this machine so Step 9 can write
 // the pipeline function to every profile rather than just the first one found.
@@ -126,7 +130,7 @@ export async function runWizard({ paths, log, opts = {} }) {
     hr();
     say("Step 1/11 — Environment check\n");
     const preResults = await runDoctor({ paths });
-    printDoctor(preResults);
+    printDoctor(preResults, (s) => say(s.replace(/\n$/, "")));
     const preFailed = preResults.filter(r => !r.ok && !r.warn);
     if (preFailed.length > 0) {
       const cont = nonInteractive
@@ -215,14 +219,18 @@ export async function runWizard({ paths, log, opts = {} }) {
       } else {
         say("    No project registered yet — detected default will be computed per-project at queue time.");
       }
-      say(`    recognised_branch_types — comma-separated prefixes treated as orchestration branches.`);
-      say(`    Unrecognised prefixes warn (not error) at queue time.\n`);
+      say(`    recognised_branch_types — comma-separated prefixes exempt from the target-branch warning.`);
+      say(`    They do not change which prefixes merge strips to a feature slug.`);
+      say(`    Unrecognised target prefixes warn (not error) at queue time.`);
+      say(`    session_branch_types (config.json) lists the prefixes merge strips; default autonomous,interactive.\n`);
     }
     const typesRaw = nonInteractive
       ? (opts.recognisedBranchTypes !== undefined ? opts.recognisedBranchTypes : defTypes.join(","))
       : ((await ask(`  recognised_branch_types [${defTypes.join(",")}]: `)).trim() || defTypes.join(","));
-    config.recognised_branch_types = String(typesRaw)
+    const parsedTypes = String(typesRaw)
       .split(",").map(s => s.trim()).filter(Boolean);
+    const fallbackTypes = (defTypes && defTypes.length) ? defTypes : PIPELINE_DEFAULTS.recognised_branch_types;
+    config.recognised_branch_types = parsedTypes.length ? parsedTypes : fallbackTypes;
 
     // Step 5 — Slack notification channels
     hr();
@@ -289,108 +297,9 @@ export async function runWizard({ paths, log, opts = {} }) {
       }
     }
 
-    // on_merge_ready hook — fires when a row reaches stage=merge (all projects, regardless of autoMerge).
-    {
-      const defMergeHook = config.hooks?.on_merge_ready ?? null;
-      const existingMergeReadyFile = join(homedir(), ".pipeline", "hooks", "on-merge-ready.mjs");
-      let mergeHook;
-      if (nonInteractive) {
-        mergeHook = opts.mergeHook !== undefined ? (opts.mergeHook || null) : defMergeHook;
-      } else if (!defMergeHook && existsSync(existingMergeReadyFile)) {
-        say(`\n  Found existing hook at ${existingMergeReadyFile}`);
-        const wire = await ask("  Wire this into config? [Y/n]: ");
-        mergeHook = wire.trim().toLowerCase() === "n" ? null : existingMergeReadyFile;
-        if (!mergeHook) {
-          say("\n  on_merge_ready hook (optional — fires when a row reaches stage=merge).");
-          say("  Provide an absolute path to a script/executable, or blank to skip.");
-          const raw = await ask(`  on_merge_ready [${defMergeHook ?? "(none)"}]: `);
-          mergeHook = raw.trim() || null;
-        }
-      } else {
-        say("\n  on_merge_ready hook (optional — fires when a row reaches stage=merge).");
-        say("  Provide an absolute path to a script/executable, or blank to skip.");
-        const raw = await ask(`  on_merge_ready [${defMergeHook ?? "(none)"}]: `);
-        mergeHook = raw.trim() || defMergeHook || null;
-      }
-      if (!config.hooks) config.hooks = {};
-      if (mergeHook) {
-        config.hooks.on_merge_ready = mergeHook;
-        say(`  ✓ on_merge_ready: ${mergeHook}`);
-      } else if (config.hooks.on_merge_ready) {
-        say(`  ✓ on_merge_ready kept: ${config.hooks.on_merge_ready}`);
-      } else {
-        say("  on_merge_ready not configured — skipped.");
-      }
-    }
-
-    // on_merge hook — replaces the local squash merge when set; hook owns the git operation.
-    {
-      const defOnMerge = config.hooks?.on_merge ?? null;
-      const existingMergeFile = join(homedir(), ".pipeline", "hooks", "on-merge.mjs");
-      let onMerge;
-      if (nonInteractive) {
-        onMerge = opts.onMerge !== undefined ? (opts.onMerge || null) : defOnMerge;
-      } else if (!defOnMerge && existsSync(existingMergeFile)) {
-        say(`\n  Found existing hook at ${existingMergeFile}`);
-        const wire = await ask("  Wire this into config? [Y/n]: ");
-        onMerge = wire.trim().toLowerCase() === "n" ? null : existingMergeFile;
-        if (!onMerge) {
-          say("\n  on_merge hook (optional — replaces the local squash merge when set).");
-          say("  Provide an absolute path to a script/executable, or blank to keep local squash.");
-          const raw = await ask(`  on_merge [${defOnMerge ?? "(none — local squash)"}]: `);
-          onMerge = raw.trim() || null;
-        }
-      } else {
-        say("\n  on_merge hook (optional — replaces the local squash merge when set).");
-        say("  Provide an absolute path to a script/executable, or blank to keep local squash.");
-        const raw = await ask(`  on_merge [${defOnMerge ?? "(none — local squash)"}]: `);
-        onMerge = raw.trim() || defOnMerge || null;
-      }
-      if (!config.hooks) config.hooks = {};
-      if (onMerge) {
-        config.hooks.on_merge = onMerge;
-        say(`  ✓ on_merge: ${onMerge}`);
-      } else if (config.hooks.on_merge) {
-        say(`  ✓ on_merge kept: ${config.hooks.on_merge}`);
-      } else {
-        say("  on_merge not configured — local squash merge used.");
-      }
-    }
-
-    // merge_check hook — detects PRs merged in the platform UI (outside /merge)
-    // and advances their rows to done. The sole UI-merge detection mechanism.
-    {
-      const defMergeCheck = config.hooks?.merge_check ?? null;
-      const existingMergeCheckFile = join(homedir(), ".pipeline", "hooks", "merge-check.mjs");
-      let mergeCheck;
-      if (nonInteractive) {
-        mergeCheck = opts.mergeCheck !== undefined ? (opts.mergeCheck || null) : defMergeCheck;
-      } else if (!defMergeCheck && existsSync(existingMergeCheckFile)) {
-        say(`\n  Found existing hook at ${existingMergeCheckFile}`);
-        const wire = await ask("  Wire this into config? [Y/n]: ");
-        mergeCheck = wire.trim().toLowerCase() === "n" ? null : existingMergeCheckFile;
-        if (!mergeCheck) {
-          say("\n  merge_check hook (optional — detects PRs merged in the platform UI).");
-          say("  Exit 0 = merged -> row advances to done. Without it, UI-merged rows stay at stage=merge.");
-          const raw = await ask(`  merge_check [${defMergeCheck ?? "(none)"}]: `);
-          mergeCheck = raw.trim() || null;
-        }
-      } else {
-        say("\n  merge_check hook (optional — detects PRs merged in the platform UI).");
-        say("  Exit 0 = merged -> row advances to done. Without it, UI-merged rows stay at stage=merge.");
-        const raw = await ask(`  merge_check [${defMergeCheck ?? "(none)"}]: `);
-        mergeCheck = raw.trim() || defMergeCheck || null;
-      }
-      if (!config.hooks) config.hooks = {};
-      if (mergeCheck) {
-        config.hooks.merge_check = mergeCheck;
-        say(`  ✓ merge_check: ${mergeCheck}`);
-      } else if (config.hooks.merge_check) {
-        say(`  ✓ merge_check kept: ${config.hooks.merge_check}`);
-      } else {
-        say("  merge_check not configured — UI-merged PRs won't auto-advance rows to done.");
-      }
-    }
+    await configureOnMergeReady({ config, nonInteractive, opts, ask, say });
+    await configureOnMerge({ config, nonInteractive, opts, ask, say });
+    await configureMergeCheck({ config, nonInteractive, opts, ask, say });
 
     // Migrate legacy notifications.on_write → hooks.on_notification (cleanup).
     if (config.notifications?.on_write) {
@@ -744,7 +653,7 @@ export async function runWizard({ paths, log, opts = {} }) {
     hr();
     say("Step 10/11 — Smoke test\n");
     const smokeResults = await runDoctor({ paths });
-    printDoctor(smokeResults);
+    printDoctor(smokeResults, (s) => say(s.replace(/\n$/, "")));
     const failed = smokeResults.filter(r => !r.ok && !r.warn);
 
     // Step 11 — launch hint

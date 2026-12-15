@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { connectPath, close, projectAdd, rowAdd, rowUpdate } from "../src/db/index.mjs";
-import { lookupPlanFile, step1IdentifyPlans, step6bArchiveOrphanedPlans } from "../skills/merge/scripts/plan-files.mjs";
+import { lookupPlanFile, branchSlug, step1IdentifyPlans, step6bArchiveOrphanedPlans } from "../skills/merge/scripts/plan-files.mjs";
 import { verifyAlreadyIntegrated } from "../skills/merge/scripts/merge.mjs";
 import { step7CommitProject } from "../skills/merge/scripts/project-commit.mjs";
 
@@ -432,6 +432,24 @@ test("step7CommitProject: uses explicit plansDir when provided", async () => {
 
     const log = spawnSync("git", ["log", "--oneline", "-1"], { cwd: repo, encoding: "utf8" });
     ok(log.stdout.includes("feat-b"), "commit message should reference the branch slug");
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("step7CommitProject: a configured session prefix names the same slug as a direct lookup", async () => {
+  const tmp = mkdtempSync(join(tmpdir(), "smoke14-s7-"));
+  const repo = join(tmp, "repo");
+  const config = { session_branch_types: ["autonomous", "interactive", "wip"] };
+  try {
+    initRepo(repo);
+    mkdirSync(join(repo, "plans", "complete"), { recursive: true });
+    writeFileSync(join(repo, "plans", "complete", "tooltips.md"), "# done\n", "utf8");
+
+    await step7CommitProject(repo, ["wip/tooltips"], { _config: config });
+
+    const slug = branchSlug("wip/tooltips", config);
+    equal(slug, "tooltips");
+    const log = spawnSync("git", ["log", "--oneline", "-1"], { cwd: repo, encoding: "utf8" });
+    ok(log.stdout.includes(`Close ${slug}:`), "the commit title must use the same slug as a direct lookup");
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 });
 
