@@ -229,7 +229,8 @@ export function portReason({ dir, name, rows, base, branch, portingTree, tasks, 
   const prune = `\`cd "${portingTree}" && node ${CLI} prune ${dir}\``;
   const at = `\`${branch}\`@\`${String(base).slice(0, 7)}\``;
   if (wsl) {
-    return `swarm run \`${name}\` is ported — its ${n} branch${n === 1 ? "" : "es"} were taken by this session into ${at}; prune cannot prove a WSL lane from Windows. Confirm each lane's change is in \`${branch}\`, then prune with: ${prune}${resume}`;
+    const verb = n === 1 ? "was" : "were";
+    return `swarm run \`${name}\` may be ported — its ${n} branch${n === 1 ? "" : "es"} ${verb} named by this session in a command; prune cannot prove a WSL lane from Windows. Confirm each lane landed in ${at}, then prune with: ${prune}${resume}`;
   }
   return `swarm run \`${name}\` is ported — all ${n} branch${n === 1 ? "" : "es"} landed in ${at}, trees clean. Prune it now, while git can still prove it: ${prune}${resume}`;
 }
