@@ -12,7 +12,7 @@ import http from "node:http";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { ICON_SIZES, MASKABLE_SIZES } from "../src/serve/icon.mjs";
-import { seedHome, withServer } from "./helpers/serve-fixture.mjs";
+import { cfg, seedHome, withServer } from "./helpers/serve-fixture.mjs";
 import { loadPage, listData, listRow, serialize } from "./helpers/page-harness.mjs";
 
 const BRAND = fileURLToPath(new URL("../src/serve/brand/", import.meta.url));
@@ -57,6 +57,34 @@ test("/favicon.svg serves the committed SVG as image/svg+xml", async () => {
       assert.equal(got.status, 200);
       assert.match(got.headers["content-type"], /^image\/svg\+xml/);
       assert.deepEqual(got.body, brandBytes("swarm.svg"), "the served bytes are brand/swarm.svg");
+    });
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("a token-protected page emits brand URLs carrying the token, and each one serves", async () => {
+  const { home } = seedHome();
+  try {
+    await withServer({ home, cfg: cfg({ token: "s3cret" }) }, async ({ port }) => {
+      const page = await getBinary(port, "/?t=s3cret");
+      assert.equal(page.status, 200);
+      const emitted = [...page.body.toString("utf8").matchAll(/<(?:link|img)\b[^>]*?\b(?:href|src)="([^"]+)"/g)]
+        .map((m) => m[1])
+        .filter((u) => /^\/(favicon\.svg|icon-\d+\.png|swarm-32\.png|manifest\.webmanifest)(\?|$)/.test(u));
+      assert.ok(emitted.length >= 2, `the page emits its brand URLs (saw: ${emitted.join(", ")})`);
+      for (const u of emitted) {
+        assert.match(u, /[?&]t=s3cret$/, `${u} carries the token the page was loaded with`);
+        assert.equal((await getBinary(port, u)).status, 200, `${u} is served with the token`);
+      }
+      // The mobile header's logo is built at runtime, so no static rewrite reaches it:
+      // the page has to put the token on it itself.
+      const P = loadPage({ search: "?t=s3cret" });
+      await P.flush();
+      P.respondList(listData(listRow()));
+      await P.flush();
+      const src = /<img class="brand-mobile" src="([^"]+)"/.exec(serialize(P.hdr))?.[1];
+      assert.ok(src, "the rendered header carries the logo");
+      assert.match(src, /[?&]t=s3cret$/, "the rendered logo carries the token");
+      assert.equal((await getBinary(port, src)).status, 200, "the rendered logo URL is served");
     });
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
