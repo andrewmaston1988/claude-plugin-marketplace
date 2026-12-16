@@ -21,6 +21,7 @@
 // vacuously. Table 1 of the Antigravity registry keeps its flat block shape
 // for SessionStart/Stop (its original convention), so both shapes are walked.
 
+import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { deepEqual, equal, ok, throws } from "node:assert/strict";
 import { existsSync, readFileSync, statSync } from "node:fs";
