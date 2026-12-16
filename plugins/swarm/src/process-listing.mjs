@@ -1,6 +1,7 @@
 // One Windows process listing, sync for a reap and async for the heartbeat's lineage sample.
 // Win32_Process keeps a dead parent's pid in ParentProcessId, which is why an orphan still names its shell.
 import { spawnSync as nodeSpawnSync, execFile as nodeExecFile } from "node:child_process";
+import { tmpdir } from "node:os";
 
 export const SHELLS = ["powershell", "pwsh"];
 export const LISTING_TIMEOUT_MS = 10_000;
@@ -37,8 +38,13 @@ export async function listProcessesAsync(execFile = nodeExecFile) {
   let lastError = "no PowerShell found";
   for (const shell of SHELLS) {
     const r = await new Promise((resolve) => {
+      // A directory of the listing's own, never the caller's. The process outlives the
+      // caller — the engine exits on a stop with a sample still in flight — and on Windows
+      // a live process whose cwd is a directory keeps that directory undeletable until it
+      // ends, so an inherited cwd pins the caller's run dir or worktree for up to the
+      // listing timeout.
       try {
-        execFile(shell, shellArgs, { encoding: "utf8", windowsHide: true, timeout: LISTING_TIMEOUT_MS, maxBuffer: MAX_BUFFER },
+        execFile(shell, shellArgs, { encoding: "utf8", windowsHide: true, timeout: LISTING_TIMEOUT_MS, maxBuffer: MAX_BUFFER, cwd: tmpdir() },
           (error, stdout) => resolve({ error, stdout }));
       } catch (error) { resolve({ error }); }
     });
