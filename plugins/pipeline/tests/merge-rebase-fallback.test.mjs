@@ -1,8 +1,3 @@
-// Step 0a rebase fallback — a branch that merged master into itself conflicts
-// when its feature commit is replayed on top of master, but a 3-way squash
-// applies cleanly. Step 0a must abort the rebase, probe
-// `git merge-tree --write-tree <target> <branch>`, and pass with a note when
-// the probe is clean; a real conflict still gets the BLOCKER.
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { equal, ok } from "node:assert/strict";
@@ -26,8 +21,6 @@ async function captureStderr(fn) {
   }
 }
 
-// A project on master plus `autonomous/feat-x` checked out in a linked worktree,
-// one commit ahead with a conflicting edit on shared.txt.
 function makeRepo(t) {
   const tmp = mkdtempSync(join(tmpdir(), "merge-fallback-"));
   t.after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -43,7 +36,7 @@ function makeRepo(t) {
 
   const wt = join(tmp, "wt");
   runGit(["worktree", "add", "-q", "-b", "autonomous/feat-x", wt, "master"], projectDir);
-  return { tmp, projectDir, wt };
+  return { projectDir, wt };
 }
 
 // A linked worktree's `.git` is a file, so ask git where its rebase state lives.
@@ -62,7 +55,6 @@ test("step0a passes with a note when rebase conflicts but merge-tree is clean", 
   const { projectDir, wt } = makeRepo(t);
   const branch = "autonomous/feat-x";
 
-  // Branch commit edits shared.txt; master edits the same line.
   commitFile(wt, "shared.txt", "feature\n", "feature edit");
   commitFile(wt, "feature.txt", "feature\n", "feature file");
   commitFile(projectDir, "shared.txt", "master\n", "master edit");
@@ -88,7 +80,6 @@ test("step0a passes with a note when rebase conflicts but merge-tree is clean", 
   ok(!stderr.includes("BLOCKER"), `clean fallback must not emit a BLOCKER:\n${stderr}`);
   ok(/3-way/i.test(stderr), `expected a stderr note that the squash takes the 3-way path:\n${stderr}`);
 
-  // The rebase was aborted, not left half-applied on the branch.
   equal(runGit(["rev-parse", "--abbrev-ref", "HEAD"], wt).stdout.trim(), branch);
   ok(!rebaseInProgress(wt), "rebase state must be aborted");
   equal(runGit(["status", "--porcelain"], wt).stdout.trim(), "");
@@ -108,7 +99,6 @@ test("step0a still emits BLOCKER: rebase conflict on a real conflict", async (t)
   equal(value, false, `real conflict must fail step 0a; stderr:\n${stderr}`);
   ok(stderr.includes(`BLOCKER: rebase conflict in ${branch}`), `expected BLOCKER:\n${stderr}`);
 
-  // The real-conflict path aborts the rebase and leaves the branch intact.
   equal(runGit(["rev-parse", "--abbrev-ref", "HEAD"], wt).stdout.trim(), branch);
   ok(!rebaseInProgress(wt), "rebase state must be aborted");
   equal(runGit(["status", "--porcelain"], wt).stdout.trim(), "");

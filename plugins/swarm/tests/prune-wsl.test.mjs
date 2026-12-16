@@ -1,6 +1,3 @@
-// A WSL-mode prune measured from Windows: the run dir's wsl.json names the distro that
-// owns its repos, so measurement git commands route into it instead of reading every
-// non-local repo path as unmeasurable.
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { deepEqual, equal, ok } from "node:assert/strict";
@@ -11,11 +8,9 @@ const planOpts = (cfg = { worktreeBranchPrefix: "swarm/" }) => ({
   cfg, extraBases: [], measureBytes: true, stopAtBlocker: false, deadline: Infinity, taken: null,
 });
 
-// A fake fs that holds only the run's record: the WSL repo and tree paths do not exist
-// locally, exactly as on a Windows requester reading a mirrored WSL run.
-function recordingFs({ dir, tree, wsl = true }) {
-  const files = new Map();
-  if (wsl) files.set(join(dir, "wsl.json"), JSON.stringify({ host: "wsl:ubuntu", pathMap: [] }));
+// Keep the repository absent locally so measurement depends on WSL routing.
+function recordingFs({ dir, tree }) {
+  const files = new Map([[join(dir, "wsl.json"), JSON.stringify({ host: "wsl:ubuntu", pathMap: [] })]]);
   return {
     existsSync: (p) => p === tree || files.has(p),
     readFileSync: (p) => {
@@ -27,8 +22,6 @@ function recordingFs({ dir, tree, wsl = true }) {
   };
 }
 
-// Answers the measurement commands, but only when the runner handed them to wsl.exe; a
-// local call fails so a regression cannot pass by accident.
 function distroGit(calls) {
   const ok = (stdout = "") => ({ status: 0, stdout, stderr: "" });
   return (args, cwd, opts = {}) => {
@@ -89,7 +82,7 @@ test("a local run keeps the injected local runner and never prefixes wsl.exe", (
   };
   const fs = {
     existsSync: (p) => p === repo || p === tree || p === dir,
-    readdirSync: (p) => (p === tree ? [] : []),
+    readdirSync: () => [],
     statSync: () => ({ size: 0 }),
   };
   const run = {
