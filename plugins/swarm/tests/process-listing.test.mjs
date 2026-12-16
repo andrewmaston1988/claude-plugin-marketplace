@@ -1,10 +1,6 @@
 import "./helpers/isolate-home.mjs";
-// A process listing is a system-wide query, so the shell that takes it must not stand in
-// the caller's directory. On Windows the listing outlives whoever asked for it — the engine
-// exits on a stop while a lineage sample is still in flight — and a live process whose
-// working directory is a directory keeps that directory undeletable until it exits. That
-// held run directories open after the run, so a prune or a fixture teardown could not free
-// them.
+// On Windows a live child process pins its working directory, so the listing shell must not
+// stand in the caller's: the run dir it holds stays undeletable until the process exits.
 import { test } from "node:test";
 import { equal, ok } from "node:assert/strict";
 import { tmpdir } from "node:os";
