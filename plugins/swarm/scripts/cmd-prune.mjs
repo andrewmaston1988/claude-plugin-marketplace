@@ -45,7 +45,9 @@ export async function cmdPrune(rest, { usage, _reclaimTree = reclaimTree }) {
   }
 
   // The report describes every row, so it never stops at a blocker or a clock.
-  const { rows } = planPrune(run, git, fs, { cfg, extraBases, measureBytes: true, stopAtBlocker: false, deadline: Infinity, taken });
+  const { rows } = planPrune(run, git, fs, {
+    cfg, extraBases, measureBytes: true, measureWsl: process.platform === "win32", stopAtBlocker: false, deadline: Infinity, taken,
+  });
   if (!rows.length) {
     out(`swarm: ${dir} has no kept worktrees or branches — nothing to prune.`);
     return 0;
