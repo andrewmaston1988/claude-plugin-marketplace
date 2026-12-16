@@ -165,14 +165,14 @@ export function checkoutBase(git, path, repos, prefix) {
 // feature branch that has since landed: content checks cannot see that, the recorded proof
 // can. Consulted only where the content checks already said unlanded, so a clean row costs
 // no extra git call.
-export function plan(run, git, fs, { cfg, extraBases, measureBytes, stopAtBlocker, deadline, taken } = {}) {
+export function plan(run, git, fs, { cfg, extraBases, measureBytes, stopAtBlocker, deadline, taken, measureWsl = true } = {}) {
   if (!Array.isArray(extraBases)) throw new TypeError("plan requires an extraBases array");
   if (typeof measureBytes !== "boolean") throw new TypeError("plan requires measureBytes");
   if (typeof stopAtBlocker !== "boolean") throw new TypeError("plan requires stopAtBlocker");
   if (typeof deadline !== "number") throw new TypeError("plan requires a deadline");
   if (!(taken instanceof Map) && taken !== null) throw new TypeError("plan requires a taken map or null");
   if (run.live) return { live: true };
-  if (run.resultsDir) ({ git, fs } = wslDeps(run.resultsDir, git, fs, cfg));
+  if (measureWsl && run.resultsDir) ({ git, fs } = wslDeps(run.resultsDir, git, fs, cfg));
   const prefix = cfg?.worktreeBranchPrefix || "swarm/";
   const rows = [];
   const seen = new Set();
