@@ -226,6 +226,36 @@ test("--against walks the PR's off-base commits in the synthetic merge checkout"
   assert.match(r.stderr, /app\.mjs: 400 -> 780/, r.stderr);
 });
 
+test("--against does not charge a commit whose change the base already holds", (t) => {
+  // The PR was squash-merged: the base tree already contains the growth, as a
+  // different commit. CI's synthetic merge then has the base tip as its first
+  // parent and the original feature commit off its second, and the merge tree
+  // equals the base tree. The 400 -> 780 change is already on the base, so it
+  // is not this PR's growth -- the base paid for those lines.
+  const repo = makeRepo(t);
+  writeLines(repo, "app.mjs", 400);
+  writeLines(repo, "seed.mjs", 5);
+  commitAll(repo, "seed");
+  const fork = git(repo, "rev-parse", "HEAD").trim();
+
+  git(repo, "checkout", "-q", "-b", "feature");
+  writeLines(repo, "app.mjs", 780);
+  commitAll(repo, "feature grows app past the bar");
+
+  git(repo, "checkout", "-q", "-b", "upstream", fork);
+  writeLines(repo, "app.mjs", 780);
+  commitAll(repo, "squash the feature onto the base");
+  const base = git(repo, "rev-parse", "HEAD").trim();
+
+  git(repo, "checkout", "-q", "-b", "pr-merge", base);
+  git(repo, "merge", "-q", "--no-ff", "-m", "PR merge", "feature");
+  assert.equal(git(repo, "diff", "--stat", base, "HEAD").trim(), "", "the fixture must leave base and merge identical");
+
+  const r = runChecker(repo, "--against", base);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.doesNotMatch(r.stderr, /app\.mjs/, r.stderr);
+});
+
 test("--against charges a merge of a branch that is not on the base", (t) => {
   // A sibling branch, never on the base, grows wizard past the bar and is
   // merged into the feature. That growth is part of this change, not the

@@ -29,6 +29,8 @@
 // the PR's own commits are charged even when HEAD is CI's synthetic merge. A
 // merge's baseline is its first parent plus any other parent the base already
 // contains, so base growth is never charged and a resolution edit still is.
+// A pair whose result the base tree already holds is skipped: a squash lands
+// the same change as a new commit, and the original is not the PR's growth.
 //
 // Exit codes:
 //     0: no violations
@@ -199,11 +201,23 @@ function linesAt(ref, path, cwd, _readBlob) {
   return text === null ? 0 : lineCount(text);
 }
 
-function pairRows({ oldRef, newRef, diffRefs, label, cwd, _readBlob, _nameStatus }) {
+/** True when the base tree already holds the commit's content for `path`.
+ *
+ *  A squash lands the change as a new commit whose tree the base already has,
+ *  while the original commit stays reachable off the PR side of CI's synthetic
+ *  merge. Those lines are the base's cost, not this change's growth, so the
+ *  pair must not be charged. A commit that later changed the same file back
+ *  leaves content the base does not hold and is still charged. */
+function landedOnBase(base, commit, path, cwd, _readBlob) {
+  return _readBlob(base, path, cwd) === _readBlob(commit, path, cwd);
+}
+
+function pairRows({ oldRef, newRef, diffRefs, label, base = null, cwd, _readBlob, _nameStatus }) {
   const rows = [];
   for (const { path, oldPath } of _nameStatus(diffRefs, cwd)) {
     const after = _readBlob(newRef, path, cwd);
     if (after === null) throw new RatchetError(`${path}'s ${label} content`);
+    if (base !== null && landedOnBase(base, newRef, path, cwd, _readBlob)) continue;
     rows.push([path, linesAt(oldRef, oldPath, cwd, _readBlob), lineCount(after)]);
   }
   return rows;
@@ -233,6 +247,7 @@ function mergeRows({ commit, parents, base, cwd, _readBlob, _nameStatus, _isAnce
   for (const { path, oldPath } of _nameStatus([parents[0], commit], cwd)) {
     const after = _readBlob(commit, path, cwd);
     if (after === null) throw new RatchetError(`${path}'s committed content`);
+    if (landedOnBase(base, commit, path, cwd, _readBlob)) continue;
     let before = 0;
     for (const ref of baselineParents) {
       for (const name of new Set([path, oldPath])) {
@@ -292,6 +307,7 @@ export function collectRows({
         newRef: commit,
         diffRefs: [parent, commit],
         label: "committed",
+        base,
         cwd,
         _readBlob,
         _nameStatus,
