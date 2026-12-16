@@ -235,11 +235,9 @@ function isAncestor(ancestor, descendant, cwd) {
   throw new RatchetError(`the ancestry of ${ancestor} (git merge-base --is-ancestor)`);
 }
 
-/** Rows for a merge commit in the walk.
- *
- *  The baseline is the first parent plus any other parent the base already
- *  contains, so base-side growth is never charged; growth above that baseline
- *  is this change's, a resolution edit included. */
+/** Rows for a merge commit: the baseline is its first parent plus any other
+ *  parent already on the base, so base growth is never charged while growth
+ *  above that baseline -- a resolution edit included -- is this change's. */
 function mergeRows({ commit, parents, base, cwd, _readBlob, _nameStatus, _isAncestor }) {
   const baselineParents = [
     parents[0],
