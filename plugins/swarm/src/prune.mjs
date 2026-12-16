@@ -87,11 +87,11 @@ export function reposOfTrees(fs, dir, spawnSync, { cfg } = {}) {
   return out;
 }
 
-// A git runner behind an injected spawnSync — the closure production code and
-// tests both build over the raw module. `input` feeds a path list on stdin.
+// `input` feeds a path list on stdin. WSL sets the repo directory via `git -C`.
 export function makeGit(spawnSync) {
   return (args, cwd, { input } = {}) => {
-    const r = args[0] === "wsl.exe" ? spawnSync(args[0], args.slice(1), { encoding: "utf8", windowsHide: true, timeout: 60000, input }) : spawnSync("git", args, { cwd, encoding: "utf8", windowsHide: true, timeout: 60000, input });
+    const [command, ...argv] = args[0] === "wsl.exe" ? args : ["git", ...args];
+    const r = spawnSync(command, argv, { cwd: command === "git" ? cwd : undefined, encoding: "utf8", windowsHide: true, timeout: 60000, input });
     return { status: r.status, stdout: (r.stdout || "").trim(), stderr: (r.stderr || "").trim() };
   };
 }
