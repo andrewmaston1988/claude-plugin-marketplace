@@ -6,6 +6,7 @@ import { listTreeRecords, treeRecordPath, treeRootFor } from "./worktree.mjs";
 import { isUnderRoot, normalizeForCompare } from "./roots.mjs";
 import { canonicalPath, discoveredLanes, isWorktreeRoot, repoFromRecords, runScratchDir, treeCfg, worktreeList } from "./prune-discover.mjs";
 import { runLiveness } from "./runlog.mjs";
+import { wslDeps } from "./prune-wsl.mjs";
 
 // runLiveness reads "no run.log, no summary, no heartbeat" as a live run with nothing written
 // yet — for prune that is a typo'd path, not something to refuse as live.
@@ -90,7 +91,7 @@ export function reposOfTrees(fs, dir, spawnSync, { cfg } = {}) {
 // tests both build over the raw module. `input` feeds a path list on stdin.
 export function makeGit(spawnSync) {
   return (args, cwd, { input } = {}) => {
-    const r = spawnSync("git", args, { cwd, encoding: "utf8", windowsHide: true, timeout: 60000, input });
+    const r = args[0] === "wsl.exe" ? spawnSync(args[0], args.slice(1), { encoding: "utf8", windowsHide: true, timeout: 60000, input }) : spawnSync("git", args, { cwd, encoding: "utf8", windowsHide: true, timeout: 60000, input });
     return { status: r.status, stdout: (r.stdout || "").trim(), stderr: (r.stderr || "").trim() };
   };
 }
@@ -171,7 +172,7 @@ export function plan(run, git, fs, { cfg, extraBases, measureBytes, stopAtBlocke
   if (typeof deadline !== "number") throw new TypeError("plan requires a deadline");
   if (!(taken instanceof Map) && taken !== null) throw new TypeError("plan requires a taken map or null");
   if (run.live) return { live: true };
-
+  if (run.resultsDir) ({ git, fs } = wslDeps(run.resultsDir, git, fs, cfg));
   const prefix = cfg?.worktreeBranchPrefix || "swarm/";
   const rows = [];
   const seen = new Set();
