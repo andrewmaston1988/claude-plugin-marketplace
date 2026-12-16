@@ -64,13 +64,14 @@ test("a WSL row is measured through wsl.exe in the run's distro, not reported In
   ok(calls.length > 0, "measurement must go through the injected runner");
   for (const { args } of calls) {
     deepEqual(
-      args.slice(0, 7),
-      ["wsl.exe", "-d", "ubuntu", "--", "git", "-C", repo],
-      `every measurement call must target the distro and repo: ${args.join(" ")}`,
+      args.slice(0, 6),
+      ["wsl.exe", "-d", "ubuntu", "--", "git", "-C"],
+      `every measurement call must target the distro: ${args.join(" ")}`,
     );
+    ok([repo, tree].includes(args[6]), `every measurement call must name the repo or tree: ${args.join(" ")}`);
   }
-  ok(calls.some(({ args }) => args.includes("for-each-ref")), "the landed check ran in the distro");
-  ok(calls.some(({ args }) => args.includes("status")), "the dirty check ran in the distro");
+  ok(calls.some(({ args }) => args[6] === repo && args.includes("for-each-ref")), "the landed check ran in the repo inside the distro");
+  ok(calls.some(({ args }) => args[6] === tree && args.includes("status")), "the dirty check ran in the tree inside the distro");
 });
 
 test("a local run keeps the injected local runner and never prefixes wsl.exe", () => {
