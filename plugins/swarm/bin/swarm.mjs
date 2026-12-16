@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import * as config from "../src/config.mjs";
 
 const PLUGIN_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -13,7 +13,7 @@ export const launcherExe = (platform = process.platform) => (platform === "win32
 // reaches a forwarded process raw.
 export function stateRootFor(pluginRoot = PLUGIN_DIR, env = process.env, _swarmHome = config.swarmHome) {
   const raw = _swarmHome(env);
-  if (isAbsolute(raw)) return raw;
+  if (isAbsolute(raw) || /^[A-Za-z]:[\\/]/.test(raw)) return raw.replaceAll("\\", "/");
   return resolve(pluginRoot, raw).replaceAll("\\", "/");
 }
 
@@ -52,7 +52,16 @@ export async function runCli({ pluginRoot = PLUGIN_DIR, argv = process.argv.slic
   return await main();
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+function isEntryPoint() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync.native(fileURLToPath(import.meta.url)) === realpathSync.native(process.argv[1]);
+  } catch {
+    return false;
+  }
+}
+
+if (isEntryPoint()) {
   const code = await runCli();
   setTimeout(() => process.exit(code), 150);
 }

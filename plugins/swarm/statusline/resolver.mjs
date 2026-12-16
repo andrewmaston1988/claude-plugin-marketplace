@@ -12,11 +12,11 @@
 // Statusline mode must never error: a failed paint prints a blank line and exits 0.
 // Every other target propagates its exit code — a launcher that reports success while
 // starting nothing is precisely the silent failure this shim exists to prevent.
-import { readFileSync, existsSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, existsSync, readdirSync, statSync, realpathSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 // One key for both hosts: the Codex marketplace index reuses the Claude marketplace's
 // name, so `swarm@<marketplace>` is the same string wherever it is installed.
@@ -24,13 +24,8 @@ const PLUGIN_KEY = "swarm@andrewmaston1988-claude-plugins";
 
 const launcherExe = (platform) => (platform === "win32" ? "swarm.exe" : "swarm");
 
-// CLI mode prefers the native launcher: the plugin-tree copy first, then the read-only
-// publish at <state-root>/bin/<key>/swarm[.exe]. The resolver is copied standalone, so
-// `fetchStateDir` is imported dynamically from the resolved install rather than a
-// source-relative path; if that module or helper is unavailable only the state-root
-// probe is skipped, leaving the `node bin/swarm.mjs` fallback. Statusline mode loads none.
-// Every launcher spawn carries --plugin-root so a state-root publish resolves the
-// active install rather than its own folder.
+// The resolver is copied standalone, so `fetchStateDir` is imported dynamically from the
+// resolved install; an unavailable module or helper skips only the state-root probe.
 export async function launcherFor({ installPath, platform = process.platform, env = process.env, _existsSync = existsSync, _importConfig } = {}) {
   const exe = launcherExe(platform);
   const local = join(installPath, "bin", exe);
@@ -92,8 +87,7 @@ export async function runResolver({ argv = process.argv.slice(2), env = process.
 
     const base = join(homedir(), ".codex", "plugins", "cache", marketplace, name);
     if (!_existsSync(base)) return null;
-    // Newest by mtime, never by version string — the version dirs Codex mints in
-    // practice are "0.1.0", "26.911.61220" and a bare sha, which share no ordering.
+    // Newest by mtime, never by version string: the version dirs Codex mints share no ordering.
     const installs = readdirSync(base, { withFileTypes: true })
       .filter((e) => e.isDirectory())
       .map((e) => join(base, e.name))
@@ -102,7 +96,7 @@ export async function runResolver({ argv = process.argv.slice(2), env = process.
   }
 
   // An explicit SWARM_PLUGIN_REGISTRY names a Claude-shaped registry file, so honouring
-  // it means not falling through to a Codex install the operator did not point at.
+  // it means not falling through to a Codex install.
   const hosts = [["claude", claudeInstall, registry]];
   if (!registryOverride) hosts.push(["codex", codexInstall, join(homedir(), ".codex", "config.toml")]);
 
@@ -150,6 +144,15 @@ export async function runResolver({ argv = process.argv.slice(2), env = process.
   return r.status ?? (statuslineMode ? 0 : 1);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+function isEntryPoint() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync.native(fileURLToPath(import.meta.url)) === realpathSync.native(process.argv[1]);
+  } catch {
+    return false;
+  }
+}
+
+if (isEntryPoint()) {
   process.exit(await runResolver());
 }

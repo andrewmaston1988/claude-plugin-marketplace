@@ -1,12 +1,12 @@
-// Test plan: repos/claude-plugin-marketplace/plans/swarm-rust-cutover-test-plan.md
 // Stage 0 CLI route — the installed `swarm` chain asserted process by process.
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { runCliInProcess } from "./helpers/cli.mjs";
 
@@ -140,6 +140,24 @@ function resolverCopy(dir) {
   return path;
 }
 
+const CONFIG_SOURCES = ["config.mjs", "config-leaf-checks.mjs", "leaf-plugins.mjs", "leaf-mcp.mjs"];
+function copyProductionConfig(install) {
+  mkdirSync(join(install, "src"), { recursive: true });
+  for (const name of CONFIG_SOURCES) {
+    copyFileSync(fileURLToPath(new URL(`../src/${name}`, import.meta.url)), join(install, "src", name));
+  }
+}
+
+function symlinkOrSkip(t, target, link) {
+  try {
+    symlinkSync(target, link, "file");
+    return true;
+  } catch (e) {
+    t.skip(`cannot create symlink: ${e.message}`);
+    return false;
+  }
+}
+
 // The real bin/swarm.mjs copied beside a logging wrapper, so a stale resolver's
 // `node bin/swarm.mjs` hop is both recorded and actually exercised.
 function realBinInstall(dir, name = "install") {
@@ -268,33 +286,31 @@ test("pre-upgrade resolver copy, binary present, unported command: node bin/swar
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("read-only install: resolver probes <state-root>/bin/<key>/swarm via fetchStateDir imported from the resolved install and the engine runs from the install root", { skip: POSIX_ONLY }, () => {
+test("read-only install: resolver probes <state-root>/bin/<key>/swarm via production fetchStateDir from the resolved install and the engine runs from the install root", { skip: POSIX_ONLY }, () => {
   const dir = tmp();
   try {
     const install = join(dir, "install");
     mkdirSync(join(install, "bin"), { recursive: true });
     mkdirSync(join(install, "scripts"), { recursive: true });
-    mkdirSync(join(install, "src"), { recursive: true });
     writeFileSync(join(install, "bin", "swarm.mjs"), BIN_STUB);
     writeFileSync(join(install, "scripts", "swarm.mjs"), ENGINE_FIXTURE);
+    copyProductionConfig(install);
     const stateRoot = join(dir, "state-root");
-    const key = "abcdef123456";
-    writeFileSync(join(install, "src", "config.mjs"), CONFIG_FIXTURE(stateRoot, key));
+    const key = createHash("sha256").update(realpathSync.native(install).replaceAll("\\", "/")).digest("hex").slice(0, 12);
     const log = processLog(dir);
     const published = join(stateRoot, "bin", key, "swarm");
     writeLauncher(published, log);
     const resolver = resolverCopy(dir);
     const reg = registry(dir, install);
-    const r = runNode([resolver, "bin/swarm.mjs", ...UNPORTED], { cwd: dir, env: { SWARM_PLUGIN_REGISTRY: reg, SWARM_HOME: join(dir, "home"), SWARM_TEST_PROCESS_LOG: log } });
+    const r = runNode([resolver, "bin/swarm.mjs", ...UNPORTED], { cwd: dir, env: { SWARM_PLUGIN_REGISTRY: reg, SWARM_HOME: stateRoot, SWARM_TEST_PROCESS_LOG: log } });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /engine-ran/);
     const entries = readLog(log);
-    assert.deepEqual(entries.map((e) => e.role), ["fetchStateDir", "launcher", "engine"], "state-root launcher, not node bin/swarm.mjs");
-    assert.equal(entries[0].pluginRoot, install, "fetchStateDir is loaded from the resolved install");
-    assert.equal(entries[1].exe, published);
-    assert.deepEqual(entries[1].argv, ["--plugin-root", install, ...UNPORTED]);
-    assert.equal(resolve(entries[2].exe), join(install, "scripts", "swarm.mjs"), "engine script resolves from --plugin-root, not the state-root launcher folder");
-    assert.deepEqual(entries[2].argv, UNPORTED);
+    assert.deepEqual(entries.map((e) => e.role), ["launcher", "engine"], "state-root launcher, not node bin/swarm.mjs");
+    assert.equal(entries[0].exe, published);
+    assert.deepEqual(entries[0].argv, ["--plugin-root", install, ...UNPORTED]);
+    assert.equal(resolve(entries[1].exe), join(install, "scripts", "swarm.mjs"), "engine script resolves from --plugin-root, not the state-root launcher folder");
+    assert.deepEqual(entries[1].argv, UNPORTED);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -489,5 +505,49 @@ process.stdout.write(JSON.stringify({ home: stateRootFor(${JSON.stringify(proces
     assert.equal(out.error, undefined, out.error);
     const expected = process.platform === "win32" ? join(env.USERPROFILE, ".swarm") : join(out.account, ".swarm");
     assert.equal(out.home.replaceAll("\\", "/").toLowerCase(), expected.replaceAll("\\", "/").toLowerCase());
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("resolver entry guard follows a symlink and behaves as when run directly", (t) => {
+  const dir = tmp();
+  try {
+    const real = resolverCopy(dir);
+    const link = join(dir, "linked-resolver.mjs");
+    if (!symlinkOrSkip(t, real, link)) return;
+    const missingRegistry = join(dir, "missing-installed_plugins.json");
+    const env = { SWARM_PLUGIN_REGISTRY: missingRegistry };
+    const direct = runNode([real, "bin/swarm.mjs"], { cwd: dir, env });
+    const linked = runNode([link, "bin/swarm.mjs"], { cwd: dir, env });
+    assert.equal(direct.status, 1, direct.stderr);
+    assert.match(direct.stderr, /not installed/);
+    assert.equal(linked.status, direct.status, linked.stderr);
+    assert.equal(linked.stderr, direct.stderr);
+    assert.equal(linked.stdout, direct.stdout);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("bin/swarm.mjs entry guard follows a symlink and behaves as when run directly", (t) => {
+  const dir = tmp();
+  try {
+    const install = join(dir, "install");
+    mkdirSync(join(install, "bin"), { recursive: true });
+    mkdirSync(join(install, "scripts"), { recursive: true });
+    copyFileSync(BIN_SRC, join(install, "bin", "swarm.mjs"));
+    writeFileSync(join(install, "scripts", "swarm.mjs"), ENGINE_FIXTURE);
+    copyProductionConfig(install);
+    const link = join(dir, "linked-swarm.mjs");
+    if (!symlinkOrSkip(t, join(install, "bin", "swarm.mjs"), link)) return;
+    const logDirect = processLog(dir);
+    const logLinked = join(dir, "processes-linked.jsonl");
+    writeFileSync(logLinked, "");
+    const home = join(dir, "home");
+    const env = { SWARM_HOME: home };
+    const direct = runNode([join(install, "bin", "swarm.mjs"), ...UNPORTED], { cwd: dir, env: { ...env, SWARM_TEST_PROCESS_LOG: logDirect } });
+    const linked = runNode([link, ...UNPORTED], { cwd: dir, env: { ...env, SWARM_TEST_PROCESS_LOG: logLinked } });
+    assert.equal(direct.status, 0, direct.stderr);
+    assert.match(direct.stdout, /engine-ran/);
+    assert.equal(linked.status, direct.status, linked.stderr);
+    assert.equal(linked.stdout, direct.stdout);
+    assert.deepEqual(readLog(logLinked).map((e) => e.role), readLog(logDirect).map((e) => e.role));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
