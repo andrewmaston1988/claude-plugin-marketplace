@@ -186,37 +186,46 @@ export function detectDefaultBranch(projectDir) {
 // The worktree currently checking out `branch`, or null. Asks git rather than deriving a path:
 // a worktree's directory need not match its branch. `-z` keeps paths unquoted. A listing
 // that fails throws with git's stderr — only a successful listing with no match is null.
-export function worktreeFor(projectRoot, branch) {
+export function worktreeFor(projectRoot, branch, _rebaseState = rebaseState) {
   const { stdout } = runGit(["worktree", "list", "--porcelain", "-z"], projectRoot);
-  const candidates = [];
-  let worktree = null;
+  const records = [];
+  let record = null;
   for (const field of stdout.split("\0")) {
     if (field.startsWith("worktree ")) {
-      worktree = field.slice("worktree ".length);
-      candidates.push(worktree);
-    } else if (field === `branch refs/heads/${branch}`) return worktree;
+      record = { path: field.slice("worktree ".length), detached: false };
+      records.push(record);
+    } else if (field === "detached" && record) {
+      record.detached = true;
+    } else if (field === `branch refs/heads/${branch}` && record) {
+      return record.path;
+    }
   }
   // A rebase holds HEAD detached, so `worktree list` reports the worktree as
   // `detached` and the branch record above never appears. The paused state's
   // head-name still names the branch: find it here, or step 0a inspects the
   // project root, sees no state, and starts a second rebase on the same branch.
-  for (const path of candidates) {
-    if (rebaseHeadName(path) === `refs/heads/${branch}`) return path;
+  // Only a detached record can hold that state, so an attached worktree needs
+  // no probe at all.
+  for (const { path, detached } of records) {
+    if (detached && _rebaseState(path)?.headName === `refs/heads/${branch}`) return path;
   }
   return null;
 }
 
-// The branch ref a paused rebase in `cwd` is replaying, or null. Both rebase
-// backends record it in `head-name` under their admin directory.
-function rebaseHeadName(cwd) {
+// The rebase state in progress in `cwd`, as `{ path, headName }`, or null. Both
+// backends keep it in one of two admin paths, and a paused replay records the
+// branch in `head-name`. Branch lookup and the step 0a guard share this one
+// probe, so they cannot disagree about whether a rebase is paused.
+function rebaseState(cwd) {
   for (const state of ["rebase-merge", "rebase-apply"]) {
     const { code, stdout } = runGit(["rev-parse", "--git-path", state], cwd, { check: false });
     const dir = stdout.trim();
     if (code !== 0 || !dir) continue;
-    const headNamePath = resolve(cwd, dir, "head-name");
-    if (!existsSync(headNamePath)) continue;
-    const headName = readFileSync(headNamePath, "utf8").trim();
-    if (headName) return headName;
+    const path = resolve(cwd, dir);
+    if (!existsSync(path)) continue;
+    let headName = null;
+    try { headName = readFileSync(join(path, "head-name"), "utf8").trim() || null; } catch { /* no head-name to read */ }
+    return { path, headName };
   }
   return null;
 }
@@ -226,12 +235,7 @@ function rebaseHeadName(cwd) {
 // failure means the rebase began and a commit failed to replay. Before a rebase
 // starts, the same path means an operation is already paused.
 function rebaseStatePath(cwd) {
-  for (const state of ["rebase-merge", "rebase-apply"]) {
-    const { code, stdout } = runGit(["rev-parse", "--git-path", state], cwd, { check: false });
-    const path = stdout.trim();
-    if (code === 0 && path && existsSync(resolve(cwd, path))) return resolve(cwd, path);
-  }
-  return null;
+  return rebaseState(cwd)?.path ?? null;
 }
 
 function rebaseInProgress(cwd) {
