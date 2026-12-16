@@ -7,7 +7,10 @@ import { join } from "node:path";
 // lives under "C:\Program Files". The explicit bin/swarm.mjs target is
 // load-bearing: the resolver's no-args mode is statusline mode, which swallows
 // failures by contract — an explicit rel target keeps the CLI on the
-// exit-propagating branch.
+// exit-propagating branch. The resolver prefers the native launcher with
+// `--plugin-root <install>` when present and falls back to `node bin/swarm.mjs`
+// when it is absent; re-running `swarm install` refreshes the resolver copy so
+// a stale copy stops taking the extra hop through bin/swarm.mjs.
 export function bashWrapper(nodePath, resolverPath) {
   return `#!/usr/bin/env bash\nexec "${nodePath}" "${resolverPath}" bin/swarm.mjs "$@"\n`;
 }

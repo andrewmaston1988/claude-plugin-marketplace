@@ -9,12 +9,12 @@
 // Standing mode records no token. The grouping markers are never consumed.
 import fs from "node:fs";
 import path from "node:path";
-import os from "node:os";
 import { randomBytes } from "node:crypto";
 import { swarmSubcommandRe } from "./swarm-command.mjs";
 import { SPENT_MAX_AGE_MS, isSpent } from "../src/spent-tokens.mjs";
+import { swarmHome } from "../src/config.mjs";
 
-const SWARM_HOME = process.env.SWARM_HOME || path.join(os.homedir(), ".swarm");
+const SWARM_HOME = swarmHome();
 const CONFIG = path.join(SWARM_HOME, "config.json");
 
 function readJSON(p) {
