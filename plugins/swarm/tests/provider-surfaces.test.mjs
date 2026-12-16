@@ -389,3 +389,15 @@ test("antigravity crosses registry, roster, manifest, runner and parser surfaces
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+// Windows throws EPERM when a child still holds a handle under the temp home,
+// so each cleanup retries, as serve-scheme.test.mjs already does.
+test("every temp-home cleanup retries rmSync for Windows handle release", () => {
+  const source = readFileSync(new URL(import.meta.url), "utf8");
+  const cleanups = [...source.matchAll(/rmSync\(home,\s*\{([^}]*)\}\)/g)].map((match) => match[1]);
+  ok(cleanups.length >= 5, `expected the five temp-home cleanups, found ${cleanups.length}`);
+  for (const args of cleanups) {
+    ok(/maxRetries:\s*5\b/.test(args), `cleanup lacks maxRetries: 5 (args:${args})`);
+    ok(/retryDelay:\s*100\b/.test(args), `cleanup lacks retryDelay: 100 (args:${args})`);
+  }
+});
