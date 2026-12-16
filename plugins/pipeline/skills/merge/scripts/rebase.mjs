@@ -2,7 +2,7 @@
 // Mirrors merge.py: run_git, _with_lock_wait, _precheck_lock_for_rebase,
 // _git_*_with_retry, _detect_default_branch, step_0a_rebase.
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { featureWorktreePath } from "../../../src/worktree-paths.mjs";
@@ -188,10 +188,35 @@ export function detectDefaultBranch(projectDir) {
 // that fails throws with git's stderr — only a successful listing with no match is null.
 export function worktreeFor(projectRoot, branch) {
   const { stdout } = runGit(["worktree", "list", "--porcelain", "-z"], projectRoot);
+  const candidates = [];
   let worktree = null;
   for (const field of stdout.split("\0")) {
-    if (field.startsWith("worktree ")) worktree = field.slice("worktree ".length);
-    else if (field === `branch refs/heads/${branch}`) return worktree;
+    if (field.startsWith("worktree ")) {
+      worktree = field.slice("worktree ".length);
+      candidates.push(worktree);
+    } else if (field === `branch refs/heads/${branch}`) return worktree;
+  }
+  // A rebase holds HEAD detached, so `worktree list` reports the worktree as
+  // `detached` and the branch record above never appears. The paused state's
+  // head-name still names the branch: find it here, or step 0a inspects the
+  // project root, sees no state, and starts a second rebase on the same branch.
+  for (const path of candidates) {
+    if (rebaseHeadName(path) === `refs/heads/${branch}`) return path;
+  }
+  return null;
+}
+
+// The branch ref a paused rebase in `cwd` is replaying, or null. Both rebase
+// backends record it in `head-name` under their admin directory.
+function rebaseHeadName(cwd) {
+  for (const state of ["rebase-merge", "rebase-apply"]) {
+    const { code, stdout } = runGit(["rev-parse", "--git-path", state], cwd, { check: false });
+    const dir = stdout.trim();
+    if (code !== 0 || !dir) continue;
+    const headNamePath = resolve(cwd, dir, "head-name");
+    if (!existsSync(headNamePath)) continue;
+    const headName = readFileSync(headNamePath, "utf8").trim();
+    if (headName) return headName;
   }
   return null;
 }
