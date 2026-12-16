@@ -27,7 +27,10 @@
 //
 // `--against` applies the rule to every first-parent commit in `<ref>..HEAD`,
 // so a file that crossed the bar in one commit and shrank back in a later one
-// is still caught.
+// is still caught. A merge in that range is measured against its parents that
+// are already on the base instead of the feature side, so a feature is charged
+// only for growth its own commits made, never for growth that arrived by
+// merging the base.
 //
 // Exit codes:
 //     0: no violations
@@ -192,13 +195,63 @@ export function readBlob(ref, path, cwd) {
   return r.stdout.toString("utf8");
 }
 
+/** Lines at `ref` for `path`, 0 where the file does not exist there. */
+function linesAt(ref, path, cwd, _readBlob) {
+  const text = _readBlob(ref, path, cwd);
+  return text === null ? 0 : lineCount(text);
+}
+
 function pairRows({ oldRef, newRef, diffRefs, label, cwd, _readBlob, _nameStatus }) {
   const rows = [];
   for (const { path, oldPath } of _nameStatus(diffRefs, cwd)) {
-    const before = _readBlob(oldRef, oldPath, cwd);
     const after = _readBlob(newRef, path, cwd);
     if (after === null) throw new RatchetError(`${path}'s ${label} content`);
-    rows.push([path, before === null ? 0 : lineCount(before), lineCount(after)]);
+    rows.push([path, linesAt(oldRef, oldPath, cwd, _readBlob), lineCount(after)]);
+  }
+  return rows;
+}
+
+/** Whether `ancestor` is reachable from `descendant`, i.e. is already on the
+ *  base. A failure other than "no" raises: reading a merge's base side wrongly
+ *  is how base growth gets charged to the feature. */
+function isAncestor(ancestor, descendant, cwd) {
+  const r = spawnSync("git", ["merge-base", "--is-ancestor", ancestor, descendant], { cwd });
+  if (r.status === 0) return true;
+  if (!r.error && r.status === 1) return false;
+  throw new RatchetError(`the ancestry of ${ancestor} (git merge-base --is-ancestor)`);
+}
+
+/** Rows for a merge commit reached by the first-parent walk.
+ *
+ *  The merge's first-parent diff carries everything the other side brought in,
+ *  and only part of that is this change's growth. The baseline is the first
+ *  parent -- the side HEAD descends from, already accounted for by the walk or
+ *  by the base ref -- plus any other parent the base ref already contains.
+ *
+ *  So growth that arrived by merging the base is never charged: in a PR
+ *  checkout HEAD is the synthetic merge whose first parent IS the base, and
+ *  growth that came from the base is unchanged there. A parent the base does
+ *  not contain is part of this change -- the PR head in that same synthetic
+ *  merge, or a branch merged into the feature -- so its growth is charged at
+ *  the merge, which is the only place the first-parent walk can see it. A
+ *  resolution edit is charged either way: the result can only exceed every
+ *  measured parent if the resolution itself added those lines. */
+function mergeRows({ commit, parents, base, cwd, _readBlob, _nameStatus, _isAncestor }) {
+  const baselineParents = [
+    parents[0],
+    ...parents.slice(1).filter((parent) => _isAncestor(parent, base, cwd)),
+  ];
+  const rows = [];
+  for (const { path, oldPath } of _nameStatus([parents[0], commit], cwd)) {
+    const after = _readBlob(commit, path, cwd);
+    if (after === null) throw new RatchetError(`${path}'s committed content`);
+    let before = 0;
+    for (const ref of baselineParents) {
+      for (const name of new Set([path, oldPath])) {
+        before = Math.max(before, linesAt(ref, name, cwd, _readBlob));
+      }
+    }
+    rows.push([path, before, lineCount(after)]);
   }
   return rows;
 }
@@ -207,12 +260,18 @@ function pairRows({ oldRef, newRef, diffRefs, label, cwd, _readBlob, _nameStatus
  *
  *  `base = null` reads the index (the pre-commit view); a ref walks every
  *  first-parent commit in `base..HEAD` and applies the rule to each parent ->
- *  commit pair (CI's view). Both feed the same rule -- CI must not carry a
- *  second copy of it.
+ *  commit pair, a merge included (see `mergeRows`). Both feed the same rule --
+ *  CI must not carry a second copy of it.
  *
  *  `--diff-filter=ACMR` never lists a deletion, so a listed path whose after
  *  blob cannot be read is an error, never a legitimate 0-line file. */
-export function collectRows({ base = null, cwd = process.cwd(), _readBlob = readBlob, _nameStatus = nameStatus } = {}) {
+export function collectRows({
+  base = null,
+  cwd = process.cwd(),
+  _readBlob = readBlob,
+  _nameStatus = nameStatus,
+  _isAncestor = isAncestor,
+} = {}) {
   if (base === null) {
     return pairRows({
       oldRef: "HEAD",
@@ -224,12 +283,21 @@ export function collectRows({ base = null, cwd = process.cwd(), _readBlob = read
       _nameStatus,
     });
   }
-  const commits = gitCapture(["rev-list", "--first-parent", `${base}..HEAD`], cwd, "the commit list")
+  const commits = gitCapture(
+    ["rev-list", "--first-parent", "--parents", `${base}..HEAD`],
+    cwd,
+    "the commit list",
+  )
     .toString("utf8")
     .split("\n")
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((line) => line.trim().split(" "));
   const rows = [];
-  for (const commit of commits) {
+  for (const [commit, ...parents] of commits) {
+    if (parents.length > 1) {
+      rows.push(...mergeRows({ commit, parents, base, cwd, _readBlob, _nameStatus, _isAncestor }));
+      continue;
+    }
     const parent = `${commit}^`;
     rows.push(
       ...pairRows({
