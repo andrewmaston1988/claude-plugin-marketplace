@@ -6,6 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 
+import { collectRows, nameStatus, readBlob } from "./check-file-size.mjs";
 import { commitAll, git, makeRepo, runChecker, writeLines } from "./check-file-size-fixture.mjs";
 
 test("staged growth across the bar fails with exit 1", (t) => {
@@ -254,6 +255,34 @@ test("--against does not charge a commit whose change the base already holds", (
   const r = runChecker(repo, "--against", base);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.doesNotMatch(r.stderr, /app\.mjs/, r.stderr);
+});
+
+test("--against reads each merge-row blob once, reusing the loaded content and the base", (t) => {
+  const { repo, base } = mergeBaseIntoFeature(t, {
+    baseLines: 700,
+    featureLines: 420,
+    resolvedLines: 900,
+  });
+  const head = git(repo, "rev-parse", "HEAD").trim();
+
+  const reads = [];
+  collectRows({
+    base,
+    cwd: repo,
+    // Measure only the merge row: the second parent's own pair runs a different
+    // comparison against the base, which is not the duplication this pins.
+    _nameStatus: (refs, cwd) => (refs.includes(head) ? nameStatus(refs, cwd) : []),
+    _readBlob: (ref, path, cwd) => {
+      reads.push({ ref, path });
+      return readBlob(ref, path, cwd);
+    },
+  });
+
+  const count = (ref, path) => reads.filter((r) => r.ref === ref && r.path === path).length;
+  const seen = JSON.stringify(reads);
+  assert.equal(count(head, "wizard.mjs"), 1, `the merge content was fetched twice: ${seen}`);
+  assert.equal(count(base, "wizard.mjs"), 1, `the base was read again for the baseline: ${seen}`);
+  assert.equal(count(head, "upstream.mjs"), 1, `the landed check re-fetched the content it already had: ${seen}`);
 });
 
 test("--against charges a merge of a branch that is not on the base", (t) => {

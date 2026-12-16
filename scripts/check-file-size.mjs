@@ -27,10 +27,8 @@
 //
 // `--against` walks every commit in `<ref>..HEAD`, not just first parents, so
 // the PR's own commits are charged even when HEAD is CI's synthetic merge. A
-// merge's baseline is its first parent plus any other parent the base already
-// contains, so base growth is never charged and a resolution edit still is.
-// A pair whose result the base tree already holds is skipped: a squash lands
-// the same change as a new commit, and the original is not the PR's growth.
+// merge's baseline is its first parent plus any other parent already on the
+// base, so base growth is never charged and a resolution edit still is.
 //
 // Exit codes:
 //     0: no violations
@@ -201,15 +199,10 @@ function linesAt(ref, path, cwd, _readBlob) {
   return text === null ? 0 : lineCount(text);
 }
 
-/** True when the base tree already holds the commit's content for `path`.
- *
- *  A squash lands the change as a new commit whose tree the base already has,
- *  while the original commit stays reachable off the PR side of CI's synthetic
- *  merge. Those lines are the base's cost, not this change's growth, so the
- *  pair must not be charged. A commit that later changed the same file back
- *  leaves content the base does not hold and is still charged. */
-function landedOnBase(base, commit, path, cwd, _readBlob) {
-  return _readBlob(base, path, cwd) === _readBlob(commit, path, cwd);
+/** True when the base tree already holds `content`: a squash lands the change as
+ *  a new commit whose tree the base has, so those lines are the base's cost. */
+function landedOnBase(base, path, content, cwd, _readBlob) {
+  return _readBlob(base, path, cwd) === content;
 }
 
 function pairRows({ oldRef, newRef, diffRefs, label, base = null, cwd, _readBlob, _nameStatus }) {
@@ -217,10 +210,19 @@ function pairRows({ oldRef, newRef, diffRefs, label, base = null, cwd, _readBlob
   for (const { path, oldPath } of _nameStatus(diffRefs, cwd)) {
     const after = _readBlob(newRef, path, cwd);
     if (after === null) throw new RatchetError(`${path}'s ${label} content`);
-    if (base !== null && landedOnBase(base, newRef, path, cwd, _readBlob)) continue;
+    if (base !== null && landedOnBase(base, path, after, cwd, _readBlob)) continue;
     rows.push([path, linesAt(oldRef, oldPath, cwd, _readBlob), lineCount(after)]);
   }
   return rows;
+}
+
+/** The commit `ref` names. A merge's parents come back as full hashes while the
+ *  caller may name the base by a branch or an abbreviation, so both sides must
+ *  be resolved to the same id before they can be compared. */
+function resolveCommit(ref, cwd) {
+  return gitCapture(["rev-parse", "--verify", `${ref}^{commit}`], cwd, "the base commit")
+    .toString("utf8")
+    .trim();
 }
 
 /** Whether `ancestor` is reachable from `descendant`, i.e. is already on the
@@ -247,11 +249,16 @@ function mergeRows({ commit, parents, base, cwd, _readBlob, _nameStatus, _isAnce
   for (const { path, oldPath } of _nameStatus([parents[0], commit], cwd)) {
     const after = _readBlob(commit, path, cwd);
     if (after === null) throw new RatchetError(`${path}'s committed content`);
-    if (landedOnBase(base, commit, path, cwd, _readBlob)) continue;
+    // The base side is read once: it settles the squash skip and, when a baseline
+    // parent IS the base, that parent's line count too.
+    const baseText = _readBlob(base, path, cwd);
+    if (baseText === after) continue;
+    const baseLines = baseText === null ? 0 : lineCount(baseText);
     let before = 0;
     for (const ref of baselineParents) {
       for (const name of new Set([path, oldPath])) {
-        before = Math.max(before, linesAt(ref, name, cwd, _readBlob));
+        const lines = ref === base && name === path ? baseLines : linesAt(ref, name, cwd, _readBlob);
+        before = Math.max(before, lines);
       }
     }
     rows.push([path, before, lineCount(after)]);
@@ -289,7 +296,8 @@ export function collectRows({
   // Every off-base commit, not the first-parent chain: CI's synthetic merge
   // has the base as its first parent and the PR head as its second, so a
   // first-parent walk would see only the merge and miss the PR's own commits.
-  const commits = gitCapture(["rev-list", "--parents", `${base}..HEAD`], cwd, "the commit list")
+  const baseId = resolveCommit(base, cwd);
+  const commits = gitCapture(["rev-list", "--parents", `${baseId}..HEAD`], cwd, "the commit list")
     .toString("utf8")
     .split("\n")
     .filter(Boolean)
@@ -297,7 +305,7 @@ export function collectRows({
   const rows = [];
   for (const [commit, ...parents] of commits) {
     if (parents.length > 1) {
-      rows.push(...mergeRows({ commit, parents, base, cwd, _readBlob, _nameStatus, _isAncestor }));
+      rows.push(...mergeRows({ commit, parents, base: baseId, cwd, _readBlob, _nameStatus, _isAncestor }));
       continue;
     }
     const parent = `${commit}^`;
@@ -307,7 +315,7 @@ export function collectRows({
         newRef: commit,
         diffRefs: [parent, commit],
         label: "committed",
-        base,
+        base: baseId,
         cwd,
         _readBlob,
         _nameStatus,
