@@ -469,7 +469,11 @@ export function formatPrune(rows, { dryRun = false } = {}) {
     return line;
   });
   const measured = rows.filter((r) => typeof r.bytes === "number");
-  const total = measured.reduce((s, r) => s + r.bytes, 0);
+  // Availability is evidence from worktree rows only: a branch-only row carries 0 because
+  // a ref holds no tree, and counting that as measurement would report an unmeasured
+  // worktree total as a measured zero. It still adds nothing to the sum.
+  const measuredTrees = measured.filter((r) => r.path != null);
+  const total = measuredTrees.reduce((s, r) => s + r.bytes, 0);
   const unmeasured = rows.length - measured.length;
   const trees = rows.filter((r) => r.path != null).length;
   const branches = rows.length - trees;
@@ -479,7 +483,7 @@ export function formatPrune(rows, { dryRun = false } = {}) {
   const verb = dryRun ? "would free" : "freed";
   // Summing only the measured rows is a total of measured bytes, never of everything: with
   // no measurement at all it is unavailable, not a "0.00 GB" the run never proved.
-  const amount = measured.length
+  const amount = measuredTrees.length
     ? `${gb(total)} GB${unmeasured ? " measured" : ""}`
     : "size unavailable";
   lines.push(`${verb} ${amount} across ${what}${unmeasured ? ` (${unmeasured} unmeasured)` : ""}`);

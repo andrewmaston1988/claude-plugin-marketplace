@@ -23,3 +23,15 @@ test("formatPrune: an all-unmeasured total is unavailable, and a partial total s
   ]);
   ok(/freed 1\.00 GB measured across 2 worktrees \(1 unmeasured\)/.test(partial), partial);
 });
+
+test("formatPrune: a branch-only row never makes an unmeasured worktree total read as measured zero", () => {
+  // plan() gives a branch-only row bytes 0 — a ref holds no tree — beside a worktree whose
+  // size nobody measured (a failed distro du carries bytes: null). Counting the branch row
+  // as measurement evidence reports the worktree total as a measured zero.
+  const mixed = formatPrune([
+    { path: null, branch: "swarm/b", bytes: 0 },
+    { path: "/r/wt-a", branch: "swarm/a", bytes: null },
+  ]);
+  ok(!/freed 0\.00 GB/.test(mixed), `a branch row must not make the total read measured: ${mixed}`);
+  ok(/freed size unavailable across 1 worktree and 1 branch \(1 unmeasured\)/.test(mixed), mixed);
+});
