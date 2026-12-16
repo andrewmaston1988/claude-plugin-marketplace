@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { deepEqual, equal, ok } from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { swarmTempDir } from "../src/temp-dir.mjs";
 
@@ -96,6 +96,88 @@ test("POSIX wrapper execs either published launcher with full argv", posixOnly, 
       equal(result.stderr, "");
     }
     if (path === primary) rmSync(primary);
+  }
+});
+
+const SH_TOOLS = ["tr", "sed", "awk", "sha256sum", "shasum", "getent", "id", "cut"];
+
+function findOnPath(name) {
+  for (const dir of (process.env.PATH || "").split(delimiter)) {
+    if (!dir) continue;
+    const candidate = join(dir, name);
+    try {
+      if (statSync(candidate).isFile()) return candidate;
+    } catch { /* keep looking */ }
+  }
+  return "";
+}
+
+test("POSIX wrapper hot path spawns no helper process when bin/swarm exists", posixOnly, (t) => {
+  const tmp = realpathSync(swarmTempDir("hook-hot-path-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const root = join(tmp, "plugin root");
+  const wrapperBin = join(root, "bin");
+  mkdirSync(wrapperBin, { recursive: true });
+  mkdirSync(join(root, "hooks"));
+  writeFileSync(join(root, "hooks", "fixture.mjs"), 'console.log("legacy target ran");\n');
+  copyFileSync(join(bin, "swarm-hook.sh"), join(wrapperBin, "swarm-hook.sh"));
+  const cmd = readFileSync(join(bin, "swarm-hook.cmd"), "utf8").replace(/\r?\n/g, "\r\n");
+  writeFileSync(join(wrapperBin, "swarm-hook.cmd"), cmd, { mode: 0o755 });
+  // Fake launcher: reports its argv and the SWARM_HOME it inherited.
+  writeFileSync(join(wrapperBin, "swarm"), [
+    "#!/bin/sh",
+    'printf "SWARM_HOME=%s\\n" "${SWARM_HOME-<unset>}"',
+    'for arg in "$@"; do printf "arg=%s\\n" "$arg"; done',
+    "exit 0",
+    "",
+  ].join("\n"), { mode: 0o755 });
+
+  // PATH shims record every helper process the wrapper starts.
+  const shimDir = join(tmp, "shims");
+  mkdirSync(shimDir);
+  const spawnLog = join(tmp, "spawns.log");
+  writeFileSync(spawnLog, "");
+  for (const tool of SH_TOOLS) {
+    const real = findOnPath(tool);
+    writeFileSync(
+      join(shimDir, tool),
+      `#!/bin/sh\nprintf '%s\\n' '${tool}' >> "$SWARM_SPAWN_LOG"\n` +
+        (real ? `exec '${real}' "$@"\n` : "exit 127\n"),
+      { mode: 0o755 },
+    );
+  }
+  const env = {
+    ...process.env,
+    PATH: `${shimDir}${delimiter}${process.env.PATH}`,
+    SWARM_SPAWN_LOG: spawnLog,
+    SWARM_LEAF: "0",
+  };
+  delete env.SWARM_HOME;
+  // Prove the shims intercept a real helper spawn before trusting an empty log.
+  spawnSync("/bin/sh", ["-c", "printf x | tr x y"], { env, encoding: "utf8" });
+  ok(readFileSync(spawnLog, "utf8").includes("tr"), "PATH shim intercepts tr");
+  writeFileSync(spawnLog, "");
+
+  const args = ["PreToolUse", "deny", "claude", "hooks/fixture.mjs", "first", "second argument"];
+  const expected = [
+    "--event", args[0], "--host", args[2], "--on-missing-node", args[1],
+    "--plugin-root", `${wrapperBin}/..`, ...args.slice(3),
+  ];
+  for (const entry of ["swarm-hook.sh", "swarm-hook.cmd"]) {
+    const wrapper = join(wrapperBin, entry);
+    const [command, argv] = entry.endsWith(".cmd")
+      ? ["/bin/sh", [wrapper, ...args]]
+      : [wrapper, args];
+    const result = spawnSync(command, argv, { cwd: tmp, env, encoding: "utf8", timeout: 10000 });
+    equal(result.status, 0, result.stderr || result.error?.message);
+    equal(readFileSync(spawnLog, "utf8"), "", `${entry}: no helper process on the hot path`);
+    const lines = result.stdout.trimEnd().split("\n");
+    equal(lines[0], "SWARM_HOME=<unset>", `${entry}: wrapper neither computes nor exports SWARM_HOME`);
+    deepEqual(
+      lines.slice(1).map((line) => line.replace(/^arg=/, "")),
+      ["hook", ...expected],
+      `${entry}: launcher argv`,
+    );
   }
 });
 

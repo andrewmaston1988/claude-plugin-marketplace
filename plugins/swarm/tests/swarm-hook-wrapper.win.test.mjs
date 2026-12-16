@@ -1,9 +1,9 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
-import { deepEqual, equal } from "node:assert/strict";
+import { deepEqual, equal, ok } from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { swarmTempDir } from "../src/temp-dir.mjs";
 
@@ -59,6 +59,91 @@ test("cmd wrapper reports every missing launcher outcome", winOnly, (t) => {
     else deepEqual(JSON.parse(result.stdout || "null"), stdout, label);
     equal(result.stderr.replaceAll("\r\n", "\n"), stderr ? `${stderr}\n` : "", label);
   }
+});
+
+// A real powershell.exe shim: a tiny Rust program that appends its argv to the
+// log named by SWARM_SPAWN_LOG and fails, so a wrapper that starts PowerShell on
+// the hot path leaves a record in the spawn log itself.
+function compilePowershellShim(dir) {
+  const source = join(dir, "powershell-shim.rs");
+  const exe = join(dir, "powershell.exe");
+  writeFileSync(source, `use std::io::Write;
+fn main() {
+    if let Ok(path) = std::env::var("SWARM_SPAWN_LOG") {
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let args: Vec<String> = std::env::args().skip(1).collect();
+            let _ = writeln!(file, "powershell.exe {}", args.join(" "));
+        }
+    }
+    std::process::exit(1);
+}
+`);
+  const rustc = process.env.RUSTC || "rustc";
+  // isolate-home points USERPROFILE at a throwaway dir; rustup locates its
+  // toolchains through RUSTUP_HOME (defaulting to %USERPROFILE%\.rustup).
+  const home = `${process.env.HOMEDRIVE || ""}${process.env.HOMEPATH || ""}`;
+  const rustupHome = process.env.RUSTUP_HOME || (home && join(home, ".rustup"));
+  const env = rustupHome && existsSync(rustupHome) ? { ...process.env, RUSTUP_HOME: rustupHome } : process.env;
+  const compiled = spawnSync(rustc, ["--edition=2021", "-o", exe, source], { encoding: "utf8", timeout: 60000, env });
+  equal(compiled.status, 0, `compile powershell.exe shim: ${compiled.stderr || compiled.error?.message}`);
+  return exe;
+}
+
+test("cmd wrapper hot path spawns no powershell when bin/swarm.exe exists", winOnly, (t) => {
+  const cwd = realpathSync(swarmTempDir("hook-win-hot-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const root = join(cwd, "plugin root");
+  mkdirSync(join(root, "bin"), { recursive: true });
+  const cmd = join(root, "bin", "swarm-hook.cmd");
+  const bytes = readFileSync(new URL("../bin/swarm-hook.cmd", import.meta.url), "utf8");
+  writeFileSync(cmd, bytes.replace(/\r?\n/g, "\r\n"));
+  // Fake launcher: the copied node.exe runs the "hook" fixture from the caller's cwd.
+  copyFileSync(process.execPath, join(root, "bin", "swarm.exe"));
+  writeFileSync(join(cwd, "hook"), `
+    const fs = require("node:fs");
+    console.log(JSON.stringify({
+      state: process.env.SWARM_HOME ?? null,
+      argv: process.argv.slice(2),
+      input: fs.readFileSync(0, "utf8"),
+    }));
+  `);
+
+  const shimDir = join(cwd, "shims");
+  mkdirSync(shimDir);
+  const shim = compilePowershellShim(shimDir);
+  const spawnLog = join(cwd, "spawns.log");
+  writeFileSync(spawnLog, "");
+  const env = {
+    ...process.env,
+    PATH: `${shimDir};${process.env.PATH}`,
+    SWARM_SPAWN_LOG: spawnLog,
+    SWARM_LEAF: "0",
+  };
+  delete env.SWARM_HOME;
+  // Prove the shim logs a real spawn before trusting an empty log.
+  spawnSync(shim, ["-probe"], { env, encoding: "utf8" });
+  ok(readFileSync(spawnLog, "utf8").includes("powershell.exe"), "shim logs its own spawn");
+  writeFileSync(spawnLog, "");
+
+  const args = ["PreToolUse", "deny", "claude", "hooks/fixture.mjs", "first", "second argument"];
+  const shell = process.env.ComSpec || "cmd.exe";
+  const command = `"${cmd}" ${args.map((arg) => `"${arg}"`).join(" ")}`;
+  const result = spawnSync(shell, ["/d", "/s", "/c", `"${command}"`], {
+    windowsVerbatimArguments: true,
+    env,
+    input: "hook payload\n",
+    encoding: "utf8",
+    cwd,
+    timeout: 20000,
+  });
+  equal(result.status, 0, result.stderr || result.error?.message);
+  equal(readFileSync(spawnLog, "utf8"), "", "cmd hot path spawns no powershell");
+  deepEqual(JSON.parse(result.stdout), {
+    state: null,
+    argv: ["--event", args[0], "--host", args[2], "--on-missing-node", args[1],
+      "--plugin-root", `${root}\\bin\\..`, ...args.slice(3)],
+    input: "hook payload\n",
+  });
 });
 
 test("cmd wrapper launches either published executable with full argv", winOnly, (t) => {
