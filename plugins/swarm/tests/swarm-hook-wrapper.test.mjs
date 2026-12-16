@@ -186,6 +186,70 @@ test("POSIX wrapper hot path spawns no helper process when bin/swarm exists", po
   }
 });
 
+function installHopTree(t, { withLauncher }) {
+  const tmp = realpathSync(swarmTempDir("hook-cmd-hop-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const root = join(tmp, "plugin root");
+  const wrapperBin = join(root, "bin");
+  mkdirSync(wrapperBin, { recursive: true });
+  const cmd = readFileSync(join(bin, "swarm-hook.cmd"), "utf8").replace(/\r?\n/g, "\r\n");
+  writeFileSync(join(wrapperBin, "swarm-hook.cmd"), cmd, { mode: 0o755 });
+  const hopLog = join(tmp, "hop.log");
+  writeFileSync(hopLog, "");
+  writeFileSync(join(wrapperBin, "swarm-hook.sh"), [
+    "#!/bin/sh",
+    'printf "hop\\n" >> "$SWARM_HOP_LOG"',
+    "exit 1",
+    "",
+  ].join("\n"), { mode: 0o755 });
+  if (withLauncher) {
+    writeFileSync(join(wrapperBin, "swarm"), [
+      "#!/bin/sh",
+      'printf "SWARM_HOME=%s\\n" "${SWARM_HOME-<unset>}"',
+      'for arg in "$@"; do printf "arg=%s\\n" "$arg"; done',
+      "exit 0",
+      "",
+    ].join("\n"), { mode: 0o755 });
+  }
+  const env = {
+    ...process.env,
+    SWARM_HOP_LOG: hopLog,
+    SWARM_LEAF: "0",
+  };
+  delete env.SWARM_HOME;
+  function run() {
+    return spawnSync("/bin/sh", [
+      join(wrapperBin, "swarm-hook.cmd"),
+      "Stop", "allow", "claude", "hooks/prune-nudge.mjs", "extra", "quoted arg",
+    ], { cwd: tmp, env, encoding: "utf8", timeout: 10000 });
+  }
+  return { wrapperBin, hopLog, run };
+}
+
+test("POSIX .cmd wrapper execs bin/swarm without hopping through swarm-hook.sh", posixOnly, (t) => {
+  const { wrapperBin, hopLog, run } = installHopTree(t, { withLauncher: true });
+  const result = run();
+  equal(result.status, 0, result.stderr || result.error?.message);
+  equal(readFileSync(hopLog, "utf8"), "", "hot path never starts swarm-hook.sh");
+  const lines = result.stdout.trimEnd().split("\n");
+  equal(lines[0], "SWARM_HOME=<unset>");
+  deepEqual(
+    lines.slice(1).map((line) => line.replace(/^arg=/, "")),
+    [
+      "hook", "--event", "Stop", "--host", "claude", "--on-missing-node", "allow",
+      "--plugin-root", `${wrapperBin}/..`,
+      "hooks/prune-nudge.mjs", "extra", "quoted arg",
+    ],
+  );
+});
+
+test("POSIX .cmd wrapper keeps the swarm-hook.sh fallback when bin/swarm is absent", posixOnly, (t) => {
+  const { hopLog, run } = installHopTree(t, { withLauncher: false });
+  const result = run();
+  equal(result.status, 1, result.stderr || result.error?.message);
+  equal(readFileSync(hopLog, "utf8"), "hop\n", "slow path reaches swarm-hook.sh");
+});
+
 test("swarm hook wrappers retain executable git modes and their checkout line endings", () => {
   const result = spawnSync("git", ["ls-files", "-s", "swarm-hook.cmd", "swarm-hook.sh"], {
     cwd: bin,
