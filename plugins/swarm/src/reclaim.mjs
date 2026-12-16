@@ -4,8 +4,9 @@
 // what is a candidate, so a tracked `target/` (or one holding a tracked file) is never lost.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import path, { posix } from "node:path";
 import { dirSize, makeGit, worktreeLink } from "./prune.mjs";
+import { isDistroPath } from "./prune-wsl.mjs";
 import { listTreeRecords } from "./worktree.mjs";
 
 const EMPTY = () => ({ removed: [], bytes: 0 });
@@ -27,7 +28,11 @@ export function reclaimTree(treePath, names, { _git = makeGit(spawnSync), _fs = 
     throw new Error(`could not list ignored paths in ${treePath}: ${listing.stderr || `git exited ${listing.status}`}`);
   }
 
-  const root = resolve(treePath);
+  // A distro tree's path is POSIX and must stay POSIX: the host's own `path` module would
+  // respell `/home/ubuntu/tree` as `C:\home\ubuntu\tree`, and the routed `du`/`rm` would then
+  // act on a path the distro has never heard of. Host paths keep the host's spelling.
+  const P = isDistroPath(treePath) ? posix : path;
+  const root = P.resolve(treePath);
   const removed = [];
   for (const entry of listing.stdout.split("\0")) {
     // Only a collapsed directory entry is a candidate; a symlink is listed as a file.
@@ -35,11 +40,11 @@ export function reclaimTree(treePath, names, { _git = makeGit(spawnSync), _fs = 
     const rel = entry.slice(0, -1);
     const basename = rel.split("/").pop();
     if (!names.includes(basename)) continue;
-    const full = resolve(root, rel);
+    const full = P.resolve(root, rel);
     // A listing naming something outside the tree is never acted on. Real git cannot emit
     // one; the guard is the boundary that holds if the runner is ever not real git.
-    const within = relative(root, full);
-    if (!within || isAbsolute(within) || within === ".." || within.startsWith(`..${sep}`)) continue;
+    const within = P.relative(root, full);
+    if (!within || P.isAbsolute(within) || within === ".." || within.startsWith(`..${P.sep}`)) continue;
     const bytes = dirSize(_fs, full);
     // A link is removed, never followed: rmSync unlinks the entry itself. maxRetries covers
     // a Windows EBUSY/EPERM from an antivirus or indexer handle on the way out.
