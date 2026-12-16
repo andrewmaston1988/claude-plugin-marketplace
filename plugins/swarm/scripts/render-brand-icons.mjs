@@ -129,14 +129,16 @@ export function downscale({ width, height, pixels }, size) {
 // The colour behind the mark: the corner pixel's own, which is the field a mark drawn on
 // a textured square carries. A maskable tile must be opaque, so a fully transparent
 // corner — whose RGB is hidden — fills black instead of lending that hidden colour.
-export function backgroundOf({ pixels }) {
-  return pixels[3] === 0 ? [0, 0, 0, 255] : [pixels[0], pixels[1], pixels[2], 255];
+export function backgroundOf({ pixels }, tileColour) {
+  return pixels[3] === 0 ? [...tileColour, 255] : [pixels[0], pixels[1], pixels[2], 255];
 }
 
-// The mark scaled into the central 80% of an opaque tile — Android's adaptive-icon safe
-// circle — centred, with the mark's own colour padding the rest.
+// The mark scaled into the central 65% of an opaque tile and centred, with the mark's own
+// colour padding the rest: the launcher's mask shows only the middle of the tile, and at
+// 65% the mark sits about as large as torrent-hub's does.
+const MASKABLE_FILL = 0.65;
 export function maskable(mark, size, background) {
-  const inner = Math.round(size * 0.8);
+  const inner = Math.round(size * MASKABLE_FILL);
   const scaled = downscale(mark, inner);
   const offset = Math.floor((size - inner) / 2);
   const out = Buffer.alloc(size * size * 4);
@@ -162,20 +164,19 @@ const writeAtomic = (path, bytes) => {
 };
 
 // Every file the brand surface reads: the plain downscales, the two maskable tiles, the
-// 32px mark the page and tray wear, and the 512px master a logo swap replaces (written
-// as both icon-512.png and swarm-512.png).
-export function renderBrandIcons(markBytes, outDir) {
+// 32px mark the page and tray wear, and the 512px master (icon-512.png and swarm-512.png).
+export function renderBrandIcons(markBytes, outDir, tileColour) {
   const mark = decodePng(markBytes);
-  const background = backgroundOf(mark);
+  const background = backgroundOf(mark, tileColour);
   mkdirSync(outDir, { recursive: true });
   const write = (name, size) => writeAtomic(join(outDir, name), encodePng(size, size, downscale(mark, size)));
   write("icon-180.png", 180);
   write("icon-192.png", 192);
-  writeAtomic(join(outDir, "icon-512.png"), markBytes);
+  write("icon-512.png", 512);
   writeAtomic(join(outDir, "icon-maskable-192.png"), encodePng(192, 192, maskable(mark, 192, background)));
   writeAtomic(join(outDir, "icon-maskable-512.png"), encodePng(512, 512, maskable(mark, 512, background)));
   write("swarm-32.png", 32);
-  writeAtomic(join(outDir, "swarm-512.png"), markBytes);
+  write("swarm-512.png", 512);
   return ["icon-180.png", "icon-192.png", "icon-512.png", "icon-maskable-192.png", "icon-maskable-512.png",
     "swarm-32.png", "swarm-512.png"];
 }
@@ -190,7 +191,9 @@ const isEntry = () => {
 };
 
 if (isEntry()) {
-  const [markPath, outDir] = process.argv.slice(2);
-  if (!markPath || !outDir) fail("usage: render-brand-icons.mjs <mark-512.png> <out-dir>");
-  renderBrandIcons(readFileSync(markPath), outDir);
+  const [markPath, outDir, tile] = process.argv.slice(2);
+  // The tile colour fills behind a transparent mark: the manifest's background_color, so
+  // the launcher and splash screen show no square of a different shade.
+  if (!markPath || !outDir || !/^#[0-9a-f]{6}$/i.test(tile ?? "")) fail("usage: render-brand-icons.mjs <mark-512.png> <out-dir> <tile #rrggbb>");
+  renderBrandIcons(readFileSync(markPath), outDir, [1, 3, 5].map((i) => parseInt(tile.slice(i, i + 2), 16)));
 }

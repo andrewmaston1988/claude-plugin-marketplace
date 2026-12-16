@@ -46,7 +46,7 @@ test("the breakpoint has exactly one home: desktop.css", () => {
 // exists in the markup and is hidden below the breakpoint, so the desktop sidebar and
 // the phone bar are one element, not two that drift.
 test("the sidebar is the phone's nav, with Overview hidden below the breakpoint", () => {
-  assert.deepEqual([...navOf(html).matchAll(/href="([^"]+)"/g)].map((m) => m[1]),
+  assert.deepEqual([...navOf(html).matchAll(/<a href="([^"]+)"/g)].map((m) => m[1]),
     ["#/overview", "#/", "#/usage", "#/perf", "#/cost"]);
   const hide = css.indexOf('[data-tab="overview"]');
   assert.ok(hide >= 0, "desktop.css hides the Overview link");

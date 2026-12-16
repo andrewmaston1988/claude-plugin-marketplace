@@ -90,7 +90,7 @@ test("a live run is a card carrying its name, elapsed time and progress bar", as
 test("the header carries the logo and counts live runs in a pill", async () => {
   const P = await runsWith(listData(listRow()));
   assert.equal(P.findByClass("brand-mobile", P.hdr).length, 1, "the logo stands in for the wordmark");
-  assert.doesNotMatch(P.hdr.textContent, /swarm/);
+  assert.match(P.hdr.textContent, /^swarm/, "the runs title names the product");
   assert.match(P.hdr.textContent, /1 live/);
 });
 

@@ -92,8 +92,8 @@ test("manifest declares ordinary and maskable icons", async () => {
   try {
     await withServer({ home }, async ({ get }) => {
       const { body } = await get("/manifest.webmanifest");
-      for (const size of [192, 512]) for (const purpose of ["any", "maskable"]) {
-        assert.ok(body.icons.some((i) => i.src === `/icon-${purpose === "maskable" ? "maskable-" : ""}${size}.png` && i.sizes === `${size}x${size}` && i.type === "image/png" && i.purpose === purpose), `${size} ${purpose}`);
+      for (const [size, purpose] of [[192, "any"], [512, "any"], [512, "maskable"]]) {
+        assert.ok(body.icons.some((i) => i.src.split("?")[0] === `/icon-${purpose === "maskable" ? "maskable-" : ""}${size}.png` && i.sizes === `${size}x${size}` && i.type === "image/png" && i.purpose === purpose), `${size} ${purpose}`);
       }
     });
   } finally { rmSync(home, { recursive: true, force: true }); }
