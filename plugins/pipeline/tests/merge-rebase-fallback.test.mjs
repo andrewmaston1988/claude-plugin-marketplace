@@ -1,7 +1,7 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { equal, ok } from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { step0aRebase, runGit } from "../skills/merge/scripts/rebase.mjs";
@@ -84,6 +84,36 @@ test("step0a passes with a note when rebase conflicts but merge-tree is clean", 
   ok(!rebaseInProgress(wt), "rebase state must be aborted");
   equal(runGit(["status", "--porcelain"], wt).stdout.trim(), "");
   equal(runGit(["show", "HEAD:feature.txt"], wt).stdout, "feature\n");
+});
+
+test("step0a fails when rebase refuses to start, even if merge-tree is clean", async (t) => {
+  const { projectDir, wt } = makeRepo(t);
+  const branch = "autonomous/feat-x";
+
+  commitFile(wt, "feature.txt", "feature\n", "feature file");
+  commitFile(projectDir, "other.txt", "other\n", "advance master");
+
+  // The commit-only probe is clean: the branch's net diff from master does not
+  // overlap master's new file. Only a genuine replay conflict may take the
+  // fallback, so this clean probe must not rescue a rebase that never started.
+  const probe = runGit(["merge-tree", "--write-tree", "master", branch], projectDir, { check: false });
+  equal(probe.code, 0, `fixture: merge-tree probe must be clean:\n${probe.stdout}\n${probe.stderr}`);
+
+  // An unstaged edit makes `git rebase` refuse to start.
+  writeFileSync(join(wt, "README.md"), "dirty\n");
+
+  const { value, stderr } = await captureStderr(() =>
+    step0aRebase(projectDir, "proj", [branch], "master"));
+
+  equal(value, false, `a refused rebase must fail step 0a; stderr:\n${stderr}`);
+  ok(stderr.includes("BLOCKER"), `expected a BLOCKER:\n${stderr}`);
+  ok(!/3-way/i.test(stderr), `must not take the merge-tree fallback:\n${stderr}`);
+  ok(/unstaged changes/i.test(stderr), `original git error must be surfaced:\n${stderr}`);
+
+  equal(runGit(["rev-parse", "--abbrev-ref", "HEAD"], wt).stdout.trim(), branch);
+  ok(!rebaseInProgress(wt), "no rebase state may be left behind");
+  equal(runGit(["show", "HEAD:feature.txt"], wt).stdout, "feature\n");
+  equal(readFileSync(join(wt, "README.md"), "utf8"), "dirty\n");
 });
 
 test("step0a still emits BLOCKER: rebase conflict on a real conflict", async (t) => {

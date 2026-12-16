@@ -196,6 +196,18 @@ export function worktreeFor(projectRoot, branch) {
   return null;
 }
 
+// `git rebase` keeps its in-progress state in one of these two admin paths. A
+// refusal to start leaves neither behind, so their presence is evidence that the
+// rebase began and a commit failed to replay.
+function rebaseInProgress(cwd) {
+  for (const state of ["rebase-merge", "rebase-apply"]) {
+    const { code, stdout } = runGit(["rev-parse", "--git-path", state], cwd, { check: false });
+    const path = stdout.trim();
+    if (code === 0 && path && existsSync(resolve(cwd, path))) return true;
+  }
+  return false;
+}
+
 export async function step0aRebase(projectRoot, project, branches, targetBranch, { _config } = {}) {
   for (const branch of branches) {
     const slug = branchSlug(branch, _config);
@@ -223,9 +235,25 @@ export async function step0aRebase(projectRoot, project, branches, targetBranch,
 
     const result = runGit(["rebase", targetBranch], target, { check: false });
     if (result.code !== 0) {
-      runGit(["rebase", "--abort"], target, { check: false });
+      const gitError = result.stderr.trim() || result.stdout.trim();
+      // A failed rebase is one of two things: it started and a commit failed to
+      // replay (rebase state exists), or it refused to start — a dirty worktree,
+      // a held lock, an existing rebase. A refusal is not a replay conflict, so
+      // it must fail the step instead of reaching the merge-tree probe.
+      if (!rebaseInProgress(target)) {
+        process.stderr.write(`BLOCKER: rebase could not start in ${branch}\n`);
+        process.stderr.write(gitError + "\n");
+        return false;
+      }
       // A branch that merged the target into itself replays commits already on
-      // it and can conflict even when a 3-way squash applies cleanly.
+      // it and can conflict even when a 3-way squash applies cleanly. Only a
+      // started conflict whose abort succeeds is evidence of that case.
+      const abort = runGit(["rebase", "--abort"], target, { check: false });
+      if (abort.code !== 0) {
+        process.stderr.write(`BLOCKER: rebase conflict in ${branch}, and aborting it failed\n`);
+        process.stderr.write((abort.stderr.trim() || gitError) + "\n");
+        return false;
+      }
       const probe = runGit(["merge-tree", "--write-tree", targetBranch, branch], target, { check: false });
       if (probe.code === 0) {
         process.stderr.write(
@@ -235,7 +263,7 @@ export async function step0aRebase(projectRoot, project, branches, targetBranch,
         continue;
       }
       process.stderr.write(`BLOCKER: rebase conflict in ${branch}\n`);
-      process.stderr.write((result.stderr.trim() || result.stdout.trim()) + "\n");
+      process.stderr.write(gitError + "\n");
       return false;
     }
   }
