@@ -166,7 +166,7 @@ test("invoking the renderer through a symlink writes every output", { skip: proc
     const link = join(dir, "render-brand-icons.mjs");
     symlinkSync(SCRIPT, link);
     const out = join(dir, "out");
-    const run = spawnSync(process.execPath, [link, join(BRAND, "swarm-512.png"), out], { encoding: "utf8" });
+    const run = spawnSync(process.execPath, [link, join(BRAND, "swarm-512.png"), out, "#101219"], { encoding: "utf8" });
     assert.equal(run.status, 0, `render script through a symlink: ${run.stderr || run.stdout}`);
     for (const name of OUTPUTS) {
       assert.deepEqual(readFileSync(join(out, name)), brandBytes(name), `${name} written through a symlink`);
