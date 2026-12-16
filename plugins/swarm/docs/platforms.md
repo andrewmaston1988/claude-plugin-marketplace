@@ -5,12 +5,16 @@ how to switch it on, and how to check it works.
 
 ## Requirements at a glance
 
-- **Claude leaves:** Node 22 or later and `claude` on PATH. A host with an older Node is
-  treated as having none: hooks answer from their declared posture, both before and after
-  the native launcher is installed, until the host has Node 22 or later or the hook is
-  ported to the launcher. Installing the launcher does not change that answer, because
-  unported hooks are still handed to Node; a denying reason names Node 22 or later, and
-  other hooks let the session continue and print one line naming Node 22 or later on stderr.
+- **Claude leaves:** `claude` on PATH, and Node 22 or later once the native launcher is
+  installed (unported hooks are still handed to Node). A host with an older Node is treated
+  as having none: a launched hook answers from its entry's declared posture until the host
+  has Node 22 or later or the hook is ported to the launcher; a denying reason names Node 22
+  or later, and other hooks let the session continue and print one line naming Node 22 or
+  later on stderr. With no native binary installed, the wrapper never falls back to Node: it
+  reports the missing binary path and the fix (reinstall the plugin, or rerun its fetch) — a
+  `SessionStart` hook emits that line as a `systemMessage`, a `deny`-posture entry denies
+  with it as the reason, and an `allow`-posture entry lets the call continue and writes the
+  line to stderr.
 - **Ollama `:cloud` rows:** a recent Ollama with `/api/experimental/model-recommendations`
   (~v0.23+).
 - **Codex rows:** opt-in. They need the configured `codex` app-server command.
