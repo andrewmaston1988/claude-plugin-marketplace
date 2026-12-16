@@ -70,6 +70,8 @@ export function unitText({ nodePath, entry, swarmHome, distro, loginPath }) {
     "Restart=on-failure",
     // Engines and exec workers are the service's children; the default control-group kill would end every live run.
     "KillMode=process",
+    // One runaway engine must not exhaust the distro; 75% leaves headroom to recover.
+    "MemoryMax=75%",
     "",
     "[Install]",
     "WantedBy=default.target",
@@ -140,6 +142,8 @@ function enableLinger(io, distro) {
   const command = `sudo loginctl enable-linger ${needed[1]}`;
   io.clipboard(command);
   io.log(`linger needs a password — run in ${distro}: ${command} (copied to the clipboard)`);
+  // Without linger the user manager, and the unit with it, exits when the last WSL session closes.
+  throw new Error(`swarm: could not enable linger in ${distro} — run in ${distro}: ${command} (copied to the clipboard), then rerun swarm service install`);
 }
 
 const readInDistro = (io, distro, file) => io.wsl(distro, `cat ${file} 2>/dev/null; true`).stdout ?? "";
@@ -183,13 +187,13 @@ export async function install({
   const unit = unitText({ nodePath: node, entry, swarmHome: winToWsl(home), distro, loginPath });
   const unitChanged = readInDistro(io, distro, `~/.config/systemd/user/${UNIT}.service`) !== unit;
   inDistro(io, distro, writeScript(`~/.config/systemd/user/${UNIT}.service`, unit, 644), "write the unit");
+  // Linger must be on before the unit starts, or the service dies with the last WSL session.
+  enableLinger(io, distro);
   inDistro(io, distro, `systemctl --user daemon-reload && systemctl --user enable --now ${UNIT}`, "enable the unit");
 
   const shim = shimText({ node, entry: posix.join(copy, "bin", "swarm.mjs"), home });
   const shimChanged = readInDistro(io, distro, `~/${SERVICE_SHIM}`) !== shim;
   await restartIfIdle(io, { distro, port, home, version, changed: unitChanged || shimChanged });
-
-  enableLinger(io, distro);
 
   inDistro(io, distro, writeScript(`~/${SERVICE_SHIM}`, shim, 755), "write the shim");
   // Earlier installs wrote the shim as ~/.local/bin/swarm; remove only that one, never a native swarm's.
