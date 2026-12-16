@@ -359,6 +359,35 @@ test("a CRLF .cmd checkout hands off to swarm-hook.sh through sh with Node unava
   match(parsed.hookSpecificOutput.permissionDecisionReason, /directly/);
 });
 
+test("the default run collects each wrapper test file once and the swarm suite collects none", () => {
+  const files = [
+    "plugins/swarm/tests/swarm-hook-wrapper.test.mjs",
+    "plugins/swarm/tests/swarm-hook-wrapper.win.test.mjs",
+    "plugins/swarm/tests/cli-launcher.test.mjs",
+  ];
+  const list = (args) => {
+    const r = spawnSync(process.execPath, ["scripts/test.mjs", ...args], {
+      cwd: REPO_ROOT,
+      encoding: "utf8",
+      timeout: 60000,
+    });
+    equal(r.status, 0, `${args.join(" ")}: ${r.stderr}`);
+    return r.stdout
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => line.trim().split(/\s+/).slice(0, 2))
+      .map(([suite, path]) => ({ suite, path }));
+  };
+  const all = list(["--all", "--list"]);
+  const swarm = list(["--suite", "swarm", "--list"]);
+  for (const file of files) {
+    const inAll = all.filter((entry) => entry.path === file);
+    equal(inAll.length, 1, `${file} collected once in the default run`);
+    equal(inAll[0].suite, "swarm-rust-wrapper", `${file} owned by the wrapper suite`);
+    equal(swarm.filter((entry) => entry.path === file).length, 0, `${file} excluded from the swarm suite`);
+  }
+});
+
 test("both POSIX-executed wrappers are committed 100755, the .cmd is CRLF and the .sh is LF", () => {
   const r = spawnSync("git", ["ls-files", "-s", "plugins/swarm/bin/swarm-hook.cmd", "plugins/swarm/bin/swarm-hook.sh"], {
     cwd: REPO_ROOT,
