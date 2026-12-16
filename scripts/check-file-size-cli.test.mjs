@@ -83,11 +83,9 @@ test("--against fails on an intermediate peak even after the file shrinks", (t) 
 
 // --- Merging the base into a feature is not the feature's growth ----------
 //
-// The walk includes the merge commit and compares it with the feature-side
-// parent, so upstream growth that simply arrives through the merge looks like
-// a crossing the feature made. A feature is charged only for growth its own
-// commits made; the baseline for a merge is what the largest parent already
-// had, so an edit made WHILE resolving still counts.
+// A merge is measured against its first parent and any other parent the base
+// already contains, so upstream growth arriving through the merge is not
+// charged while the feature's own commits and resolution edits still are.
 
 /** The merge commit's first-parent view of a file changed on both sides. */
 function mergeBaseIntoFeature(t, { baseLines, featureLines, resolvedLines = null }) {
@@ -154,6 +152,7 @@ test("--against still fails a feature commit integrated by a base merge", (t) =>
   const r = runChecker(repo, "--against", base);
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stderr, /app\.mjs: 499 -> 600/, r.stderr);
+  assert.equal(r.stderr.match(/app\.mjs: 499 -> 600/g).length, 1, r.stderr);
 });
 
 test("--against still fails growth made by resolving a merge", (t) => {
@@ -173,9 +172,8 @@ test("--against still fails growth made by resolving a merge", (t) => {
 test("--against charges feature growth in the PR's synthetic merge checkout", (t) => {
   // `actions/checkout` on `pull_request` checks out refs/pull/N/merge, so HEAD
   // is a merge whose FIRST parent is the base tip and whose second is the PR
-  // head. The feature's commits are not on the first-parent chain, so the merge
-  // itself must carry their charge -- while base-side growth still must not
-  // count.
+  // head. The walk reaches the feature's commits off that second parent, while
+  // base-side growth still must not count.
   const repo = makeRepo(t);
   writeLines(repo, "app.mjs", 499);
   writeLines(repo, "wizard.mjs", 400);
@@ -198,6 +196,34 @@ test("--against charges feature growth in the PR's synthetic merge checkout", (t
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stderr, /app\.mjs: 499 -> 600/, r.stderr);
   assert.doesNotMatch(r.stderr, /wizard\.mjs/, r.stderr);
+});
+
+test("--against walks the PR's off-base commits in the synthetic merge checkout", (t) => {
+  // HEAD is the synthetic merge, so its first-parent chain is the base alone.
+  // The PR's commits hang off the second parent and must be walked too, or a
+  // file that grew past the bar and shrank again before the merge reads clean.
+  const repo = makeRepo(t);
+  writeLines(repo, "app.mjs", 400);
+  commitAll(repo, "seed");
+  const fork = git(repo, "rev-parse", "HEAD").trim();
+
+  git(repo, "checkout", "-q", "-b", "feature");
+  writeLines(repo, "app.mjs", 780);
+  commitAll(repo, "feature grows app past the bar");
+  writeLines(repo, "app.mjs", 480);
+  commitAll(repo, "feature shrinks app back");
+
+  git(repo, "checkout", "-q", "-b", "upstream", fork);
+  writeLines(repo, "upstream.mjs", 7);
+  commitAll(repo, "upstream work");
+  const base = git(repo, "rev-parse", "HEAD").trim();
+
+  git(repo, "checkout", "-q", "-b", "pr-merge", base);
+  git(repo, "merge", "-q", "--no-ff", "-m", "PR merge", "feature");
+
+  const r = runChecker(repo, "--against", base);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /app\.mjs: 400 -> 780/, r.stderr);
 });
 
 test("--against charges a merge of a branch that is not on the base", (t) => {

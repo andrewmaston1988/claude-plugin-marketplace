@@ -25,12 +25,10 @@
 //     node scripts/check-file-size.mjs --against <ref>  # <ref>..HEAD (CI)
 //     node scripts/check-file-size.mjs --all           # inventory the tree
 //
-// `--against` applies the rule to every first-parent commit in `<ref>..HEAD`,
-// so a file that crossed the bar in one commit and shrank back in a later one
-// is still caught. A merge in that range is measured against its parents that
-// are already on the base instead of the feature side, so a feature is charged
-// only for growth its own commits made, never for growth that arrived by
-// merging the base.
+// `--against` walks every commit in `<ref>..HEAD`, not just first parents, so
+// the PR's own commits are charged even when HEAD is CI's synthetic merge. A
+// merge's baseline is its first parent plus any other parent the base already
+// contains, so base growth is never charged and a resolution edit still is.
 //
 // Exit codes:
 //     0: no violations
@@ -221,21 +219,11 @@ function isAncestor(ancestor, descendant, cwd) {
   throw new RatchetError(`the ancestry of ${ancestor} (git merge-base --is-ancestor)`);
 }
 
-/** Rows for a merge commit reached by the first-parent walk.
+/** Rows for a merge commit in the walk.
  *
- *  The merge's first-parent diff carries everything the other side brought in,
- *  and only part of that is this change's growth. The baseline is the first
- *  parent -- the side HEAD descends from, already accounted for by the walk or
- *  by the base ref -- plus any other parent the base ref already contains.
- *
- *  So growth that arrived by merging the base is never charged: in a PR
- *  checkout HEAD is the synthetic merge whose first parent IS the base, and
- *  growth that came from the base is unchanged there. A parent the base does
- *  not contain is part of this change -- the PR head in that same synthetic
- *  merge, or a branch merged into the feature -- so its growth is charged at
- *  the merge, which is the only place the first-parent walk can see it. A
- *  resolution edit is charged either way: the result can only exceed every
- *  measured parent if the resolution itself added those lines. */
+ *  The baseline is the first parent plus any other parent the base already
+ *  contains, so base-side growth is never charged; growth above that baseline
+ *  is this change's, a resolution edit included. */
 function mergeRows({ commit, parents, base, cwd, _readBlob, _nameStatus, _isAncestor }) {
   const baselineParents = [
     parents[0],
@@ -259,7 +247,7 @@ function mergeRows({ commit, parents, base, cwd, _readBlob, _nameStatus, _isAnce
 /** Triples for `violations()`.
  *
  *  `base = null` reads the index (the pre-commit view); a ref walks every
- *  first-parent commit in `base..HEAD` and applies the rule to each parent ->
+ *  off-base commit in `base..HEAD` and applies the rule to each parent ->
  *  commit pair, a merge included (see `mergeRows`). Both feed the same rule --
  *  CI must not carry a second copy of it.
  *
@@ -283,11 +271,10 @@ export function collectRows({
       _nameStatus,
     });
   }
-  const commits = gitCapture(
-    ["rev-list", "--first-parent", "--parents", `${base}..HEAD`],
-    cwd,
-    "the commit list",
-  )
+  // Every off-base commit, not the first-parent chain: CI's synthetic merge
+  // has the base as its first parent and the PR head as its second, so a
+  // first-parent walk would see only the merge and miss the PR's own commits.
+  const commits = gitCapture(["rev-list", "--parents", `${base}..HEAD`], cwd, "the commit list")
     .toString("utf8")
     .split("\n")
     .filter(Boolean)
@@ -311,7 +298,15 @@ export function collectRows({
       }),
     );
   }
-  return rows;
+  // Walking past a merge re-derives the growth its second parent's commits
+  // already reported; one message per measured pair is enough.
+  const seen = new Set();
+  return rows.filter((row) => {
+    const key = JSON.stringify(row);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 /** Absolute repository root for `cwd`. Every git call is then made from the
