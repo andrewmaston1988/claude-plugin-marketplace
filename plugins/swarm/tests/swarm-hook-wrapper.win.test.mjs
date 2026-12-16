@@ -1,93 +1,101 @@
-// Windows-only hook wrapper launches: the real cmd.exe parses the .cmd batch half,
-// decodes the JSON command field through powershell.exe and answers in the host dialect.
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
-import { equal, match, ok } from "node:assert/strict";
+import { deepEqual, equal } from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { delimiter, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
+import { copyFileSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { swarmTempDir } from "../src/temp-dir.mjs";
 
-const PLUGIN_ROOT = fileURLToPath(new URL("../", import.meta.url));
-const WRAPPER_CMD = join(PLUGIN_ROOT, "bin", "swarm-hook.cmd");
-const WRAPPER_SH = join(PLUGIN_ROOT, "bin", "swarm-hook.sh");
-const FIXTURE_ROWS = JSON.parse(readFileSync(new URL("./fixtures/bang-alias-cases.json", import.meta.url), "utf8")).cases;
-const winOnly = { skip: process.platform !== "win32" && "Windows-only" };
+const winOnly = { skip: process.platform !== "win32" && "needs cmd.exe" };
 
-function pathWithoutNode() {
-  const kept = (process.env.PATH || "").split(delimiter).filter((dir) => dir && !existsSync(join(dir, "node.exe")));
-  return kept.join(delimiter);
-}
-
-function spacedInstall() {
-  const root = join(swarmTempDir("hook-win-"), "my plugin root");
+function install(t) {
+  const cwd = realpathSync(swarmTempDir("hook-win-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const root = join(cwd, "my plugin & root");
+  const state = join(cwd, "state root").replaceAll("\\", "/");
+  const cmd = join(root, "bin", "swarm-hook.cmd");
   mkdirSync(join(root, "bin"), { recursive: true });
-  mkdirSync(join(root, "hooks"), { recursive: true });
-  const bytes = readFileSync(WRAPPER_CMD, "utf8").replace(/\r?\n/g, "\r\n");
-  ok(bytes.includes("\r\n"), "fixture .cmd is CRLF");
-  writeFileSync(join(root, "bin", "swarm-hook.cmd"), bytes);
-  copyFileSync(WRAPPER_SH, join(root, "bin", "swarm-hook.sh"));
-  writeFileSync(join(root, "hooks", "leaf-guard.mjs"), "// fixture target\n");
-  return join(root, "bin", "swarm-hook.cmd");
+  const bytes = readFileSync(new URL("../bin/swarm-hook.cmd", import.meta.url), "utf8");
+  writeFileSync(cmd, bytes.replace(/\r?\n/g, "\r\n"));
+
+  function run(args, leaf = "0") {
+    const shell = process.env.ComSpec || "cmd.exe";
+    const command = `"${cmd}" ${args.map((arg) => `"${arg}"`).join(" ")}`;
+    return spawnSync(shell, ["/d", "/s", "/c", `"${command}"`], {
+      windowsVerbatimArguments: true,
+      env: { ...process.env, SWARM_HOME: "../state root", SWARM_LEAF: leaf },
+      input: "hook payload\n",
+      encoding: "utf8",
+      cwd,
+      timeout: 20000,
+    });
+  }
+
+  return { cwd, root, state, run };
 }
 
-function runCmd(command, { input, env, cwd }) {
-  const shell = process.env.ComSpec || "cmd.exe";
-  return spawnSync(shell, ["/d", "/s", "/c", `"${command}"`], {
-    input,
-    encoding: "utf8",
-    env,
-    cwd,
-    timeout: 20000,
-  });
-}
-
-test("cmd.exe /c launches the registered hook from a spaced CRLF root with Node unavailable", winOnly, () => {
-  const cmd = spacedInstall();
-  const state = realpathSync(swarmTempDir("hook-win-state-"));
-  const base = { ...process.env, PATH: pathWithoutNode(), SWARM_HOME: state, SWARM_LEAF: "1" };
-  delete base.SWARM_LEAF_GUARD;
-
-  const row = FIXTURE_ROWS.find((r) => r.name === "claude-git-c-escaped-double-quote-bang-alias");
-  const claude = runCmd(`"${cmd}" PreToolUse deny claude hooks/leaf-guard.mjs`, {
-    input: row.stdin,
-    env: base,
-    cwd: swarmTempDir("hook-win-cwd-"),
-  });
-  equal(claude.status, 0, claude.stderr);
-  const parsed = JSON.parse(claude.stdout);
-  equal(parsed.hookSpecificOutput.permissionDecision, "deny");
-  match(parsed.hookSpecificOutput.permissionDecisionReason, /directly/);
-
-  const agy = runCmd(`"${cmd}" PreToolUse allow antigravity ./hooks/agy-hook.mjs ./hooks/leaf-guard.mjs`, {
-    input: "{}",
-    env: base,
-    cwd: swarmTempDir("hook-win-cwd-"),
-  });
-  equal(agy.status, 0, agy.stderr);
-  ok(agy.stdout.trim().length > 0, "PreToolUse must not be silent");
-  equal(JSON.parse(agy.stdout).decision, "allow");
+test("cmd wrapper reports every missing launcher outcome", winOnly, (t) => {
+  const { root, run } = install(t);
+  const message = `swarm: native binary missing at ${join(root, "bin", "swarm.exe")} — reinstall the plugin or rerun its fetch`;
+  const rows = [
+    ["SessionStart", "deny", "claude", "1", { systemMessage: message }, ""],
+    ["PostToolUse", "deny", "claude", "1", { hookSpecificOutput: {
+      hookEventName: "PostToolUse", permissionDecision: "deny", permissionDecisionReason: message,
+    } }, ""],
+    ["PreToolUse", "deny", "antigravity", "1", { decision: "deny", reason: message }, ""],
+    ["PreToolUse", "allow", "claude", "1", null, message],
+    ["PreToolUse", "deny", "claude", "0", null, message],
+    ["PreToolUse", "deny", "antigravity", "0", { decision: "allow" }, message],
+    ["Stop", "allow", "antigravity", "1", { decision: "allow" }, message],
+    ["SessionStart", "allow", "antigravity", "0", {}, message],
+    ["PostToolUse", "allow", "antigravity", "0", {}, message],
+  ];
+  for (const [event, posture, host, leaf, stdout, stderr] of rows) {
+    const result = run([event, posture, host, "hooks/fixture.mjs"], leaf);
+    const label = [event, posture, host, leaf].join(" ");
+    equal(result.status, 0, result.stderr || result.error?.message);
+    if (stdout === null) equal(result.stdout, "", label);
+    else deepEqual(JSON.parse(result.stdout || "null"), stdout, label);
+    equal(result.stderr.replaceAll("\r\n", "\n"), stderr ? `${stderr}\n` : "", label);
+  }
 });
 
-test("cmd.exe /c answers a guarded leaf with the Node 22 or later reason through powershell decoding", winOnly, () => {
-  const cmd = spacedInstall();
-  const state = realpathSync(swarmTempDir("hook-win-state-"));
-  const env = {
-    ...process.env,
-    PATH: pathWithoutNode(),
-    SWARM_HOME: state,
-    SWARM_LEAF: "1",
-    SWARM_LEAF_GUARD: "C:\\my guards\\check.cmd",
-  };
-  const r = runCmd(`"${cmd}" PreToolUse deny claude hooks/leaf-guard.mjs`, {
-    input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "cargo test" } }),
-    env,
-    cwd: swarmTempDir("hook-win-cwd-"),
-  });
-  equal(r.status, 0, r.stderr);
-  const out = JSON.parse(r.stdout);
-  equal(out.hookSpecificOutput.permissionDecision, "deny");
-  match(out.hookSpecificOutput.permissionDecisionReason, /Node 22 or later/);
-  ok(out.hookSpecificOutput.permissionDecisionReason.includes(env.SWARM_LEAF_GUARD));
+test("cmd wrapper launches either published executable with full argv", winOnly, (t) => {
+  const { cwd, root, state, run } = install(t);
+  const key = createHash("sha256").update(root.replaceAll("\\", "/").replace(/[A-Z]/g, (c) => c.toLowerCase()))
+    .digest("hex").slice(0, 12);
+  const primary = join(root, "bin", "swarm.exe");
+  const publishedDir = join(state, "bin", key);
+  const published = join(publishedDir, "swarm.exe");
+  mkdirSync(publishedDir, { recursive: true });
+  // The copied executable runs the extensionless "hook" fixture from the caller's cwd.
+  copyFileSync(process.execPath, primary);
+  copyFileSync(process.execPath, published);
+  writeFileSync(join(cwd, "hook"), `
+    const fs = require("node:fs");
+    console.log(JSON.stringify({
+      executable: process.execPath,
+      state: process.env.SWARM_HOME,
+      argv: process.argv.slice(2),
+      input: fs.readFileSync(0, "utf8"),
+    }));
+    process.exitCode = 3;
+  `);
+
+  const tail = ["./hooks/fixture.mjs", "first", "second argument"];
+  const args = ["PreToolUse", "deny", "claude", ...tail];
+  for (const executable of [primary, published]) {
+    const result = run(args);
+    equal(result.status, 3, result.stderr || result.error?.message);
+    deepEqual(JSON.parse(result.stdout), {
+      executable,
+      state,
+      argv: ["--event", args[0], "--host", args[2], "--on-missing-node", args[1],
+        "--plugin-root", root, "--state-dir", state, ...tail],
+      input: "hook payload\n",
+    });
+    equal(result.stderr, "");
+    if (executable === primary) rmSync(primary);
+  }
 });
