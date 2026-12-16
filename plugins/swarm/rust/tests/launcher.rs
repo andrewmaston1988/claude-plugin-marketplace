@@ -17,7 +17,11 @@ impl Install {
         ));
         fs::create_dir_all(root.join("bin")).unwrap();
         fs::create_dir(root.join("path")).unwrap();
-        Self(root)
+        Self(if cfg!(unix) {
+            root.canonicalize().unwrap()
+        } else {
+            root
+        })
     }
 
     fn launcher(&self) -> Command {
