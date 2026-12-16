@@ -133,10 +133,10 @@ export function backgroundOf({ pixels }, tileColour) {
   return pixels[3] === 0 ? [...tileColour, 255] : [pixels[0], pixels[1], pixels[2], 255];
 }
 
-// The mark scaled into the central 65% of an opaque tile and centred, with the mark's own
-// colour padding the rest: the launcher's mask shows only the middle of the tile, and at
-// 65% the mark sits about as large as torrent-hub's does.
-const MASKABLE_FILL = 0.65;
+// The mark scaled into the central 75% of an opaque tile and centred, with the mark's own
+// colour padding the rest: the launcher's mask shows only the middle of the tile. The mark
+// is wider than tall, so 75% is what makes its height match torrent-hub's on the splash.
+const MASKABLE_FILL = 0.75;
 export function maskable(mark, size, background) {
   const inner = Math.round(size * MASKABLE_FILL);
   const scaled = downscale(mark, inner);
