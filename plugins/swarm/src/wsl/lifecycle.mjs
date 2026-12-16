@@ -141,8 +141,6 @@ function enableLinger(io, distro) {
   if (!needed) return;
   const command = `sudo loginctl enable-linger ${needed[1]}`;
   io.clipboard(command);
-  io.log(`linger needs a password — run in ${distro}: ${command} (copied to the clipboard)`);
-  // Without linger the user manager, and the unit with it, exits when the last WSL session closes.
   throw new Error(`swarm: could not enable linger in ${distro} — run in ${distro}: ${command} (copied to the clipboard), then rerun swarm service install`);
 }
 
