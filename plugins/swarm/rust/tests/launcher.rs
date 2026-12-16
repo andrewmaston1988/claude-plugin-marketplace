@@ -1,0 +1,220 @@
+use serde_json::{Value, json};
+use std::fs;
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+struct Install(PathBuf);
+
+impl Install {
+    fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "swarm launcher {} {}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(root.join("bin")).unwrap();
+        fs::create_dir(root.join("path")).unwrap();
+        Self(root)
+    }
+
+    fn launcher(&self) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_swarm"));
+        command
+            .env("PATH", self.0.join("path"))
+            .env("SWARM_HOME", "local/../state")
+            .env_remove("SWARM_LEAF")
+            .env_remove("SWARM_LEAF_GUARD");
+        command
+    }
+
+    fn hook(&self, event: &str, host: &str, posture: &str) -> Command {
+        let mut command = self.launcher();
+        command
+            .args(["hook", "--event", event, "--host", host, "--on-missing-node", posture])
+            .arg("--plugin-root")
+            .arg(&self.0)
+            .args(["./hooks/agy-hook.mjs", "./hooks/inner.mjs"]);
+        command
+    }
+
+    #[cfg(unix)]
+    fn node(&self, version: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let node = self.0.join("path/node");
+        fs::write(
+            &node,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = --version ]; then\n  printf x >> \"$SWARM_HOME/probes\"\n  printf '%s\\n' '{version}'\n  exit 0\nfi\nprintf '%s\\n' \"$PWD\" \"$SWARM_HOME\" \"$@\"\n/bin/cat\nprintf '\\377err' >&2\nexit 37\n"
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(node, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::create_dir_all(self.0.join("state")).unwrap();
+    }
+}
+
+impl Drop for Install {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn run(mut command: Command, payload: &[u8]) -> Output {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let _ = child.stdin.take().unwrap().write_all(payload);
+    child.wait_with_output().unwrap()
+}
+
+fn decision(host: &str, stdout: &[u8]) -> Value {
+    if stdout.is_empty() {
+        return json!("allow");
+    }
+    let value: Value = serde_json::from_slice(stdout).unwrap();
+    if host == "antigravity" {
+        value["decision"].clone()
+    } else {
+        value["hookSpecificOutput"]["permissionDecision"].clone()
+    }
+}
+
+#[test]
+fn shared_alias_fixture() {
+    let install = Install::new();
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/bang-alias-cases.json"
+    ))
+    .unwrap();
+    let mut mismatches = Vec::new();
+    for case in fixture["cases"].as_array().unwrap() {
+        let host = case["host"].as_str().unwrap();
+        let mut hook = install.hook("PreToolUse", host, "deny");
+        hook.env("SWARM_LEAF", "1");
+        let output = run(hook, case["stdin"].as_str().unwrap().as_bytes());
+        if !output.status.success() || decision(host, &output.stdout) != case["verdict"] {
+            mismatches.push(case["name"].as_str().unwrap());
+        }
+    }
+    assert!(mismatches.is_empty(), "alias verdict mismatches {mismatches:?}");
+}
+
+#[test]
+fn missing_runtime_host_answers() {
+    let install = Install::new();
+    let mut cli = install.launcher();
+    cli.arg("--plugin-root").arg(&install.0).arg("status");
+    let output = run(cli, b"");
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Node 22 or later"));
+
+    for (event, expected) in [
+        ("PreToolUse", json!({"decision": "allow"})),
+        ("PostToolUse", json!({})),
+        ("SessionStart", json!({})),
+        ("Stop", json!({"decision": "allow"})),
+    ] {
+        let output = run(install.hook(event, "antigravity", "allow"), b"");
+        assert!(output.status.success());
+        assert_eq!(serde_json::from_slice::<Value>(&output.stdout).unwrap(), expected);
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(stderr.lines().count(), 1);
+        assert!(stderr.contains("Node 22 or later"));
+    }
+
+    for (leaf, guard) in [(false, Some("guard")), (true, None), (true, Some("guard"))] {
+        let mut hook = install.hook("PreToolUse", "claude", "deny");
+        hook.env("SWARM_LEAF", if leaf { "1" } else { "0" });
+        if let Some(guard) = guard {
+            hook.env("SWARM_LEAF_GUARD", guard);
+        }
+        let output = run(hook, b"{}");
+        assert!(output.status.success());
+        assert!(output.stderr.is_empty());
+        if leaf && guard.is_some() {
+            let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+            let deny = &value["hookSpecificOutput"];
+            assert_eq!(deny["hookEventName"], "PreToolUse");
+            assert_eq!(deny["permissionDecision"], "deny");
+            let reason = deny["permissionDecisionReason"].as_str().unwrap();
+            assert!(reason.contains("Node 22 or later") && reason.contains("guard"));
+        } else {
+            assert!(output.stdout.is_empty());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn forwards_hook_and_cli_byte_for_byte() {
+    let install = Install::new();
+    install.node("v22.0.0");
+    let state = install.0.join("state");
+    let mut cli = install.launcher();
+    cli.arg("--plugin-root")
+        .arg(&install.0)
+        .arg("--state-dir")
+        .arg(&state)
+        .args(["dispatch", "--state-dir", "engine flag"])
+        .current_dir(&install.0);
+    for (command, target, args) in [
+        (cli, "scripts/swarm.mjs", "dispatch\n--state-dir\nengine flag"),
+        (
+            install.hook("PreToolUse", "antigravity", "deny"),
+            "hooks/agy-hook.mjs",
+            "./hooks/inner.mjs",
+        ),
+    ] {
+        let output = run(command, b"\0\xff\r\n");
+        assert_eq!(output.status.code(), Some(37));
+        assert_eq!(output.stderr, b"\xfferr");
+        let mut expected = format!(
+            "{}\n{}\n{}\n{args}\n",
+            install.0.canonicalize().unwrap().display(),
+            state.display(),
+            install.0.join(target).display()
+        )
+        .into_bytes();
+        expected.extend(b"\0\xff\r\n");
+        assert_eq!(output.stdout, expected);
+    }
+    assert_eq!(fs::read(state.join("probes")).unwrap(), b"x");
+}
+
+#[cfg(unix)]
+#[test]
+fn corrupt_and_concurrent_stamps_reprobe() {
+    let install = Install::new();
+    install.node("v22.0.0");
+    let stamp = install.0.join("bin/.node-version");
+    let probe_log = install.0.join("state/probes");
+    let hook = || install.hook("PostToolUse", "claude", "allow");
+    for bad in ["", "{", "null", "{\"path\":\"wrong\",\"mtime\":0,\"version\":\"v20.0.0\"}"] {
+        fs::write(&stamp, bad).unwrap();
+        assert_eq!(run(hook(), b"").status.code(), Some(37));
+    }
+    assert_eq!(fs::read(&probe_log).unwrap(), b"xxxx");
+    fs::remove_file(&stamp).unwrap();
+    std::thread::scope(|scope| {
+        let calls: Vec<_> = (0..12)
+            .map(|_| scope.spawn(|| run(hook(), b"").status.code()))
+            .collect();
+        for call in calls {
+            assert_eq!(call.join().unwrap(), Some(37));
+        }
+    });
+    let before = fs::read(&probe_log).unwrap();
+    assert_eq!(run(hook(), b"").status.code(), Some(37));
+    assert_eq!(fs::read(&probe_log).unwrap(), before);
+    assert_eq!(fs::read_dir(stamp.parent().unwrap()).unwrap().count(), 1);
+    install.node("v20.9.0");
+    let output = run(hook(), b"");
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Node 22 or later"));
+}
