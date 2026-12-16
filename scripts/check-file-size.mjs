@@ -42,7 +42,7 @@ import { pathToFileURL } from "node:url";
 // pass the gate would hide the context cost, not solve it.
 export const BAR = 500;
 
-const CODE_SUFFIXES = [".mjs", ".js", ".cjs", ".ts", ".tsx", ".py", ".ps1", ".sh"];
+const CODE_SUFFIXES = [".mjs", ".js", ".cjs", ".ts", ".tsx", ".py", ".ps1", ".sh", ".rs", ".cmd"];
 
 // Code plus agent-facing skill Markdown. Not repository history: plans,
 // READMEs, REFERENCE docs, sessions, lockfiles and dependency trees are out.

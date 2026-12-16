@@ -18,7 +18,7 @@ For flags, output, agent mode, orphan checks, diff selection and the WSL mirror,
 
 [test-runner.config.mjs](test-runner.config.mjs) defines suite membership, working directories, environment, installs and timeouts.
 
-The suites are `checkpoint`, `slack-bridge`, `claude-peers`, `swarm`, `ui-probe`, `pipeline`, `agent-investigation`, `discipline` and `repo`. Swarm has a 20-minute test-process timeout. Other runs have 10 minutes.
+The suites are `checkpoint`, `slack-bridge`, `claude-peers`, `swarm`, `swarm-rust-wrapper`, `ui-probe`, `pipeline`, `agent-investigation`, `discipline` and `repo`. Swarm has a 20-minute test-process timeout. Other runs have 10 minutes.
 
 Pipeline has core, parity and script runs. Core and parity load `.env.test`. Pipeline runs `npm ci` in `plugins/pipeline` when its lockfile hash changes or the install record is missing. It skips installation if the lockfile is absent.
 
@@ -75,7 +75,7 @@ Build absolute paths from temporary directories using platform path utilities. M
 
 ## CI
 
-The [test workflow](.github/workflows/test.yml) runs on pull requests and pushes to `master` with `ubuntu-latest` and Node.js 22. Every job checks out the full Git history and runs `npm ci` from the repository root before invoking any repository script.
+The [test workflow](.github/workflows/test.yml) runs on pull requests and pushes to `master` with `ubuntu-latest` and Node.js 22, except the `swarm-rust` matrix, which runs on `ubuntu-latest`, `macos-latest` and `windows-latest`. Every job checks out the full Git history and runs `npm ci` from the repository root before invoking any repository script. The `swarm-rust` matrix runs `cargo test` in `plugins/swarm/rust` and the `swarm-rust-wrapper` suite on all three operating systems; `cargo test` is part of the gate. The `swarm` suite excludes the three wrapper test files `tests/swarm-hook-wrapper.test.mjs`, `tests/swarm-hook-wrapper.win.test.mjs` — the `*.win.test.mjs` sibling the portable-tests rule above requires — and `tests/cli-launcher.test.mjs`, so a full `node scripts/test.mjs` run executes each of them once.
 
 On pull requests, each suite job uses the PR base SHA with `--if-selected`. Pushes to `master` run every suite in full.
 

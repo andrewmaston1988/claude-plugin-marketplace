@@ -5,7 +5,12 @@ how to switch it on, and how to check it works.
 
 ## Requirements at a glance
 
-- **Claude leaves:** Node and `claude` on PATH.
+- **Claude leaves:** Node 22 or later and `claude` on PATH. A host with an older Node is
+  treated as having none: hooks answer from their declared posture, both before and after
+  the native launcher is installed, until the host has Node 22 or later or the hook is
+  ported to the launcher. Installing the launcher does not change that answer, because
+  unported hooks are still handed to Node; a denying reason names Node 22 or later, and
+  other hooks let the session continue and print one line naming Node 22 or later on stderr.
 - **Ollama `:cloud` rows:** a recent Ollama with `/api/experimental/model-recommendations`
   (~v0.23+).
 - **Codex rows:** opt-in. They need the configured `codex` app-server command.
@@ -15,6 +20,10 @@ how to switch it on, and how to check it works.
 
 A provider is used only when `providers.<name>.enabled` is `true`. `/swarm:swarm setup`
 (Stage 1 and Stage 1b) walks each one.
+
+An existing install keeps working after a plugin update without re-running `swarm install`:
+the resolver copy already on disk forwards to the launcher by its existing route. Re-running
+`swarm install` refreshes that copy and drops one Node start from each command.
 
 ## Windows
 
@@ -227,7 +236,9 @@ Claude-style registry, and setting it turns off the Codex lookup.
 **Codex runs swarm's hooks only after you trust them.** Codex asks you to trust a plugin's
 hooks once, in an interactive session. Headless `codex exec` (which every Codex leaf is)
 silently skips untrusted hooks. So trust them before you dispatch Codex leaves, and the
-leaves inherit that trust. These hooks then run on both hosts:
+leaves inherit that trust. After upgrading to a release that changes the hook command, trust
+swarm's hooks again in one interactive session; until you do, headless `codex exec` leaves
+skip the changed hooks. These hooks then run on both hosts:
 
 - the session-start notice
 - `dispatch-gate`
