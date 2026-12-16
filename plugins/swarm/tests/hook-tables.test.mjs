@@ -9,7 +9,10 @@
 //   - the event argument equals the table key the entry sits under
 //   - the posture is deny only for leaf-guard, allow for every other guard
 //   - the host is claude on the Claude/Codex table, antigravity on the root one
-//   - every named target file exists under the plugin root
+//   - the matcher (including "no matcher key") is pinned per event + target
+//     pair, so a repoint cannot silently narrow or widen host-side scoping
+//   - every named target is a plugin-root-relative hooks/ script (no embedded
+//     leaf path) and the named file exists under the plugin root
 //   - Antigravity targets go through ./hooks/agy-hook.mjs, which translates the
 //     request and the response; its inner target rides in the argv
 //
@@ -30,6 +33,9 @@ const WRAPPER_FILE = "bin/swarm-hook.cmd";
 const AGY_ADAPTER = "./hooks/agy-hook.mjs";
 const LEAF_GUARD = "hooks/leaf-guard.mjs";
 const AGY_LEAF_GUARD = "./hooks/leaf-guard.mjs";
+// A registered target is a plugin-root-relative path into hooks/, never a leaf
+// path, an absolute path or a per-leaf argument.
+const HOOK_TARGET_RE = /^(?:\.\/)?hooks\/[\w.-]+\.mjs$/;
 
 export const TABLES = [
   {
@@ -40,6 +46,25 @@ export const TABLES = [
     wrapper: "${CLAUDE_PLUGIN_ROOT}/bin/swarm-hook.cmd",
     entryCount: 16,
     adapter: null,
+    // matcher pinned per "<event>|<target>" pair; undefined = no matcher key.
+    matchers: {
+      "SessionStart|hooks/ultraswarm.mjs": "startup|clear|compact",
+      "UserPromptSubmit|hooks/ultraswarm.mjs": undefined,
+      "UserPromptSubmit|hooks/grade-nudge.mjs": undefined,
+      "UserPromptSubmit|hooks/prune-nudge.mjs": undefined,
+      "PreToolUse|hooks/leaf-guard.mjs": undefined,
+      "PreToolUse|hooks/workflow-nudge.mjs": "Workflow",
+      "PreToolUse|hooks/leaf-write-guard.mjs": "apply_patch",
+      "PreToolUse|hooks/agent-nudge.mjs": "Agent",
+      "PreToolUse|hooks/dispatch-gate.mjs": "Bash",
+      "PreToolUse|hooks/foreground-guard.mjs": "Bash",
+      "PreToolUse|hooks/output-guard.mjs": "Bash|PowerShell",
+      "PostToolUse|hooks/skill-ack.mjs": "Skill|Bash",
+      "PostToolUse|hooks/port-nudge.mjs": "Bash|PowerShell",
+      "PostToolUseFailure|hooks/port-nudge.mjs": "Bash|PowerShell",
+      "Stop|hooks/grade-nudge.mjs": undefined,
+      "Stop|hooks/prune-nudge.mjs": undefined,
+    },
   },
   {
     title: "hooks.json (Antigravity)",
@@ -49,6 +74,16 @@ export const TABLES = [
     wrapper: "./bin/swarm-hook.cmd",
     entryCount: 8,
     adapter: AGY_ADAPTER,
+    matchers: {
+      "PostToolUse|./hooks/skill-ack.mjs": "read_file|run_command",
+      "PreToolUse|./hooks/leaf-guard.mjs": "",
+      "PreToolUse|./hooks/dispatch-gate.mjs": "run_command",
+      "PreToolUse|./hooks/foreground-guard.mjs": "run_command",
+      "PreToolUse|./hooks/output-guard.mjs": "run_command",
+      "SessionStart|./hooks/ultraswarm.mjs": undefined,
+      "Stop|./hooks/grade-nudge.mjs": undefined,
+      "Stop|./hooks/prune-nudge.mjs": undefined,
+    },
   },
 ];
 
@@ -67,9 +102,9 @@ export function commandEntries(doc, table) {
       const at = `${table.file} ${event}[${blockIndex}]`;
       if (Array.isArray(block.hooks)) {
         block.hooks.forEach((hook, hookIndex) =>
-          rows.push({ at: `${at}.hooks[${hookIndex}]`, event, hook }));
+          rows.push({ at: `${at}.hooks[${hookIndex}]`, event, matcher: block.matcher, hook }));
       } else if (block.command !== undefined) {
-        rows.push({ at, event, hook: block });
+        rows.push({ at, event, matcher: block.matcher, hook: block });
       } else {
         ok(false, `${at}: unexpected block shape (neither matcher/hooks nor type/command)`);
       }
@@ -107,8 +142,17 @@ export function assertTableContract(table, doc) {
     const guard = table.adapter === null ? parsed.target : parsed.argv[0];
     const denied = guard === LEAF_GUARD || guard === AGY_LEAF_GUARD;
     equal(parsed.posture, denied ? "deny" : "allow", `${label}: posture is ${denied ? "deny" : "allow"} (deny only for leaf-guard)`);
+    for (const target of table.adapter === null ? [guard] : [parsed.target, guard]) {
+      ok(HOOK_TARGET_RE.test(target), `${label}: target ${target} is a plugin-root-relative hooks script (no embedded leaf path)`);
+    }
     assertTargetFile(parsed.target, label);
     if (table.adapter !== null) assertTargetFile(guard, label);
+    // Pinned last, once the entry's own path facts hold: a retargeted entry
+    // fails on its target first, and an unregistered target has no pin to
+    // hide its error behind.
+    const matcherKey = `${row.event}|${guard}`;
+    ok(Object.hasOwn(table.matchers, matcherKey), `${row.at}: no pinned matcher for the pair ${matcherKey}`);
+    equal(row.matcher, table.matchers[matcherKey], `${label}: matcher is ${table.matchers[matcherKey] === undefined ? "none" : JSON.stringify(table.matchers[matcherKey])}`);
   }
 }
 
@@ -137,8 +181,25 @@ export function withOneCommandRewritten(table, find, replace) {
   return doc;
 }
 
+/** A deep copy of the table's real doc with exactly one whole block rewritten. */
+export function withOneBlockRewritten(table, find, patch) {
+  const doc = structuredClone(tableDoc(table));
+  let hits = 0;
+  for (const [event, blocks] of Object.entries(doc[table.eventsKey])) {
+    for (const block of blocks) {
+      if (find(block, event)) {
+        patch(block, event);
+        hits++;
+      }
+    }
+  }
+  equal(hits, 1, "each mutation rewrites exactly one block");
+  return doc;
+}
+
 export const MUTATIONS = [
   {
+    kind: "command",
     name: "flip the leaf-guard posture from deny to allow",
     table: 0,
     find: (c) => /PreToolUse deny claude hooks\/leaf-guard\.mjs/.test(c),
@@ -146,6 +207,7 @@ export const MUTATIONS = [
     rejected: /posture is deny/,
   },
   {
+    kind: "command",
     name: "flip the leaf-guard posture from deny to allow (Antigravity)",
     table: 1,
     find: (c) => /PreToolUse deny antigravity/.test(c),
@@ -153,6 +215,7 @@ export const MUTATIONS = [
     rejected: /posture is deny/,
   },
   {
+    kind: "command",
     name: "flip an allow posture into a deny",
     table: 0,
     find: (c) => / UserPromptSubmit allow claude hooks\/prune-nudge\.mjs$/.test(c),
@@ -160,6 +223,7 @@ export const MUTATIONS = [
     rejected: /posture is allow/,
   },
   {
+    kind: "command",
     name: "rewrite the event argument",
     table: 0,
     find: (c) => / SessionStart allow claude hooks\/ultraswarm\.mjs$/.test(c),
@@ -167,6 +231,7 @@ export const MUTATIONS = [
     rejected: /event argument is/,
   },
   {
+    kind: "command",
     name: "say the wrong host",
     table: 0,
     find: (c) => / Stop allow claude hooks\/grade-nudge\.mjs$/.test(c),
@@ -174,6 +239,7 @@ export const MUTATIONS = [
     rejected: /host is/,
   },
   {
+    kind: "command",
     name: "drop the ${CLAUDE_PLUGIN_ROOT} anchor from the wrapper",
     table: 0,
     find: (c) => / PreToolUse deny claude hooks\/leaf-guard\.mjs$/.test(c),
@@ -181,6 +247,7 @@ export const MUTATIONS = [
     rejected: /invokes the quoted/,
   },
   {
+    kind: "command",
     name: "leave the executable unquoted",
     table: 0,
     find: (c) => / PreToolUse deny claude hooks\/leaf-guard\.mjs$/.test(c),
@@ -188,6 +255,41 @@ export const MUTATIONS = [
     rejected: /parsed as a quoted wrapper/,
   },
   {
+    kind: "matcher",
+    name: "narrow the SessionStart matcher",
+    table: 0,
+    find: (block, event) => event === "SessionStart" && block.matcher === "startup|clear|compact",
+    patch: (block) => { block.matcher = "startup|clear"; },
+    rejected: /matcher is/,
+  },
+  {
+    kind: "matcher",
+    name: "narrow the output-guard matcher",
+    table: 0,
+    find: (block, event) => event === "PreToolUse" && block.matcher === "Bash|PowerShell"
+      && Array.isArray(block.hooks) && block.hooks.some((hook) => /output-guard\.mjs/.test(hook.command)),
+    patch: (block) => { block.matcher = "Bash"; },
+    rejected: /matcher is/,
+  },
+  {
+    kind: "matcher",
+    name: "move the Antigravity guard off its empty matcher",
+    table: 1,
+    find: (block, event) => event === "PreToolUse" && block.matcher === ""
+      && Array.isArray(block.hooks) && block.hooks.some((hook) => /leaf-guard\.mjs/.test(hook.command)),
+    patch: (block) => { block.matcher = "run_command"; },
+    rejected: /matcher is/,
+  },
+  {
+    kind: "matcher",
+    name: "add a matcher where the table registers none",
+    table: 1,
+    find: (block, event) => event === "SessionStart" && block.command !== undefined && !("matcher" in block),
+    patch: (block) => { block.matcher = "run_command"; },
+    rejected: /matcher is/,
+  },
+  {
+    kind: "command",
     name: "name a target file that does not exist",
     table: 0,
     find: (c) => / UserPromptSubmit allow claude hooks\/ultraswarm\.mjs$/.test(c),
@@ -195,6 +297,15 @@ export const MUTATIONS = [
     rejected: /exists under the plugin root/,
   },
   {
+    kind: "command",
+    name: "embed a target outside the hooks directory (no embedded leaf path)",
+    table: 0,
+    find: (c) => / UserPromptSubmit allow claude hooks\/ultraswarm\.mjs$/.test(c),
+    replace: (c) => c.replace("hooks/ultraswarm.mjs", "statusline/resolver.mjs"),
+    rejected: /no embedded leaf path/,
+  },
+  {
+    kind: "command",
     name: "attach a per-leaf argument",
     table: 0,
     find: (c) => / claude hooks\/dispatch-gate\.mjs$/.test(c),
@@ -202,6 +313,7 @@ export const MUTATIONS = [
     rejected: /no per-leaf argv/,
   },
   {
+    kind: "command",
     name: "bypass the Antigravity adapter",
     table: 1,
     find: (c) => / antigravity \.\/hooks\/agy-hook\.mjs \.\/hooks\/skill-ack\.mjs$/.test(c),
@@ -209,6 +321,7 @@ export const MUTATIONS = [
     rejected: /goes through/,
   },
   {
+    kind: "command",
     name: "drop the ./ root prefix from an Antigravity wrapper",
     table: 1,
     find: (c) => /PreToolUse deny antigravity/.test(c),
@@ -216,6 +329,7 @@ export const MUTATIONS = [
     rejected: /invokes the quoted/,
   },
   {
+    kind: "command",
     name: "point the Antigravity inner target at a missing file",
     table: 1,
     find: (c) => / antigravity \.\/hooks\/agy-hook\.mjs \.\/hooks\/skill-ack\.mjs$/.test(c),
@@ -224,12 +338,14 @@ export const MUTATIONS = [
   },
 ];
 
-test("hook tables: mutation proof — every rewritten entry is rejected", () => {
-  for (const mutation of MUTATIONS) {
+// One mutant, one test: the rewritten entry is rejected, and rejected by the
+// rule it attacks — not by an earlier, unrelated assertion.
+for (const mutation of MUTATIONS) {
+  test(`hook tables: mutant — ${mutation.name}`, () => {
     const table = TABLES[mutation.table];
-    const doc = withOneCommandRewritten(table, mutation.find, mutation.replace);
-    // One rule per mutant: the rewritten entry must be rejected, and rejected
-    // by the rule it attacks — not by an earlier, unrelated assertion.
+    const doc = mutation.kind === "matcher"
+      ? withOneBlockRewritten(table, mutation.find, mutation.patch)
+      : withOneCommandRewritten(table, mutation.find, mutation.replace);
     throws(() => assertTableContract(table, doc), mutation.rejected, mutation.name);
-  }
-});
+  });
+}
