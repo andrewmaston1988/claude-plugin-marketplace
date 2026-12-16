@@ -218,21 +218,30 @@ export function worktreeFor(projectRoot, branch, _rebaseState = rebaseState) {
   return null;
 }
 
-// A paused rebase whose `head-name` is missing or unreadable still owns some
-// branch, but which one cannot be told. Such a state must block step 0a: the
-// branch may be free to check out elsewhere while its real worktree is detached.
-function pausedRebaseWithoutHeadName(projectRoot) {
+// Every paused rebase whose branch identity cannot be read. A paused rebase
+// detaches HEAD, so `worktree list` hides its branch; if `head-name` is also
+// missing, nothing says which branch (if any) it owns. Ownership is unknown, so
+// no requested branch can be shown to be a different one: any of them may be the
+// one the paused worktree holds. Such a state must block step 0a for every
+// branch, before any checkout or replay — the branch can be free to check out
+// at the project root while its real worktree stays detached, and rebasing it
+// there would advance it under the paused operation. A paused `git am` is not a
+// rebase: it shares `rebase-apply` but marks `applying`, and owns no branch.
+function unownedPausedRebases(projectRoot) {
+  const unowned = [];
   for (const { path, detached } of listWorktrees(projectRoot)) {
     if (!detached) continue;
     const state = rebaseState(path);
-    if (state && state.headName === null) return { worktree: path, state: state.path };
+    if (state && !state.isAm && state.headName === null) {
+      unowned.push({ worktree: path, state: state.path });
+    }
   }
-  return null;
+  return unowned;
 }
 
-// The rebase state in progress in `cwd`, as `{ path, headName }`, or null. Both
-// backends keep it in one of two admin paths, and a paused replay records the
-// branch in `head-name`. Branch lookup and the step 0a guard share this one
+// The rebase state in progress in `cwd`, as `{ path, headName, isAm }`, or null.
+// Both backends keep it in one of two admin paths, and a paused replay records
+// the branch in `head-name`. Branch lookup and the step 0a guard share this one
 // probe, so they cannot disagree about whether a rebase is paused.
 function rebaseState(cwd) {
   for (const state of ["rebase-merge", "rebase-apply"]) {
@@ -243,7 +252,10 @@ function rebaseState(cwd) {
     if (!existsSync(path)) continue;
     let headName = null;
     try { headName = readFileSync(join(path, "head-name"), "utf8").trim() || null; } catch { /* no head-name to read */ }
-    return { path, headName };
+    // git-sh-prompt tells the two rebase-apply users apart the same way: an
+    // `applying` marker means `git am`, `rebasing` (or neither) means a rebase.
+    const isAm = state === "rebase-apply" && existsSync(join(path, "applying"));
+    return { path, headName, isAm };
   }
   return null;
 }
@@ -261,26 +273,29 @@ function rebaseInProgress(cwd) {
 }
 
 export async function step0aRebase(projectRoot, project, branches, targetBranch, { _config } = {}) {
+  // Before any branch is checked out or replayed: a paused rebase whose head-name
+  // is unreadable cannot be attributed to a branch, so it may own any of the
+  // requested branches — including one whose lookup finds it attached elsewhere.
+  // No branch name may be inferred for it; the operator resolves it where it sits.
+  const unowned = unownedPausedRebases(projectRoot);
+  if (unowned.length > 0) {
+    const where = unowned.map((o) => `${o.worktree} (${o.state})`).join(", ");
+    const recover = unowned.map((o) =>
+      `\`git -C "${o.worktree}" rebase --continue\` (or \`--skip\`) or ` +
+      `\`git -C "${o.worktree}" rebase --abort\``).join("; ");
+    const requested = branches.join(", ") || "any branch";
+    process.stderr.write(
+      `BLOCKER: a rebase is paused in ${where} without a readable head-name, so step 0a ` +
+      `cannot tell which branch it owns. Refusing to rebase ${requested}: its real ` +
+      `worktree may be detached there. Finish or abort that rebase in the worktree that ` +
+      `holds it — ${recover} — then re-run the merge.\n`,
+    );
+    return false;
+  }
+
   for (const branch of branches) {
     const slug = branchSlug(branch, _config);
     const located = worktreeFor(projectRoot, branch);
-    // The lookup cannot place the branch, but a paused rebase elsewhere may own
-    // it: its detached record hides the branch and its unreadable head-name
-    // hides which one. Fail closed — checking the branch out here would rebase
-    // it out from under that worktree.
-    if (!located) {
-      const orphan = pausedRebaseWithoutHeadName(projectRoot);
-      if (orphan) {
-        process.stderr.write(
-          `BLOCKER: a rebase is already in progress in ${orphan.worktree} (${orphan.state}), ` +
-          `but its head-name cannot be read, so step 0a cannot tell whether it owns ${branch}. ` +
-          `Refusing to rebase it. Restore ${join(orphan.state, "head-name")} ` +
-          `(e.g. "refs/heads/${branch}") and resume or abort that rebase, or remove the ` +
-          `state directory if the operation is abandoned, then re-run the merge.\n`,
-        );
-        return false;
-      }
-    }
     const wt = located
       ?? featureWorktreePath({ project, projectRoot, feature: slug, _config });
     const target = existsSync(wt) ? wt : projectRoot;
