@@ -188,6 +188,67 @@ test("step0a leaves a paused interactive rebase untouched", async (t) => {
   equal(runGit(["rev-parse", branch], projectDir).stdout.trim(), tipBefore);
 });
 
+// The branch lives in a linked worktree outside the template path, and a paused
+// rebase detaches its HEAD, so `git worktree list` shows `detached` instead of a
+// branch record. Step 0a must still find that worktree — by reading the paused
+// rebase's head-name — or it inspects the project root, finds no state there, and
+// starts a second rebase.
+test("step0a detects a paused rebase in a linked worktree outside the template path", async (t) => {
+  const { projectDir, wt } = makeRepo(t);
+  const branch = "autonomous/feat-x";
+
+  commitFile(wt, "feature.txt", "one\n", "feature one");
+  commitFile(wt, "feature.txt", "two\n", "feature two");
+  const tipBefore = runGit(["rev-parse", branch], projectDir).stdout.trim();
+
+  // Pause an interactive rebase on its first commit by rewriting pick → edit.
+  const editor = join(dirname(projectDir), "sequence-editor.mjs");
+  writeFileSync(editor,
+    'import { readFileSync, writeFileSync } from "node:fs";\n' +
+    'const todo = process.argv[2];\n' +
+    'writeFileSync(todo, readFileSync(todo, "utf8").replace(/^pick /m, "edit "));\n');
+  const started = spawnSync("git", ["rebase", "-i", "master"], {
+    cwd: wt,
+    encoding: "utf8",
+    env: { ...process.env, GIT_SEQUENCE_EDITOR: `"${process.execPath}" "${editor}"` },
+  });
+  equal(started.status, 0,
+    `fixture: the interactive rebase must pause at the edit:\n${started.stdout}\n${started.stderr}`);
+  ok(rebaseInProgress(wt), "fixture: a paused rebase must leave rebase-merge behind");
+  const pausedHead = runGit(["rev-parse", "HEAD"], wt).stdout.trim();
+  equal(runGit(["symbolic-ref", "-q", "HEAD"], wt, { check: false }).code, 1,
+    "fixture: a paused rebase leaves HEAD detached");
+
+  // The defect's precondition: the paused worktree is not where the template points.
+  const templateWt = join(dirname(projectDir), ".worktrees", "proj", "feat-x");
+  ok(!existsSync(templateWt),
+    `fixture: the paused worktree must sit outside the template path (${templateWt})`);
+
+  const { value, stderr } = await captureStderr(() =>
+    step0aRebase(projectDir, "proj", [branch], "master"));
+
+  equal(value, false, `a pre-existing rebase must fail step 0a; stderr:\n${stderr}`);
+  ok(stderr.includes("BLOCKER"), `expected a BLOCKER:\n${stderr}`);
+  ok(/already in progress/i.test(stderr), `expected the existing rebase named:\n${stderr}`);
+  ok(/rebase --continue/.test(stderr), `expected instructions to resume it:\n${stderr}`);
+  ok(/rebase --abort/.test(stderr), `expected instructions to abort it:\n${stderr}`);
+  ok(!/3-way/i.test(stderr), `must not take the merge-tree fallback:\n${stderr}`);
+
+  // The operation step 0a did not start must still be there, untouched, and resumable.
+  ok(rebaseInProgress(wt), "the pre-existing rebase state must survive");
+  equal(runGit(["rev-parse", "HEAD"], wt).stdout.trim(), pausedHead,
+    "the paused rebase's HEAD must not move");
+  equal(runGit(["rev-parse", branch], projectDir).stdout.trim(), tipBefore,
+    "the branch tip must not move");
+  equal(runGit(["rev-parse", "--abbrev-ref", "HEAD"], projectDir).stdout.trim(), "master",
+    "the project root must stay on master");
+
+  const recovered = runGit(["rebase", "--abort"], wt, { check: false });
+  equal(recovered.code, 0, `the operator must still be able to abort it:\n${recovered.stderr}`);
+  equal(runGit(["rev-parse", "--abbrev-ref", "HEAD"], wt).stdout.trim(), branch);
+  equal(runGit(["rev-parse", branch], projectDir).stdout.trim(), tipBefore);
+});
+
 test("step0a still emits BLOCKER: rebase conflict on a real conflict", async (t) => {
   const { projectDir, wt } = makeRepo(t);
   const branch = "autonomous/feat-x";
