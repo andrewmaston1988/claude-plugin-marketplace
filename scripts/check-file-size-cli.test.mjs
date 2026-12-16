@@ -33,7 +33,7 @@ test("--against catches a crossing made in one commit", (t) => {
   assert.match(r.stderr, /499 -> 874/);
 });
 
-test("--against catches a crossing spread over several commits", (t) => {
+test("--against reports both a crossing and subsequent growth", (t) => {
   const repo = makeRepo(t);
   writeLines(repo, "a.mjs", 499);
   commitAll(repo, "seed");
@@ -45,7 +45,8 @@ test("--against catches a crossing spread over several commits", (t) => {
 
   const r = runChecker(repo, "--against", base);
   assert.equal(r.status, 1, r.stdout + r.stderr);
-  assert.match(r.stderr, /499 -> 874/);
+  assert.match(r.stderr, /499 -> 700/);
+  assert.match(r.stderr, /700 -> 874/);
 });
 
 test("a rename that grows across the bar fails under its new path", (t) => {
@@ -63,7 +64,7 @@ test("a rename that grows across the bar fails under its new path", (t) => {
   assert.match(r.stderr, /490 -> 874/);
 });
 
-test("--against sees endpoints only, so an intermediate peak passes", (t) => {
+test("--against fails on an intermediate peak even after the file shrinks", (t) => {
   const repo = makeRepo(t);
   writeLines(repo, "a.mjs", 499);
   commitAll(repo, "seed");
@@ -74,5 +75,7 @@ test("--against sees endpoints only, so an intermediate peak passes", (t) => {
   commitAll(repo, "settle");
 
   const r = runChecker(repo, "--against", base);
-  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /499 -> 700/);
+  assert.doesNotMatch(r.stderr, /700 -> 480/);
 });
