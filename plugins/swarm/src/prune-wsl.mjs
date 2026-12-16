@@ -56,6 +56,13 @@ export function wslDistroOf(fs, resultsDir, cfg) {
 const remotePath = (p) => typeof p === "string"
   && (/^\//.test(p) || /^[A-Za-z]:[\\/]/.test(p) || /^\\\\/.test(p));
 
+// A distro path is POSIX-absolute: one leading slash. A Windows path — drive or UNC — is the
+// host's own: the results dir prune rewrites lives there, and handing it to the distro would
+// leave the file in place. Callers that manipulate the path itself rather than asking the
+// filesystem about it must keep the same spelling — `node:path` on Windows turns
+// `/home/ubuntu/tree` into `C:\home\ubuntu\tree`, a path the distro has never heard of.
+export const isDistroPath = (p) => typeof p === "string" && p.startsWith("/") && !p.startsWith("//");
+
 // The requester cannot stat distro paths or walk their directories, so the filesystem
 // questions prune asks are answered inside the distro: `test -e` for existence, one
 // `du -sb` for a row's bytes, and `rm -rf` when reclaim frees a kept tree's build dir. All
@@ -93,16 +100,12 @@ export function wslDeps(resultsDir, git, fs, cfg) {
     try { found = fs.existsSync(p); } catch { found = false; }
     return found || (remotePath(p) && probes.exists(p));
   };
-  // Only a distro-absolute path (a single leading slash) is removed in the distro. A
-  // Windows path — drive or UNC — is the host's own: the results dir prune rewrites lives
-  // there, and handing it to the distro would leave the file in place.
-  const distroOnly = (p) => typeof p === "string" && p.startsWith("/") && !p.startsWith("//");
   // The host is authoritative when it can see the path; otherwise a distro-only path is
   // removed where it lives. Both cases keep `rmSync`'s `{ recursive, force }` semantics.
   const remove = (p, opts) => {
     let found = false;
     try { found = fs.existsSync(p); } catch { found = false; }
-    return (found || !distroOnly(p)) ? fs.rmSync(p, opts) : probes.remove(p);
+    return (found || !isDistroPath(p)) ? fs.rmSync(p, opts) : probes.remove(p);
   };
   const routedFs = new Proxy(fs, {
     get(target, prop, receiver) {
