@@ -133,4 +133,4 @@ if (-not $antigravity -and $event -eq 'SessionStart') {
 [Console]::Out.WriteLine((ConvertTo-Json -InputObject $response -Compress))
 
 CMDBLOCK
-d=${0%/*}; [ "$d" = "$0" ] && d=.; exec "$d/swarm-hook.sh" "$@" #
+d=${0%/*}; [ "$d" = "$0" ] && d=.; if [ -f "$d/swarm" ]; then event=${1:-}; posture=${2:-}; host=${3:-}; target=${4:-}; [ "$#" -ge 4 ] && shift 4; exec "$d/swarm" hook --event "$event" --host "$host" --on-missing-node "$posture" --plugin-root "$d/.." "$target" "$@"; fi; exec "$d/swarm-hook.sh" "$@" #
