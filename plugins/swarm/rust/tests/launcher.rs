@@ -52,7 +52,7 @@ impl Install {
         command
     }
 
-    #[cfg(unix)]
+    #[cfg(not(windows))]
     fn node(&self, version: &str) {
         use std::os::unix::fs::PermissionsExt;
         let node = self.0.join("path/node");
@@ -65,6 +65,27 @@ impl Install {
         .unwrap();
         fs::set_permissions(node, fs::Permissions::from_mode(0o755)).unwrap();
         fs::create_dir_all(self.0.join("state")).unwrap();
+    }
+
+    #[cfg(windows)]
+    fn node(&self, version: &str) {
+        let source = self.0.join("node-stub.rs");
+        fs::write(
+            &source,
+            format!(
+                "fn main() {{\n    let args: Vec<String> = std::env::args().collect();\n    if args.get(1).map(String::as_str) == Some(\"--version\") {{\n        println!(\"{version}\");\n        return;\n    }}\n    println!(\"{{}}\", std::env::var(\"SWARM_HOME\").unwrap_or_default());\n}}\n"
+            ),
+        )
+        .unwrap();
+        let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+        let status = Command::new(rustc)
+            .arg("--edition=2021")
+            .arg("-o")
+            .arg(self.0.join("path/node.exe"))
+            .arg(&source)
+            .status()
+            .unwrap();
+        assert!(status.success(), "failed to compile the Windows node stub");
     }
 }
 
@@ -263,6 +284,55 @@ fn uses_state_stamp_when_plugin_bin_cannot_hold_one() {
     assert_eq!(name.len(), 12);
     assert!(name.bytes().all(|b| b.is_ascii_hexdigit()));
     assert!(stamp_dir.next().is_none());
+}
+
+#[cfg(not(windows))]
+#[test]
+fn resolves_home_state_root() {
+    let install = Install::new();
+    install.node("v22.0.0");
+    let launcher = install.0.join("bin/swarm");
+    fs::copy(env!("CARGO_BIN_EXE_swarm"), &launcher).unwrap();
+    let home = install.0.join("profile");
+    fs::create_dir_all(&home).unwrap();
+
+    let mut command = Command::new(launcher);
+    command
+        .env("PATH", install.0.join("path"))
+        .env("HOME", &home)
+        .env_remove("SWARM_HOME")
+        .arg("status");
+    let output = run(command, b"");
+    assert_eq!(output.status.code(), Some(37));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        stdout.lines().nth(1).unwrap(),
+        format!("{}/.swarm", home.display())
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn resolves_userprofile_state_root() {
+    let install = Install::new();
+    install.node("v22.0.0");
+    let launcher = install.0.join("bin/swarm.exe");
+    fs::copy(env!("CARGO_BIN_EXE_swarm"), &launcher).unwrap();
+    let profile = install.0.join("profile");
+    fs::create_dir_all(&profile).unwrap();
+
+    let mut command = Command::new(launcher);
+    command
+        .env("PATH", install.0.join("path"))
+        .env("USERPROFILE", &profile)
+        .env_remove("HOME")
+        .env_remove("SWARM_HOME")
+        .arg("status");
+    let output = run(command, b"");
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let expected = format!("{}/.swarm", profile.display()).replace('\\', "/");
+    assert_eq!(stdout.lines().next().unwrap(), expected);
 }
 
 #[cfg(unix)]
