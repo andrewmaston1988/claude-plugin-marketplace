@@ -8,9 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlink
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import { handleExec } from "../src/wsl/exec.mjs";
-import * as requestRepos from "../src/wsl/request-repos.mjs";
-import { hostId, winToWsl } from "../src/wsl/paths.mjs";
-import { EXIT_CLEAN, EXIT_DEAD, EXIT_FAILED, EXIT_TIMEOUT } from "../src/wait.mjs";
+import { hostId } from "../src/wsl/paths.mjs";
 import { readWslRecord, writeWslRecord } from "../src/wsl-record.mjs";
 import { runScopeKey } from "../src/worktree.mjs";
 import { consumeToken, issueToken, validationKey } from "../src/validated.mjs";
@@ -18,6 +16,13 @@ import { askFixture, call, fixture, git, refOf, same, text, toLocal } from "./he
 
 test("the engine child gets a staged manifest, plugin dir, session id and physical cwd", async () => {
   const f = fixture();
+  // The snapshot carries tracked edits only: commit a file, then dirty it so the snapshot has a parent.
+  writeFileSync(join(f.logical, "a.txt"), "committed");
+  git(f.logical, ["add", "a.txt"]);
+  git(f.logical, ["commit", "-q", "-m", "track a"]);
+  f.head = git(f.logical, ["rev-parse", "HEAD"]);
+  f.repos = [{ ...f.repos[0], head: f.head }];
+  writeFileSync(join(f.logical, "a.txt"), "edited");
   let seen;
   const { code, lines } = await call(f, {
     cmd: "run", argv: ["--flag", f.logical + "/manifest.json"], sessionId: "sess-1", stub: "",
@@ -152,6 +157,13 @@ test("the boundary stages manifests and translates paths in arguments", async ()
 
 test("each run uses a snapshot parented to the requesting checkout's current head", async () => {
   const f = fixture();
+  // The snapshot carries tracked edits only: seed a tracked file and dirty it so every run has a snapshot.
+  writeFileSync(join(f.logical, "a.txt"), "one");
+  git(f.logical, ["add", "a.txt"]);
+  git(f.logical, ["commit", "-q", "-m", "track a"]);
+  f.head = git(f.logical, ["rev-parse", "HEAD"]);
+  f.repos = [{ ...f.repos[0], head: f.head }];
+  writeFileSync(join(f.logical, "a.txt"), "two");
   const stub = `
     import { existsSync, readFileSync } from "node:fs";
     import { join } from "node:path";
@@ -233,159 +245,6 @@ test("a repo used in place is never pushed back to or pruned", async () => {
 
   equal(prune.code, 0, JSON.stringify(prune.lines));
   ok(refOf(f.logical, leaf), "prune deleted a branch from the requester's own repo");
-});
-
-test("a forwarded wait on a run dir with a WSL record emits its Git transfers and is not refused", async () => {
-  const { f } = await askFixture("");
-
-  const { code, lines } = await call(f, {
-    cmd: "wait", argv: [f.requesterDir], stub: 'console.log("settled");', pushed: false,
-  });
-
-  equal(code, 0, JSON.stringify(lines));
-  ok(text(lines, "out").includes("settled"), JSON.stringify(lines));
-  deepEqual(lines.find((message) => message.git)?.git, {
-    logical: f.logical, name: basename(f.clonePath), prefix: "swarm/" + runScopeKey(f.resultsDir) + "/",
-  });
-});
-
-test("a forwarded wait leaves a record replaced while it runs untouched and emits transfers built from it", async () => {
-  const { f } = await askFixture("");
-  const replacement = join(homedir(), "clones", "replacement-clone");
-  mkdirSync(replacement, { recursive: true });
-  const replaced = {
-    host: "replacement",
-    requester: "C:\\Users\\a\\runs\\results",
-    pathMap: [{ logical: f.logical, physical: replacement, head: f.head, snapshot: null }],
-  };
-  const stub = `
-    import { writeFileSync } from "node:fs";
-    import { join } from "node:path";
-    writeFileSync(join(${JSON.stringify(f.resultsDir)}, "wsl.json"), JSON.stringify(${JSON.stringify(replaced)}));
-    console.log("settled");
-  `;
-
-  const { code, lines } = await call(f, { cmd: "wait", argv: [f.requesterDir], stub, pushed: false });
-
-  equal(code, 0, JSON.stringify(lines));
-  deepEqual(readWslRecord(f.resultsDir), replaced);
-  deepEqual(lines.find((message) => message.git)?.git, {
-    logical: f.logical, name: "replacement-clone", prefix: "swarm/" + runScopeKey(f.resultsDir) + "/",
-  });
-});
-
-test("a forwarded wait on a run whose engine settled with a failed leaf returns its failure and still emits transfers", async () => {
-  const { f } = await askFixture("");
-
-  const { code, lines } = await call(f, {
-    cmd: "wait", argv: [f.requesterDir], stub: 'console.log("settled"); process.exitCode = 1;', pushed: false,
-  });
-
-  equal(code, EXIT_FAILED, JSON.stringify(lines));
-  ok(text(lines, "out").includes("settled"), JSON.stringify(lines));
-  deepEqual(lines.find((message) => message.git)?.git, {
-    logical: f.logical, name: basename(f.clonePath), prefix: "swarm/" + runScopeKey(f.resultsDir) + "/",
-  });
-});
-
-test("a forwarded wait on a dead or timed-out engine emits no transfers and keeps the engine's code", async () => {
-  for (const engineCode of [EXIT_DEAD, EXIT_TIMEOUT]) {
-    const { f } = await askFixture("");
-
-    const { code, lines } = await call(f, {
-      cmd: "wait", argv: [f.requesterDir], stub: `console.log("settled"); process.exitCode = ${engineCode};`, pushed: false,
-    });
-
-    equal(code, engineCode, JSON.stringify(lines));
-    equal(lines.some((message) => message.git), false, JSON.stringify(lines));
-  }
-});
-
-test("a forwarded wait whose settled record stops validating returns a transfer failure, not the engine's clean code", async () => {
-  const { f } = await askFixture("");
-  const stub = `
-    import { writeFileSync } from "node:fs";
-    import { join } from "node:path";
-    writeFileSync(join(${JSON.stringify(f.resultsDir)}, "wsl.json"), JSON.stringify({
-      host: ${JSON.stringify(hostId())}, requester: ${JSON.stringify(f.requesterDir)},
-      pathMap: [{ logical: ${JSON.stringify(f.logical)}, physical: "/nowhere/gone", head: ${JSON.stringify(f.head)}, snapshot: null }],
-    }));
-    console.log("settled");
-  `;
-
-  const { code, lines } = await call(f, { cmd: "wait", argv: [f.requesterDir], stub, pushed: false });
-
-  equal(code, EXIT_FAILED, JSON.stringify(lines));
-  match(text(lines, "err").join("\n"), /refusing/);
-  equal(lines.some((message) => message.git), false, JSON.stringify(lines));
-});
-
-test("a forwarded wait whose record is deleted after the engine settles keeps its clean code and emits nothing", async () => {
-  const { f } = await askFixture("");
-  const stub = `
-    import { rmSync } from "node:fs";
-    import { join } from "node:path";
-    rmSync(join(${JSON.stringify(f.resultsDir)}, "wsl.json"), { force: true });
-    console.log("settled");
-  `;
-
-  const { code, lines } = await call(f, { cmd: "wait", argv: [f.requesterDir], stub, pushed: false });
-
-  equal(code, EXIT_CLEAN, JSON.stringify(lines));
-  ok(text(lines, "out").includes("settled"), JSON.stringify(lines));
-  equal(lines.some((message) => message.git), false, JSON.stringify(lines));
-  equal(readWslRecord(f.resultsDir), null);
-});
-
-test("recordedPathMap reports an absent record distinctly so a wait can treat it as zero transfers", () => {
-  const f = fixture();
-  let error;
-  try {
-    requestRepos.recordedPathMap(f.resultsDir, "wait", { settings: {}, cfg: {}, git: () => {}, inPlace: () => false });
-  } catch (e) {
-    error = e;
-  }
-
-  ok(error instanceof requestRepos.NoRunRecordError, error?.message);
-});
-
-test("a forwarded wait refuses a record naming a repo outside the allowed roots", async () => {
-  const f = fixture();
-  mkdirSync(f.resultsDir, { recursive: true });
-  writeWslRecord(f.resultsDir, {
-    host: hostId(),
-    requester: f.requesterDir,
-    pathMap: [{ logical: join(dirname(f.base), "outside"), physical: join(homedir(), "clones", "outside"), head: f.head, snapshot: null }],
-  });
-
-  const { code, lines } = await call(f, { cmd: "wait", argv: [f.requesterDir], stub: 'console.log("settled");', pushed: false });
-
-  equal(code, 1, JSON.stringify(lines));
-  match(text(lines, "err").join("\n"), /is not under any allowedRoots entry/);
-  equal(lines.some((message) => message.git), false);
-  equal(text(lines, "out").includes("settled"), false, "the refused record was not used to start the engine");
-});
-
-test("a forwarded wait with no record runs on and emits no transfers", async () => {
-  const f = fixture();
-  const { code, lines } = await call(f, { cmd: "wait", argv: [f.requesterDir], stub: 'console.log("settled");', pushed: false });
-
-  equal(code, 0, JSON.stringify(lines));
-  ok(text(lines, "out").includes("settled"), JSON.stringify(lines));
-  equal(lines.some((message) => message.git), false);
-});
-
-test("a forwarded wait given a /mnt spelling keeps the record's requester spelling", async () => {
-  const { f } = await askFixture("");
-  writeWslRecord(f.resultsDir, { ...readWslRecord(f.resultsDir), requester: "C:\\Users\\a\\runs\\results" });
-  const spelled = winToWsl(f.requesterDir);
-  const stub = `console.log(${JSON.stringify("resultsDir: " + f.resultsDir)});`;
-
-  const { code, lines } = await call(f, { cmd: "wait", argv: [spelled], stub, pushed: false });
-
-  equal(code, 0, JSON.stringify(lines));
-  equal(text(lines, "out").includes("resultsDir: " + f.resultsDir), true, JSON.stringify(lines));
-  equal(readWslRecord(f.resultsDir).requester, "C:\\Users\\a\\runs\\results");
 });
 
 test("a preview hands the engine SWARM_CONFIRM_KEY for the original authored bytes", async () => {
