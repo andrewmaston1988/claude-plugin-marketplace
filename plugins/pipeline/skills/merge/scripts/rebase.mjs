@@ -224,6 +224,17 @@ export async function step0aRebase(projectRoot, project, branches, targetBranch,
     const result = runGit(["rebase", targetBranch], target, { check: false });
     if (result.code !== 0) {
       runGit(["rebase", "--abort"], target, { check: false });
+      // A branch that merged the target into itself replays commits already on
+      // it and conflicts, though a 3-way squash applies cleanly. Probe before
+      // passing; a real conflict keeps the BLOCKER.
+      const probe = runGit(["merge-tree", "--write-tree", targetBranch, branch], target, { check: false });
+      if (probe.code === 0) {
+        process.stderr.write(
+          `[0a] rebase of ${branch} conflicted, but git merge-tree reports a clean 3-way result; ` +
+          `the squash takes the 3-way path (what --no-rebase does by hand)\n`,
+        );
+        continue;
+      }
       process.stderr.write(`BLOCKER: rebase conflict in ${branch}\n`);
       process.stderr.write((result.stderr.trim() || result.stdout.trim()) + "\n");
       return false;
