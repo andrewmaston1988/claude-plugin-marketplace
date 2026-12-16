@@ -46,6 +46,17 @@ test("a clean tree points the snapshot ref at HEAD instead of an empty snapshot 
   equal(git(repo, ["--no-optional-locks", "status", "--porcelain"]), status);
 });
 
+test("a snapshot carries a tracked file's uncommitted edit and omits an untracked file", () => {
+  const repo = makeRepo(join(root(), "repo"), { "tracked.txt": "original\n" });
+  writeFileSync(join(repo, "tracked.txt"), "edited\n");
+  writeFileSync(join(repo, "other-session.txt"), "not mine\n");
+  const { snapshot } = captureRepo(repo, "run-untracked");
+  equal(git(repo, ["cat-file", "blob", `${snapshot}:tracked.txt`]), "edited\n",
+    "a tracked file's uncommitted edit must ride along in the snapshot");
+  equal(git(repo, ["ls-tree", "--name-only", snapshot, "other-session.txt"]), "",
+    "an untracked file from another session must not be swept into the snapshot");
+});
+
 test("metadata-only capture creates no snapshot ref", () => {
   const repo = makeRepo(join(root(), "repo"), { "a.txt": "a\n" });
   writeFileSync(join(repo, "a.txt"), "edited\n");
