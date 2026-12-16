@@ -4,7 +4,7 @@ import { ICON_SIZES, MASKABLE_SIZES, brandBytes } from "./icon.mjs";
 
 // Brand URLs carry a hash of the mark, so a logo swap reaches browsers and installed
 // apps that cached the old icons for a day.
-const BRAND_FILES = [...ICON_SIZES.map((s) => `icon-${s}.png`), ...MASKABLE_SIZES.map((s) => `icon-maskable-${s}.png`), "swarm-32.png", "swarm-textured.png"];
+const BRAND_FILES = [...ICON_SIZES.map((s) => `icon-${s}.png`), ...MASKABLE_SIZES.map((s) => `icon-maskable-${s}.png`), "swarm-32.png", "swarm-textured.png", "swarm-nav.svg"];
 export const BRAND_VERSION = BRAND_FILES.reduce((h, f) => h.update(brandBytes(f)), createHash("sha1")).digest("hex").slice(0, 8);
 
 const MANIFEST = {
