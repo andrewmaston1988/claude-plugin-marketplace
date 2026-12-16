@@ -8,11 +8,12 @@ import { getConfig, swarmHome } from "../src/config.mjs";
 import { readTaken } from "../src/taken.mjs";
 import { writeSummary } from "../src/results.mjs";
 import { plan as planPrune, execute as executePrune, formatPrune, workCounts, blockers as pruneBlockers, isHeldBack, makeGit, runForPrune, checkoutBase, pruneRefusal } from "../src/prune.mjs";
+import { wslDeps } from "../src/prune-wsl.mjs";
 import { reclaimTree } from "../src/reclaim.mjs";
 import { lockPath, classifyLock, gitRunning } from "../src/stale-lock.mjs";
 import { out, err } from "../src/ui.mjs";
 
-export async function cmdPrune(rest, { usage, _reclaimTree = reclaimTree }) {
+export async function cmdPrune(rest, { usage, _reclaimTree = reclaimTree, _platform = process.platform, _spawnSync } = {}) {
   // The dir is the first non-flag arg, so `prune --dry-run <dir>` and
   // `prune <dir> --dry-run` mean the same thing.
   const target = rest.find((a) => !a.startsWith("--"));
@@ -24,7 +25,7 @@ export async function cmdPrune(rest, { usage, _reclaimTree = reclaimTree }) {
   const refusal = pruneRefusal(dir, cfg);
   if (refusal) { err(refusal); return 1; }
 
-  const { spawnSync } = await import("node:child_process");
+  const { spawnSync } = _spawnSync ? { spawnSync: _spawnSync } : await import("node:child_process");
   // A killed run wrote no summary.json; prune must tolerate that and never invent one.
   const built = runForPrune(dir, { fs, spawnSync });
   if (built.error) { err(`swarm: ${built.error}`); return 1; }
@@ -44,9 +45,15 @@ export async function cmdPrune(rest, { usage, _reclaimTree = reclaimTree }) {
     for (const [key, record] of readTaken({ home: swarmHome(), toplevel, fs })) taken.set(key, record);
   }
 
+  // One route for the whole prune. A mirrored WSL run's trees, repo and bytes live in the
+  // distro, and plan, execute, the after-check and the summary rewrite must all ask that
+  // same distro: a local execute would remove an absent Windows path, call it gone, and
+  // drop the row while the worktree and branch survive. Inside the distro (linux) the
+  // local git and fs already see those paths, so the route stays local there.
+  const deps = _platform === "win32" ? wslDeps(dir, git, fs, cfg) : { git, fs };
   // The report describes every row, so it never stops at a blocker or a clock.
-  const { rows } = planPrune(run, git, fs, {
-    cfg, extraBases, measureBytes: true, measureWsl: process.platform === "win32", stopAtBlocker: false, deadline: Infinity, taken,
+  const { rows } = planPrune(run, deps.git, deps.fs, {
+    cfg, extraBases, measureBytes: true, measureWsl: false, stopAtBlocker: false, deadline: Infinity, taken,
   });
   if (!rows.length) {
     out(`swarm: ${dir} has no kept worktrees or branches — nothing to prune.`);
@@ -97,16 +104,16 @@ export async function cmdPrune(rest, { usage, _reclaimTree = reclaimTree }) {
     return 0;
   }
 
-  const { failed } = executePrune(go, git, fs, { resultsDir: dir, cfg });
+  const { failed } = executePrune(go, deps.git, deps.fs, { resultsDir: dir, cfg });
   const failure = new Map(failed.map(({ row, reason }) => [row, reason]));
   const removed = [];
   const refused = [];
   for (const row of go) {
-    if (!failure.has(row) && gone(row, git, fs)) removed.push(row);
+    if (!failure.has(row) && gone(row, deps.git, deps.fs)) removed.push(row);
     else refused.push({ row, reason: failure.get(row) ?? null });
   }
   // survivors: whatever wasn't just removed and wasn't already gone before we started
-  if (hadSummary) writeSummary(dir, { ...summary, worktreesKept: kept.filter((wt) => fs.existsSync(wt.path)) });
+  if (hadSummary) writeSummary(dir, { ...summary, worktreesKept: kept.filter((wt) => deps.fs.existsSync(wt.path)) });
   // The rows that stay keep their branch and their work; their build dirs are not that work.
   for (const row of reclaimable) {
     try {

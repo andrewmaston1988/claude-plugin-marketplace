@@ -22,12 +22,17 @@ function recordingFs({ dir, tree }) {
   };
 }
 
-function distroGit(calls) {
+function distroGit(calls, { exists = () => true, bytes = 0 } = {}) {
   const ok = (stdout = "") => ({ status: 0, stdout, stderr: "" });
   return (args, cwd, opts = {}) => {
     calls.push({ args, cwd, opts });
+    if (args[0] !== "wsl.exe" || args[1] !== "-d" || args[3] !== "--") {
+      return { status: 1, stdout: "", stderr: "not routed into the distro" };
+    }
+    if (args[4] === "test") return { status: exists(args.at(-1)) ? 0 : 1, stdout: "", stderr: "" };
+    if (args[4] === "du") return ok(`${bytes}\t${args.at(-1)}`);
     const gitAt = args.indexOf("git");
-    if (args[0] !== "wsl.exe" || gitAt === -1 || args[gitAt + 1] !== "-C") {
+    if (gitAt === -1 || args[gitAt + 1] !== "-C") {
       return { status: 1, stdout: "", stderr: "not routed into the distro" };
     }
     const cmd = args.slice(gitAt + 3);
@@ -57,14 +62,47 @@ test("a WSL row is measured through wsl.exe in the run's distro, not reported In
   ok(calls.length > 0, "measurement must go through the injected runner");
   for (const { args } of calls) {
     deepEqual(
-      args.slice(0, 6),
-      ["wsl.exe", "-d", "ubuntu", "--", "git", "-C"],
-      `every measurement call must target the distro: ${args.join(" ")}`,
+      args.slice(0, 4),
+      ["wsl.exe", "-d", "ubuntu", "--"],
+      `every probe must target the distro: ${args.join(" ")}`,
     );
+  }
+  for (const { args } of calls.filter(({ args }) => args[4] === "git")) {
+    equal(args[5], "-C", `a distro git call names its directory: ${args.join(" ")}`);
     ok([repo, tree].includes(args[6]), `every measurement call must name the repo or tree: ${args.join(" ")}`);
   }
-  ok(calls.some(({ args }) => args[6] === repo && args.includes("for-each-ref")), "the landed check ran in the repo inside the distro");
-  ok(calls.some(({ args }) => args[6] === tree && args.includes("status")), "the dirty check ran in the tree inside the distro");
+  ok(calls.some(({ args }) => args[4] === "git" && args[6] === repo && args.includes("for-each-ref")), "the landed check ran in the repo inside the distro");
+  ok(calls.some(({ args }) => args[4] === "git" && args[6] === tree && args.includes("status")), "the dirty check ran in the tree inside the distro");
+});
+
+test("a distro worktree's bytes are measured in the distro, never read locally as zero", () => {
+  const dir = "/runs/wsl-run";
+  const repo = "/home/ubuntu/repo";
+  const tree = "/home/ubuntu/.swarm/worktrees/repo/leaf";
+  const bytes = 2 * 1024 ** 3;
+  const calls = [];
+  // The host cannot walk a distro path: a local readdir finds nothing, exactly as Windows
+  // reading `/home/...` would. Reading that zero is the bug; the row must be sized in the distro.
+  const fs = {
+    existsSync: (p) => p === repo || p === tree || p === join(dir, "wsl.json"),
+    readFileSync: (p) => {
+      if (p === join(dir, "wsl.json")) return JSON.stringify({ host: "wsl:ubuntu", pathMap: [] });
+      throw Object.assign(new Error(`ENOENT: ${p}`), { code: "ENOENT" });
+    },
+    readdirSync: () => [],
+    statSync: () => ({ size: 0 }),
+  };
+  const run = {
+    live: false,
+    repos: [repo],
+    resultsDir: dir,
+    worktreesKept: [{ name: "leaf", branch: "swarm/run/leaf", path: tree, repo }],
+  };
+  const { rows } = plan(run, distroGit(calls, { bytes }), fs, planOpts());
+
+  equal(rows.length, 1);
+  equal(rows[0].bytes, bytes, "the byte total comes from the distro's own measurement");
+  ok(calls.some(({ args }) => args[4] === "du" && args.at(-1) === tree), "the size probe ran in the distro against the tree");
 });
 
 test("a local run keeps the injected local runner and never prefixes wsl.exe", () => {

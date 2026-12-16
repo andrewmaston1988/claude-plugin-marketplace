@@ -2,6 +2,35 @@ import { join } from "node:path";
 import { readWslRecord, WSL_RECORD } from "./wsl-record.mjs";
 import { winToWsl } from "./wsl/paths.mjs";
 
+// Every byte under `path`, walked with the injected `fs` — real `node:fs` in
+// production, a scripted stand-in in tests. Missing/unreadable entries count as
+// 0 rather than throwing: a row must still print even if part of the tree is
+// already gone. A routed fs cannot walk a distro path from this host; it answers
+// the whole row itself, and `null` there means "unmeasurable", never zero.
+export function dirSize(fs, path) {
+  if (typeof fs.sizeSync === "function") return fs.sizeSync(path);
+  let entries;
+  try {
+    entries = fs.readdirSync(path, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  let total = 0;
+  for (const entry of entries) {
+    const full = join(path, entry.name);
+    if (entry.isDirectory()) {
+      total += dirSize(fs, full);
+    } else {
+      try {
+        total += fs.statSync(full).size;
+      } catch {
+        // gone between readdir and stat — not this function's problem
+      }
+    }
+  }
+  return total;
+}
+
 export function runGit(git, distro, { mountRoot = "/mnt" } = {}) {
   return (args, cwd, opts) => {
     if (cwd == null) return git(args, cwd, opts);
@@ -27,19 +56,40 @@ export function wslDistroOf(fs, resultsDir, cfg) {
 const remotePath = (p) => typeof p === "string"
   && (/^\//.test(p) || /^[A-Za-z]:[\\/]/.test(p) || /^\\\\/.test(p));
 
-// The requester cannot stat distro paths, so let Git check them in the distro.
+// The requester cannot stat distro paths or walk their directories, so the two filesystem
+// questions prune asks are answered inside the distro: `test -e` for existence and one
+// `du -sb` for a row's bytes. Both ride the same injected runner as the routed Git, so a
+// probe that cannot run is reported, never mistaken for an empty or absent path.
+function distroProbes(git, distro) {
+  const run = (command, argv) => git(["wsl.exe", "-d", distro, "--", command, ...argv], null);
+  return {
+    // 0 = exists, 1 = absent, anything else = the probe could not run. Failure is read as
+    // "exists" so a path is attempted (and the failure reported) rather than declared gone.
+    exists: (p) => run("test", ["-e", p]).status !== 1,
+    // `null` is unmeasurable — never a free zero for a worktree that is populated.
+    size: (p) => {
+      const r = run("du", ["-sb", "--", p]);
+      const bytes = Number.parseInt(String(r.stdout ?? "").trim().split(/\s+/)[0], 10);
+      return r.status === 0 && Number.isFinite(bytes) ? bytes : null;
+    },
+  };
+}
+
+// The deps plan() measured with, and the same ones execute() must destroy with. Handing
+// back a plain `git`/`fs` when the run has no distro keeps every local caller unchanged.
 export function wslDeps(resultsDir, git, fs, cfg) {
   const distro = wslDistroOf(fs, resultsDir, cfg);
   if (!distro) return { git, fs };
+  const probes = distroProbes(git, distro);
+  const exists = (p) => {
+    let found = false;
+    try { found = fs.existsSync(p); } catch { found = false; }
+    return found || (remotePath(p) && probes.exists(p));
+  };
   const routedFs = new Proxy(fs, {
     get(target, prop, receiver) {
-      if (prop === "existsSync") {
-        return (p) => {
-          let found = false;
-          try { found = target.existsSync(p); } catch { found = false; }
-          return found || remotePath(p);
-        };
-      }
+      if (prop === "existsSync") return exists;
+      if (prop === "sizeSync") return probes.size;
       const value = Reflect.get(target, prop, receiver);
       return typeof value === "function" ? value.bind(target) : value;
     },
