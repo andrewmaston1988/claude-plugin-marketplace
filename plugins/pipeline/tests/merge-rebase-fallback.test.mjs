@@ -1,9 +1,10 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { equal, ok } from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { step0aRebase, runGit } from "../skills/merge/scripts/rebase.mjs";
 
 async function captureStderr(fn) {
@@ -37,6 +38,24 @@ function makeRepo(t) {
   const wt = join(tmp, "wt");
   runGit(["worktree", "add", "-q", "-b", "autonomous/feat-x", wt, "master"], projectDir);
   return { projectDir, wt };
+}
+
+// The branch checked out in the main worktree: a paused rebase's detached HEAD
+// hides it from `worktree list`, so step 0a resolves the fallback to the project
+// root and its checkout succeeds — the case that reaches the abort.
+function makeRepoOnBranch(t) {
+  const tmp = mkdtempSync(join(tmpdir(), "merge-fallback-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const projectDir = join(tmp, "project");
+  mkdirSync(projectDir, { recursive: true });
+  runGit(["init", "-q", "-b", "master"], projectDir);
+  runGit(["config", "user.email", "test@example.com"], projectDir);
+  runGit(["config", "user.name", "Test"], projectDir);
+  writeFileSync(join(projectDir, "README.md"), "fixture\n");
+  runGit(["add", "-A"], projectDir);
+  runGit(["commit", "-q", "-m", "seed"], projectDir);
+  runGit(["checkout", "-q", "-b", "autonomous/feat-x"], projectDir);
+  return { projectDir };
 }
 
 // A linked worktree's `.git` is a file, so ask git where its rebase state lives.
@@ -114,6 +133,59 @@ test("step0a fails when rebase refuses to start, even if merge-tree is clean", a
   ok(!rebaseInProgress(wt), "no rebase state may be left behind");
   equal(runGit(["show", "HEAD:feature.txt"], wt).stdout, "feature\n");
   equal(readFileSync(join(wt, "README.md"), "utf8"), "dirty\n");
+});
+
+// A rebase paused at an interactive `edit` leaves a clean tree, so the checkout
+// below it succeeds and its state survives into the next `git rebase`, which then
+// refuses to start with exit 128. Step 0a must not read that refusal as its own
+// replay conflict and abort an operation it never began.
+test("step0a leaves a paused interactive rebase untouched", async (t) => {
+  const { projectDir } = makeRepoOnBranch(t);
+  const branch = "autonomous/feat-x";
+
+  commitFile(projectDir, "feature.txt", "one\n", "feature one");
+  commitFile(projectDir, "feature.txt", "two\n", "feature two");
+  const tipBefore = runGit(["rev-parse", branch], projectDir).stdout.trim();
+
+  // Pause an interactive rebase on its first commit by rewriting pick → edit.
+  const editor = join(dirname(projectDir), "sequence-editor.mjs");
+  writeFileSync(editor,
+    'import { readFileSync, writeFileSync } from "node:fs";\n' +
+    'const todo = process.argv[2];\n' +
+    'writeFileSync(todo, readFileSync(todo, "utf8").replace(/^pick /m, "edit "));\n');
+  const started = spawnSync("git", ["rebase", "-i", "master"], {
+    cwd: projectDir,
+    encoding: "utf8",
+    env: { ...process.env, GIT_SEQUENCE_EDITOR: `"${process.execPath}" "${editor}"` },
+  });
+  equal(started.status, 0,
+    `fixture: the interactive rebase must pause at the edit:\n${started.stdout}\n${started.stderr}`);
+  ok(rebaseInProgress(projectDir), "fixture: a paused rebase must leave rebase-merge behind");
+  const pausedHead = runGit(["rev-parse", "HEAD"], projectDir).stdout.trim();
+  equal(runGit(["symbolic-ref", "-q", "HEAD"], projectDir, { check: false }).code, 1,
+    "fixture: a paused rebase leaves HEAD detached");
+
+  const { value, stderr } = await captureStderr(() =>
+    step0aRebase(projectDir, "proj", [branch], "master"));
+
+  equal(value, false, `a pre-existing rebase must fail step 0a; stderr:\n${stderr}`);
+  ok(stderr.includes("BLOCKER"), `expected a BLOCKER:\n${stderr}`);
+  ok(/already in progress/i.test(stderr), `expected the existing rebase named:\n${stderr}`);
+  ok(/rebase --continue/.test(stderr), `expected instructions to resume it:\n${stderr}`);
+  ok(/rebase --abort/.test(stderr), `expected instructions to abort it:\n${stderr}`);
+  ok(!/3-way/i.test(stderr), `must not take the merge-tree fallback:\n${stderr}`);
+
+  // The operation step 0a did not start must still be there, untouched, and resumable.
+  ok(rebaseInProgress(projectDir), "the pre-existing rebase state must survive");
+  equal(runGit(["rev-parse", "HEAD"], projectDir).stdout.trim(), pausedHead,
+    "the paused rebase's HEAD must not move");
+  equal(runGit(["rev-parse", branch], projectDir).stdout.trim(), tipBefore,
+    "the branch tip must not move");
+
+  const recovered = runGit(["rebase", "--abort"], projectDir, { check: false });
+  equal(recovered.code, 0, `the operator must still be able to abort it:\n${recovered.stderr}`);
+  equal(runGit(["rev-parse", "--abbrev-ref", "HEAD"], projectDir).stdout.trim(), branch);
+  equal(runGit(["rev-parse", branch], projectDir).stdout.trim(), tipBefore);
 });
 
 test("step0a still emits BLOCKER: rebase conflict on a real conflict", async (t) => {
