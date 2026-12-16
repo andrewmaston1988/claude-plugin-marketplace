@@ -184,7 +184,7 @@ test("a fourth provider crosses discovery, usage, manifest, scheduler, persisten
       await new Promise((resolve) => server.close(resolve));
     }
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -237,7 +237,7 @@ test("CLI roster hides disabled/denylisted cached providers", async () => {
     await cmdModels([], { cfg: disabledCfg, env, registry, fetchImpl: async () => ({ ok: true }), write: (line) => disabled.push(line) });
     ok(!disabled.some((line) => line.includes(FIXTURE_MODEL)), disabled.join("\n"));
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -270,7 +270,7 @@ test("readProviderUsage walks a claude adapter's reading like any provider's", a
     });
     ok(usages.some((r) => r.provider === "claude" && r.limits.some((l) => l.kind === "probe-marker")), JSON.stringify(usages));
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -332,7 +332,7 @@ test("cursor crosses registry, roster, manifest, runner and parser surfaces", as
     ok(parsed.sessionId, "the parser carries the session id for a re-ask");
     ok(createRunnerParser("cursor"), "the cursor parser is registered by its module");
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -386,6 +386,18 @@ test("antigravity crosses registry, roster, manifest, runner and parser surfaces
     ok(parsed.sessionId, "the parser carries the conversation id for a re-ask");
     ok(createRunnerParser("antigravity"), "the antigravity parser is registered by its module");
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+// Windows throws EPERM when a child still holds a handle under the temp home,
+// so each cleanup retries, as serve-scheme.test.mjs already does.
+test("every temp-home cleanup retries rmSync for Windows handle release", () => {
+  const source = readFileSync(new URL(import.meta.url), "utf8");
+  const cleanups = [...source.matchAll(/rmSync\(home,\s*\{([^}]*)\}\)/g)].map((match) => match[1]);
+  ok(cleanups.length >= 5, `expected the five temp-home cleanups, found ${cleanups.length}`);
+  for (const args of cleanups) {
+    ok(/maxRetries:\s*5\b/.test(args), `cleanup lacks maxRetries: 5 (args:${args})`);
+    ok(/retryDelay:\s*100\b/.test(args), `cleanup lacks retryDelay: 100 (args:${args})`);
   }
 });
