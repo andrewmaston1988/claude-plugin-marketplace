@@ -197,15 +197,20 @@ export function worktreeFor(projectRoot, branch) {
 }
 
 // `git rebase` keeps its in-progress state in one of these two admin paths. A
-// refusal to start leaves neither behind, so their presence is evidence that the
-// rebase began and a commit failed to replay.
-function rebaseInProgress(cwd) {
+// refusal to start leaves neither behind, so a state path that exists after a
+// failure means the rebase began and a commit failed to replay. Before a rebase
+// starts, the same path means an operation is already paused.
+function rebaseStatePath(cwd) {
   for (const state of ["rebase-merge", "rebase-apply"]) {
     const { code, stdout } = runGit(["rev-parse", "--git-path", state], cwd, { check: false });
     const path = stdout.trim();
-    if (code === 0 && path && existsSync(resolve(cwd, path))) return true;
+    if (code === 0 && path && existsSync(resolve(cwd, path))) return resolve(cwd, path);
   }
-  return false;
+  return null;
+}
+
+function rebaseInProgress(cwd) {
+  return rebaseStatePath(cwd) !== null;
 }
 
 export async function step0aRebase(projectRoot, project, branches, targetBranch, { _config } = {}) {
@@ -214,6 +219,21 @@ export async function step0aRebase(projectRoot, project, branches, targetBranch,
     const wt = worktreeFor(projectRoot, branch)
       ?? featureWorktreePath({ project, projectRoot, feature: slug, _config });
     const target = existsSync(wt) ? wt : projectRoot;
+
+    // A rebase paused at an `edit` stop (interactive or `--exec`) leaves a clean
+    // tree, so the checkout below would succeed and its state would survive into
+    // the new rebase. That rebase then refuses to start, and the abort in the
+    // failure path would discard an operation step 0a never began.
+    const existing = rebaseStatePath(target);
+    if (existing) {
+      process.stderr.write(
+        `BLOCKER: a rebase is already in progress in ${target} (${existing}). ` +
+        `Refusing to start another, or to abort one step 0a did not begin. ` +
+        `Resume it with \`git -C "${target}" rebase --continue\` (or \`--skip\`), ` +
+        `or discard it with \`git -C "${target}" rebase --abort\`, then re-run the merge.\n`,
+      );
+      return false;
+    }
 
     process.stdout.write(`[0a] Rebasing ${branch} on ${targetBranch} (in ${target})\n`);
 
@@ -237,9 +257,10 @@ export async function step0aRebase(projectRoot, project, branches, targetBranch,
     if (result.code !== 0) {
       const gitError = result.stderr.trim() || result.stdout.trim();
       // A failed rebase is one of two things: it started and a commit failed to
-      // replay (rebase state exists), or it refused to start — a dirty worktree,
-      // a held lock, an existing rebase. A refusal is not a replay conflict, so
-      // it must fail the step instead of reaching the merge-tree probe.
+      // replay (rebase state exists), or it refused to start — a dirty worktree
+      // or a held lock (a pre-existing rebase was rejected before the checkout,
+      // so any state here is this step's own). A refusal is not a replay
+      // conflict, so it must fail the step instead of reaching the merge-tree probe.
       if (!rebaseInProgress(target)) {
         process.stderr.write(`BLOCKER: rebase could not start in ${branch}\n`);
         process.stderr.write(gitError + "\n");
