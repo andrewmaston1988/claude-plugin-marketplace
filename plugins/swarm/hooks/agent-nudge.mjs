@@ -23,11 +23,11 @@
 // budget is spent, or swarm.agentNudge === false. Never throws.
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { NUDGE_CAP, underCap, recordFiring } from './nudge-count.mjs';
+import { swarmHome } from '../src/config.mjs';
 
-const SWARM_HOME = process.env.SWARM_HOME || path.join(os.homedir(), '.swarm');
+const SWARM_HOME = swarmHome();
 const CONFIG = path.join(SWARM_HOME, 'config.json');
 const SEEN = path.join(SWARM_HOME, '.agent-nudge-seen.json');
 
