@@ -460,32 +460,36 @@ export function workCounts(row) {
 }
 
 export function formatPrune(rows, { dryRun = false } = {}) {
-  // A row whose bytes could not be measured says so; printing 0.00 GB for a populated
-  // distro worktree is a claim the report cannot make.
-  const size = (bytes) => (typeof bytes === "number" ? `${gb(bytes)} GB` : "size unavailable");
+  // A worktree whose bytes could not be measured says so; printing 0.00 GB for a populated
+  // distro worktree is a claim the report cannot make. A ref holds no tree at all, so a
+  // path-less row is a genuine zero even when the caller asked for no measurement.
+  const size = (r) => (typeof r.bytes === "number" || r.path == null ? `${gb(r.bytes ?? 0)} GB` : "size unavailable");
   const lines = rows.map((r) => {
-    let line = `  ${r.path ?? "(no tree)"}  ${size(r.bytes)}  ${r.branch ?? "(detached)"}`;
+    let line = `  ${r.path ?? "(no tree)"}  ${size(r)}  ${r.branch ?? "(detached)"}`;
     for (const cell of workCounts(r)) line += `  ${cell}`;
     return line;
   });
-  const measured = rows.filter((r) => typeof r.bytes === "number");
-  // Availability is evidence from worktree rows only: a branch-only row carries 0 because
-  // a ref holds no tree, and counting that as measurement would report an unmeasured
-  // worktree total as a measured zero. It still adds nothing to the sum.
-  const measuredTrees = measured.filter((r) => r.path != null);
+  // Availability is evidence from worktree rows only: a branch-only row carries no tree,
+  // so it is neither a measurement nor a failure to measure. Counting its 0.00 GB as
+  // measurement would report an unmeasured worktree total as a measured zero.
+  const treeRows = rows.filter((r) => r.path != null);
+  const measuredTrees = treeRows.filter((r) => typeof r.bytes === "number");
   const total = measuredTrees.reduce((s, r) => s + r.bytes, 0);
-  const unmeasured = rows.length - measured.length;
-  const trees = rows.filter((r) => r.path != null).length;
+  const unmeasured = treeRows.length - measuredTrees.length;
+  const trees = treeRows.length;
   const branches = rows.length - trees;
   // A path-less row frees no bytes, so counting it as a worktree would misreport both.
   const treeWord = `${trees} worktree${trees === 1 ? "" : "s"}`;
   const what = branches ? `${treeWord} and ${branches} branch${branches === 1 ? "" : "es"}` : treeWord;
   const verb = dryRun ? "would free" : "freed";
-  // Summing only the measured rows is a total of measured bytes, never of everything: with
-  // no measurement at all it is unavailable, not a "0.00 GB" the run never proved.
-  const amount = measuredTrees.length
-    ? `${gb(total)} GB${unmeasured ? " measured" : ""}`
-    : "size unavailable";
+  // Summing only the measured rows is a total of measured bytes, never of everything. With
+  // tree rows but no measurement the total is unavailable; with none at all there was
+  // nothing to size, and the refs' own 0.00 GB is the true total.
+  const amount = !trees
+    ? `${gb(0)} GB`
+    : measuredTrees.length
+      ? `${gb(total)} GB${unmeasured ? " measured" : ""}`
+      : "size unavailable";
   lines.push(`${verb} ${amount} across ${what}${unmeasured ? ` (${unmeasured} unmeasured)` : ""}`);
   return lines.join("\n");
 }
