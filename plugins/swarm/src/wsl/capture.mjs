@@ -66,6 +66,8 @@ export function captureRepo(toplevel, runId) {
   const opts = { env: { ...process.env, GIT_INDEX_FILE: join(tmp, "index") } };
   try {
     gitOrThrow(runGit, toplevel, ["read-tree", head], opts);
+    // HEAD plus tracked working-tree changes: `-u` carries edits and deletions to files Git
+    // already tracks, never a new untracked one — commit it to reach the snapshot.
     gitOrThrow(runGit, toplevel, ["add", "-u"], opts);
     const tree = gitOrThrow(runGit, toplevel, ["write-tree"], opts);
     let commit;

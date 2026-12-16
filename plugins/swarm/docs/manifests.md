@@ -195,8 +195,9 @@ The tools a leaf has decide where it runs:
 - **`Edit`/`Write`/`Bash`** give it a private worktree, cut from the run's pinned dispatch
   commit, on the branch `swarm/<run>/<id>`.
 - **Read-only** leaves read the live repo at their own `cwd`. In WSL mode, a repo the
-  service cloned into the distro is read through a snapshot taken at its head, which
-  includes the requester's uncommitted edits.
+  service cloned into the distro is read through a snapshot taken at its head that carries
+  the requester's tracked edits and deletions; a new untracked file is absent, so commit it
+  before dispatch.
 
 Two optional keys change this, and both apply only to writer leaves:
 
