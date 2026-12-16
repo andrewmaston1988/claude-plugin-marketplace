@@ -1,104 +1,131 @@
 : << 'CMDBLOCK'
 @echo off
-setlocal
-set "PLUGIN_ROOT=%~dp0.."
-for %%I in ("%PLUGIN_ROOT%") do set "PLUGIN_ROOT=%%~fI"
+setlocal DisableDelayedExpansion
+set "SWARM_HOOK_FILE=%~f0"
+for %%I in ("%~dp0..") do set "SWARM_HOOK_PLUGIN_ROOT=%%~fI"
 set "EVENT=%~1"
 set "POSTURE=%~2"
 set "HOST=%~3"
 set "TARGET=%~4"
-set "INNER=%~5"
 if not defined TARGET exit /b 1
-set "SWARM_HOOK_PLUGIN_ROOT=%PLUGIN_ROOT%"
-set "SWARM_HOOK_HOST=%HOST%"
-set "KEY="
-for /f "delims=" %%K in ('powershell.exe -NoProfile -NonInteractive -EncodedCommand ZgB1AG4AYwB0AGkAbwBuACAARwBlAHQALQBQAGgAeQBzAGkAYwBhAGwAKABbAHMAdAByAGkAbgBnAF0AJABwAGEAdABoACkAIAB7AAoAIAAgACQAZgB1AGwAbAAgAD0AIABbAEkATwAuAFAAYQB0AGgAXQA6ADoARwBlAHQARgB1AGwAbABQAGEAdABoACgAJABwAGEAdABoACkACgAgACAAJAByAG8AbwB0ACAAPQAgAFsASQBPAC4AUABhAHQAaABdADoAOgBHAGUAdABQAGEAdABoAFIAbwBvAHQAKAAkAGYAdQBsAGwAKQAKACAAIAAkAHIAZQBzAHQAIAA9ACAAJABmAHUAbABsAC4AUwB1AGIAcwB0AHIAaQBuAGcAKAAkAHIAbwBvAHQALgBMAGUAbgBnAHQAaAApAAoAIAAgACQAcABhAHIAdABzACAAPQAgACQAcgBlAHMAdAAuAFMAcABsAGkAdAAoAFsAYwBoAGEAcgBbAF0AXQBAACgAJwBcACcALAAnAC8AJwApACwAIABbAFMAdAByAGkAbgBnAFMAcABsAGkAdABPAHAAdABpAG8AbgBzAF0AOgA6AFIAZQBtAG8AdgBlAEUAbQBwAHQAeQBFAG4AdAByAGkAZQBzACkACgAgACAAJABjAHUAcgAgAD0AIAAkAHIAbwBvAHQACgAgACAAZgBvAHIAIAAoACQAaQAgAD0AIAAwADsAIAAkAGkAIAAtAGwAdAAgACQAcABhAHIAdABzAC4ATABlAG4AZwB0AGgAOwAgACQAaQArACsAKQAgAHsACgAgACAAIAAgACQAbgBlAHgAdAAgAD0AIABbAEkATwAuAFAAYQB0AGgAXQA6ADoAQwBvAG0AYgBpAG4AZQAoACQAYwB1AHIALAAgACQAcABhAHIAdABzAFsAJABpAF0AKQAKACAAIAAgACAAJABpAHQAZQBtACAAPQAgACQAbgB1AGwAbAAKACAAIAAgACAAdAByAHkAIAB7ACAAJABpAHQAZQBtACAAPQAgAEcAZQB0AC0ASQB0AGUAbQAgAC0ATABpAHQAZQByAGEAbABQAGEAdABoACAAJABuAGUAeAB0ACAALQBGAG8AcgBjAGUAIAAtAEUAcgByAG8AcgBBAGMAdABpAG8AbgAgAFMAdABvAHAAIAB9ACAAYwBhAHQAYwBoACAAewB9AAoAIAAgACAAIABpAGYAIAAoACQAbgB1AGwAbAAgAC0AbgBlACAAJABpAHQAZQBtACAALQBhAG4AZAAgACgAKAAkAGkAdABlAG0ALgBBAHQAdAByAGkAYgB1AHQAZQBzACAALQBiAGEAbgBkACAAWwBJAE8ALgBGAGkAbABlAEEAdAB0AHIAaQBiAHUAdABlAHMAXQA6ADoAUgBlAHAAYQByAHMAZQBQAG8AaQBuAHQAKQAgAC0AbgBlACAAMAApACkAIAB7AAoAIAAgACAAIAAgACAAJAB0AGEAcgBnAGUAdAAgAD0AIAAkAG4AdQBsAGwACgAgACAAIAAgACAAIAB0AHIAeQAgAHsAIAAkAHQAYQByAGcAZQB0ACAAPQAgACQAaQB0AGUAbQAuAFQAYQByAGcAZQB0ACAAfQAgAGMAYQB0AGMAaAAgAHsAfQAKACAAIAAgACAAIAAgAGkAZgAgACgAJAB0AGEAcgBnAGUAdAAgAC0AaQBzACAAWwBhAHIAcgBhAHkAXQApACAAewAgACQAdABhAHIAZwBlAHQAIAA9ACAAJAB0AGEAcgBnAGUAdABbADAAXQAgAH0ACgAgACAAIAAgACAAIABpAGYAIAAoAC0AbgBvAHQAIABbAHMAdAByAGkAbgBnAF0AOgA6AEkAcwBOAHUAbABsAE8AcgBFAG0AcAB0AHkAKAAkAHQAYQByAGcAZQB0ACkAKQAgAHsACgAgACAAIAAgACAAIAAgACAAaQBmACAAKAAtAG4AbwB0ACAAWwBJAE8ALgBQAGEAdABoAF0AOgA6AEkAcwBQAGEAdABoAFIAbwBvAHQAZQBkACgAJAB0AGEAcgBnAGUAdAApACkAIAB7ACAAJAB0AGEAcgBnAGUAdAAgAD0AIABbAEkATwAuAFAAYQB0AGgAXQA6ADoAQwBvAG0AYgBpAG4AZQAoAFsASQBPAC4AUABhAHQAaABdADoAOgBHAGUAdABEAGkAcgBlAGMAdABvAHIAeQBOAGEAbQBlACgAJABuAGUAeAB0ACkALAAgACQAdABhAHIAZwBlAHQAKQAgAH0ACgAgACAAIAAgACAAIAAgACAAZgBvAHIAIAAoACQAagAgAD0AIAAkAGkAIAArACAAMQA7ACAAJABqACAALQBsAHQAIAAkAHAAYQByAHQAcwAuAEwAZQBuAGcAdABoADsAIAAkAGoAKwArACkAIAB7ACAAJAB0AGEAcgBnAGUAdAAgAD0AIABbAEkATwAuAFAAYQB0AGgAXQA6ADoAQwBvAG0AYgBpAG4AZQAoACQAdABhAHIAZwBlAHQALAAgACQAcABhAHIAdABzAFsAJABqAF0AKQAgAH0ACgAgACAAIAAgACAAIAAgACAAcgBlAHQAdQByAG4AIAAoAEcAZQB0AC0AUABoAHkAcwBpAGMAYQBsACAAJAB0AGEAcgBnAGUAdAApAAoAIAAgACAAIAAgACAAfQAKACAAIAAgACAAfQAKACAAIAAgACAAJABjAHUAcgAgAD0AIAAkAG4AZQB4AHQACgAgACAAfQAKACAAIAByAGUAdAB1AHIAbgAgACQAYwB1AHIACgB9AAoAJABmAHUAbABsACAAPQAgAEcAZQB0AC0AUABoAHkAcwBpAGMAYQBsACAAJABlAG4AdgA6AFMAVwBBAFIATQBfAEgATwBPAEsAXwBQAEwAVQBHAEkATgBfAFIATwBPAFQACgAkAHMAIAA9ACAAJABmAHUAbABsACAALQByAGUAcABsAGEAYwBlACAAJwBcAFwAJwAsACcALwAnAAoAJABzACAAPQAgAFsAcgBlAGcAZQB4AF0AOgA6AFIAZQBwAGwAYQBjAGUAKAAkAHMALAAgACcALwArACcALAAgACcALwAnACkACgBpAGYAIAAoACQAcwAuAEwAZQBuAGcAdABoACAALQBnAHQAIAAxACAALQBhAG4AZAAgACQAcwAuAEUAbgBkAHMAVwBpAHQAaAAoACcALwAnACkAIAAtAGEAbgBkACAAJABzACAALQBuAG8AdABtAGEAdABjAGgAIAAnAF4AWwBBAC0AWgBhAC0AegBdADoALwAkACcAKQAgAHsAIAAkAHMAIAA9ACAAJABzAC4AVAByAGkAbQBFAG4AZAAoACcALwAnACkAIAB9AAoAJABzACAAPQAgAFsAcgBlAGcAZQB4AF0AOgA6AFIAZQBwAGwAYQBjAGUAKAAkAHMALAAgACcAWwBBAC0AWgBdACcALAAgAHsAIABwAGEAcgBhAG0AKAAkAG0AKQAgACQAbQAuAFYAYQBsAHUAZQAuAFQAbwBMAG8AdwBlAHIASQBuAHYAYQByAGkAYQBuAHQAKAApACAAfQApAAoAJABiAHkAdABlAHMAIAA9ACAAWwBUAGUAeAB0AC4ARQBuAGMAbwBkAGkAbgBnAF0AOgA6AFUAVABGADgALgBHAGUAdABCAHkAdABlAHMAKAAkAHMAKQAKACQAaABhAHMAaAAgAD0AIABbAFMAZQBjAHUAcgBpAHQAeQAuAEMAcgB5AHAAdABvAGcAcgBhAHAAaAB5AC4AUwBIAEEAMgA1ADYAXQA6ADoAQwByAGUAYQB0AGUAKAApAC4AQwBvAG0AcAB1AHQAZQBIAGEAcwBoACgAJABiAHkAdABlAHMAKQAKACQAawBlAHkAIAA9ACAAKABbAEIAaQB0AEMAbwBuAHYAZQByAHQAZQByAF0AOgA6AFQAbwBTAHQAcgBpAG4AZwAoACQAaABhAHMAaAApACAALQByAGUAcABsAGEAYwBlACAAJwAtACcALAAgACcAJwApAC4AVABvAEwAbwB3AGUAcgBJAG4AdgBhAHIAaQBhAG4AdAAoACkALgBTAHUAYgBzAHQAcgBpAG4AZwAoADAALAAxADIAKQAKAFsAQwBvAG4AcwBvAGwAZQBdADoAOgBPAHUAdAAuAFcAcgBpAHQAZQAoACQAawBlAHkAKQA=') do set "KEY=%%K"
-set "STATE_ROOT="
-for /f "delims=" %%S in ('powershell.exe -NoProfile -NonInteractive -EncodedCommand JABwACAAPQAgACQAZQBuAHYAOgBTAFcAQQBSAE0AXwBIAE8ATwBLAF8AUABMAFUARwBJAE4AXwBSAE8ATwBUAAoAJABzAHcAIAA9ACAAJABlAG4AdgA6AFMAVwBBAFIATQBfAEgATwBNAEUACgBpAGYAIAAoAFsAcwB0AHIAaQBuAGcAXQA6ADoASQBzAE4AdQBsAGwATwByAEUAbQBwAHQAeQAoACQAcwB3ACkAKQAgAHsACgAgACAAaQBmACAAKAAtAG4AbwB0ACAAWwBzAHQAcgBpAG4AZwBdADoAOgBJAHMATgB1AGwAbABPAHIARQBtAHAAdAB5ACgAJABlAG4AdgA6AFUAUwBFAFIAUABSAE8ARgBJAEwARQApACkAIAB7ACAAJABoAG8AbQBlAEQAaQByACAAPQAgACQAZQBuAHYAOgBVAFMARQBSAFAAUgBPAEYASQBMAEUAIAB9AAoAIAAgAGUAbABzAGUAaQBmACAAKAAtAG4AbwB0ACAAWwBzAHQAcgBpAG4AZwBdADoAOgBJAHMATgB1AGwAbABPAHIARQBtAHAAdAB5ACgAJABlAG4AdgA6AEgATwBNAEUARABSAEkAVgBFACkAIAAtAG8AcgAgAC0AbgBvAHQAIABbAHMAdAByAGkAbgBnAF0AOgA6AEkAcwBOAHUAbABsAE8AcgBFAG0AcAB0AHkAKAAkAGUAbgB2ADoASABPAE0ARQBQAEEAVABIACkAKQAgAHsAIAAkAGgAbwBtAGUARABpAHIAIAA9ACAAIgAkAGUAbgB2ADoASABPAE0ARQBEAFIASQBWAEUAJABlAG4AdgA6AEgATwBNAEUAUABBAFQASAAiACAAfQAKACAAIABlAGwAcwBlACAAewAgACQAaABvAG0AZQBEAGkAcgAgAD0AIABbAEUAbgB2AGkAcgBvAG4AbQBlAG4AdABdADoAOgBHAGUAdABGAG8AbABkAGUAcgBQAGEAdABoACgAJwBVAHMAZQByAFAAcgBvAGYAaQBsAGUAJwApACAAfQAKACAAIAAkAHMAdwAgAD0AIABbAEkATwAuAFAAYQB0AGgAXQA6ADoAQwBvAG0AYgBpAG4AZQAoACQAaABvAG0AZQBEAGkAcgAsACAAJwAuAHMAdwBhAHIAbQAnACkACgB9ACAAZQBsAHMAZQBpAGYAIAAoAC0AbgBvAHQAIABbAEkATwAuAFAAYQB0AGgAXQA6ADoASQBzAFAAYQB0AGgAUgBvAG8AdABlAGQAKAAkAHMAdwApACAALQBhAG4AZAAgACQAcwB3ACAALQBuAG8AdABtAGEAdABjAGgAIAAnAF4AWwBBAC0AWgBhAC0AegBdADoAWwBcAFwALwBdACcAKQAgAHsACgAgACAAJABzAHcAIAA9ACAAWwBJAE8ALgBQAGEAdABoAF0AOgA6AEMAbwBtAGIAaQBuAGUAKAAkAHAALAAgACQAcwB3ACkACgB9AAoAJABmAHUAbABsACAAPQAgAFsASQBPAC4AUABhAHQAaABdADoAOgBHAGUAdABGAHUAbABsAFAAYQB0AGgAKAAkAHMAdwApAAoAaQBmACAAKABUAGUAcwB0AC0AUABhAHQAaAAgAC0ATABpAHQAZQByAGEAbABQAGEAdABoACAAJABmAHUAbABsACAALQBQAGEAdABoAFQAeQBwAGUAIABDAG8AbgB0AGEAaQBuAGUAcgApACAAewAKACAAIAB0AHIAeQAgAHsAIAAkAGYAdQBsAGwAIAA9ACAAKABHAGUAdAAtAEkAdABlAG0AIAAtAEwAaQB0AGUAcgBhAGwAUABhAHQAaAAgACQAZgB1AGwAbAAgAC0ARgBvAHIAYwBlACkALgBGAHUAbABsAE4AYQBtAGUAIAB9ACAAYwBhAHQAYwBoACAAewB9AAoAfQAKACQAcwAgAD0AIAAkAGYAdQBsAGwAIAAtAHIAZQBwAGwAYQBjAGUAIAAnAFwAXAAnACwAJwAvACcACgAkAHMAIAA9ACAAWwByAGUAZwBlAHgAXQA6ADoAUgBlAHAAbABhAGMAZQAoACQAcwAsACAAJwAvACsAJwAsACAAJwAvACcAKQAKAGkAZgAgACgAJABzAC4ATABlAG4AZwB0AGgAIAAtAGcAdAAgADEAIAAtAGEAbgBkACAAJABzAC4ARQBuAGQAcwBXAGkAdABoACgAJwAvACcAKQAgAC0AYQBuAGQAIAAkAHMAIAAtAG4AbwB0AG0AYQB0AGMAaAAgACcAXgBbAEEALQBaAGEALQB6AF0AOgAvACQAJwApACAAewAgACQAcwAgAD0AIAAkAHMALgBUAHIAaQBtAEUAbgBkACgAJwAvACcAKQAgAH0ACgBbAEMAbwBuAHMAbwBsAGUAXQA6ADoATwB1AHQALgBXAHIAaQB0AGUAKAAkAHMAKQA=') do set "STATE_ROOT=%%S"
-set "SWARM_HOME=%STATE_ROOT%"
-set "FETCH_DIR=%STATE_ROOT%/fetch/%KEY%"
-set "FETCH_LOG=%FETCH_DIR%/fetch.log"
+
+set "PUBLISH_PRIMARY=%SWARM_HOOK_PLUGIN_ROOT%\bin\swarm.exe"
 set "LAUNCHER="
-if exist "%PLUGIN_ROOT%\bin\swarm.exe" set "LAUNCHER=%PLUGIN_ROOT%\bin\swarm.exe"
-if not defined LAUNCHER if exist "%STATE_ROOT%\bin\%KEY%\swarm.exe" set "LAUNCHER=%STATE_ROOT%\bin\%KEY%\swarm.exe"
-if defined LAUNCHER goto :run_launcher
-set "FETCHER=%PLUGIN_ROOT%\bin\fetch-binary.cmd"
-if exist "%FETCHER%" cmd /c start "" /b "%FETCHER%" "%FETCH_DIR%" "%STATE_ROOT%" "%PLUGIN_ROOT%\bin\release.json" "%PLUGIN_ROOT%\bin\swarm.exe" "%STATE_ROOT%\bin\%KEY%\swarm.exe" >nul 2>&1 <nul
-set "NODE_BIN="
-set "NODE_MAJOR=0"
-call :probe_node
-if %NODE_MAJOR% GEQ 22 goto :forward_node
-set "REASON="
-if /i "%POSTURE%"=="deny" if "%SWARM_LEAF%"=="1" call :leaf_deny
-echo swarm-hook: Node 22 or later is required to run %TARGET%; fetch log: %FETCH_LOG% 1>&2
-if /i "%HOST%"=="antigravity" goto :emit_agy
-if defined REASON goto :emit_claude_deny
-exit /b 0
+if exist "%PUBLISH_PRIMARY%" set "LAUNCHER=%PUBLISH_PRIMARY%"
+
+rem Load the readable PowerShell section below for Windows path resolution and JSON.
+set "LOAD_HOOK=$parts = [IO.File]::ReadAllText($env:SWARM_HOOK_FILE) -split '(?m)^:SWARM_POWERSHELL\r?\n|^CMDBLOCK\r?$'; & ([scriptblock]::Create($parts[1]))"
+set "STATE_ROOT="
+set "KEY="
+for /f "tokens=1,2 delims=|" %%S in ('powershell.exe -NoProfile -NonInteractive -Command "%LOAD_HOOK% resolve"') do (
+  set "STATE_ROOT=%%S"
+  set "KEY=%%T"
+)
+set "SWARM_HOME=%STATE_ROOT%"
+if not defined LAUNCHER if defined KEY if exist "%STATE_ROOT%\bin\%KEY%\swarm.exe" set "LAUNCHER=%STATE_ROOT%\bin\%KEY%\swarm.exe"
+if not defined LAUNCHER (
+  powershell.exe -NoProfile -NonInteractive -Command "%LOAD_HOOK% missing"
+  exit /b 0
+)
+
+rem SHIFT leaves %* unchanged. Collect the original quoted tail one token at a time.
+set "TAIL="
+:collect_tail
+shift /4
+if [%4]==[] goto :run_launcher
+set TAIL=%TAIL% %4
+goto :collect_tail
 
 :run_launcher
-if defined INNER (
-  "%LAUNCHER%" hook --event "%EVENT%" --host "%HOST%" --on-missing-node "%POSTURE%" --plugin-root "%PLUGIN_ROOT%" --state-dir "%STATE_ROOT%" "%~4" "%~5"
-) else (
-  "%LAUNCHER%" hook --event "%EVENT%" --host "%HOST%" --on-missing-node "%POSTURE%" --plugin-root "%PLUGIN_ROOT%" --state-dir "%STATE_ROOT%" "%~4"
-)
+"%LAUNCHER%" hook --event "%EVENT%" --host "%HOST%" --on-missing-node "%POSTURE%" --plugin-root "%SWARM_HOOK_PLUGIN_ROOT%" --state-dir "%STATE_ROOT%" "%TARGET%"%TAIL%
 exit /b %ERRORLEVEL%
 
-:probe_node
-for /f "delims=" %%N in ('where node 2^>nul') do if not defined NODE_BIN set "NODE_BIN=%%N"
-if not defined NODE_BIN goto :eof
-for /f "tokens=1 delims=. " %%V in ('node --version 2^>nul') do call :parse_major "%%V"
-goto :eof
+:SWARM_POWERSHELL
+param([string]$Action)
 
-:parse_major
-set "V=%~1"
-if /i "%V:~0,1%"=="v" set "V=%V:~1%"
-if not defined V goto :eof
-for /f "delims=0123456789" %%X in ("%V%") do goto :eof
-set /a "NODE_MAJOR=%V%+0" >nul 2>&1
-goto :eof
+function Get-Physical([string]$path) {
+  $full = [IO.Path]::GetFullPath($path)
+  $root = [IO.Path]::GetPathRoot($full)
+  $rest = $full.Substring($root.Length)
+  $parts = $rest.Split([char[]]@('\','/'), [StringSplitOptions]::RemoveEmptyEntries)
+  $cur = $root
+  for ($i = 0; $i -lt $parts.Length; $i++) {
+    $next = [IO.Path]::Combine($cur, $parts[$i])
+    $item = $null
+    try { $item = Get-Item -LiteralPath $next -Force -ErrorAction Stop } catch {}
+    if ($null -ne $item -and (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)) {
+      $target = $null
+      try { $target = $item.Target } catch {}
+      if ($target -is [array]) { $target = $target[0] }
+      if (-not [string]::IsNullOrEmpty($target)) {
+        if (-not [IO.Path]::IsPathRooted($target)) { $target = [IO.Path]::Combine([IO.Path]::GetDirectoryName($next), $target) }
+        for ($j = $i + 1; $j -lt $parts.Length; $j++) { $target = [IO.Path]::Combine($target, $parts[$j]) }
+        return (Get-Physical $target)
+      }
+    }
+    $cur = $next
+  }
+  return $cur
+}
+if ($Action -eq 'resolve') {
+  $p = $env:SWARM_HOOK_PLUGIN_ROOT
+  $sw = $env:SWARM_HOME
+  if ([string]::IsNullOrEmpty($sw)) {
+    if (-not [string]::IsNullOrEmpty($env:USERPROFILE)) { $homeDir = $env:USERPROFILE }
+    elseif (-not [string]::IsNullOrEmpty($env:HOMEDRIVE) -or -not [string]::IsNullOrEmpty($env:HOMEPATH)) { $homeDir = "$env:HOMEDRIVE$env:HOMEPATH" }
+    else { $homeDir = [Environment]::GetFolderPath('UserProfile') }
+    $sw = [IO.Path]::Combine($homeDir, '.swarm')
+  } elseif (-not [IO.Path]::IsPathRooted($sw) -and $sw -notmatch '^[A-Za-z]:[\\/]') {
+    $sw = [IO.Path]::Combine($p, $sw)
+  }
+  $full = [IO.Path]::GetFullPath($sw)
+  if (Test-Path -LiteralPath $full -PathType Container) {
+    try { $full = (Get-Item -LiteralPath $full -Force).FullName } catch {}
+  }
+  $stateRoot = $full -replace '\\','/'
+  $stateRoot = [regex]::Replace($stateRoot, '/+', '/')
+  if ($stateRoot.Length -gt 1 -and $stateRoot.EndsWith('/') -and $stateRoot -notmatch '^[A-Za-z]:/$') { $stateRoot = $stateRoot.TrimEnd('/') }
+  $key = ''
+  if (-not $env:LAUNCHER) {
+    $full = Get-Physical $env:SWARM_HOOK_PLUGIN_ROOT
+    $s = $full -replace '\\','/'
+    $s = [regex]::Replace($s, '/+', '/')
+    if ($s.Length -gt 1 -and $s.EndsWith('/') -and $s -notmatch '^[A-Za-z]:/$') { $s = $s.TrimEnd('/') }
+    $s = [regex]::Replace($s, '[A-Z]', { param($m) $m.Value.ToLowerInvariant() })
+    $bytes = [Text.Encoding]::UTF8.GetBytes($s)
+    $hash = [Security.Cryptography.SHA256]::Create().ComputeHash($bytes)
+    $key = ([BitConverter]::ToString($hash) -replace '-', '').ToLowerInvariant().Substring(0,12)
+  }
+  [Console]::Out.WriteLine("$stateRoot|$key")
+  return
+}
 
-:forward_node
-set "TARGET_REL=%~4"
-if "%TARGET_REL:~0,2%"=="./" set "TARGET_REL=%TARGET_REL:~2%"
-set "TARGET_PATH=%PLUGIN_ROOT%/%TARGET_REL%"
-pushd "%PLUGIN_ROOT%"
-if defined INNER (
-  "%NODE_BIN%" "%TARGET_PATH%" "%~5"
-) else (
-  "%NODE_BIN%" "%TARGET_PATH%"
-)
-set "RC=%ERRORLEVEL%"
-popd
-exit /b %RC%
-
-:leaf_deny
-set "IS_ALIAS=0"
-for /f "delims=" %%A in ('powershell.exe -NoProfile -NonInteractive -EncodedCommand JAByAGEAdwA9AFsAQwBvAG4AcwBvAGwAZQBdADoAOgBJAG4ALgBSAGUAYQBkAFQAbwBFAG4AZAAoACkACgAkAG8AawA9ACQAZgBhAGwAcwBlAAoAdAByAHkAIAB7ACAAJABqAD0AJAByAGEAdwAgAHwAIABDAG8AbgB2AGUAcgB0AEYAcgBvAG0ALQBKAHMAbwBuACAAfQAgAGMAYQB0AGMAaAAgAHsAIAAkAGoAPQAkAG4AdQBsAGwAIAB9AAoAaQBmACAAKAAkAG4AdQBsAGwAIAAtAG4AZQAgACQAagApACAAewAKACAAIABpAGYAIAAoACQAZQBuAHYAOgBTAFcAQQBSAE0AXwBIAE8ATwBLAF8ASABPAFMAVAAgAC0AZQBxACAAJwBhAG4AdABpAGcAcgBhAHYAaQB0AHkAJwApACAAewAgACQAYwA9ACQAagAuAHQAbwBvAGwAQwBhAGwAbAAuAGEAcgBnAHMALgBDAG8AbQBtAGEAbgBkAEwAaQBuAGUAIAB9ACAAZQBsAHMAZQAgAHsAIAAkAGMAPQAkAGoALgB0AG8AbwBsAF8AaQBuAHAAdQB0AC4AYwBvAG0AbQBhAG4AZAAgAH0ACgAgACAAaQBmACAAKAAkAGMAIAAtAGkAcwAgAFsAcwB0AHIAaQBuAGcAXQApACAAewAKACAAIAAgACAAJAByAGUAPQAnAFwAYgBnAGkAdABcAGIAWwBeAFwAbgA7ACYAfABdACoAPwAoAD8AOgAtAGMAXABzACsAWwAiACcAJwBdAD8AYQBsAGkAYQBzAFwALgBbAEEALQBaAGEALQB6ADAALQA5AF8ALgAtAF0AKwA9AFsAIgAnACcAXQA/ACEAfABcAGIAYwBvAG4AZgBpAGcAXABiAFsAXgBcAG4AOwAmAHwAXQAqAD8AXABiAGEAbABpAGEAcwBcAC4AWwBBAC0AWgBhAC0AegAwAC0AOQBfAC4ALQBdACsAXABzACsAWwAiACcAJwBdAD8AIQApACcACgAgACAAIAAgAGkAZgAgACgAWwByAGUAZwBlAHgAXQA6ADoASQBzAE0AYQB0AGMAaAAoACQAYwAsACAAJAByAGUAKQApACAAewAgACQAbwBrAD0AJAB0AHIAdQBlACAAfQAKACAAIAB9AAoAfQAKAGkAZgAgACgAJABvAGsAKQAgAHsAIABbAEMAbwBuAHMAbwBsAGUAXQA6ADoATwB1AHQALgBXAHIAaQB0AGUAKAAnADEAJwApACAAfQAgAGUAbABzAGUAIAB7ACAAWwBDAG8AbgBzAG8AbABlAF0AOgA6AE8AdQB0AC4AVwByAGkAdABlACgAJwAwACcAKQAgAH0A') do set "IS_ALIAS=%%A"
-if "%IS_ALIAS%"=="1" set "REASON=swarm leaf guard: a git `!` alias leaks GIT_DIR/GIT_WORK_TREE into everything it runs -- run the command directly instead of through an alias"
-if not defined REASON if defined SWARM_LEAF_GUARD set "REASON=leaf guard %SWARM_LEAF_GUARD% could not run: Node 22 or later is required"
-goto :eof
-
-:emit_claude_deny
-set "SWARM_HOOK_REASON=%REASON%"
-powershell.exe -NoProfile -NonInteractive -EncodedCommand JABvACAAPQAgAFsAbwByAGQAZQByAGUAZABdAEAAewAgAGgAbwBvAGsAUwBwAGUAYwBpAGYAaQBjAE8AdQB0AHAAdQB0ACAAPQAgAFsAbwByAGQAZQByAGUAZABdAEAAewAgAGgAbwBvAGsARQB2AGUAbgB0AE4AYQBtAGUAPQAnAFAAcgBlAFQAbwBvAGwAVQBzAGUAJwA7ACAAcABlAHIAbQBpAHMAcwBpAG8AbgBEAGUAYwBpAHMAaQBvAG4APQAnAGQAZQBuAHkAJwA7ACAAcABlAHIAbQBpAHMAcwBpAG8AbgBEAGUAYwBpAHMAaQBvAG4AUgBlAGEAcwBvAG4APQAkAGUAbgB2ADoAUwBXAEEAUgBNAF8ASABPAE8ASwBfAFIARQBBAFMATwBOACAAfQAgAH0ACgBbAEMAbwBuAHMAbwBsAGUAXQA6ADoATwB1AHQALgBXAHIAaQB0AGUAKAAoAEMAbwBuAHYAZQByAHQAVABvAC0ASgBzAG8AbgAgAC0ASQBuAHAAdQB0AE8AYgBqAGUAYwB0ACAAJABvACAALQBDAG8AbQBwAHIAZQBzAHMAIAAtAEQAZQBwAHQAaAAgADUAKQApAA==
-exit /b 0
-
-:emit_agy
-if /i "%EVENT%"=="PreToolUse" goto :emit_agy_pre
-if /i "%EVENT%"=="Stop" goto :emit_agy_allow
-echo {}
-exit /b 0
-
-:emit_agy_pre
-if defined REASON goto :emit_agy_deny
-:emit_agy_allow
-echo {"decision":"allow"}
-exit /b 0
-
-:emit_agy_deny
-set "SWARM_HOOK_REASON=%REASON%"
-powershell.exe -NoProfile -NonInteractive -EncodedCommand JABvACAAPQAgAFsAbwByAGQAZQByAGUAZABdAEAAewAgAGQAZQBjAGkAcwBpAG8AbgA9ACcAZABlAG4AeQAnADsAIAByAGUAYQBzAG8AbgA9ACQAZQBuAHYAOgBTAFcAQQBSAE0AXwBIAE8ATwBLAF8AUgBFAEEAUwBPAE4AIAB9AAoAWwBDAG8AbgBzAG8AbABlAF0AOgA6AE8AdQB0AC4AVwByAGkAdABlACgAKABDAG8AbgB2AGUAcgB0AFQAbwAtAEoAcwBvAG4AIAAtAEkAbgBwAHUAdABPAGIAagBlAGMAdAAgACQAbwAgAC0AQwBvAG0AcAByAGUAcwBzACAALQBEAGUAcAB0AGgAIAA1ACkAKQA=
-exit /b 0
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$message = 'swarm: native binary missing at {0} {1} reinstall the plugin or rerun its fetch' -f $env:PUBLISH_PRIMARY, [char]0x2014
+$event = $env:EVENT
+$antigravity = $env:HOST -eq 'antigravity'
+if (-not $antigravity -and $event -eq 'SessionStart') {
+  $response = @{ systemMessage = $message }
+} elseif ($env:POSTURE -eq 'deny' -and $env:SWARM_LEAF -eq '1') {
+  if ($antigravity) {
+    $response = @{ decision = 'deny'; reason = $message }
+  } else {
+    $response = @{ hookSpecificOutput = @{
+      hookEventName = $event
+      permissionDecision = 'deny'
+      permissionDecisionReason = $message
+    } }
+  }
+} else {
+  [Console]::Error.WriteLine($message)
+  if (-not $antigravity) { return }
+  if ($event -eq 'PreToolUse' -or $event -eq 'Stop') {
+    $response = @{ decision = 'allow' }
+  } else {
+    $response = @{}
+  }
+}
+[Console]::Out.WriteLine((ConvertTo-Json -InputObject $response -Compress))
 
 CMDBLOCK
 exec "$(d=${0%/*}; [ "$d" = "$0" ] && d=.; cd -P -- "$d/.." 2>/dev/null && pwd -P)/bin/swarm-hook.sh" "$@" #

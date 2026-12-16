@@ -77,7 +77,7 @@ test("POSIX wrapper execs either published launcher with full argv", posixOnly, 
   const launcher = [
     "#!/bin/sh",
     'printf "%s\\n" "$0" "$SWARM_HOME" "$@"',
-    "cat",
+    'IFS= read -r payload && printf "%s\\n" "$payload"',
     "exit 3",
     "",
   ].join("\n");
