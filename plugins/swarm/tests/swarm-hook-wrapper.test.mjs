@@ -3,12 +3,12 @@ import { test } from "node:test";
 import { equal, match, ok } from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { swarmTempDir } from "../src/temp-dir.mjs";
 
-const PLUGIN_ROOT = fileURLToPath(new URL("../", import.meta.url));
+const PLUGIN_ROOT = resolve(fileURLToPath(new URL("../", import.meta.url)));
 const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const WRAPPER_SH = join(PLUGIN_ROOT, "bin", "swarm-hook.sh");
 const WRAPPER_CMD = join(PLUGIN_ROOT, "bin", "swarm-hook.cmd");
@@ -96,6 +96,7 @@ function copyWrapperTree(root) {
   mkdirSync(bin, { recursive: true });
   mkdirSync(join(root, "hooks"), { recursive: true });
   copyFileSync(WRAPPER_SH, join(bin, "swarm-hook.sh"));
+  chmodSync(join(bin, "swarm-hook.sh"), 0o755);
   writeFileSync(join(bin, "swarm-hook.cmd"), readFileSync(WRAPPER_CMD, "utf8").replace(/\r?\n/g, "\r\n"), { mode: 0o755 });
   writeFileSync(join(root, "hooks", "leaf-guard.mjs"), "// fixture target\n");
   return join(bin, "swarm-hook.sh");
