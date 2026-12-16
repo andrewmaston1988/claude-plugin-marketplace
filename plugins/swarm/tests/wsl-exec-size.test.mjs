@@ -3,6 +3,7 @@
 // keeps the family under the bar by reading the same bar and physical-line
 // rule the CI ratchet uses (scripts/check-file-size.mjs), so a future edit
 // that pushes a sibling over fails here as well as in the size job.
+import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { ok } from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
