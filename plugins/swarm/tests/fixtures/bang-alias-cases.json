@@ -1,0 +1,88 @@
+{
+  "cases": [
+    {
+      "name": "claude-git-c-single-quoted-bang-alias",
+      "host": "claude",
+      "command": "git -c alias.t='!cargo test' t",
+      "stdin": "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git -c alias.t='!cargo test' t\"}}",
+      "verdict": "deny"
+    },
+    {
+      "name": "claude-git-c-escaped-double-quote-bang-alias",
+      "host": "claude",
+      "command": "git -c \"alias.t=!echo hi\" t",
+      "stdin": "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git -c \\\"alias.t=!echo hi\\\" t\"}}",
+      "verdict": "deny"
+    },
+    {
+      "name": "claude-git-config-single-quoted-bang-alias",
+      "host": "claude",
+      "command": "git config alias.t '!x'",
+      "stdin": "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git config alias.t '!x'\"}}",
+      "verdict": "deny"
+    },
+    {
+      "name": "claude-git-config-global-double-quoted-bang-alias",
+      "host": "claude",
+      "command": "git config --global alias.t \"!x\"",
+      "stdin": "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git config --global alias.t \\\"!x\\\"\"}}",
+      "verdict": "deny"
+    },
+    {
+      "name": "claude-git-c-guardless-short-bang-alias",
+      "host": "claude",
+      "command": "git -c alias.t='!x' t",
+      "stdin": "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git -c alias.t='!x' t\"}}",
+      "verdict": "deny"
+    },
+    {
+      "name": "claude-git-c-plain-config-option",
+      "host": "claude",
+      "command": "git -c core.autocrlf=false status",
+      "stdin": "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git -c core.autocrlf=false status\"}}",
+      "verdict": "allow"
+    },
+    {
+      "name": "claude-git-config-plain-alias",
+      "host": "claude",
+      "command": "git config alias.st status",
+      "stdin": "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git config alias.st status\"}}",
+      "verdict": "allow"
+    },
+    {
+      "name": "claude-echo-bang-not-an-alias",
+      "host": "claude",
+      "command": "echo hi!",
+      "stdin": "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"echo hi!\"}}",
+      "verdict": "allow"
+    },
+    {
+      "name": "claude-ordinary-command",
+      "host": "claude",
+      "command": "cargo test",
+      "stdin": "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"cargo test\"}}",
+      "verdict": "allow"
+    },
+    {
+      "name": "antigravity-git-c-escaped-double-quote-bang-alias",
+      "host": "antigravity",
+      "command": "git -c \"alias.t=!echo hi\" t",
+      "stdin": "{\"conversationId\":\"agy-1\",\"hookEventName\":\"PreToolUse\",\"workspacePaths\":[\"/repo\"],\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"git -c \\\"alias.t=!echo hi\\\" t\",\"WaitMsBeforeAsync\":10000}}}",
+      "verdict": "deny"
+    },
+    {
+      "name": "antigravity-git-c-single-quoted-bang-alias",
+      "host": "antigravity",
+      "command": "git -c alias.t='!cargo test' t",
+      "stdin": "{\"conversationId\":\"agy-1\",\"hookEventName\":\"PreToolUse\",\"workspacePaths\":[\"/repo\"],\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"git -c alias.t='!cargo test' t\",\"WaitMsBeforeAsync\":10000}}}",
+      "verdict": "deny"
+    },
+    {
+      "name": "antigravity-ordinary-command",
+      "host": "antigravity",
+      "command": "cargo test",
+      "stdin": "{\"conversationId\":\"agy-1\",\"hookEventName\":\"PreToolUse\",\"workspacePaths\":[\"/repo\"],\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"cargo test\",\"WaitMsBeforeAsync\":10000}}}",
+      "verdict": "allow"
+    }
+  ]
+}
