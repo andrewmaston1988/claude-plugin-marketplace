@@ -4,7 +4,6 @@ case "$0" in
   */*) script_dir=${0%/*} ;;
   *) script_dir=. ;;
 esac
-plugin_root=$(cd -P -- "$script_dir/.." 2>/dev/null && pwd -P) || exit 1
 
 event=${1:-}
 posture=${2:-}
@@ -13,6 +12,14 @@ target=${4:-}
 if [ "$#" -ge 4 ]; then
   shift 4
 fi
+
+# Hot path: the plugin-tree launcher resolves the state root itself. Touch only
+# shell builtins here so the wrapped hook pays no helper process.
+if [ -f "$script_dir/swarm" ]; then
+  exec "$script_dir/swarm" hook --event "$event" --host "$host" --on-missing-node "$posture" --plugin-root "$script_dir/.." "$target" "$@"
+fi
+
+plugin_root=$(cd -P -- "$script_dir/.." 2>/dev/null && pwd -P) || exit 1
 
 normalize_path() {
   p=$1

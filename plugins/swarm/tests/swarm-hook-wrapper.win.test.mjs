@@ -171,13 +171,17 @@ test("cmd wrapper launches either published executable with full argv", winOnly,
   const tail = ["./hooks/fixture.mjs", "first", "second argument"];
   const args = ["PreToolUse", "deny", "claude", ...tail];
   for (const executable of [primary, published]) {
+    const hot = executable === primary;
     const result = run(args);
     equal(result.status, 3, result.stderr || result.error?.message);
     deepEqual(JSON.parse(result.stdout), {
       executable,
-      state,
-      argv: ["--event", args[0], "--host", args[2], "--on-missing-node", args[1],
-        "--plugin-root", root, "--state-dir", state, ...tail],
+      state: hot ? "../state root" : state,
+      argv: hot
+        ? ["--event", args[0], "--host", args[2], "--on-missing-node", args[1],
+          "--plugin-root", `${root}\\bin\\..`, ...tail]
+        : ["--event", args[0], "--host", args[2], "--on-missing-node", args[1],
+          "--plugin-root", root, "--state-dir", state, ...tail],
       input: "hook payload\n",
     });
     equal(result.stderr, "");

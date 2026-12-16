@@ -9,6 +9,20 @@ set "HOST=%~3"
 set "TARGET=%~4"
 if not defined TARGET exit /b 1
 
+rem SHIFT leaves %* unchanged. Collect the original quoted tail one token at a time.
+set "TAIL="
+:collect_tail
+shift /4
+if [%4]==[] goto :dispatch
+set TAIL=%TAIL% %4
+goto :collect_tail
+
+:dispatch
+if not exist "%~dp0swarm.exe" goto :slow_launcher
+"%~dp0swarm.exe" hook --event "%EVENT%" --host "%HOST%" --on-missing-node "%POSTURE%" --plugin-root "%~dp0.." "%TARGET%"%TAIL%
+exit /b %ERRORLEVEL%
+
+:slow_launcher
 set "PUBLISH_PRIMARY=%SWARM_HOOK_PLUGIN_ROOT%\bin\swarm.exe"
 set "LAUNCHER="
 if exist "%PUBLISH_PRIMARY%" set "LAUNCHER=%PUBLISH_PRIMARY%"
@@ -28,15 +42,6 @@ if not defined LAUNCHER (
   exit /b 0
 )
 
-rem SHIFT leaves %* unchanged. Collect the original quoted tail one token at a time.
-set "TAIL="
-:collect_tail
-shift /4
-if [%4]==[] goto :run_launcher
-set TAIL=%TAIL% %4
-goto :collect_tail
-
-:run_launcher
 "%LAUNCHER%" hook --event "%EVENT%" --host "%HOST%" --on-missing-node "%POSTURE%" --plugin-root "%SWARM_HOOK_PLUGIN_ROOT%" --state-dir "%STATE_ROOT%" "%TARGET%"%TAIL%
 exit /b %ERRORLEVEL%
 
@@ -128,4 +133,4 @@ if (-not $antigravity -and $event -eq 'SessionStart') {
 [Console]::Out.WriteLine((ConvertTo-Json -InputObject $response -Compress))
 
 CMDBLOCK
-exec "$(d=${0%/*}; [ "$d" = "$0" ] && d=.; cd -P -- "$d/.." 2>/dev/null && pwd -P)/bin/swarm-hook.sh" "$@" #
+d=${0%/*}; [ "$d" = "$0" ] && d=.; exec "$d/swarm-hook.sh" "$@" #

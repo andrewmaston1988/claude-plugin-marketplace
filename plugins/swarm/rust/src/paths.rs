@@ -8,11 +8,11 @@ pub fn plugin_root(explicit: Option<OsString>) -> io::Result<PathBuf> {
         return normalize(Path::new(&root));
     }
     let executable = env::current_exe()?;
-    executable
+    let root = executable
         .parent()
         .and_then(Path::parent)
-        .map(Path::to_path_buf)
-        .ok_or_else(|| io::Error::other("cannot resolve the plugin root; pass --plugin-root"))
+        .ok_or_else(|| io::Error::other("cannot resolve the plugin root; pass --plugin-root"))?;
+    normalize(root)
 }
 
 pub fn state_dir(root: &Path, explicit: Option<OsString>) -> io::Result<PathBuf> {
@@ -24,7 +24,20 @@ pub fn state_dir(root: &Path, explicit: Option<OsString>) -> io::Result<PathBuf>
     normalize(&path)
 }
 
+/// Canonical form shared by the plugin root and state root: the physical path
+/// when the directory exists, otherwise the lexical absolute path; duplicate
+/// separators collapsed, trailing separator trimmed.
 pub fn normalize(path: &Path) -> io::Result<PathBuf> {
+    let lexical = lexical_absolute(path)?;
+    if lexical.is_dir() {
+        if let Ok(physical) = lexical.canonicalize() {
+            return Ok(clean(physical));
+        }
+    }
+    Ok(lexical)
+}
+
+fn lexical_absolute(path: &Path) -> io::Result<PathBuf> {
     let mut normalized = PathBuf::new();
     for component in std::path::absolute(path)?.components() {
         match component {
@@ -35,7 +48,24 @@ pub fn normalize(path: &Path) -> io::Result<PathBuf> {
             component => normalized.push(component),
         }
     }
-    Ok(normalized)
+    Ok(clean(normalized))
+}
+
+fn clean(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(text) = path.to_str() {
+            let ordinary = if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+                Some(format!(r"\\{unc}"))
+            } else {
+                text.strip_prefix(r"\\?\").map(str::to_owned)
+            };
+            if let Some(ordinary) = ordinary {
+                return PathBuf::from(ordinary);
+            }
+        }
+    }
+    path
 }
 
 pub fn is_plugin_relative(path: &Path) -> bool {
@@ -177,4 +207,111 @@ fn home() -> io::Result<PathBuf> {
     std::env::home_dir()
         .filter(|path| !path.as_os_str().is_empty())
         .ok_or_else(|| io::Error::other("cannot resolve the user profile; pass --state-dir"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn temp_dir() -> PathBuf {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = env::temp_dir().join(format!(
+            "swarm paths {} {}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        clean(dir.canonicalize().unwrap())
+    }
+
+    #[cfg(unix)]
+    fn directory_link(target: &Path, link: &Path) {
+        std::os::unix::fs::symlink(target, link).unwrap();
+    }
+
+    #[cfg(windows)]
+    fn directory_link(target: &Path, link: &Path) {
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .status()
+            .unwrap();
+        if !status.success() {
+            std::os::windows::fs::symlink_dir(target, link).unwrap();
+        }
+    }
+
+    fn remove_link(link: &Path) {
+        #[cfg(unix)]
+        fs::remove_file(link).unwrap();
+        #[cfg(windows)]
+        fs::remove_dir(link).unwrap();
+    }
+
+    #[test]
+    fn normalize_collapses_duplicate_separators_and_parent_dirs() {
+        let base = temp_dir();
+        let expected = base.join("child");
+        let doubled = format!("{}//missing//..//child//", base.to_str().unwrap());
+        assert_eq!(normalize(Path::new(&doubled)).unwrap(), expected);
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn normalize_resolves_an_existing_directory_link_to_its_physical_path() {
+        let base = temp_dir();
+        let real = base.join("real");
+        fs::create_dir_all(&real).unwrap();
+        let link = base.join("link");
+        directory_link(&real, &link);
+        assert_eq!(normalize(&link).unwrap(), real);
+        remove_link(&link);
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn state_dir_canonicalizes_explicit_paths() {
+        let base = temp_dir();
+        let plugin = base.join("plugin");
+        let absolute = base.join("absolute-state");
+        let relative = plugin.join("relative-state");
+        fs::create_dir_all(&absolute).unwrap();
+        fs::create_dir_all(&relative).unwrap();
+        assert_eq!(
+            state_dir(&plugin, Some(absolute.clone().into_os_string())).unwrap(),
+            absolute
+        );
+        assert_eq!(
+            state_dir(&plugin, Some(OsString::from("relative-state"))).unwrap(),
+            relative
+        );
+        let missing = plugin.join("missing-state");
+        assert_eq!(
+            state_dir(&plugin, Some(OsString::from("missing-state//"))).unwrap(),
+            missing
+        );
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn plugin_root_canonicalizes_explicit_links_and_parent_segments() {
+        let base = temp_dir();
+        let plugin = base.join("plugin");
+        fs::create_dir_all(plugin.join("bin")).unwrap();
+        let link = base.join("plugin-link");
+        directory_link(&plugin, &link);
+        assert_eq!(
+            plugin_root(Some(link.into_os_string())).unwrap(),
+            plugin
+        );
+        assert_eq!(
+            plugin_root(Some(plugin.join("bin").join("..").into_os_string())).unwrap(),
+            plugin
+        );
+        remove_link(&base.join("plugin-link"));
+        fs::remove_dir_all(&base).unwrap();
+    }
 }

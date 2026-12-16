@@ -245,7 +245,7 @@ process.stdout.write(JSON.stringify({ first, second, third, engineImported, call
     assert.equal(out.calls[0].cmd, join(install, "bin", "swarm.exe"));
     assert.deepEqual(out.calls[0].args, ["--plugin-root", install, "version"]);
     assert.equal(out.calls[0].stdio, "inherit");
-    assert.equal(out.calls[0].swm, home);
+    assert.equal(out.calls[0].swm, home.replaceAll("\\", "/"));
     assert.equal(out.calls[1].cmd, join(stateRoot, "bin", key, "swarm.exe"));
     assert.deepEqual(out.calls[1].args, ["--plugin-root", bare, "version"]);
     assert.equal(out.calls.length, 2);

@@ -86,13 +86,18 @@ test("POSIX wrapper execs either published launcher with full argv", posixOnly, 
 
   const tail = ["./hooks/fixture.mjs", "first", "second argument"];
   const args = ["PreToolUse", "deny", "claude", ...tail];
-  const expected = ["hook", "--event", args[0], "--host", args[2], "--on-missing-node", args[1],
-    "--plugin-root", root, "--state-dir", state, ...tail, "hook payload", ""];
   for (const path of [primary, published]) {
+    const hot = path === primary;
+    const expected = hot
+      ? ["hook", "--event", args[0], "--host", args[2], "--on-missing-node", args[1],
+        "--plugin-root", `${root}/bin/..`, ...tail, "hook payload", ""]
+      : ["hook", "--event", args[0], "--host", args[2], "--on-missing-node", args[1],
+        "--plugin-root", root, "--state-dir", state, ...tail, "hook payload", ""];
+    const forwardedHome = hot ? "../state root" : state;
     for (const entry of ["swarm-hook.sh", "swarm-hook.cmd"]) {
       const result = run(entry, args);
       equal(result.status, 3, result.stderr || result.error?.message);
-      equal(result.stdout, [path, state, ...expected].join("\n"));
+      equal(result.stdout, [path, forwardedHome, ...expected].join("\n"));
       equal(result.stderr, "");
     }
     if (path === primary) rmSync(primary);
