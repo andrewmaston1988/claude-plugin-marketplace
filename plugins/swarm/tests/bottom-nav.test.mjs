@@ -12,7 +12,7 @@ const src = readFileSync(PAGE, "utf8");
 test("the nav carries Overview, Runs, Usage, Perf and Cost, in that order", () => {
   const nav = src.match(/<nav id="nav"[^]*?<\/nav>/);
   assert.ok(nav, "a #nav element exists in the shell");
-  assert.deepEqual([...nav[0].matchAll(/href="([^"]+)"/g)].map((m) => m[1]), ["#/overview", "#/", "#/usage", "#/perf", "#/cost"]);
+  assert.deepEqual([...nav[0].matchAll(/<a href="([^"]+)"/g)].map((m) => m[1]), ["#/overview", "#/", "#/usage", "#/perf", "#/cost"]);
 });
 
 test("the hamburger menu and its disclaimer are gone", () => {

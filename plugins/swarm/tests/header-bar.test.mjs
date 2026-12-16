@@ -24,7 +24,7 @@ test("no screen carries a back button", async () => {
 test("a tab screen's header is its logo over a summary, with no breadcrumb", async () => {
   const P = await goTo(null);
   assert.equal(P.findByClass("brand-mobile", P.hdr).length, 1, "the logo is the runs header's title");
-  assert.match(P.hdr.textContent, /^(\d+ project|&nbsp;)/);
+  assert.match(P.hdr.textContent, /^swarm(\d+ project|&nbsp;)/);
   assert.equal(P.findByClass("crumb", P.hdr).length, 0);
 });
 

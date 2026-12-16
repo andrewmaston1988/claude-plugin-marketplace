@@ -28,8 +28,8 @@ import { logosScript } from "./logos.mjs";
 import { costText, formatCost } from "../run-cost.mjs";
 import { cloudSuffixOf, seatCostProviders } from "../cost-settings.mjs";
 import { PAGE, pageHtml } from "./page-assets.mjs";
-import { manifestFor, tokenised } from "./brand-assets.mjs";
-export { manifestFor, tokenised } from "./brand-assets.mjs";
+import { manifestFor, stampBrandUrls } from "./brand-assets.mjs";
+export { manifestFor, stampBrandUrls } from "./brand-assets.mjs";
 
 // The three boot scripts served as-is; /logos.js is generated, so it stays a route.
 const JS_ASSETS = {
@@ -360,12 +360,13 @@ export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _
 
     if (p === "/") {
       if (!existsSync(PAGE)) return send(res, 500, "page.html missing", "text/plain");
-      return send(res, 200, tokenised(pageHtml(), dash.token), "text/html; charset=utf-8");
+      return send(res, 200, stampBrandUrls(pageHtml(), dash.token), "text/html; charset=utf-8");
     }
     if (p === "/manifest.webmanifest") return send(res, 200, manifestFor(dash.token), "application/manifest+json");
     // The display-sized mark the page's own chrome wears — 22px in the header, 32px in
     // the sidebar. The master is only for the contexts that use its resolution.
     if (p === "/swarm-32.png") return sendAsset(res, url, "image/png", brandBytes("swarm-32.png"));
+    if (p === "/swarm-textured.png") return sendAsset(res, url, "image/png", brandBytes("swarm-textured.png"));
     // The scalable mark, for browsers that take an SVG favicon; the PNG stays for the rest.
     if (p === "/favicon.svg") return sendAsset(res, url, "image/svg+xml", brandBytes("swarm.svg"));
     const icon = /^\/icon-(maskable-)?(\d+)\.png$/.exec(p);

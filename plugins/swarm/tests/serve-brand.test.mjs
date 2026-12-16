@@ -142,7 +142,7 @@ test("/swarm-32.png serves the display-sized mark the sidebar and header wear", 
 test("render-brand-icons.mjs into a temp dir reproduces every committed brand file byte for byte", () => {
   const out = mkdtempSync(join(tmpdir(), "swarm-brand-render-"));
   try {
-    const run = spawnSync(process.execPath, [SCRIPT, join(BRAND, "swarm-512.png"), out], { encoding: "utf8" });
+    const run = spawnSync(process.execPath, [SCRIPT, join(BRAND, "swarm-512.png"), out, "#101219"], { encoding: "utf8" });
     assert.equal(run.status, 0, `render script: ${run.stderr || run.stdout}`);
     for (const name of OUTPUTS) {
       assert.deepEqual(readFileSync(join(out, name)), brandBytes(name), `${name} is reproducible`);
@@ -153,7 +153,7 @@ test("render-brand-icons.mjs into a temp dir reproduces every committed brand fi
 test("the renderer writes exactly the committed brand files, and no unread 16px mark ships", () => {
   const out = mkdtempSync(join(tmpdir(), "swarm-brand-exact-"));
   try {
-    const run = spawnSync(process.execPath, [SCRIPT, join(BRAND, "swarm-512.png"), out], { encoding: "utf8" });
+    const run = spawnSync(process.execPath, [SCRIPT, join(BRAND, "swarm-512.png"), out, "#101219"], { encoding: "utf8" });
     assert.equal(run.status, 0, `render script: ${run.stderr || run.stdout}`);
     assert.deepEqual(readdirSync(out).sort(), [...OUTPUTS].sort(), "the renderer writes exactly the files the brand surface reads");
     assert.equal(existsSync(join(BRAND, "swarm-16.png")), false, "the 16px mark has no consumer and is not committed");
@@ -166,7 +166,7 @@ test("invoking the renderer through a symlink writes every output", { skip: proc
     const link = join(dir, "render-brand-icons.mjs");
     symlinkSync(SCRIPT, link);
     const out = join(dir, "out");
-    const run = spawnSync(process.execPath, [link, join(BRAND, "swarm-512.png"), out], { encoding: "utf8" });
+    const run = spawnSync(process.execPath, [link, join(BRAND, "swarm-512.png"), out, "#101219"], { encoding: "utf8" });
     assert.equal(run.status, 0, `render script through a symlink: ${run.stderr || run.stdout}`);
     for (const name of OUTPUTS) {
       assert.deepEqual(readFileSync(join(out, name)), brandBytes(name), `${name} written through a symlink`);
@@ -188,15 +188,15 @@ test("every rendered icon decodes to its declared size in IHDR", () => {
   }
 });
 
-test("a transparent corner's hidden RGB does not become the maskable fill", () => {
+test("a transparent corner's hidden RGB does not become the maskable fill; the tile colour does", () => {
   const size = 16;
   const pixels = Buffer.alloc(size * size * 4);
   for (let i = 0; i < pixels.length; i += 4) pixels.set([0x22, 0x07, 0x53, 255], i);
   pixels.set([255, 255, 255, 0], 0);
   const mark = { width: size, height: size, pixels };
-  const background = backgroundOf(mark);
-  assert.deepEqual(background, [0, 0, 0, 255], "a transparent corner lends no colour to the tile");
-  assert.deepEqual([...maskable(mark, size, background).subarray(0, 4)], [0, 0, 0, 255], "the padding is the fill colour");
+  const background = backgroundOf(mark, [0x10, 0x12, 0x19]);
+  assert.deepEqual(background, [0x10, 0x12, 0x19, 255], "a transparent corner takes the tile colour");
+  assert.deepEqual([...maskable(mark, size, background).subarray(0, 4)], [0x10, 0x12, 0x19, 255], "the padding is the fill colour");
 });
 
 test("the README's logo and the served favicon are one SVG titled swarm", () => {
@@ -231,11 +231,11 @@ test("the page links the SVG favicon, brands the desktop sidebar, and gives ever
   assert.ok(brandAt >= 0, "the nav carries a brand header");
   assert.ok(brandAt < firstTab, "the brand header precedes the tabs");
   const brand = nav[0].slice(brandAt, firstTab);
-  assert.match(brand, /<img[^>]*src="\/swarm-32\.png"[^>]*alt="swarm"/, "the 32px mark, named");
+  assert.match(brand, /<img[^>]*src="\/swarm-textured\.png"[^>]*alt="swarm"/, "the textured mark, named");
   assert.match(brand, />swarm</, "the word follows the logo");
 
   // Mobile: the one header builder every view routes through carries the logo.
-  assert.match(src, /const headerHtml = \(title, sub, extra = ""\) => `<img class="brand-mobile"[^`]*src="\$\{q\("\/swarm-32\.png"\)\}"[^`]*alt="swarm">/, "headerHtml prefixes every header with the 32px mark, token-aware");
+  assert.match(src, /const headerHtml = \(title, sub, extra = ""\) => `<img class="brand-mobile"[^`]*src="\$\{q\("\/swarm-textured\.png\?v=__BRAND_V__"\)\}"[^`]*alt="swarm">/, "headerHtml prefixes every header with the textured mark, versioned and token-aware");
   assert.match(src, /const childHeader = .*headerHtml\(/, "child screens use headerHtml");
   assert.match(src, /function runHeaderHtml\([^)]*\) \{\s*return childHeader\(/, "the run screen uses headerHtml");
 
@@ -248,17 +248,37 @@ test("the page links the SVG favicon, brands the desktop sidebar, and gives ever
   assert.match(css, /@media \(min-width: 68\.75em\)[^]*?\.brand-mobile\s*\{[^}]*display:\s*none/, "the mobile logo is hidden on desktop");
   assert.doesNotMatch(src, /@media[^{]*(min-width|max-width)\s*:/, "no second breakpoint in page.html");
 
-  // The runs title drops the wordmark; breadcrumbs keep the word "swarm".
-  assert.doesNotMatch(src, /runs:\s*"swarm"/, "TAB_TITLE.runs no longer says swarm");
+  // The runs title names the product beside the logo; breadcrumbs keep the word too.
+  assert.match(src, /runs:\s*"swarm"/, "TAB_TITLE.runs says swarm");
   assert.match(src, /return \[\["swarm", "#\/"\]\]/, "the crumb label still says swarm");
 });
 
-test("the runs view renders the logo and no wordmark in its header", async () => {
+test("the runs view renders the textured logo and the product name in its header", async () => {
   const P = loadPage();
   await P.flush();
   P.respondList(listData(listRow()));
   await P.flush();
   const hdr = serialize(P.hdr);
-  assert.match(hdr, /<img class="brand-mobile"[^>]*src="\/swarm-32\.png"[^>]*alt="swarm">/, "the mobile header renders the 32px mark");
-  assert.doesNotMatch(hdr, />\s*swarm\s*</, "the runs title no longer renders the word");
+  assert.match(hdr, /<img class="brand-mobile"[^>]*src="\/swarm-textured\.png\?v=[^"]*"[^>]*alt="swarm">/, "the mobile header renders the textured mark");
+  assert.match(hdr, /<b>swarm<\/b>/, "the runs title names the product");
+});
+
+test("every brand URL the page and manifest emit is versioned by the mark, so a logo swap is never served from cache", async () => {
+  const { home } = seedHome();
+  try {
+    await withServer({ home }, async ({ port }) => {
+      const page = (await getBinary(port, "/")).body.toString("utf8");
+      const emitted = [...page.matchAll(/<(?:link|img)\b[^>]*?\b(?:href|src)="([^"]+)"/g)]
+        .map((m) => m[1])
+        .filter((u) => /^\/(icon-\d+\.png|swarm-32\.png|manifest\.webmanifest)(\?|$)/.test(u));
+      assert.ok(emitted.length >= 3, `the page emits its brand URLs (saw: ${emitted.join(", ")})`);
+      const manifest = JSON.parse((await getBinary(port, "/manifest.webmanifest")).body.toString("utf8"));
+      const header = /class="brand-mobile" src="\$\{q\("([^"]+)"\)\}"/.exec(page)?.[1];
+      assert.ok(header, "the page builds the header logo");
+      for (const u of [...emitted, ...manifest.icons.map((i) => i.src), header]) {
+        assert.match(u, /\?v=[0-9a-f]{8}$/, `${u} carries the mark's version`);
+        assert.equal((await getBinary(port, u)).status, 200, `${u} is served`);
+      }
+    });
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });
