@@ -33,7 +33,15 @@ impl Install {
     fn hook(&self, event: &str, host: &str, posture: &str) -> Command {
         let mut command = self.launcher();
         command
-            .args(["hook", "--event", event, "--host", host, "--on-missing-node", posture])
+            .args([
+                "hook",
+                "--event",
+                event,
+                "--host",
+                host,
+                "--on-missing-node",
+                posture,
+            ])
             .arg("--plugin-root")
             .arg(&self.0)
             .args(["./hooks/agy-hook.mjs", "./hooks/inner.mjs"]);
@@ -88,10 +96,8 @@ fn decision(host: &str, stdout: &[u8]) -> Value {
 #[test]
 fn shared_alias_fixture() {
     let install = Install::new();
-    let fixture: Value = serde_json::from_str(include_str!(
-        "../../tests/fixtures/bang-alias-cases.json"
-    ))
-    .unwrap();
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../tests/fixtures/bang-alias-cases.json")).unwrap();
     let mut mismatches = Vec::new();
     for case in fixture["cases"].as_array().unwrap() {
         let host = case["host"].as_str().unwrap();
@@ -102,7 +108,10 @@ fn shared_alias_fixture() {
             mismatches.push(case["name"].as_str().unwrap());
         }
     }
-    assert!(mismatches.is_empty(), "alias verdict mismatches {mismatches:?}");
+    assert!(
+        mismatches.is_empty(),
+        "alias verdict mismatches {mismatches:?}"
+    );
 }
 
 #[test]
@@ -122,7 +131,10 @@ fn missing_runtime_host_answers() {
     ] {
         let output = run(install.hook(event, "antigravity", "allow"), b"");
         assert!(output.status.success());
-        assert_eq!(serde_json::from_slice::<Value>(&output.stdout).unwrap(), expected);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+            expected
+        );
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert_eq!(stderr.lines().count(), 1);
         assert!(stderr.contains("Node 22 or later"));
@@ -164,7 +176,11 @@ fn forwards_hook_and_cli_byte_for_byte() {
         .args(["dispatch", "--state-dir", "engine flag"])
         .current_dir(&install.0);
     for (command, target, args) in [
-        (cli, "scripts/swarm.mjs", "dispatch\n--state-dir\nengine flag"),
+        (
+            cli,
+            "scripts/swarm.mjs",
+            "dispatch\n--state-dir\nengine flag",
+        ),
         (
             install.hook("PreToolUse", "antigravity", "deny"),
             "hooks/agy-hook.mjs",
@@ -195,7 +211,12 @@ fn corrupt_and_concurrent_stamps_reprobe() {
     let stamp = install.0.join("bin/.node-version");
     let probe_log = install.0.join("state/probes");
     let hook = || install.hook("PostToolUse", "claude", "allow");
-    for bad in ["", "{", "null", "{\"path\":\"wrong\",\"mtime\":0,\"version\":\"v20.0.0\"}"] {
+    for bad in [
+        "",
+        "{",
+        "null",
+        "{\"path\":\"wrong\",\"mtime\":0,\"version\":\"v20.0.0\"}",
+    ] {
         fs::write(&stamp, bad).unwrap();
         assert_eq!(run(hook(), b"").status.code(), Some(37));
     }
@@ -217,4 +238,59 @@ fn corrupt_and_concurrent_stamps_reprobe() {
     let output = run(hook(), b"");
     assert!(output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("Node 22 or later"));
+}
+
+#[cfg(unix)]
+#[test]
+fn uses_state_stamp_when_plugin_bin_cannot_hold_one() {
+    let install = Install::new();
+    install.node("v22.0.0");
+    fs::remove_dir(install.0.join("bin")).unwrap();
+    fs::write(install.0.join("bin"), b"unwritable stamp parent").unwrap();
+    for _ in 0..2 {
+        let output = run(install.hook("PreToolUse", "claude", "deny"), b"");
+        assert_eq!(output.status.code(), Some(37));
+    }
+    assert_eq!(fs::read(install.0.join("state/probes")).unwrap(), b"x");
+    let mut stamp_dir = fs::read_dir(install.0.join("state/node")).unwrap();
+    let stamp = stamp_dir.next().unwrap().unwrap();
+    let name = stamp.file_name();
+    let name = name.to_str().unwrap();
+    assert_eq!(name.len(), 12);
+    assert!(name.bytes().all(|b| b.is_ascii_hexdigit()));
+    assert!(stamp_dir.next().is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn resolves_self_location_and_account_home() {
+    let install = Install::new();
+    install.node("v22.0.0");
+    let launcher = install.0.join("bin/swarm");
+    fs::copy(env!("CARGO_BIN_EXE_swarm"), &launcher).unwrap();
+    let expected_home = Command::new("/bin/bash")
+        .args(["--noprofile", "--norc", "-c", "printf %s ~"])
+        .env_remove("HOME")
+        .output()
+        .unwrap();
+    let expected_home = std::str::from_utf8(&expected_home.stdout).unwrap();
+    assert!(expected_home.starts_with('/'));
+
+    let mut command = Command::new(launcher);
+    command
+        .env("PATH", install.0.join("path"))
+        .env_remove("HOME")
+        .env_remove("SWARM_HOME")
+        .arg("status");
+    let output = run(command, b"");
+    assert_eq!(output.status.code(), Some(37));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        stdout.lines().nth(1).unwrap(),
+        format!("{expected_home}/.swarm")
+    );
+    assert_eq!(
+        stdout.lines().nth(2).unwrap(),
+        install.0.join("scripts/swarm.mjs").to_str().unwrap()
+    );
 }
