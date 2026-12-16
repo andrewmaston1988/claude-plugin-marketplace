@@ -117,7 +117,8 @@ that a writer also occupies — including the tree a writer derives from its own
 allowed for inspecting commits, and a verifier holding it runs in its own private tree; a
 read-only one gets no tree and reads the live repo it was pointed at (under WSL mode, a repo the
 service cloned into the distro is read through a snapshot cut at its head that carries the
-requester's uncommitted edits).
+requester's tracked edits and deletions; a new untracked file is absent, so commit it before
+dispatch).
 
 A verifier that must start from another task's commits names its OWN tree, seeded exactly as
 a writer's is — it is the one `workspace` the contract allows, because no writer names it:

@@ -121,10 +121,10 @@ With Antigravity enabled, install also registers the plugin with the distro's `a
 ### How code and results move
 
 Git carries the code in both directions, and the service is the only remote. Before a forward,
-the client starts the snapshot from HEAD and layers your tracked changes on top: edits and
-deletions to files Git already tracks ride along. New untracked files do not, and neither does a
-new file you have only `git add`ed — it is not in HEAD. Commit a new file before dispatch if a
-leaf needs it. The snapshot is recorded under `refs/swarm/snapshot/<run>` in your repo, and that
+the client starts the snapshot from HEAD and carries your tracked edits and deletions — changes
+to files Git already tracks ride along. New untracked files do not, and neither does a new file
+you have only `git add`ed — it is not in HEAD. Commit a new file before dispatch if a leaf needs
+it. The snapshot is recorded under `refs/swarm/snapshot/<run>` in your repo, and that
 ref is pushed to the service. A tree with no tracked edits or deletions makes the ref point at
 HEAD itself; one with changes adds a snapshot commit on top of HEAD. The
 service cuts the leaves' detached worktree from it. Swarm's own branches come back the same way:
