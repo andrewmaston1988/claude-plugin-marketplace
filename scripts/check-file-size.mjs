@@ -25,8 +25,9 @@
 //     node scripts/check-file-size.mjs --against <ref>  # <ref>..HEAD (CI)
 //     node scripts/check-file-size.mjs --all           # inventory the tree
 //
-// `--against` compares the `<ref>` and `HEAD` endpoints only, so a file that
-// crossed the bar and came back within the range reads as unchanged.
+// `--against` applies the rule to every first-parent commit in `<ref>..HEAD`,
+// so a file that crossed the bar in one commit and shrank back in a later one
+// is still caught.
 //
 // Exit codes:
 //     0: no violations
@@ -191,24 +192,56 @@ export function readBlob(ref, path, cwd) {
   return r.stdout.toString("utf8");
 }
 
+function pairRows({ oldRef, newRef, diffRefs, label, cwd, _readBlob, _nameStatus }) {
+  const rows = [];
+  for (const { path, oldPath } of _nameStatus(diffRefs, cwd)) {
+    const before = _readBlob(oldRef, oldPath, cwd);
+    const after = _readBlob(newRef, path, cwd);
+    if (after === null) throw new RatchetError(`${path}'s ${label} content`);
+    rows.push([path, before === null ? 0 : lineCount(before), lineCount(after)]);
+  }
+  return rows;
+}
+
 /** Triples for `violations()`.
  *
- *  `base = null` reads the index (the pre-commit view); a ref reads
- *  `base..HEAD` (CI's view). Both feed the same rule -- CI must not carry a
+ *  `base = null` reads the index (the pre-commit view); a ref walks every
+ *  first-parent commit in `base..HEAD` and applies the rule to each parent ->
+ *  commit pair (CI's view). Both feed the same rule -- CI must not carry a
  *  second copy of it.
  *
  *  `--diff-filter=ACMR` never lists a deletion, so a listed path whose after
  *  blob cannot be read is an error, never a legitimate 0-line file. */
 export function collectRows({ base = null, cwd = process.cwd(), _readBlob = readBlob, _nameStatus = nameStatus } = {}) {
-  const staged = base === null;
-  const oldRef = staged ? "HEAD" : base;
-  const newRef = staged ? "" : "HEAD";
+  if (base === null) {
+    return pairRows({
+      oldRef: "HEAD",
+      newRef: "",
+      diffRefs: ["--cached"],
+      label: "staged",
+      cwd,
+      _readBlob,
+      _nameStatus,
+    });
+  }
+  const commits = gitCapture(["rev-list", "--first-parent", `${base}..HEAD`], cwd, "the commit list")
+    .toString("utf8")
+    .split("\n")
+    .filter(Boolean);
   const rows = [];
-  for (const { path, oldPath } of _nameStatus(staged ? ["--cached"] : [base, "HEAD"], cwd)) {
-    const before = _readBlob(oldRef, oldPath, cwd);
-    const after = _readBlob(newRef, path, cwd);
-    if (after === null) throw new RatchetError(`${path}'s ${staged ? "staged" : "committed"} content`);
-    rows.push([path, before === null ? 0 : lineCount(before), lineCount(after)]);
+  for (const commit of commits) {
+    const parent = `${commit}^`;
+    rows.push(
+      ...pairRows({
+        oldRef: parent,
+        newRef: commit,
+        diffRefs: [parent, commit],
+        label: "committed",
+        cwd,
+        _readBlob,
+        _nameStatus,
+      }),
+    );
   }
   return rows;
 }
