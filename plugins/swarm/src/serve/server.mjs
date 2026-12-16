@@ -366,6 +366,7 @@ export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _
     // The display-sized mark the page's own chrome wears — 22px in the header, 32px in
     // the sidebar. The master is only for the contexts that use its resolution.
     if (p === "/swarm-32.png") return sendAsset(res, url, "image/png", brandBytes("swarm-32.png"));
+    if (p === "/swarm-nav.svg") return sendAsset(res, url, "image/svg+xml", brandBytes("swarm-nav.svg"));
     if (p === "/swarm-textured.png") return sendAsset(res, url, "image/png", brandBytes("swarm-textured.png"));
     // The scalable mark, for browsers that take an SVG favicon; the PNG stays for the rest.
     if (p === "/favicon.svg") return sendAsset(res, url, "image/svg+xml", brandBytes("swarm.svg"));
