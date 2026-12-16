@@ -46,7 +46,12 @@ export function reclaimTree(treePath, names, { _git = makeGit(spawnSync), _fs = 
     _fs.rmSync(full, { recursive: true, force: true, maxRetries: 3 });
     removed.push({ path: full, bytes });
   }
-  return { removed, bytes: removed.reduce((sum, entry) => sum + entry.bytes, 0) };
+  // A routed fs answers null when the distro's `du` fails. The dir is still removed, but
+  // summing that null as zero would report a measured "freed 0 B" for bytes nobody
+  // measured: one unknown keeps the whole total unknown, the same `bytes: null` the prune
+  // rows use for an unmeasured tree.
+  const unmeasured = removed.some((entry) => typeof entry.bytes !== "number");
+  return { removed, bytes: unmeasured ? null : removed.reduce((sum, entry) => sum + entry.bytes, 0) };
 }
 
 // Every tree the run recorded that still exists. Per-tree catch: one unreadable tree is a

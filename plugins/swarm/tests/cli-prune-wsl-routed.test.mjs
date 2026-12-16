@@ -54,7 +54,7 @@ function distroFixture({ unlanded = false, buildDir = false } = {}) {
 
 // The distro's view: wsl.exe calls are answered against the real files, and any path in
 // the output is spelled back the way the requester recorded it.
-function distroSpawn(f, { failRemove = false } = {}) {
+function distroSpawn(f, { failRemove = false, failDu = false } = {}) {
   const toLocal = (arg) => (typeof arg === "string" && arg.startsWith(f.root) ? join(f.localRoot, arg.slice(f.root.length)) : arg);
   const posixLocal = f.localRoot.replaceAll("\\", "/");
   const toDistro = (text) => String(text ?? "").replaceAll(posixLocal, f.root).replaceAll(f.localRoot, f.root);
@@ -67,7 +67,11 @@ function distroSpawn(f, { failRemove = false } = {}) {
     const [cmd, ...rest] = args.slice(sep + 1);
     const mapped = rest.map(toLocal);
     if (cmd === "test") return { status: existsSync(mapped.at(-1)) ? 0 : 1, stdout: "", stderr: "" };
-    if (cmd === "du") return { status: 0, stdout: `${DU_BYTES}\t${mapped.at(-1)}\n`, stderr: "" };
+    if (cmd === "du") {
+      return failDu
+        ? { status: 1, stdout: "", stderr: "du: cannot read directory" }
+        : { status: 0, stdout: `${DU_BYTES}\t${mapped.at(-1)}\n`, stderr: "" };
+    }
     // Reclaim removes build dirs where they live: the distro, never the requester's absent path.
     if (cmd === "rm") {
       try {
@@ -91,7 +95,7 @@ function writeRun(f) {
 
 // cmd-prune's platform and spawn are seams a Linux host uses to stand in for Windows and
 // its distro; swarm.mjs passes neither, so the CLI keeps its own.
-async function pruneDirect(f, { failRemove = false, args = [] } = {}) {
+async function pruneDirect(f, { failRemove = false, failDu = false, args = [] } = {}) {
   const cfgPath = join(f.dir, "config.json");
   writeFileSync(cfgPath, JSON.stringify({
     worktreeBranchPrefix: "swarm/", treeRoot: join(f.dir, "home", "worktrees"), reclaimDirs: ["target"], minFreeMemMb: 0, valveFreeMemMb: 0,
@@ -105,7 +109,7 @@ async function pruneDirect(f, { failRemove = false, args = [] } = {}) {
   });
   try {
     const status = await cmdPrune([f.resultsDir, ...args], {
-      usage: "", _platform: "win32", _spawnSync: distroSpawn(f, { failRemove }),
+      usage: "", _platform: "win32", _spawnSync: distroSpawn(f, { failRemove, failDu }),
     });
     return { status, stdout, stderr };
   } finally {
@@ -155,6 +159,31 @@ test("Windows prune reclaims a kept WSL tree's build dir in its distro — dry r
     ok(!existsSync(join(f.tree, "target")), "the build dir is removed in the distro");
     ok(existsSync(join(f.tree, "work.txt")), "the kept work remains");
     ok(gitOut(["branch", "--list", "swarm/impl"], f.repo), "the unlanded branch remains");
+  } finally {
+    cleanup(f);
+  }
+});
+
+// The distro still reclaims the dir; only its size is unknown. A failed `du` must survive
+// into the preview and the live line as unknown, never as a reclamation of zero bytes.
+test("a failed distro du reports an unknown reclaim size in preview and live output", async () => {
+  const f = distroFixture({ unlanded: true, buildDir: true });
+  try {
+    writeRun(f);
+
+    const dry = await pruneDirect(f, { failDu: true, args: ["--dry-run"] });
+    equal(dry.status, 0, dry.stdout + dry.stderr);
+    ok(/would reclaim size unavailable from /.test(dry.stdout), `the preview must not claim 0 B: ${dry.stdout}${dry.stderr}`);
+    ok(!/would reclaim 0 B/.test(dry.stdout), dry.stdout);
+    ok(dry.stdout.includes(`${f.treePath}/target`), `the preview still names the dir: ${dry.stdout}`);
+    ok(existsSync(join(f.tree, "target", "debug", "obj.o")), "the dry run removes nothing");
+
+    const live = await pruneDirect(f, { failDu: true });
+    equal(live.status, 1, live.stdout + live.stderr);
+    ok(/reclaimed size unavailable from /.test(live.stdout), `the live line must not claim 0 B: ${live.stdout}${live.stderr}`);
+    ok(!/reclaimed 0 B/.test(live.stdout), live.stdout);
+    ok(!existsSync(join(f.tree, "target")), "the build dir is still removed in the distro");
+    ok(existsSync(join(f.tree, "work.txt")), "the kept work remains");
   } finally {
     cleanup(f);
   }

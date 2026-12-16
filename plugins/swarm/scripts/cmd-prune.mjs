@@ -197,10 +197,13 @@ const keptDetail = (row) => [
 ].filter(Boolean).join("; ") || "still present";
 const rowCount = (n) => `${n} row${n === 1 ? "" : "s"}`;
 // Reclaim frees a handful of dirs, so the unit is MB or kB, not the GB the whole tree reads.
-const sizeText = (bytes) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GB`
-  : bytes >= 1024 ** 2 ? `${(bytes / 1024 ** 2).toFixed(1)} MB`
-    : bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} kB`
-      : `${bytes} B`;
+// A routed distro that could not `du` the dir answers `bytes: null`; the dir was still
+// removed, but its size is unknown, never a measured zero.
+const sizeText = (bytes) => typeof bytes !== "number" ? "size unavailable"
+  : bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GB`
+    : bytes >= 1024 ** 2 ? `${(bytes / 1024 ** 2).toFixed(1)} MB`
+      : bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} kB`
+        : `${bytes} B`;
 const reasonText = (e) => e?.message ?? String(e);
 const dirCount = (n, word = "directory", plural = `${word}s`) => `${n} ${n === 1 ? word : plural}`;
 const firstLine = (text) => (text || "").split(/\r?\n/).map((s) => s.trim()).find(Boolean) || "";
