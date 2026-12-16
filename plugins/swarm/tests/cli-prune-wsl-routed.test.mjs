@@ -23,20 +23,31 @@ const localGit = (cwd, args) => {
   return r.stdout.trim();
 };
 
-// A repo and one clean, landed worktree that live at `localRoot` — the distro's files.
-// The requester spells both under `root`, a path this host cannot stat, exactly as a
-// Windows session sees a distro worktree.
-function distroFixture() {
+// A repo and one worktree that live at `localRoot` — the distro's files. The requester
+// spells both under `root`, a path this host cannot stat, exactly as a Windows session
+// sees a distro worktree. `unlanded` leaves a commit only the branch holds, so prune keeps
+// the row; `buildDir` gives that kept tree an ignored `target/` for reclaim to free.
+function distroFixture({ unlanded = false, buildDir = false } = {}) {
   const dir = tmp();
   const localRoot = join(dir, "distro");
   const repo = join(localRoot, "repo");
   mkdirSync(repo, { recursive: true });
   localGit(repo, ["init", "-q", "-b", "master"]);
   writeFileSync(join(repo, "a.txt"), "hello\n");
+  writeFileSync(join(repo, ".gitignore"), "target/\n");
   commitAll(repo, "init");
   const tree = join(localRoot, "tree");
   localGit(repo, ["worktree", "add", "-q", "-b", "swarm/impl", tree, "master"]);
-  localGit(repo, ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "merge", "-q", "swarm/impl"]);
+  if (unlanded) {
+    writeFileSync(join(tree, "work.txt"), "unlanded\n");
+    commitAll(tree, "unlanded work");
+  } else {
+    localGit(repo, ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "merge", "-q", "swarm/impl"]);
+  }
+  if (buildDir) {
+    mkdirSync(join(tree, "target", "debug"), { recursive: true });
+    writeFileSync(join(tree, "target", "debug", "obj.o"), "x".repeat(4096));
+  }
   const root = `/swarm-distro-${randomUUID()}`;
   return { dir, localRoot, repo, tree, resultsDir: join(dir, "out"), root, repoPath: `${root}/repo`, treePath: `${root}/tree` };
 }
@@ -57,6 +68,15 @@ function distroSpawn(f, { failRemove = false } = {}) {
     const mapped = rest.map(toLocal);
     if (cmd === "test") return { status: existsSync(mapped.at(-1)) ? 0 : 1, stdout: "", stderr: "" };
     if (cmd === "du") return { status: 0, stdout: `${DU_BYTES}\t${mapped.at(-1)}\n`, stderr: "" };
+    // Reclaim removes build dirs where they live: the distro, never the requester's absent path.
+    if (cmd === "rm") {
+      try {
+        rmSync(mapped.at(-1), { recursive: true, force: true });
+        return { status: 0, stdout: "", stderr: "" };
+      } catch (e) {
+        return { status: 1, stdout: "", stderr: String(e?.message ?? e) };
+      }
+    }
     if (cmd !== "git") return { status: 1, stdout: "", stderr: `unexpected distro command ${cmd}` };
     if (failRemove && mapped.includes("remove")) return { status: 1, stdout: "", stderr: "worktree is locked" };
     const r = realSpawnSync("git", mapped, { ...opts, encoding: "utf8", windowsHide: true });
@@ -74,7 +94,7 @@ function writeRun(f) {
 async function pruneDirect(f, { failRemove = false, args = [] } = {}) {
   const cfgPath = join(f.dir, "config.json");
   writeFileSync(cfgPath, JSON.stringify({
-    worktreeBranchPrefix: "swarm/", treeRoot: join(f.dir, "home", "worktrees"), minFreeMemMb: 0, valveFreeMemMb: 0,
+    worktreeBranchPrefix: "swarm/", treeRoot: join(f.dir, "home", "worktrees"), reclaimDirs: ["target"], minFreeMemMb: 0, valveFreeMemMb: 0,
   }));
   const prev = process.env.SWARM_CONFIG;
   process.env.SWARM_CONFIG = cfgPath;
@@ -109,6 +129,32 @@ test("Windows prune removes a mirrored WSL worktree in its distro, frees its dis
     equal(gitOut(["branch", "--list", "swarm/impl"], f.repo), "", "the branch is removed in the distro");
     const summary = JSON.parse(readFileSync(join(f.resultsDir, "summary.json"), "utf8"));
     deepEqual(summary.worktreesKept, [], "the summary no longer names a surviving worktree");
+  } finally {
+    cleanup(f);
+  }
+});
+
+test("Windows prune reclaims a kept WSL tree's build dir in its distro — dry run and live", async () => {
+  const f = distroFixture({ unlanded: true, buildDir: true });
+  try {
+    writeRun(f);
+
+    // Dry run: discovery and sizing ride the same distro as plan/execute, and nothing leaves.
+    const dry = await pruneDirect(f, { args: ["--dry-run"] });
+    equal(dry.status, 0, dry.stdout + dry.stderr);
+    ok(/would reclaim 2\.00 GB from /.test(dry.stdout), `the dry run sizes the distro build dir: ${dry.stdout}${dry.stderr}`);
+    ok(dry.stdout.includes(`${f.treePath}/target`), `the dry run names the distro path: ${dry.stdout}`);
+    ok(existsSync(join(f.tree, "target", "debug", "obj.o")), "the dry run removes nothing in the distro");
+
+    // Live: the unlanded row stays, its build dir is freed inside the distro (the host
+    // cannot stat `f.treePath`, so a host-side reclaim would find nothing to remove).
+    const live = await pruneDirect(f);
+    equal(live.status, 1, live.stdout + live.stderr);
+    ok(/reclaimed 2\.00 GB from /.test(live.stdout), `the live reclaim frees the distro build dir: ${live.stdout}${live.stderr}`);
+    ok(live.stdout.includes(f.treePath), live.stdout);
+    ok(!existsSync(join(f.tree, "target")), "the build dir is removed in the distro");
+    ok(existsSync(join(f.tree, "work.txt")), "the kept work remains");
+    ok(gitOut(["branch", "--list", "swarm/impl"], f.repo), "the unlanded branch remains");
   } finally {
     cleanup(f);
   }

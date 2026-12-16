@@ -73,9 +73,11 @@ export async function cmdPrune(rest, { usage, _reclaimTree = reclaimTree, _platf
   // dirs pile up. A held-back leftover is not a worktree git can speak for, and a branch-only
   // row has no tree. `--discard-unlanded` puts those rows in `go`, so nothing left here is
   // also being removed whole.
+  // Existence is asked through `deps`, not the host: a kept WSL tree lives only in the
+  // distro, and a host probe reads that populated path as absent.
   const reclaimNames = Array.isArray(cfg.reclaimDirs) ? cfg.reclaimDirs : [];
   const reclaimable = reclaimNames.length
-    ? stay.filter((row) => row.path && !heldBack.includes(row) && fs.existsSync(row.path))
+    ? stay.filter((row) => row.path && !heldBack.includes(row) && deps.fs.existsSync(row.path))
     : [];
 
   if (dryRun) {
@@ -85,11 +87,13 @@ export async function cmdPrune(rest, { usage, _reclaimTree = reclaimTree, _platf
       out(`swarm: would clear ${dirCount(clearing.length, "directory", "directories")} left behind by a lost worktree link:`);
       for (const row of clearing) out(`  ${row.path}`);
     }
-    // The same matcher a live prune uses, with a sink that removes nothing.
-    const noRemove = { readdirSync: fs.readdirSync, statSync: fs.statSync, existsSync: fs.existsSync, rmSync: () => {} };
+    // The same matcher a live prune uses, with a sink that removes nothing. It rides the
+    // routed fs, so a distro tree is listed and sized in the distro exactly as it is live.
+    const noRemove = { existsSync: (p) => deps.fs.existsSync(p), readdirSync: (...a) => deps.fs.readdirSync(...a), statSync: (...a) => deps.fs.statSync(...a), rmSync: () => {} };
+    if (typeof deps.fs.sizeSync === "function") noRemove.sizeSync = (p) => deps.fs.sizeSync(p);
     for (const row of reclaimable) {
       try {
-        const planned = _reclaimTree(row.path, reclaimNames, { _git: git, _fs: noRemove });
+        const planned = _reclaimTree(row.path, reclaimNames, { _git: deps.git, _fs: noRemove });
         if (!planned.removed.length) continue;
         out(`swarm: would reclaim ${sizeText(planned.bytes)} from ${rowLabel(row)}:`);
         for (const entry of planned.removed) out(`  ${entry.path}`);
@@ -115,9 +119,10 @@ export async function cmdPrune(rest, { usage, _reclaimTree = reclaimTree, _platf
   // survivors: whatever wasn't just removed and wasn't already gone before we started
   if (hadSummary) writeSummary(dir, { ...summary, worktreesKept: kept.filter((wt) => deps.fs.existsSync(wt.path)) });
   // The rows that stay keep their branch and their work; their build dirs are not that work.
+  // Discovery and removal both run through `deps`, so they act where the tree actually is.
   for (const row of reclaimable) {
     try {
-      const done = _reclaimTree(row.path, reclaimNames, { _git: git });
+      const done = _reclaimTree(row.path, reclaimNames, { _git: deps.git, _fs: deps.fs });
       if (done.removed.length) out(`reclaimed ${sizeText(done.bytes)} from ${rowLabel(row)}`);
     } catch (e) {
       // A reclaim failure never makes a row prunable or changes the exit code.

@@ -477,6 +477,11 @@ export function formatPrune(rows, { dryRun = false } = {}) {
   const treeWord = `${trees} worktree${trees === 1 ? "" : "s"}`;
   const what = branches ? `${treeWord} and ${branches} branch${branches === 1 ? "" : "es"}` : treeWord;
   const verb = dryRun ? "would free" : "freed";
-  lines.push(`${verb} ${gb(total)} GB across ${what}${unmeasured ? ` (${unmeasured} unmeasured)` : ""}`);
+  // Summing only the measured rows is a total of measured bytes, never of everything: with
+  // no measurement at all it is unavailable, not a "0.00 GB" the run never proved.
+  const amount = measured.length
+    ? `${gb(total)} GB${unmeasured ? " measured" : ""}`
+    : "size unavailable";
+  lines.push(`${verb} ${amount} across ${what}${unmeasured ? ` (${unmeasured} unmeasured)` : ""}`);
   return lines.join("\n");
 }

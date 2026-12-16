@@ -56,10 +56,11 @@ export function wslDistroOf(fs, resultsDir, cfg) {
 const remotePath = (p) => typeof p === "string"
   && (/^\//.test(p) || /^[A-Za-z]:[\\/]/.test(p) || /^\\\\/.test(p));
 
-// The requester cannot stat distro paths or walk their directories, so the two filesystem
-// questions prune asks are answered inside the distro: `test -e` for existence and one
-// `du -sb` for a row's bytes. Both ride the same injected runner as the routed Git, so a
-// probe that cannot run is reported, never mistaken for an empty or absent path.
+// The requester cannot stat distro paths or walk their directories, so the filesystem
+// questions prune asks are answered inside the distro: `test -e` for existence, one
+// `du -sb` for a row's bytes, and `rm -rf` when reclaim frees a kept tree's build dir. All
+// ride the same injected runner as the routed Git, so a probe that cannot run is reported,
+// never mistaken for an empty or absent path.
 function distroProbes(git, distro) {
   const run = (command, argv) => git(["wsl.exe", "-d", distro, "--", command, ...argv], null);
   return {
@@ -71,6 +72,12 @@ function distroProbes(git, distro) {
       const r = run("du", ["-sb", "--", p]);
       const bytes = Number.parseInt(String(r.stdout ?? "").trim().split(/\s+/)[0], 10);
       return r.status === 0 && Number.isFinite(bytes) ? bytes : null;
+    },
+    // A removal the distro refuses throws, the same surface as a host `rmSync` refusal, so
+    // the caller reports "could not reclaim" instead of counting a dir it did not free.
+    remove: (p) => {
+      const r = run("rm", ["-rf", "--", p]);
+      if (r.status !== 0) throw new Error(`could not remove ${p} in ${distro}: ${r.stderr || `rm exited ${r.status}`}`);
     },
   };
 }
@@ -86,10 +93,22 @@ export function wslDeps(resultsDir, git, fs, cfg) {
     try { found = fs.existsSync(p); } catch { found = false; }
     return found || (remotePath(p) && probes.exists(p));
   };
+  // Only a distro-absolute path (a single leading slash) is removed in the distro. A
+  // Windows path — drive or UNC — is the host's own: the results dir prune rewrites lives
+  // there, and handing it to the distro would leave the file in place.
+  const distroOnly = (p) => typeof p === "string" && p.startsWith("/") && !p.startsWith("//");
+  // The host is authoritative when it can see the path; otherwise a distro-only path is
+  // removed where it lives. Both cases keep `rmSync`'s `{ recursive, force }` semantics.
+  const remove = (p, opts) => {
+    let found = false;
+    try { found = fs.existsSync(p); } catch { found = false; }
+    return (found || !distroOnly(p)) ? fs.rmSync(p, opts) : probes.remove(p);
+  };
   const routedFs = new Proxy(fs, {
     get(target, prop, receiver) {
       if (prop === "existsSync") return exists;
       if (prop === "sizeSync") return probes.size;
+      if (prop === "rmSync") return remove;
       const value = Reflect.get(target, prop, receiver);
       return typeof value === "function" ? value.bind(target) : value;
     },
