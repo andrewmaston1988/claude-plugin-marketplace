@@ -183,31 +183,49 @@ export function detectDefaultBranch(projectDir) {
 
 // ── Step 0a ────────────────────────────────────────────────────────────────────
 
-// The worktree currently checking out `branch`, or null. Asks git rather than deriving a path:
-// a worktree's directory need not match its branch. `-z` keeps paths unquoted. A listing
-// that fails throws with git's stderr — only a successful listing with no match is null.
-export function worktreeFor(projectRoot, branch, _rebaseState = rebaseState) {
+// Every registered worktree, from one `worktree list` listing. `-z` keeps
+// paths unquoted. A failed listing throws with git's stderr.
+function listWorktrees(projectRoot) {
   const { stdout } = runGit(["worktree", "list", "--porcelain", "-z"], projectRoot);
   const records = [];
   let record = null;
   for (const field of stdout.split("\0")) {
     if (field.startsWith("worktree ")) {
-      record = { path: field.slice("worktree ".length), detached: false };
+      record = { path: field.slice("worktree ".length), detached: false, branch: null };
       records.push(record);
     } else if (field === "detached" && record) {
       record.detached = true;
-    } else if (field === `branch refs/heads/${branch}` && record) {
-      return record.path;
+    } else if (field.startsWith("branch refs/heads/") && record) {
+      record.branch = field.slice("branch refs/heads/".length);
     }
   }
-  // A rebase holds HEAD detached, so `worktree list` reports the worktree as
-  // `detached` and the branch record above never appears. The paused state's
-  // head-name still names the branch: find it here, or step 0a inspects the
-  // project root, sees no state, and starts a second rebase on the same branch.
-  // Only a detached record can hold that state, so an attached worktree needs
-  // no probe at all.
+  return records;
+}
+
+// The worktree currently checking out `branch`, or null. Asks git rather than deriving a path:
+// a worktree's directory need not match its branch. A listing that fails throws with git's
+// stderr — only a successful listing with no match is null.
+export function worktreeFor(projectRoot, branch, _rebaseState = rebaseState) {
+  const records = listWorktrees(projectRoot);
+  for (const { path, branch: checkedOut } of records) {
+    if (checkedOut === branch) return path;
+  }
+  // A paused rebase lists its worktree as `detached` and keeps the branch in
+  // `head-name`; only a detached record can hold one, so probe no other.
   for (const { path, detached } of records) {
     if (detached && _rebaseState(path)?.headName === `refs/heads/${branch}`) return path;
+  }
+  return null;
+}
+
+// A paused rebase whose `head-name` is missing or unreadable still owns some
+// branch, but which one cannot be told. Such a state must block step 0a: the
+// branch may be free to check out elsewhere while its real worktree is detached.
+function pausedRebaseWithoutHeadName(projectRoot) {
+  for (const { path, detached } of listWorktrees(projectRoot)) {
+    if (!detached) continue;
+    const state = rebaseState(path);
+    if (state && state.headName === null) return { worktree: path, state: state.path };
   }
   return null;
 }
@@ -245,7 +263,25 @@ function rebaseInProgress(cwd) {
 export async function step0aRebase(projectRoot, project, branches, targetBranch, { _config } = {}) {
   for (const branch of branches) {
     const slug = branchSlug(branch, _config);
-    const wt = worktreeFor(projectRoot, branch)
+    const located = worktreeFor(projectRoot, branch);
+    // The lookup cannot place the branch, but a paused rebase elsewhere may own
+    // it: its detached record hides the branch and its unreadable head-name
+    // hides which one. Fail closed — checking the branch out here would rebase
+    // it out from under that worktree.
+    if (!located) {
+      const orphan = pausedRebaseWithoutHeadName(projectRoot);
+      if (orphan) {
+        process.stderr.write(
+          `BLOCKER: a rebase is already in progress in ${orphan.worktree} (${orphan.state}), ` +
+          `but its head-name cannot be read, so step 0a cannot tell whether it owns ${branch}. ` +
+          `Refusing to rebase it. Restore ${join(orphan.state, "head-name")} ` +
+          `(e.g. "refs/heads/${branch}") and resume or abort that rebase, or remove the ` +
+          `state directory if the operation is abandoned, then re-run the merge.\n`,
+        );
+        return false;
+      }
+    }
+    const wt = located
       ?? featureWorktreePath({ project, projectRoot, feature: slug, _config });
     const target = existsSync(wt) ? wt : projectRoot;
 
