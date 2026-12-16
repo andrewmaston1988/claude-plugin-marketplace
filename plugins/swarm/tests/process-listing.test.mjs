@@ -1,3 +1,4 @@
+import "./helpers/isolate-home.mjs";
 // A process listing is a system-wide query, so the shell that takes it must not stand in
 // the caller's directory. On Windows the listing outlives whoever asked for it — the engine
 // exits on a stop while a lineage sample is still in flight — and a live process whose
