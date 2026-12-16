@@ -67,6 +67,7 @@ test("metadata-only capture creates no snapshot ref", () => {
 test("snapshot captures the working tree and leaves the requester index and files untouched", () => {
   const repo = makeRepo(join(root(), "repo"), {
     "tracked.txt": "original\n", "deleted.txt": "remove me\n", "script.sh": "old\n", ".gitignore": "*.log\n",
+    "blob.bin": Buffer.from([1, 2, 3]),
   });
   git(repo, ["update-index", "--chmod=+x", "script.sh"]);
   git(repo, ["commit", "-qm", "make script executable"]);
@@ -100,8 +101,8 @@ test("snapshot captures the working tree and leaves the requester index and file
   equal(existsSync(join(repo, "deleted.txt")), false);
 
   deepEqual(git(repo, ["ls-tree", "--name-only", snapshot]).trim().split(/\r?\n/),
-    [".gitignore", "blob.bin", "new.txt", "script.sh", "tracked.txt"]);
-  for (const name of ["blob.bin", "new.txt", "script.sh", "tracked.txt"]) {
+    [".gitignore", "blob.bin", "script.sh", "tracked.txt"]);
+  for (const name of ["blob.bin", "script.sh", "tracked.txt"]) {
     deepEqual(git(repo, ["cat-file", "blob", `${snapshot}:${name}`], "buffer"), files[name]);
   }
   match(git(repo, ["ls-tree", snapshot, "script.sh"]), /^100755 blob /);
@@ -125,7 +126,7 @@ test("a clean snapshot checked out through the service clone is the requester's 
 
 test("service clone checks out a pushed snapshot ref detached", () => {
   const base = root();
-  const repo = makeRepo(join(base, "requester"), { "tracked.txt": "old\n" });
+  const repo = makeRepo(join(base, "requester"), { "tracked.txt": "old\n", "new.txt": "old\n" });
   const physical = ensureClone({ logical: repo, name: "requester" }, { cloneRoot: join(base, "clones"), create: true });
   writeFileSync(join(repo, "tracked.txt"), "edited\n");
   writeFileSync(join(repo, "new.txt"), "new\n");
@@ -187,7 +188,7 @@ test("collectLogicalRepos finds task and child-manifest repos after args substit
   deepEqual(collectLogicalRepos(join(base, "parent.json"), { topic: "x" }, base), [canon(a), canon(b), canon(c)]);
 });
 
-test("an untracked symlink is stored as a Git symlink with the link target", (t) => {
+test("a tracked symlink edit is stored as a Git symlink with the new link target", (t) => {
   const base = root();
   const repo = makeRepo(join(base, "repo"), { "a.txt": "a\n" });
   const link = join(repo, "link.txt");
@@ -199,9 +200,14 @@ test("an untracked symlink is stored as a Git symlink with the link target", (t)
     throw e;
   }
   git(repo, ["config", "core.symlinks", "true"]);
+  git(repo, ["add", "link.txt"]);
+  git(repo, ["commit", "-qm", "track symlink"]);
+  writeFileSync(join(base, "outside2.txt"), "other contents\n");
+  unlinkSync(link);
+  symlinkSync("../outside2.txt", link, "file");
   const { snapshot } = captureRepo(repo, "run-symlink");
   match(git(repo, ["ls-tree", snapshot, "link.txt"]), /^120000 blob /);
-  equal(git(repo, ["cat-file", "blob", `${snapshot}:link.txt`]), "../outside.txt");
+  equal(git(repo, ["cat-file", "blob", `${snapshot}:link.txt`]), "../outside2.txt");
 });
 
 test("a CRLF working copy captures the normalized blob", () => {

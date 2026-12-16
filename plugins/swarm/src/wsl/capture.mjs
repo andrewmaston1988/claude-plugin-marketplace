@@ -66,7 +66,7 @@ export function captureRepo(toplevel, runId) {
   const opts = { env: { ...process.env, GIT_INDEX_FILE: join(tmp, "index") } };
   try {
     gitOrThrow(runGit, toplevel, ["read-tree", head], opts);
-    gitOrThrow(runGit, toplevel, ["add", "-A"], opts);
+    gitOrThrow(runGit, toplevel, ["add", "-u"], opts);
     const tree = gitOrThrow(runGit, toplevel, ["write-tree"], opts);
     let commit;
     if (tree === gitOrThrow(runGit, toplevel, ["rev-parse", head + "^{tree}"])) {
