@@ -161,6 +161,9 @@ jobs:
       - name: Rust tests
         working-directory: plugins/swarm/rust
         run: cargo test
+      - name: Build Rust launcher
+        working-directory: plugins/swarm/rust
+        run: cargo build
       - name: Run tests
         run: node scripts/test.mjs --suite swarm-rust-wrapper ${{ github.event_name == 'pull_request' && format('--if-selected --against {0}', github.event.pull_request.base.sha) || '' }}
 

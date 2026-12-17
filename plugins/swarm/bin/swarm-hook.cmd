@@ -241,6 +241,17 @@ if ($recordPresent -or $logPresent) {
 }
 $event = $env:EVENT
 $antigravity = $env:HOST -eq 'antigravity'
+$cursor = $env:HOST -eq 'cursor'
+if ($cursor) {
+  if ($env:POSTURE -eq 'deny') {
+    $response = [ordered]@{ permission = 'deny'; user_message = $message; agent_message = $message }
+    [Console]::Out.WriteLine((ConvertTo-Json -InputObject $response -Compress))
+    exit 2
+  }
+  [Console]::Error.WriteLine($message)
+  [Console]::Out.WriteLine((ConvertTo-Json -InputObject @{ permission = 'allow' } -Compress))
+  exit 0
+}
 if (-not $antigravity -and $event -eq 'SessionStart') {
   $response = @{ systemMessage = $message }
 } elseif ($env:POSTURE -eq 'deny' -and $env:SWARM_LEAF -eq '1') {

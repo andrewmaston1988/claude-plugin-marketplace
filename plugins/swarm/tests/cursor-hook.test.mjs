@@ -53,13 +53,13 @@ test("the hook command takes PowerShell's call operator only on Windows", () => 
   const tree = mkdtempSync(join(tmpdir(), "cursor-hook-cmd-"));
   try {
     const commandOn = (platform) => {
-      const restore = installCursorHooks(tree, { platform, node: "/usr/bin/node" });
+      const restore = installCursorHooks(tree, { platform, wrapper: "/plugin/bin/swarm-hook.cmd" });
       const { command } = JSON.parse(readFileSync(join(tree, ".cursor", "hooks.json"), "utf8")).hooks.beforeShellExecution[0];
       restore();
       return command;
     };
-    match(commandOn("win32"), /^& "\/usr\/bin\/node" "/);
-    match(commandOn("linux"), /^"\/usr\/bin\/node" "/);
+    equal(commandOn("win32"), '& "/plugin/bin/swarm-hook.cmd" PreToolUse deny cursor hooks/leaf-guard.mjs');
+    equal(commandOn("linux"), '"/plugin/bin/swarm-hook.cmd" PreToolUse deny cursor hooks/leaf-guard.mjs');
   } finally { rmSync(tree, { recursive: true, force: true }); }
 });
 

@@ -8,12 +8,12 @@ import { providerConfig } from "./providers.mjs";
 import { normalizeForCompare } from "./roots.mjs";
 import "./cursor-stream.mjs"; // registers the "cursor" runner parser
 
-const CURSOR_HOOK = new URL("../hooks/cursor-hook.mjs", import.meta.url);
+import { WRAPPER_PATH as HOOK_WRAPPER } from "./write-guard.mjs";
 
 // Cursor leaves never load the plugin's hooks.json, so the leaf guard reaches them
 // through `<tree>/.cursor/hooks.json`. Written before spawn; the returned restore puts
 // back the exact prior bytes (or removes what swarm created) before collect.
-export function installCursorHooks(tree, { fs = nodeFs, node = process.execPath, platform = process.platform } = {}) {
+export function installCursorHooks(tree, { fs = nodeFs, wrapper = HOOK_WRAPPER, platform = process.platform } = {}) {
   const dir = join(tree, ".cursor");
   const file = join(dir, "hooks.json");
   const hadDir = fs.existsSync(dir);
@@ -24,11 +24,10 @@ export function installCursorHooks(tree, { fs = nodeFs, node = process.execPath,
   }
   const hooks = config.hooks && typeof config.hooks === "object" ? config.hooks : {};
   const existing = Array.isArray(hooks.beforeShellExecution) ? hooks.beforeShellExecution : [];
-  const script = new URL(CURSOR_HOOK).pathname.replace(/^\/([A-Za-z]:)/, "$1");
-  // Cursor runs Windows hooks under PowerShell, which rejects two bare quoted strings
-  // as an unexpected token; the call operator makes the first one a command.
+  // Cursor runs Windows hooks under PowerShell, which rejects a bare quoted path as a
+  // string literal; the call operator invokes the wrapper.
   const call = platform === "win32" ? "& " : "";
-  const command = `${call}"${node.replace(/\\/g, "/")}" "${decodeURIComponent(script)}"`;
+  const command = `${call}"${wrapper.replace(/\\/g, "/")}" PreToolUse deny cursor hooks/leaf-guard.mjs`;
   const merged = { ...config, version: config.version ?? 1, hooks: { ...hooks, beforeShellExecution: [...existing, { command }] } };
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(file, JSON.stringify(merged, null, 2));

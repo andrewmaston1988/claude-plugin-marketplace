@@ -259,7 +259,7 @@ test("a Cursor leaf runs with a per-tree hooks file that is gone after the run",
     const seen = {};
     const result = await treeRun(dir, seen);
     equal(result.ok, true, result.output);
-    match(JSON.parse(seen.during).hooks.beforeShellExecution[0].command, /cursor-hook.mjs/);
+    match(JSON.parse(seen.during).hooks.beforeShellExecution[0].command, /swarm-hook\.cmd.*PreToolUse deny cursor hooks\/leaf-guard\.mjs/);
     equal(existsSync(join(dir, ".cursor")), false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -274,7 +274,7 @@ test("a tracked .cursor/hooks.json keeps its entries during the run and is resto
     await treeRun(dir, seen);
     const during = JSON.parse(seen.during).hooks.beforeShellExecution.map((h) => h.command);
     equal(during[0], "./mine.sh");
-    match(during[1], /cursor-hook.mjs/);
+    match(during[1], /swarm-hook\.cmd.*PreToolUse deny cursor hooks\/leaf-guard\.mjs/);
     equal(readFileSync(join(dir, ".cursor", "hooks.json"), "utf8"), original);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

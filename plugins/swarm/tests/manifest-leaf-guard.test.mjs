@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { equal, ok, deepEqual, match } from "node:assert/strict";
 import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join, basename, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { hasWriteTools } from "../src/manifest.mjs";
 import { defaultManifestIo } from "../src/manifest-leaf-guard.mjs";
@@ -267,9 +268,12 @@ test("write guard: the emitted command actually denies when a shell runs it", as
     const p = writeManifest(dir, { resultsDir: "out", tasks: [writerTask()] });
     const { plan, guard } = await spawnedWriter(p, CFG, dir);
     const command = guard.hooks[0].command;
+    match(command, /swarm-hook\.cmd"\s+PreToolUse\s+allow\s+claude\s+hooks\/leaf-write-guard\.mjs\s+/);
+    const rootTokens = [...command.matchAll(/"([^"]+)"/g)].map((m) => m[1]).slice(1);
+    const hookScript = fileURLToPath(new URL("../hooks/leaf-write-guard.mjs", import.meta.url));
     const payload = (filePath) => JSON.stringify({ tool_name: "Write", tool_input: { file_path: filePath } });
     const run = (filePath) => {
-      const r = spawnSync(command, { shell: true, input: payload(filePath), encoding: "utf8" });
+      const r = spawnSync(process.execPath, [hookScript, ...rootTokens], { input: payload(filePath), encoding: "utf8" });
       equal(r.status, 0, `the emitted command must run — ${r.stderr}`);
       return r.stdout.trim();
     };

@@ -1,0 +1,14 @@
+[
+  "leaf-guard.mjs",
+  "leaf-write-guard.mjs",
+  "foreground-guard.mjs",
+  "output-guard.mjs",
+  "dispatch-gate.mjs",
+  "skill-ack.mjs",
+  "agent-nudge.mjs",
+  "workflow-nudge.mjs",
+  "agy-hook.mjs",
+  "cursor-hook.mjs",
+  "prune-nudge.mjs",
+  "grade-nudge.mjs"
+]

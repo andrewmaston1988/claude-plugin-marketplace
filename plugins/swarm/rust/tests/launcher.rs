@@ -107,7 +107,7 @@ fn forwards_hook_and_cli_byte_for_byte() {
         ),
         (
             install.hook("PreToolUse", "antigravity", "deny"),
-            "hooks/agy-hook.mjs",
+            "hooks/unported-hook.mjs",
             "./hooks/inner.mjs",
         ),
     ] {

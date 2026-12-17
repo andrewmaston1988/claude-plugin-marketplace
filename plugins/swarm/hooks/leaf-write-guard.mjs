@@ -27,9 +27,9 @@ import { isUnderRoot } from "../src/roots.mjs";
 
 // This module's own path, from its URL rather than process.cwd(): the engine
 // dispatches leaves from arbitrary directories, and a cwd-relative path would
-// point at nothing there. The emitters import it so exactly one place knows it.
+// point at nothing there.
 export const HOOK_PATH = fileURLToPath(import.meta.url);
-export const WRITE_GUARD_MATCHER = "Write|Edit|NotebookEdit";
+export { WRITE_GUARD_MATCHER, guardCommand, applyWriteGuard } from "../src/write-guard.mjs";
 
 function deny(reason) {
   return {
@@ -94,25 +94,7 @@ function rootsFrom(argv, env) {
   }
 }
 
-// The command string this guard is injected as. Quote every path: the runner
-// executes this through a shell, and a Windows run home sits under a user profile
-// whose name routinely holds a space.
-export function guardCommand(roots) {
-  return ["node", HOOK_PATH, ...roots].map((part, i) => (i === 0 ? part : `"${part}"`)).join(" ");
-}
-
-// Merge the guard into a task's effective settings so the ENGINE's entry survives
-// whatever the task authored. A task may add its own PreToolUse hooks; prepending
-// ours, rather than letting deepMerge replace the array, is what stops a task from
-// dropping the guard that contains it. Returns `settings` untouched when there is
-// nothing to enforce — a guard with no roots would deny every write.
-export function applyWriteGuard(settings, roots) {
-  if (!Array.isArray(roots) || !roots.length) return settings;
-  const entry = { matcher: WRITE_GUARD_MATCHER, hooks: [{ type: "command", command: guardCommand(roots) }] };
-  const prior = settings?.hooks?.PreToolUse;
-  const existing = prior === undefined ? [] : Array.isArray(prior) ? prior : [prior];
-  return { ...(settings || {}), hooks: { ...(settings?.hooks || {}), PreToolUse: [entry, ...existing] } };
-}
+// Roots emitter moved to src/write-guard.mjs (re-exported above for existing test imports).
 
 async function main() {
   try {

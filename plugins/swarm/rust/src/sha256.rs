@@ -10,6 +10,10 @@ const ROUND: [u32; 64] = [
 ];
 
 pub fn prefix(input: &[u8]) -> String {
+    hex(input)[..12].to_string()
+}
+
+pub fn hex(input: &[u8]) -> String {
     let mut state: [u32; 8] = [
         0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
         0x5be0cd19,
@@ -53,5 +57,8 @@ pub fn prefix(input: &[u8]) -> String {
             *previous = previous.wrapping_add(current);
         }
     }
-    format!("{:08x}{:04x}", state[0], state[1] >> 16)
+    format!(
+        "{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}{:08x}",
+        state[0], state[1], state[2], state[3], state[4], state[5], state[6], state[7]
+    )
 }

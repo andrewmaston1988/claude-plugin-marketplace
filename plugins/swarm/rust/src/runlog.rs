@@ -1,0 +1,239 @@
+use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::fsx;
+use crate::markers::now_ms;
+use crate::results::log::read_heartbeat;
+use crate::results::store::read_summary;
+
+#[derive(Debug, Clone, Default)]
+pub struct Liveness {
+    pub finished_ms: Option<i64>,
+    pub stopped_ms: Option<i64>,
+    pub aborted_ms: Option<i64>,
+}
+
+impl Liveness {
+    pub fn is_ended(&self) -> bool {
+        self.finished_ms.is_some() || self.stopped_ms.is_some()
+    }
+}
+
+/// Read `<dir>/run.log` and return the `launcher` string from its latest `run-start` event.
+/// Returns `None` if `run.log` is absent or has no `run-start`; `Some(None)` if `run-start` has no `launcher`.
+pub fn run_launcher(dir: &Path) -> Option<Option<String>> {
+    let text = fs::read_to_string(dir.join("run.log")).ok()?;
+    let start = last_run_start_event(&text)?;
+    Some(
+        start
+            .get("launcher")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+    )
+}
+
+/// Port of `lastRunStart(text)` from `src/grade-nudge.mjs:26-35`.
+pub fn last_run_start_event(text: &str) -> Option<Value> {
+    let mut last = None;
+    for line in text.split('\n') {
+        if !line.contains("\"run-start\"") {
+            continue;
+        }
+        if let Ok(val) = serde_json::from_str::<Value>(line) {
+            if val.get("event").and_then(Value::as_str) == Some("run-start") {
+                last = Some(val);
+            }
+        }
+    }
+    last
+}
+
+/// Parse an ISO-8601 UTC timestamp `YYYY-MM-DDTHH:MM:SS(.sss)?Z` into epoch ms.
+pub fn parse_iso_ms(iso: &str) -> Option<i64> {
+    let s = iso.trim().strip_suffix('Z')?;
+    let (date, time) = s.split_once('T')?;
+    let mut dp = date.split('-');
+    let year: i64 = dp.next()?.parse().ok()?;
+    let month: i64 = dp.next()?.parse().ok()?;
+    let day: i64 = dp.next()?.parse().ok()?;
+    let (hms, frac) = match time.split_once('.') {
+        Some((a, b)) => (a, b),
+        None => (time, "0"),
+    };
+    let mut tp = hms.split(':');
+    let hour: i64 = tp.next()?.parse().ok()?;
+    let min: i64 = tp.next()?.parse().ok()?;
+    let sec: i64 = tp.next()?.parse().ok()?;
+    let ms: i64 = format!("{frac:0<3}")[..3].parse().ok()?;
+    let days = days_from_civil(year, month, day);
+    Some((((days * 24 + hour) * 60 + min) * 60 + sec) * 1000 + ms)
+}
+
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = y - if m <= 2 { 1 } else { 0 };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = m + if m > 2 { -3 } else { 9 };
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+pub fn last_run_start_timing(log_path: &Path) -> Option<i64> {
+    let text = fs::read_to_string(log_path).ok()?;
+    let event = last_run_start_event(&text)?;
+    event.get("ts").and_then(Value::as_str).and_then(parse_iso_ms)
+}
+
+pub fn summary_superseded(finished_ms: Option<i64>, started_ms: Option<i64>) -> bool {
+    match (finished_ms, started_ms) {
+        (Some(f), Some(s)) => s > f,
+        _ => false,
+    }
+}
+
+/// Port of `runLiveness` from `src/runlog.mjs:389-422` (including logless summary/heartbeat handling).
+pub fn run_liveness(dir: &Path, heartbeat_ms: i64) -> Liveness {
+    let log_path = dir.join("run.log");
+    let summary_path = dir.join("summary.json");
+    let log_mtime = fsx::mtime_ms(&log_path);
+    let summary_mtime = fsx::mtime_ms(&summary_path);
+
+    let mut summary = None;
+    if let Some(sm) = summary_mtime {
+        let gated_finished = log_mtime.is_none_or(|lm| lm <= sm);
+        if gated_finished {
+            summary = read_summary(dir);
+        } else {
+            let started_ms = last_run_start_timing(&log_path);
+            if let Some(cand) = read_summary(dir) {
+                let fin_ms = cand
+                    .get("finished")
+                    .and_then(Value::as_str)
+                    .and_then(parse_iso_ms);
+                if !summary_superseded(fin_ms, started_ms) {
+                    summary = Some(cand);
+                }
+            }
+        }
+    }
+
+    if let Some(ref s) = summary {
+        if let Some(fin_str) = s.get("finished").and_then(Value::as_str) {
+            let fin_ms = parse_iso_ms(fin_str);
+            if s.get("stopped").and_then(Value::as_bool) == Some(true) {
+                return Liveness {
+                    finished_ms: None,
+                    stopped_ms: fin_ms,
+                    aborted_ms: None,
+                };
+            }
+            return Liveness {
+                finished_ms: fin_ms,
+                stopped_ms: None,
+                aborted_ms: None,
+            };
+        }
+    }
+
+    let hb = read_heartbeat(dir);
+    if let Some(ref h) = hb {
+        if now_ms() - h.mtime_ms < heartbeat_ms * 3 {
+            return Liveness::default();
+        }
+    }
+    if log_mtime.is_none() && hb.is_none() {
+        return Liveness::default();
+    }
+    Liveness {
+        finished_ms: None,
+        stopped_ms: None,
+        aborted_ms: hb.map(|h| h.mtime_ms).or(log_mtime),
+    }
+}
+
+/// Both results roots (`output/` and legacy `runs/`), filtered to those that exist.
+pub fn read_roots(home: &Path) -> Vec<PathBuf> {
+    [home.join("output"), home.join("runs")]
+        .into_iter()
+        .filter(|p| p.exists())
+        .collect()
+}
+
+/// Every run dir `<root>/<enc>/<name>` across `read_roots(home)`.
+pub fn run_dirs(home: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for root in read_roots(home) {
+        let Ok(encs) = fs::read_dir(&root) else {
+            continue;
+        };
+        for enc in encs.flatten() {
+            let enc_path = enc.path();
+            let Ok(runs) = fs::read_dir(&enc_path) else {
+                continue;
+            };
+            for run in runs.flatten() {
+                out.push(run.path());
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_run_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "swarm-runlog-test-{}-{tag}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn parse_iso_ms_handles_millis_and_whole_seconds() {
+        assert_eq!(parse_iso_ms("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_iso_ms("1970-01-01T00:00:01.250Z"), Some(1250));
+        assert_eq!(parse_iso_ms("2026-12-17T12:00:00.000Z"), Some(1797508800000));
+    }
+
+    #[test]
+    fn run_liveness_finished_stopped_and_superseded() {
+        use serde_json::json;
+        let dir = temp_run_dir("fin");
+        fs::write(
+            dir.join("summary.json"),
+            json!({ "finished": "2026-12-17T12:00:00.000Z" }).to_string(),
+        )
+        .unwrap();
+        let l = run_liveness(&dir, 90_000);
+        assert!(l.finished_ms.is_some());
+        assert!(l.stopped_ms.is_none());
+        assert!(l.aborted_ms.is_none());
+
+        fs::write(
+            dir.join("summary.json"),
+            json!({ "finished": "2026-12-17T12:00:00.000Z", "stopped": true }).to_string(),
+        )
+        .unwrap();
+        let l = run_liveness(&dir, 90_000);
+        assert!(l.finished_ms.is_none());
+        assert!(l.stopped_ms.is_some());
+
+        // Write a newer run.log with a run-start after summary.finished + fresh heartbeat
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let event = json!({ "event": "run-start", "ts": "2026-12-17T12:05:00.000Z" });
+        fs::write(dir.join("run.log"), format!("{event}\n")).unwrap();
+        fs::write(dir.join("heartbeat"), format!("{}", now_ms())).unwrap();
+        let l = run_liveness(&dir, 90_000);
+        assert!(l.finished_ms.is_none());
+        assert!(l.stopped_ms.is_none());
+        assert!(l.aborted_ms.is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

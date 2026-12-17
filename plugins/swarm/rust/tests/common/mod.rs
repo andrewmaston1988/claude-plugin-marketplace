@@ -47,7 +47,7 @@ impl Install {
             ])
             .arg("--plugin-root")
             .arg(&self.0)
-            .args(["./hooks/agy-hook.mjs", "./hooks/inner.mjs"]);
+            .args(["./hooks/unported-hook.mjs", "./hooks/inner.mjs"]);
         command
     }
 

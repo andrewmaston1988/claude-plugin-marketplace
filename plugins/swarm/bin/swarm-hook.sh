@@ -257,7 +257,16 @@ message="swarm: native binary missing at $publish_primary — reinstall the plug
 if [ -f "$manifest_error" ] || [ -s "$fetch_log" ]; then
   message="$message; manifest: $manifest; log: $fetch_log"
 fi
-if [ "$host" != "antigravity" ] && [ "$event" = "SessionStart" ]; then
+if [ "$host" = "cursor" ]; then
+  if [ "$posture" = "deny" ]; then
+    reason=$(printf '%s\n' "$message" | json_escape)
+    printf '{"permission":"deny","user_message":"%s","agent_message":"%s"}\n' "$reason" "$reason"
+    exit 2
+  fi
+  printf '%s\n' "$message" >&2
+  printf '{"permission":"allow"}\n'
+  exit 0
+elif [ "$host" != "antigravity" ] && [ "$event" = "SessionStart" ]; then
   printf '{"systemMessage":"%s"}\n' "$(printf '%s\n' "$message" | json_escape)"
 elif [ "$posture" = "deny" ] && [ "${SWARM_LEAF:-}" = "1" ]; then
   reason=$(printf '%s\n' "$message" | json_escape)

@@ -1,14 +1,49 @@
+mod command;
+#[allow(dead_code)]
+mod config;
+#[allow(dead_code)]
+mod config_leaf_checks;
+#[allow(dead_code)]
+mod discover;
+#[allow(dead_code)]
+mod fsx;
+#[allow(dead_code)]
+mod git;
+#[allow(dead_code)]
+mod grade_nudge;
 mod hook;
+#[allow(dead_code)]
+mod leaf_ids;
+#[allow(dead_code)]
+mod markers;
 mod node;
 mod paths;
+#[allow(dead_code)]
+mod process;
+#[allow(dead_code)]
+mod providers;
+#[allow(dead_code)]
+mod prune_nudge;
+#[allow(dead_code)]
+mod results;
+mod roots;
+#[allow(dead_code)]
+mod runlog;
+#[allow(dead_code)]
+mod scores;
 mod sha256;
+#[allow(dead_code)]
+mod tree_records;
+#[allow(dead_code)]
+mod wsl_record;
 
 use std::env;
 use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
-use std::process::{self, Command};
+use std::process::{self as std_process, Command};
 
+use hook::ctx::Ctx;
 use hook::{Hook, Host, Posture};
 
 const NODE_REQUIRED: &str = "Swarm requires Node 22 or later.";
@@ -56,7 +91,8 @@ impl Invocation {
             let host = match host.as_deref().and_then(|s| s.to_str()) {
                 Some("claude" | "codex") => Host::Claude,
                 Some("antigravity") => Host::Antigravity,
-                _ => return Err("expected --host <claude|antigravity>".into()),
+                Some("cursor") => Host::Cursor,
+                _ => return Err("expected --host <claude|antigravity|cursor>".into()),
             };
             let posture = match posture.as_deref().and_then(|s| s.to_str()) {
                 Some("allow") => Posture::Allow,
@@ -94,11 +130,17 @@ impl Invocation {
     }
 
     fn run(self) -> io::Result<i32> {
+        if let Some(ref hook) = self.hook {
+            let ctx = Ctx::from_env(self.plugin_root.clone(), self.state_dir.clone());
+            if let Some(res) = hook.try_native(&ctx, &self.target, &self.args) {
+                return res;
+            }
+        }
+
         let state_env = paths::state_env(&self.state_dir);
         let Some(node) = node::resolve(&self.plugin_root, &self.state_dir, &state_env) else {
             if let Some(hook) = self.hook {
-                hook.missing_node()?;
-                return Ok(0);
+                return hook.missing_node();
             }
             eprintln!("{NODE_REQUIRED}");
             return Ok(1);
@@ -130,10 +172,10 @@ fn forward(mut command: Command) -> io::Result<i32> {
 fn main() {
     let result = Invocation::parse().and_then(|call| Ok(call.run()?));
     match result {
-        Ok(code) => process::exit(code),
+        Ok(code) => std_process::exit(code),
         Err(error) => {
             eprintln!("swarm: {error}");
-            process::exit(1);
+            std_process::exit(1);
         }
     }
 }
