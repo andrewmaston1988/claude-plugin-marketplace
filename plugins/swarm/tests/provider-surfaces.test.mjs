@@ -1,7 +1,7 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { deepEqual, equal, ok } from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -184,7 +184,7 @@ test("a fourth provider crosses discovery, usage, manifest, scheduler, persisten
       await new Promise((resolve) => server.close(resolve));
     }
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -237,7 +237,7 @@ test("CLI roster hides disabled/denylisted cached providers", async () => {
     await cmdModels([], { cfg: disabledCfg, env, registry, fetchImpl: async () => ({ ok: true }), write: (line) => disabled.push(line) });
     ok(!disabled.some((line) => line.includes(FIXTURE_MODEL)), disabled.join("\n"));
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -270,7 +270,7 @@ test("readProviderUsage walks a claude adapter's reading like any provider's", a
     });
     ok(usages.some((r) => r.provider === "claude" && r.limits.some((l) => l.kind === "probe-marker")), JSON.stringify(usages));
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -332,7 +332,7 @@ test("cursor crosses registry, roster, manifest, runner and parser surfaces", as
     ok(parsed.sessionId, "the parser carries the session id for a re-ask");
     ok(createRunnerParser("cursor"), "the cursor parser is registered by its module");
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -386,6 +386,21 @@ test("antigravity crosses registry, roster, manifest, runner and parser surfaces
     ok(parsed.sessionId, "the parser carries the conversation id for a re-ask");
     ok(createRunnerParser("antigravity"), "the antigravity parser is registered by its module");
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+// A forced roster refresh must not run the operator's real vendor CLIs: `agy models` writes
+// a sqlite WAL, an updater lock and crash logs under the HOME it is given, and those handles
+// outlast the test (EPERM on Windows when the home is removed). isolate-home stubs them out.
+test("a forced roster refresh runs no real vendor CLI under the test home", async () => {
+  const home = mkdtempSync(join(tmpdir(), "swarm-no-vendor-cli-"));
+  const env = { ...process.env, SWARM_HOME: home, HOME: home, USERPROFILE: home };
+  const cfg = { providers: { antigravity: { enabled: true, allowedRoots: [home] }, cursor: { enabled: true, allowedRoots: [home] } }, concurrency: 1 };
+  try {
+    await cmdModels([], { cfg, env, registry: defaultProviderRegistry(), fetchImpl: async () => ({ ok: true }), write: () => {} });
+    deepEqual(readdirSync(home).filter((name) => name.startsWith(".")), [], "a vendor CLI left its dot-directory under the home");
+  } finally {
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

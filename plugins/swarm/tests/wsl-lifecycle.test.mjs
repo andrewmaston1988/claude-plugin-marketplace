@@ -1,6 +1,6 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
-import { deepEqual, equal, match, ok } from "node:assert/strict";
+import { deepEqual, equal, match, ok, rejects } from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -39,6 +39,11 @@ test("unitText runs the absolute node with SWARM_HOME, the login PATH and restar
 test("unitText stops only the service process, so a restart leaves live runs alone", () => {
   const u = unitText({ nodePath: "/n/node", entry: "/p/scripts/swarm.mjs", swarmHome: "/h", distro: "d", loginPath: "/usr/bin" });
   match(u, /^KillMode=process$/m);
+});
+
+test("unitText caps the service's memory at 75% of physical memory", () => {
+  const u = unitText({ nodePath: "/n/node", entry: "/p/scripts/swarm.mjs", swarmHome: "/h", distro: "d", loginPath: "/usr/bin" });
+  match(u, /^MemoryMax=75%$/m);
 });
 
 test("unitText quotes a home with a space, and escapes % in a node path", () => {
@@ -129,6 +134,56 @@ test("the distro shim single-quotes paths with spaces", () => {
     home: "C:\\Users\\First Last\\.swarm",
   });
   match(text, /^SWARM_HOME='\/mnt\/c\/Users\/First Last\/\.swarm' exec '\/home\/ubuntu\/\.nvm\/versions\/node\/v22\.14\.0\/bin\/node' '\/home\/ubuntu\/\.swarm\/plugin\/0\.1\.0\/bin\/swarm\.mjs' "\$@"$/m);
+});
+
+test("install enables linger before it enables and starts the unit", async () => {
+  const home = mkdtempSync(join(tmpdir(), "swarm-lifecycle-"));
+  writeFileSync(join(home, "wsl-token"), "linger-order-token");
+  const scripts = [];
+  await install({
+    cfg: CFG,
+    home,
+    platform: "linux",
+    version: "0.2.0",
+    wsl: fakeDistro(scripts),
+    health: async () => {
+      throw new Error("not running");
+    },
+    clipboard: () => {},
+    log: () => {},
+  });
+  const linger = scripts.findIndex((script) => script.includes("enable-linger"));
+  const enable = scripts.findIndex((script) => script.includes("systemctl --user enable --now swarm-service"));
+  ok(linger !== -1 && enable !== -1, "install must run both linger and enable");
+  ok(linger < enable, `linger ran at ${linger}, enable ran at ${enable}`);
+});
+
+test("install fails naming the linger fix when linger cannot be enabled", async () => {
+  const home = mkdtempSync(join(tmpdir(), "swarm-lifecycle-"));
+  writeFileSync(join(home, "wsl-token"), "linger-fail-token");
+  const scripts = [];
+  const inner = fakeDistro([]);
+  const wsl = (distro, script) => {
+    scripts.push(script);
+    if (script.includes("enable-linger")) return { status: 0, stdout: "linger-needed:ubuntu\n", stderr: "" };
+    return inner(distro, script);
+  };
+  await rejects(
+    install({
+      cfg: CFG,
+      home,
+      platform: "linux",
+      version: "0.2.0",
+      wsl,
+      health: async () => {
+        throw new Error("not running");
+      },
+      clipboard: () => {},
+      log: () => {},
+    }),
+    /sudo loginctl enable-linger ubuntu/,
+  );
+  ok(!scripts.some((script) => script.includes("systemctl --user enable --now")), "the unit must not be enabled when linger failed");
 });
 
 test("install restarts an old idle service onto the new copy", async () => {

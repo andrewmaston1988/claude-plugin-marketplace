@@ -203,6 +203,29 @@ test("an injected listing that names a path outside the tree is refused", () => 
   }
 });
 
+// A routed fs answers null when the distro's `du` fails, exactly as prune-wsl's sizeSync
+// does. The dir is still removed; summing that null as zero would claim a measured 0 B.
+test("an unmeasurable build dir keeps the freed total unknown, never zero", () => {
+  const repo = ignoredRepo();
+  try {
+    const tree = worktree(repo, "t11");
+    write("target/debug/obj.o", bytesOf(2048), tree);
+    write("node_modules/dep/index.js", bytesOf(512), tree);
+    const unknownFs = {
+      existsSync,
+      sizeSync: (p) => (p.endsWith("node_modules") ? null : 1024),
+      rmSync,
+    };
+    const result = reclaimTree(tree, ["target", "node_modules"], { _fs: unknownFs });
+    equal(result.removed.length, 2, "both dirs are reclaimed");
+    equal(result.bytes, null, "one unmeasured dir keeps the whole total unknown, not a measured sum");
+    ok(!existsSync(join(tree, "target")), "the measured dir is still removed");
+    ok(!existsSync(join(tree, "node_modules")), "the unmeasured dir is still removed");
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
 test("an empty name list removes nothing", () => {
   const repo = ignoredRepo();
   try {

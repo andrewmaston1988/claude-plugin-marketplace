@@ -2,7 +2,7 @@
 // Mirrors merge.py: run_git, _with_lock_wait, _precheck_lock_for_rebase,
 // _git_*_with_retry, _detect_default_branch, step_0a_rebase.
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { featureWorktreePath } from "../../../src/worktree-paths.mjs";
@@ -183,25 +183,125 @@ export function detectDefaultBranch(projectDir) {
 
 // ── Step 0a ────────────────────────────────────────────────────────────────────
 
-// The worktree currently checking out `branch`, or null. Asks git rather than deriving a path:
-// a worktree's directory need not match its branch. `-z` keeps paths unquoted. A listing
-// that fails throws with git's stderr — only a successful listing with no match is null.
-export function worktreeFor(projectRoot, branch) {
+// Every registered worktree, from one `worktree list` listing. `-z` keeps
+// paths unquoted. A failed listing throws with git's stderr.
+function listWorktrees(projectRoot) {
   const { stdout } = runGit(["worktree", "list", "--porcelain", "-z"], projectRoot);
-  let worktree = null;
+  const records = [];
+  let record = null;
   for (const field of stdout.split("\0")) {
-    if (field.startsWith("worktree ")) worktree = field.slice("worktree ".length);
-    else if (field === `branch refs/heads/${branch}`) return worktree;
+    if (field.startsWith("worktree ")) {
+      record = { path: field.slice("worktree ".length), detached: false, branch: null };
+      records.push(record);
+    } else if (field === "detached" && record) {
+      record.detached = true;
+    } else if (field.startsWith("branch refs/heads/") && record) {
+      record.branch = field.slice("branch refs/heads/".length);
+    }
+  }
+  return records;
+}
+
+// The worktree currently checking out `branch`, or null. Asks git rather than deriving a path:
+// a worktree's directory need not match its branch. A listing that fails throws with git's
+// stderr — only a successful listing with no match is null.
+export function worktreeFor(projectRoot, branch, _rebaseState = rebaseState) {
+  const records = listWorktrees(projectRoot);
+  for (const { path, branch: checkedOut } of records) {
+    if (checkedOut === branch) return path;
+  }
+  // A paused rebase lists its worktree as `detached` and keeps the branch in
+  // `head-name`; only a detached record can hold one, so probe no other.
+  for (const { path, detached } of records) {
+    if (detached && _rebaseState(path)?.headName === `refs/heads/${branch}`) return path;
   }
   return null;
 }
 
+// Paused rebases with an unreadable `head-name` have unknown branch ownership and
+// must block step 0a before any checkout. `rebase-apply/applying` is `git am`, not a rebase.
+function unownedPausedRebases(projectRoot) {
+  const unowned = [];
+  for (const { path, detached } of listWorktrees(projectRoot)) {
+    if (!detached) continue;
+    const state = rebaseState(path);
+    if (state && !state.isAm && state.headName === null) {
+      unowned.push({ worktree: path, state: state.path });
+    }
+  }
+  return unowned;
+}
+
+// The rebase state in progress in `cwd`, as `{ path, headName, isAm }`, or null.
+// Both backends keep it in one of two admin paths, and a paused replay records
+// the branch in `head-name`. Branch lookup and the step 0a guard share this one
+// probe, so they cannot disagree about whether a rebase is paused.
+function rebaseState(cwd) {
+  for (const state of ["rebase-merge", "rebase-apply"]) {
+    const { code, stdout } = runGit(["rev-parse", "--git-path", state], cwd, { check: false });
+    const dir = stdout.trim();
+    if (code !== 0 || !dir) continue;
+    const path = resolve(cwd, dir);
+    if (!existsSync(path)) continue;
+    let headName = null;
+    try { headName = readFileSync(join(path, "head-name"), "utf8").trim() || null; } catch { /* no head-name to read */ }
+    // git-sh-prompt tells the two rebase-apply users apart the same way: an
+    // `applying` marker means `git am`, `rebasing` (or neither) means a rebase.
+    const isAm = state === "rebase-apply" && existsSync(join(path, "applying"));
+    return { path, headName, isAm };
+  }
+  return null;
+}
+
+// `git rebase` keeps its in-progress state in one of these two admin paths. A
+// refusal to start leaves neither behind, so a state path that exists after a
+// failure means the rebase began and a commit failed to replay. Before a rebase
+// starts, the same path means an operation is already paused.
+function rebaseStatePath(cwd) {
+  return rebaseState(cwd)?.path ?? null;
+}
+
+function rebaseInProgress(cwd) {
+  return rebaseStatePath(cwd) !== null;
+}
+
 export async function step0aRebase(projectRoot, project, branches, targetBranch, { _config } = {}) {
+  const unowned = unownedPausedRebases(projectRoot);
+  if (unowned.length > 0) {
+    const where = unowned.map((o) => `${o.worktree} (${o.state})`).join(", ");
+    const recover = unowned.map((o) =>
+      `\`git -C "${o.worktree}" rebase --quit\` then \`git -C "${o.worktree}" reset --hard\``).join("; ");
+    const requested = branches.join(", ") || "any branch";
+    process.stderr.write(
+      `BLOCKER: a rebase is paused in ${where} without a readable head-name, so step 0a ` +
+      `cannot tell which branch it owns. Refusing to rebase ${requested}: its real ` +
+      `worktree may be detached there. Clear that paused rebase in the worktree that ` +
+      `holds it — ${recover} — then re-run the merge.\n`,
+    );
+    return false;
+  }
+
   for (const branch of branches) {
     const slug = branchSlug(branch, _config);
-    const wt = worktreeFor(projectRoot, branch)
+    const located = worktreeFor(projectRoot, branch);
+    const wt = located
       ?? featureWorktreePath({ project, projectRoot, feature: slug, _config });
     const target = existsSync(wt) ? wt : projectRoot;
+
+    // A rebase paused at an `edit` stop (interactive or `--exec`) leaves a clean
+    // tree, so the checkout below would succeed and its state would survive into
+    // the new rebase. That rebase then refuses to start, and the abort in the
+    // failure path would discard an operation step 0a never began.
+    const existing = rebaseStatePath(target);
+    if (existing) {
+      process.stderr.write(
+        `BLOCKER: a rebase is already in progress in ${target} (${existing}). ` +
+        `Refusing to start another, or to abort one step 0a did not begin. ` +
+        `Resume it with \`git -C "${target}" rebase --continue\` (or \`--skip\`), ` +
+        `or discard it with \`git -C "${target}" rebase --abort\`, then re-run the merge.\n`,
+      );
+      return false;
+    }
 
     process.stdout.write(`[0a] Rebasing ${branch} on ${targetBranch} (in ${target})\n`);
 
@@ -223,9 +323,36 @@ export async function step0aRebase(projectRoot, project, branches, targetBranch,
 
     const result = runGit(["rebase", targetBranch], target, { check: false });
     if (result.code !== 0) {
-      runGit(["rebase", "--abort"], target, { check: false });
+      const gitError = result.stderr.trim() || result.stdout.trim();
+      // A failed rebase is one of two things: it started and a commit failed to
+      // replay (rebase state exists), or it refused to start — a dirty worktree
+      // or a held lock (a pre-existing rebase was rejected before the checkout,
+      // so any state here is this step's own). A refusal is not a replay
+      // conflict, so it must fail the step instead of reaching the merge-tree probe.
+      if (!rebaseInProgress(target)) {
+        process.stderr.write(`BLOCKER: rebase could not start in ${branch}\n`);
+        process.stderr.write(gitError + "\n");
+        return false;
+      }
+      // A branch that merged the target into itself replays commits already on
+      // it and can conflict even when a 3-way squash applies cleanly. Only a
+      // started conflict whose abort succeeds is evidence of that case.
+      const abort = runGit(["rebase", "--abort"], target, { check: false });
+      if (abort.code !== 0) {
+        process.stderr.write(`BLOCKER: rebase conflict in ${branch}, and aborting it failed\n`);
+        process.stderr.write((abort.stderr.trim() || gitError) + "\n");
+        return false;
+      }
+      const probe = runGit(["merge-tree", "--write-tree", targetBranch, branch], target, { check: false });
+      if (probe.code === 0) {
+        process.stderr.write(
+          `[0a] rebase of ${branch} conflicted, but git merge-tree reports a clean 3-way result; ` +
+          `continuing with the 3-way squash\n`,
+        );
+        continue;
+      }
       process.stderr.write(`BLOCKER: rebase conflict in ${branch}\n`);
-      process.stderr.write((result.stderr.trim() || result.stdout.trim()) + "\n");
+      process.stderr.write(gitError + "\n");
       return false;
     }
   }

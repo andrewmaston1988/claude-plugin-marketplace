@@ -106,6 +106,10 @@ describe("agy-hook end-to-end with swarm hooks", () => {
     const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "swarm-agy-hook-"));
     try {
       const env = { ...process.env, SWARM_HOME: tmpHome };
+      // Every leaf-guard hook allows inside a swarm leaf, and SWARM_LEAF is inherited by
+      // whatever runs this suite. These rows are the guards as an operator's own session
+      // meets them, so the leaf marker is cleared rather than inherited.
+      delete env.SWARM_LEAF;
       const conv = "agy-test-conv";
 
       const piped = runBridge("./hooks/output-guard.mjs", {

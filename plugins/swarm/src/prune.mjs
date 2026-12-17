@@ -6,6 +6,7 @@ import { listTreeRecords, treeRecordPath, treeRootFor } from "./worktree.mjs";
 import { isUnderRoot, normalizeForCompare } from "./roots.mjs";
 import { canonicalPath, discoveredLanes, isWorktreeRoot, repoFromRecords, runScratchDir, treeCfg, worktreeList } from "./prune-discover.mjs";
 import { runLiveness } from "./runlog.mjs";
+import { dirSize, wslDeps } from "./prune-wsl.mjs";
 
 // runLiveness reads "no run.log, no summary, no heartbeat" as a live run with nothing written
 // yet — for prune that is a typo'd path, not something to refuse as live.
@@ -23,32 +24,9 @@ export {
   repoFromRecords, runScratchDir, treeCfg, treeFacts, worktreeLink, worktreeList,
 } from "./prune-discover.mjs";
 
-// Every byte under `path`, walked with the injected `fs` — real `node:fs` in
-// production, a scripted stand-in in tests. Missing/unreadable entries count as
-// 0 rather than throwing: a row must still print even if part of the tree is
-// already gone.
-export function dirSize(fs, path) {
-  let entries;
-  try {
-    entries = fs.readdirSync(path, { withFileTypes: true });
-  } catch {
-    return 0;
-  }
-  let total = 0;
-  for (const entry of entries) {
-    const full = join(path, entry.name);
-    if (entry.isDirectory()) {
-      total += dirSize(fs, full);
-    } else {
-      try {
-        total += fs.statSync(full).size;
-      } catch {
-        // gone between readdir and stat — not this function's problem
-      }
-    }
-  }
-  return total;
-}
+// Byte measurement moved to prune-wsl.mjs with the routed filesystem it answers:
+// re-exported so every existing import of `dirSize` keeps working.
+export { dirSize } from "./prune-wsl.mjs";
 
 // A worktree's own `.git` file names its repo's common dir — no need for the
 // run record to carry `repo` at all, so long as at least one kept tree is
@@ -86,11 +64,11 @@ export function reposOfTrees(fs, dir, spawnSync, { cfg } = {}) {
   return out;
 }
 
-// A git runner behind an injected spawnSync — the closure production code and
-// tests both build over the raw module. `input` feeds a path list on stdin.
+// `input` feeds a path list on stdin. WSL sets the repo directory via `git -C`.
 export function makeGit(spawnSync) {
   return (args, cwd, { input } = {}) => {
-    const r = spawnSync("git", args, { cwd, encoding: "utf8", windowsHide: true, timeout: 60000, input });
+    const [command, ...argv] = args[0] === "wsl.exe" ? args : ["git", ...args];
+    const r = spawnSync(command, argv, { cwd: command === "git" ? cwd : undefined, encoding: "utf8", windowsHide: true, timeout: 60000, input });
     return { status: r.status, stdout: (r.stdout || "").trim(), stderr: (r.stderr || "").trim() };
   };
 }
@@ -164,14 +142,14 @@ export function checkoutBase(git, path, repos, prefix) {
 // feature branch that has since landed: content checks cannot see that, the recorded proof
 // can. Consulted only where the content checks already said unlanded, so a clean row costs
 // no extra git call.
-export function plan(run, git, fs, { cfg, extraBases, measureBytes, stopAtBlocker, deadline, taken } = {}) {
+export function plan(run, git, fs, { cfg, extraBases, measureBytes, stopAtBlocker, deadline, taken, measureWsl = true } = {}) {
   if (!Array.isArray(extraBases)) throw new TypeError("plan requires an extraBases array");
   if (typeof measureBytes !== "boolean") throw new TypeError("plan requires measureBytes");
   if (typeof stopAtBlocker !== "boolean") throw new TypeError("plan requires stopAtBlocker");
   if (typeof deadline !== "number") throw new TypeError("plan requires a deadline");
   if (!(taken instanceof Map) && taken !== null) throw new TypeError("plan requires a taken map or null");
   if (run.live) return { live: true };
-
+  if (measureWsl && run.resultsDir) ({ git, fs } = wslDeps(run.resultsDir, git, fs, cfg));
   const prefix = cfg?.worktreeBranchPrefix || "swarm/";
   const rows = [];
   const seen = new Set();
@@ -482,18 +460,36 @@ export function workCounts(row) {
 }
 
 export function formatPrune(rows, { dryRun = false } = {}) {
+  // A worktree whose bytes could not be measured says so; printing 0.00 GB for a populated
+  // distro worktree is a claim the report cannot make. A ref holds no tree at all, so a
+  // path-less row is a genuine zero even when the caller asked for no measurement.
+  const size = (r) => (typeof r.bytes === "number" || r.path == null ? `${gb(r.bytes ?? 0)} GB` : "size unavailable");
   const lines = rows.map((r) => {
-    let line = `  ${r.path ?? "(no tree)"}  ${gb(r.bytes ?? 0)} GB  ${r.branch ?? "(detached)"}`;
+    let line = `  ${r.path ?? "(no tree)"}  ${size(r)}  ${r.branch ?? "(detached)"}`;
     for (const cell of workCounts(r)) line += `  ${cell}`;
     return line;
   });
-  const total = rows.reduce((s, r) => s + (r.bytes ?? 0), 0);
-  const trees = rows.filter((r) => r.path != null).length;
+  // Availability is evidence from worktree rows only: a branch-only row carries no tree,
+  // so it is neither a measurement nor a failure to measure. Counting its 0.00 GB as
+  // measurement would report an unmeasured worktree total as a measured zero.
+  const treeRows = rows.filter((r) => r.path != null);
+  const measuredTrees = treeRows.filter((r) => typeof r.bytes === "number");
+  const total = measuredTrees.reduce((s, r) => s + r.bytes, 0);
+  const unmeasured = treeRows.length - measuredTrees.length;
+  const trees = treeRows.length;
   const branches = rows.length - trees;
   // A path-less row frees no bytes, so counting it as a worktree would misreport both.
   const treeWord = `${trees} worktree${trees === 1 ? "" : "s"}`;
   const what = branches ? `${treeWord} and ${branches} branch${branches === 1 ? "" : "es"}` : treeWord;
   const verb = dryRun ? "would free" : "freed";
-  lines.push(`${verb} ${gb(total)} GB across ${what}`);
+  // Summing only the measured rows is a total of measured bytes, never of everything. With
+  // tree rows but no measurement the total is unavailable; with none at all there was
+  // nothing to size, and the refs' own 0.00 GB is the true total.
+  const amount = !trees
+    ? `${gb(0)} GB`
+    : measuredTrees.length
+      ? `${gb(total)} GB${unmeasured ? " measured" : ""}`
+      : "size unavailable";
+  lines.push(`${verb} ${amount} across ${what}${unmeasured ? ` (${unmeasured} unmeasured)` : ""}`);
   return lines.join("\n");
 }

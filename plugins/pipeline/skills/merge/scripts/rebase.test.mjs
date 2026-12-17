@@ -4,7 +4,7 @@
 // "already used by worktree" (exit 3).
 import "../../../tests/helpers/isolate-home.mjs";
 import { test } from "node:test";
-import { equal, ok, rejects, throws } from "node:assert/strict";
+import { deepEqual, equal, ok, rejects, throws } from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -59,6 +59,27 @@ test("worktreeFor reads a path git would quote, unquoted", (t) => {
   const { projectDir, wt } = makeRepoWithInteractiveWorktree(t, "naïve x");
 
   equal(slashes(worktreeFor(projectDir, "interactive/x")), slashes(wt));
+});
+
+// A paused rebase detaches HEAD, so only a porcelain `detached` record can hold
+// one. A branch lookup miss must not probe every registered worktree — including
+// worktrees attached to unrelated branches, which the listing already settled.
+test("worktreeFor probes only detached worktrees for paused rebase state", (t) => {
+  const { tmp, projectDir } = makeRepoWithInteractiveWorktree(t);
+  runGit(["worktree", "add", "-q", "-b", "other", join(tmp, "linked", "other"), "master"], projectDir);
+  const detached = join(tmp, "linked", "detached");
+  runGit(["worktree", "add", "-q", "--detach", detached, "master"], projectDir);
+
+  const probed = [];
+  const found = worktreeFor(projectDir, "interactive/missing", (path) => {
+    probed.push(slashes(path));
+    return slashes(path) === slashes(detached)
+      ? { path, headName: "refs/heads/interactive/missing" }
+      : null;
+  });
+
+  equal(slashes(found), slashes(detached), "the detached record's paused branch must be found");
+  deepEqual(probed, [slashes(detached)], "an attached worktree holds no paused rebase to probe");
 });
 
 // A linked worktree's `.git` is a FILE, so `<worktree>/.git/index.lock` can
