@@ -1,7 +1,7 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { deepEqual, equal, ok } from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -390,14 +390,18 @@ test("antigravity crosses registry, roster, manifest, runner and parser surfaces
   }
 });
 
-// Windows throws EPERM when a child still holds a handle under the temp home,
-// so each cleanup retries, as serve-scheme.test.mjs already does.
-test("every temp-home cleanup retries rmSync for Windows handle release", () => {
-  const source = readFileSync(new URL(import.meta.url), "utf8");
-  const cleanups = [...source.matchAll(/rmSync\(home,\s*\{([^}]*)\}\)/g)].map((match) => match[1]);
-  ok(cleanups.length >= 5, `expected the five temp-home cleanups, found ${cleanups.length}`);
-  for (const args of cleanups) {
-    ok(/maxRetries:\s*5\b/.test(args), `cleanup lacks maxRetries: 5 (args:${args})`);
-    ok(/retryDelay:\s*100\b/.test(args), `cleanup lacks retryDelay: 100 (args:${args})`);
+// A forced roster refresh must not run the operator's real vendor CLIs: `agy models` writes
+// a sqlite WAL, an updater lock and crash logs under the HOME it is given, and those handles
+// outlast the test (EPERM on Windows when the home is removed). isolate-home stubs them out.
+test("a forced roster refresh runs no real vendor CLI under the test home", async () => {
+  const home = mkdtempSync(join(tmpdir(), "swarm-no-vendor-cli-"));
+  const env = { ...process.env, SWARM_HOME: home, HOME: home, USERPROFILE: home };
+  const cfg = { providers: { antigravity: { enabled: true, allowedRoots: [home] }, cursor: { enabled: true, allowedRoots: [home] } }, concurrency: 1 };
+  try {
+    await cmdModels([], { cfg, env, registry: defaultProviderRegistry(), fetchImpl: async () => ({ ok: true }), write: () => {} });
+    deepEqual(readdirSync(home).filter((name) => name.startsWith(".")), [], "a vendor CLI left its dot-directory under the home");
+    rmSync(home, { recursive: true, force: true });
+  } finally {
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
