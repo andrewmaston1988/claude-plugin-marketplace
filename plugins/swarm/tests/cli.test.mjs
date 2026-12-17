@@ -8,7 +8,7 @@ import { createServer } from "node:http";
 import { runCli, runCliAsync, runCliInProcess, runValidated, CLI } from "./helpers/cli.mjs";
 import { gateConfig, gateHome, gitOut, tmp } from "./helpers/cli-fixture.mjs";
 import { initPruneRepo, pruneFixture, addDetachedTree, dropSnapPrune } from "./helpers/prune-fixture.mjs";
-import { decide as hookDecide } from "../hooks/ultraswarm.mjs";
+import { decide as hookDecide } from "../src/standing.mjs";
 import { prepareIsolation, treeDirFor, WORKTREE_ADD_TIMEOUT_MS } from "../src/worktree.mjs";
 import { readRosterEnvelope, writeRosterEntry } from "../src/roster.mjs";
 import { withoutLeafNotices } from "../src/leaf-notices.mjs";

@@ -14,6 +14,7 @@ pub mod output;
 pub mod output_guard;
 pub mod prune_nudge;
 pub mod skill_ack;
+pub mod ultraswarm;
 pub mod workflow_nudge;
 
 use serde_json::{Value, json};

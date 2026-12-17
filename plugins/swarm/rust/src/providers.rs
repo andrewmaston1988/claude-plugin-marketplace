@@ -144,21 +144,24 @@ pub fn provider_ids(config: &Value) -> Vec<String> {
 pub fn enabled_provider_ids(config: &Value) -> Vec<String> {
     let mut ids = Vec::new();
     let mut seen = HashSet::new();
-    for default_id in ["claude", "ollama", "codex"] {
+    for default_id in ["claude", "ollama", "codex", "cursor", "antigravity"] {
         seen.insert(default_id.to_string());
         let p = provider_config(config, default_id);
-        let default_on = default_id != "codex";
-        let on = p.get("enabled").and_then(Value::as_bool).unwrap_or(default_on);
+        let default_on = matches!(default_id, "claude" | "ollama");
+        let on = p
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(default_on);
         if on {
             ids.push(default_id.to_string());
         }
     }
     if let Some(map) = config.get("providers").and_then(Value::as_object) {
         for (k, v) in map {
-            if seen.insert(k.clone()) {
-                if v.get("enabled").and_then(Value::as_bool).unwrap_or(true) {
-                    ids.push(k.clone());
-                }
+            if seen.insert(k.clone())
+                && v.get("enabled").and_then(Value::as_bool).unwrap_or(true)
+            {
+                ids.push(k.clone());
             }
         }
     }

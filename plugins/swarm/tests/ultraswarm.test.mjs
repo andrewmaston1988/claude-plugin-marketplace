@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { equal, ok, match, rejects } from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { decide, modeFor, standingBlock, KEYWORD_LINE, MODE_ARMED, MODE_UNARMED } from "../hooks/ultraswarm.mjs";
+import { decide, modeFor, standingBlock, KEYWORD_LINE, MODE_ARMED, MODE_UNARMED } from "../src/standing.mjs";
 import { normalizeOllama, normalizeClaude } from "../src/usage.mjs";
 
 const E = ["claude", "ollama"];
@@ -130,9 +130,12 @@ test("decide: R8b — a configured install's block carries no setup sentence", a
 });
 
 test("the hook never probes and reads no models cache — the block carries no model list", () => {
-  const src = readFileSync(fileURLToPath(new URL("../hooks/ultraswarm.mjs", import.meta.url)), "utf8");
+  const src = readFileSync(fileURLToPath(new URL("../src/standing.mjs", import.meta.url)), "utf8");
   ok(!src.includes("probeTopModels") && !src.includes("/api/generate"));
   ok(!src.includes("models-cache"), "no models-cache read");
+  const rustSrc = readFileSync(fileURLToPath(new URL("../rust/src/hook/ultraswarm.rs", import.meta.url)), "utf8");
+  ok(!rustSrc.includes("probeTopModels") && !rustSrc.includes("/api/generate"));
+  ok(!rustSrc.includes("models-cache"), "no models-cache read in Rust");
 });
 
 const ALWAYS = { swarm: { always: true }, provider: { allowedRoots: ["C:/code"] } };

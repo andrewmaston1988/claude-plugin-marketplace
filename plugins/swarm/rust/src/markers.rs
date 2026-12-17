@@ -33,9 +33,147 @@ pub fn session_dir(home: &Path, id: &str) -> PathBuf {
 }
 
 pub fn session_lock_path(home: &Path, id: &str) -> PathBuf {
+    session_lock_path_encoded(home, &session_dir_name(id))
+}
+
+fn session_lock_path_encoded(home: &Path, encoded: &str) -> PathBuf {
     home.join(".sessions")
         .join(".locks")
-        .join(format!("{}.lock", session_dir_name(id)))
+        .join(format!("{encoded}.lock"))
+}
+
+const SESSION_DIR_TTL_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+const PORT_TOUCHED_TTL_MS: i64 = 14 * 24 * 60 * 60 * 1000;
+const LEAF_SWEEP_INTERVAL_MS: i64 = 60 * 60 * 1000;
+const ABANDONED_LOCK_TTL_MS: i64 = 60 * 1000;
+
+fn is_encoded_session_name(name: &str) -> bool {
+    name.len() == 33
+        && name.starts_with('s')
+        && name.as_bytes()[1..]
+            .iter()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn try_lock_encoded<F>(home: &Path, encoded: &str, f: F)
+where
+    F: FnOnce(),
+{
+    let lock_path = session_lock_path_encoded(home, encoded);
+    if let Some(parent) = lock_path.parent() {
+        if fs::create_dir_all(parent).is_err() {
+            return;
+        }
+    }
+    let line = format!("{} {} rust\n", now_ms(), process::id());
+    let Ok(mut file) = OpenOptions::new().write(true).create_new(true).open(&lock_path) else {
+        return;
+    };
+    let _ = file.write_all(line.as_bytes());
+    drop(file);
+    f();
+    if fs::read_to_string(&lock_path).ok().as_deref() == Some(line.as_str()) {
+        let _ = fs::remove_file(&lock_path);
+    }
+}
+
+fn collect_regular_files(dir: &Path, out: &mut Vec<(PathBuf, String, i64)>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let Ok(st) = fs::symlink_metadata(&p) else {
+            continue;
+        };
+        if st.file_type().is_symlink() {
+            continue;
+        }
+        if st.is_dir() {
+            collect_regular_files(&p, out);
+        } else if st.is_file() {
+            let mtime = fsx::mtime_ms(&p).unwrap_or(0);
+            let name = entry.file_name().to_string_lossy().into_owned();
+            out.push((p, name, mtime));
+        }
+    }
+}
+
+fn sweep_session_dir(dir: &Path, dir_mtime: i64, now: i64) {
+    let mut files = Vec::new();
+    collect_regular_files(dir, &mut files);
+    let newest = files.iter().map(|f| f.2).fold(dir_mtime, i64::max);
+    let ttl_for = |name: &str| {
+        if name == "port-touched" {
+            PORT_TOUCHED_TTL_MS
+        } else {
+            SESSION_DIR_TTL_MS
+        }
+    };
+    let all_past = files.iter().all(|f| now - f.2 >= ttl_for(&f.1));
+    if newest <= now - SESSION_DIR_TTL_MS && all_past {
+        let _ = fs::remove_dir_all(dir);
+        return;
+    }
+    for (p, name, mtime) in files {
+        if now - mtime >= ttl_for(&name) {
+            let _ = fs::remove_file(p);
+        }
+    }
+}
+
+pub fn sweep_on_start(home: &Path, correlated: bool, now: i64) {
+    let sessions_root = home.join(".sessions");
+    if correlated {
+        let stamp = sessions_root.join(".sweep");
+        if fsx::mtime_ms(&stamp).is_some_and(|m| now - m < LEAF_SWEEP_INTERVAL_MS) {
+            return;
+        }
+        let _ = fsx::write_text(&stamp, "");
+    }
+    if let Ok(locks) = fs::read_dir(sessions_root.join(".locks")) {
+        for entry in locks.flatten() {
+            let p = entry.path();
+            if fsx::mtime_ms(&p).is_some_and(|m| now - m >= ABANDONED_LOCK_TTL_MS) {
+                let _ = fs::remove_file(p);
+            }
+        }
+    }
+    if let Ok(root_entries) = fs::read_dir(home) {
+        for entry in root_entries.flatten() {
+            let name = entry.file_name();
+            if name.to_string_lossy().starts_with(".port-touched-") {
+                let p = entry.path();
+                if fsx::mtime_ms(&p).is_some_and(|m| now - m >= PORT_TOUCHED_TTL_MS) {
+                    let _ = fs::remove_file(p);
+                }
+            }
+        }
+    }
+    let Ok(entries) = fs::read_dir(&sessions_root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !is_encoded_session_name(&name) {
+            continue;
+        }
+        let dir = entry.path();
+        let Ok(st) = fs::symlink_metadata(&dir) else {
+            continue;
+        };
+        if !st.is_dir() || st.file_type().is_symlink() {
+            continue;
+        }
+        try_lock_encoded(home, &name, || {
+            if let Ok(locked) = fs::symlink_metadata(&dir) {
+                if locked.is_dir() && !locked.file_type().is_symlink() {
+                    let mtime = fsx::mtime_ms(&dir).unwrap_or(0);
+                    sweep_session_dir(&dir, mtime, now);
+                }
+            }
+        });
+    }
 }
 
 /// Acquire the per-session lock under `.sessions/.locks/<encoded>.lock`, run `f`, and release.

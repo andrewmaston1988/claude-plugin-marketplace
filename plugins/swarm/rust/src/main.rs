@@ -35,6 +35,8 @@ mod sha256;
 #[allow(dead_code)]
 mod tree_records;
 #[allow(dead_code)]
+mod usage;
+#[allow(dead_code)]
 mod wsl_record;
 
 use std::env;
