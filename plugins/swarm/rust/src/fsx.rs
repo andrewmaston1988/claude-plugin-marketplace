@@ -66,3 +66,50 @@ pub fn unique_temp(path: &Path) -> PathBuf {
     name.push(format!(".{}.{seq}.tmp", process::id()));
     PathBuf::from(name)
 }
+
+#[cfg(unix)]
+fn set_executable(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+}
+
+#[cfg(not(unix))]
+fn set_executable(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+/// Replace an executable at `dest` with `src` without triggering ETXTBSY on
+/// Unix or a sharing violation on Windows when `dest` is currently running.
+pub fn copy_binary_atomic(src: &Path, dest: &Path) -> io::Result<()> {
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut old_name = dest.as_os_str().to_os_string();
+    old_name.push(".old");
+    let old_path = PathBuf::from(old_name);
+    let _ = fs::remove_file(&old_path);
+
+    let tmp = unique_temp(dest);
+    if let Err(err) = fs::copy(src, &tmp).and_then(|_| set_executable(&tmp)) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
+    if fs::rename(&tmp, dest).is_ok() {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    {
+        if dest.exists() {
+            let _ = fs::remove_file(&old_path);
+            if fs::rename(dest, &old_path).is_ok() {
+                if fs::rename(&tmp, dest).is_ok() {
+                    return Ok(());
+                }
+                let _ = fs::rename(&old_path, dest);
+            }
+        }
+    }
+    let err = fs::rename(&tmp, dest).unwrap_err();
+    let _ = fs::remove_file(&tmp);
+    Err(err)
+}

@@ -1,6 +1,7 @@
 pub mod install;
 pub mod list;
 pub mod resolve;
+pub mod statusline;
 pub mod usage;
 
 use std::ffi::OsString;
@@ -15,6 +16,7 @@ use crate::ui;
 enum Route {
     NativeList,
     NativeInstall,
+    NativeStatusline,
     Forward,
 }
 
@@ -22,6 +24,7 @@ fn route_for(cmd: &str) -> Option<Route> {
     match cmd {
         "list" => Some(Route::NativeList),
         "install" => Some(Route::NativeInstall),
+        "statusline" => Some(Route::NativeStatusline),
         "models"
         | "validate"
         | "run"
@@ -46,8 +49,7 @@ fn route_for(cmd: &str) -> Option<Route> {
         | "refresh-prices"
         | "serve"
         | "service"
-        | "config"
-        | "statusline" => Some(Route::Forward),
+        | "config" => Some(Route::Forward),
         _ => None,
     }
 }
@@ -168,6 +170,7 @@ pub fn run(argv: Vec<OsString>, plugin_root: PathBuf, state_dir: PathBuf) -> i32
     let result = match route {
         Route::NativeList => list::run(&state_dir),
         Route::NativeInstall => install::run(),
+        Route::NativeStatusline => statusline::run(&argv, &state_dir),
         Route::Forward => forward(&plugin_root, &state_dir, &argv),
     };
     match result {

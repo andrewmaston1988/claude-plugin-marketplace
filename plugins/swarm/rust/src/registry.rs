@@ -50,7 +50,8 @@ pub fn registry_dirs(cwd: &Path, state_dir: &Path) -> [(&'static str, PathBuf); 
 }
 
 fn strip_json_suffix(name: &str) -> Option<&str> {
-    if name.len() >= 5 && name[name.len() - 5..].eq_ignore_ascii_case(".json") {
+    let bytes = name.as_bytes();
+    if bytes.len() >= 5 && bytes[bytes.len() - 5..].eq_ignore_ascii_case(b".json") {
         Some(&name[..name.len() - 5])
     } else {
         None
@@ -76,11 +77,22 @@ pub fn saved_names(cwd: &Path, state_dir: &Path) -> Vec<(&'static str, String, P
     names
 }
 
+fn strip_markdown_fence(text: &str) -> &str {
+    let trimmed = text.trim();
+    if let Some(rest) = trimmed.strip_prefix("```") {
+        let rest = rest.strip_prefix("json").unwrap_or(rest);
+        if let Some(inner) = rest.strip_suffix("```") {
+            return inner.trim();
+        }
+    }
+    text
+}
+
 fn peek_goal(path: &Path) -> String {
     let Ok(text) = fs::read_to_string(path) else {
         return "(unreadable)".to_string();
     };
-    let Ok(val) = serde_json::from_str::<Value>(&text) else {
+    let Ok(val) = serde_json::from_str::<Value>(strip_markdown_fence(&text)) else {
         return "(unreadable)".to_string();
     };
     if !val.is_object() {
@@ -190,5 +202,12 @@ mod tests {
         // U+E000 (BMP, UTF-16 0xE000) sorts AFTER U+1F600 (surrogate 0xD83D 0xDE00) in JS,
         // whereas UTF-8 byte order puts U+E000 (0xEE) BEFORE U+1F600 (0xF0).
         assert_eq!(cmp_utf16("\u{1F600}", "\u{E000}"), Ordering::Less);
+    }
+
+    #[test]
+    fn strip_suffix_handles_multibyte_and_fence_strips_json() {
+        assert_eq!(strip_json_suffix("café.txt"), None);
+        assert_eq!(strip_json_suffix("café.JSON"), Some("café"));
+        assert_eq!(strip_markdown_fence("```json\n{\"goal\":\"ok\"}\n```"), "{\"goal\":\"ok\"}");
     }
 }

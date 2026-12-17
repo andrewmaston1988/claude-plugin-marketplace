@@ -267,6 +267,18 @@ async function dispatch(argv) {
       case "service":
         return await cmdService(rest);
       case "statusline": {
+        if (rest[0] === "render") {
+          let line = "";
+          try {
+            const { render } = await import("../statusline/swarm-statusline.mjs");
+            const stateDir = getFlag("state-dir", rest.slice(1)) || swarmHome();
+            const nowRaw = process.env.SWARM_STATUSLINE_NOW_MS;
+            const now = nowRaw && /^\d+$/.test(nowRaw) ? Number(nowRaw) : Date.now();
+            line = render({ home: stateDir, now });
+          } catch { /* statusline must never error */ }
+          out(line);
+          return 0;
+        }
         if (rest[0] !== "install") { err(USAGE); return 1; }
         const { copyFileSync, mkdirSync } = await import("node:fs");
         const home = swarmHome();
