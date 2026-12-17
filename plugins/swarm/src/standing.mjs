@@ -1,5 +1,4 @@
-// Operator-locked standing-mode block and decision logic. Kept in `src/` so the CLI
-// and standing tests keep one source after `hooks/ultraswarm.mjs` is retired in Stage 1d.
+// Operator-locked standing-mode block and decision logic, shared by the CLI and standing tests.
 import { notableLines } from "./usage.mjs";
 import { allowedRootsFor, providerConfig } from "./providers.mjs";
 import { isUnderRoot } from "./roots.mjs";
@@ -8,15 +7,10 @@ import { isUnderRoot } from "./roots.mjs";
 export const MODE_ARMED = "[swarm leaves launchable here]";
 export const MODE_UNARMED = "[cwd outside every allowedRoots — no swarm leaves]";
 
-// The block is OPERATOR-LOCKED (2026-09-26) in scout's shape — identity line, a nested
-// non-negotiable trigger, The Rule, and a Red Flags table of rationalisations. Do not
-// reflow, reword or "improve" a line of it: tests/ultraswarm.test.mjs transcribes the
-// locked text verbatim, so any edit outside an operator decision fails there first.
+// Operator-locked wording — tests/ultraswarm.test.mjs pins the block verbatim.
 const IDENTITY = "You have swarm. The operator has decided in advance: swarm is PRE-AUTHORISED.";
 
-// The one line of the locked block that names providers: it lists what is enabled, never a
-// vendor that is switched off (operator, 2026-09-29: "It should list what is enabled, or setup pending.").
-// The locked Claude criterion stays whenever Claude is enabled; only a Claude-off install loses the name.
+// Lists enabled providers (or "setup pending"); keeps Claude wording only when Claude is enabled.
 function agentRow(enabled) {
   const tier = enabled.length ? enabled.join(", ") : "setup pending";
   const where = enabled.includes("claude") ? "must be on Claude" : "must stay on this host";
@@ -63,21 +57,14 @@ export function standingBlock(mode, enabled) {
   return blockLines(mode, IDENTITY, enabled).join("\n");
 }
 
-// A fresh install has no config file at all, so nothing here can be pre-authorised yet: the
-// same block carries the setup route where the standing claim would sit, and every other
-// line stays — the operator, 2026-09-26: "It shouldnt swap anything; it should show the
-// message when swarm is not yet configured."
+// Unconfigured installs replace only the identity line with the setup route; the rest stays intact.
 const SETUP_IDENTITY = "You have the swarm plugin but it is not configured, the operator has installed it and expects it to work. The first thing that you must do is run /swarm:swarm setup";
 
 function setupBlock(mode) {
   return blockLines(mode, SETUP_IDENTITY, []).join("\n");
 }
 
-// Every id that could own roots: the canonical blocks the operator wrote, plus the two ids
-// that are configurable without one (ollama via `provider`, codex via `codex` or a bare
-// file), and claude. A config setting ONLY the top-level key has no `providers` object at
-// all, so the id floor is what keeps inherited roots visible; enumerating `providers` alone
-// would call that config unarmed while the gate calls it armed.
+// Include built-in provider ids so top-level allowedRoots inheritance stays visible without a `providers` map.
 function providerIds(config) {
   return [...new Set([...Object.keys(config?.providers || {}), "ollama", "codex", "claude"])];
 }

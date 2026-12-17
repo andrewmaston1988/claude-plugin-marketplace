@@ -30,12 +30,36 @@ pub struct PlanRow {
     pub path: Option<String>,
     pub branch: Option<String>,
     pub repo: Option<String>,
+    pub bytes: Option<u64>,
     /// `None` means Infinity / unmeasurable.
     pub unlanded: Option<usize>,
     /// `None` means Infinity / unmeasurable.
     pub dirty: Option<usize>,
     pub unlinked: bool,
     pub entries: Option<usize>,
+}
+
+/// Recursive byte size of a directory tree; missing or unreadable entries count as 0.
+pub fn dir_size(path: &Path) -> u64 {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return 0;
+    };
+    if meta.file_type().is_symlink() {
+        return 0;
+    }
+    if meta.is_file() {
+        return meta.len();
+    }
+    if !meta.is_dir() {
+        return 0;
+    }
+    let Ok(entries) = fs::read_dir(path) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|e| dir_size(&e.path()))
+        .sum()
 }
 
 pub struct PlanResult {
@@ -180,6 +204,7 @@ fn measure_row(
     path: Option<String>,
     branch: Option<String>,
     repo: Option<String>,
+    bytes: Option<u64>,
     missing: bool,
     head: Option<&str>,
     unlinked: bool,
@@ -193,6 +218,7 @@ fn measure_row(
                 path,
                 branch,
                 repo,
+                bytes,
                 unlanded: None,
                 dirty: None,
                 unlinked: true,
@@ -212,6 +238,7 @@ fn measure_row(
             path,
             branch,
             repo,
+            bytes,
             unlanded,
             dirty: Some(0),
             unlinked: true,
@@ -223,6 +250,7 @@ fn measure_row(
             path,
             branch,
             repo,
+            bytes,
             unlanded: None,
             dirty: None,
             unlinked: false,
@@ -235,6 +263,7 @@ fn measure_row(
             path,
             branch,
             repo,
+            bytes,
             unlanded: None,
             dirty: None,
             unlinked: false,
@@ -250,6 +279,7 @@ fn measure_row(
             path,
             branch,
             repo,
+            bytes,
             unlanded,
             dirty: Some(0),
             unlinked: false,
@@ -275,6 +305,7 @@ fn measure_row(
         path,
         branch,
         repo,
+        bytes,
         unlanded,
         dirty,
         unlinked: false,
@@ -300,6 +331,7 @@ pub fn plan(
     home: &Path,
     extra_legacy_env: Option<&str>,
     extra_bases: &[String],
+    measure_bytes: bool,
     stop_at_blocker: bool,
     deadline: Instant,
     taken: &HashMap<String, TakenRecord>,
@@ -334,10 +366,21 @@ pub fn plan(
             if !seen_paths.insert(normalize_for_compare(&p)) {
                 continue;
             }
+            let held_back = found.unlinked && found.entries.is_none_or(|n| n > 0);
+            let bytes = if measure_bytes {
+                Some(if found.missing || held_back {
+                    0
+                } else {
+                    dir_size(Path::new(&p))
+                })
+            } else {
+                None
+            };
             measure_row(
                 Some(p),
                 found.branch,
                 found.repo,
+                bytes,
                 found.missing,
                 found.head.as_deref(),
                 found.unlinked,
@@ -357,6 +400,7 @@ pub fn plan(
                 path: None,
                 branch: Some(b),
                 repo: Some(r),
+                bytes: measure_bytes.then_some(0),
                 unlanded,
                 dirty: Some(0),
                 unlinked: false,
@@ -392,4 +436,21 @@ pub fn plan(
     }
 
     PlanResult { rows, stopped }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dir_size_sums_nested_files_and_returns_zero_when_missing() {
+        let dir = std::env::temp_dir().join(format!("swarm-dirsize-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(dir_size(&dir), 0);
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::write(dir.join("a.bin"), [0u8; 10]).unwrap();
+        fs::write(dir.join("sub").join("b.bin"), [0u8; 25]).unwrap();
+        assert_eq!(dir_size(&dir), 35);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
