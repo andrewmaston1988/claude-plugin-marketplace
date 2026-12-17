@@ -1,7 +1,6 @@
-use chrono::DateTime;
 use serde_json::Value;
 
-use crate::usage::cache::ms_to_iso;
+use crate::markers::{ms_to_iso, parse_iso_ms};
 
 #[derive(Debug, Clone)]
 pub struct UsageLimit {
@@ -252,12 +251,6 @@ pub fn normalize_codex(reading: &Value) -> UsageSnapshot {
     }
 }
 
-fn parse_rfc3339_ms(iso: &str) -> Option<i64> {
-    DateTime::parse_from_rfc3339(iso)
-        .ok()
-        .map(|dt| dt.timestamp_millis())
-}
-
 pub fn antigravity_exhausted(buckets: &[Value], now: i64) -> bool {
     for b in buckets {
         let kind = b.get("kind").and_then(Value::as_str);
@@ -267,7 +260,7 @@ pub fn antigravity_exhausted(buckets: &[Value], now: i64) -> bool {
         if let Some(reset_ms) = b
             .get("resetsAt")
             .and_then(Value::as_str)
-            .and_then(parse_rfc3339_ms)
+            .and_then(parse_iso_ms)
         {
             if reset_ms <= now {
                 continue;
@@ -310,7 +303,7 @@ pub fn normalize_antigravity(reading: &Value, now: i64) -> UsageSnapshot {
         let resets_at = b
             .get("resetsAt")
             .and_then(Value::as_str)
-            .and_then(parse_rfc3339_ms)
+            .and_then(parse_iso_ms)
             .filter(|&ms| ms > 0)
             .map(ms_to_iso);
         let scope = opt_str(b, "scope").unwrap_or_else(|| "gemini".to_string());

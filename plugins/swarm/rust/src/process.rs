@@ -13,13 +13,29 @@ pub struct ShellOutput {
     pub error: Option<String>,
 }
 
+impl ShellOutput {
+    pub fn stdout_lines(&self) -> impl Iterator<Item = &str> {
+        self.stdout.lines().map(str::trim).filter(|s| !s.is_empty())
+    }
+}
+
 pub fn run(program: &str, args: &[&str], cwd: Option<&Path>, timeout: Option<Duration>) -> ShellOutput {
+    run_with_input(program, args, cwd, None, timeout)
+}
+
+pub fn run_with_input(
+    program: &str,
+    args: &[&str],
+    cwd: Option<&Path>,
+    input: Option<&str>,
+    timeout: Option<Duration>,
+) -> ShellOutput {
     let mut cmd = Command::new(program);
     cmd.args(args);
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }
-    exec_captured(cmd, None, timeout)
+    exec_captured(cmd, input, timeout)
 }
 
 pub fn run_shell(command: &str, input: &str, cwd: &Path, timeout: Duration) -> ShellOutput {

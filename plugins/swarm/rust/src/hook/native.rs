@@ -5,7 +5,7 @@ use crate::hook::ctx::Ctx;
 use crate::hook::output::Outcome;
 use crate::hook::{
     agent_nudge, agy, cursor, dispatch_gate, foreground_guard, grade_nudge, leaf_guard,
-    leaf_write_guard, output_guard, prune_nudge, skill_ack, ultraswarm, workflow_nudge,
+    leaf_write_guard, output_guard, port_nudge, prune_nudge, skill_ack, ultraswarm, workflow_nudge,
 };
 
 #[derive(Clone, Copy)]
@@ -88,6 +88,11 @@ pub const TABLE: &[NativeEntry] = &[
         name: "ultraswarm.mjs",
         fail_mode: FailMode::Silent,
         run: |ctx, _args, stdin| ultraswarm::run_with_stdin(ctx, stdin),
+    },
+    NativeEntry {
+        name: "port-nudge.mjs",
+        fail_mode: FailMode::Silent,
+        run: |ctx, _args, stdin| port_nudge::run_with_stdin(ctx, stdin),
     },
 ];
 

@@ -19,9 +19,15 @@ mod markers;
 mod node;
 mod paths;
 #[allow(dead_code)]
+mod port_complete;
+#[allow(dead_code)]
+mod port_nudge;
+#[allow(dead_code)]
 mod process;
 #[allow(dead_code)]
 mod providers;
+#[allow(dead_code)]
+mod prune;
 #[allow(dead_code)]
 mod prune_nudge;
 #[allow(dead_code)]

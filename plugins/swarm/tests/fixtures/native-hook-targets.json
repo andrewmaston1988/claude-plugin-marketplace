@@ -11,5 +11,6 @@
   "cursor-hook.mjs",
   "prune-nudge.mjs",
   "grade-nudge.mjs",
-  "ultraswarm.mjs"
+  "ultraswarm.mjs",
+  "port-nudge.mjs"
 ]

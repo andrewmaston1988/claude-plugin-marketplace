@@ -1,8 +1,8 @@
-use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
 use crate::fsx;
+use crate::markers::ms_to_iso;
 use crate::usage::normalize::normalize_legacy_name;
 
 pub const USAGE_TTL_MS: i64 = 5 * 60_000;
@@ -23,12 +23,6 @@ pub fn usage_cache_path(provider: &str, home: &Path) -> PathBuf {
         other => format!("{other}-usage.json"),
     };
     home.join(filename)
-}
-
-pub fn ms_to_iso(ms: i64) -> String {
-    DateTime::<Utc>::from_timestamp_millis(ms)
-        .unwrap_or_else(Utc::now)
-        .to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
 fn parse_envelope(raw: Value) -> Option<Map<String, Value>> {

@@ -1,3 +1,4 @@
+use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Map, Value, json};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -20,6 +21,28 @@ pub fn now_ms() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+pub fn ms_to_iso(ms: i64) -> String {
+    DateTime::<Utc>::from_timestamp_millis(ms)
+        .unwrap_or_else(Utc::now)
+        .to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+pub fn parse_iso_ms(iso: &str) -> Option<i64> {
+    DateTime::parse_from_rfc3339(iso.trim())
+        .ok()
+        .map(|dt| dt.timestamp_millis())
+}
+
+pub fn write_run_marker(dir: &Path, name: &str, session_id: &str) {
+    let _ = fs::write(dir.join(name), session_id);
+}
+
+pub fn has_run_marker(dir: &Path, name: &str, session_id: &str) -> bool {
+    fs::read_to_string(dir.join(name))
+        .ok()
+        .is_some_and(|s| s == session_id)
 }
 
 /// Deterministic `s<first 32 sha256 hex>` matching `src/session-dir.mjs:32-35`.
@@ -55,26 +78,53 @@ fn is_encoded_session_name(name: &str) -> bool {
             .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn try_lock_encoded<F>(home: &Path, encoded: &str, f: F)
+fn with_lock_encoded<F>(home: &Path, encoded: &str, wait: Option<Duration>, f: F) -> bool
 where
-    F: FnOnce(),
+    F: FnOnce() -> std::io::Result<()>,
 {
     let lock_path = session_lock_path_encoded(home, encoded);
     if let Some(parent) = lock_path.parent() {
         if fs::create_dir_all(parent).is_err() {
-            return;
+            return false;
         }
     }
     let line = format!("{} {} rust\n", now_ms(), process::id());
-    let Ok(mut file) = OpenOptions::new().write(true).create_new(true).open(&lock_path) else {
-        return;
-    };
-    let _ = file.write_all(line.as_bytes());
-    drop(file);
-    f();
-    if fs::read_to_string(&lock_path).ok().as_deref() == Some(line.as_str()) {
-        let _ = fs::remove_file(&lock_path);
+    let deadline = wait.map(|d| std::time::Instant::now() + d);
+    loop {
+        match OpenOptions::new().write(true).create_new(true).open(&lock_path) {
+            Ok(mut file) => {
+                let _ = file.write_all(line.as_bytes());
+                drop(file);
+                let ok = f().is_ok();
+                if fs::read_to_string(&lock_path).ok().as_deref() == Some(line.as_str()) {
+                    let _ = fs::remove_file(&lock_path);
+                }
+                return ok;
+            }
+            Err(_) => {
+                let Some(dl) = deadline else {
+                    return false;
+                };
+                let now = std::time::Instant::now();
+                if now >= dl {
+                    return false;
+                }
+                let step = Duration::from_millis(SESSION_LOCK_RETRY_MS)
+                    .min(dl.saturating_duration_since(now));
+                thread::sleep(step);
+            }
+        }
     }
+}
+
+fn try_lock_encoded<F>(home: &Path, encoded: &str, f: F)
+where
+    F: FnOnce(),
+{
+    let _ = with_lock_encoded(home, encoded, None, || {
+        f();
+        Ok(())
+    });
 }
 
 fn collect_regular_files(dir: &Path, out: &mut Vec<(PathBuf, String, i64)>) {
@@ -182,37 +232,12 @@ pub fn with_session_write<F>(home: &Path, id: &str, f: F) -> bool
 where
     F: FnOnce() -> std::io::Result<()>,
 {
-    let lock_path = session_lock_path(home, id);
-    if let Some(parent) = lock_path.parent() {
-        if fs::create_dir_all(parent).is_err() {
-            return false;
-        }
-    }
-    let line = format!("{} {} rust\n", now_ms(), process::id());
-    let deadline = std::time::Instant::now() + Duration::from_millis(SESSION_LOCK_WAIT_MS);
-    loop {
-        match OpenOptions::new().write(true).create_new(true).open(&lock_path) {
-            Ok(mut file) => {
-                let _ = file.write_all(line.as_bytes());
-                drop(file);
-                let ok = f().is_ok();
-                // Ownership-checked release: only remove if our line is still there.
-                if fs::read_to_string(&lock_path).ok().as_deref() == Some(line.as_str()) {
-                    let _ = fs::remove_file(&lock_path);
-                }
-                return ok;
-            }
-            Err(_) => {
-                let now = std::time::Instant::now();
-                if now >= deadline {
-                    return false;
-                }
-                let step = Duration::from_millis(SESSION_LOCK_RETRY_MS)
-                    .min(deadline.saturating_duration_since(now));
-                thread::sleep(step);
-            }
-        }
-    }
+    with_lock_encoded(
+        home,
+        &session_dir_name(id),
+        Some(Duration::from_millis(SESSION_LOCK_WAIT_MS)),
+        f,
+    )
 }
 
 pub fn fired_count(seen: Option<&Value>, session_id: &str) -> i64 {

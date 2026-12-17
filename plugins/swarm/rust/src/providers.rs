@@ -122,20 +122,57 @@ fn binds_at_top_level(own: &[String], top: &[String]) -> bool {
     top.iter().all(|r| own.iter().any(|o| is_under_root(r, o)))
 }
 
-/// Non-claude provider ids that can own roots in `workflow-nudge.mjs:32-35`.
-pub fn provider_ids(config: &Value) -> Vec<String> {
+/// Provider ids that can own roots (`workflow-nudge` excludes claude; `ultraswarm` includes it).
+pub fn provider_ids(config: &Value, include_claude: bool) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     if let Some(p) = config.get("providers").and_then(Value::as_object) {
         for k in p.keys() {
-            if k != "claude" && seen.insert(k.clone()) {
+            if (include_claude || k != "claude") && seen.insert(k.clone()) {
                 out.push(k.clone());
             }
         }
     }
-    for id in ["ollama", "codex"] {
-        if seen.insert(id.to_string()) {
+    for id in ["ollama", "codex", "claude"] {
+        if (include_claude || id != "claude") && seen.insert(id.to_string()) {
             out.push(id.to_string());
+        }
+    }
+    out
+}
+
+/// Union of `allowedRoots` across all enabled providers + legacy `provider.allowedRoots`.
+pub fn configured_roots(config: Option<&Value>, include_claude: bool) -> Vec<String> {
+    let Some(cfg) = config else {
+        return Vec::new();
+    };
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for id in provider_ids(cfg, include_claude) {
+        if provider_config(cfg, &id)
+            .get("enabled")
+            .and_then(Value::as_bool)
+            == Some(false)
+        {
+            continue;
+        }
+        if let Some(roots) = allowed_roots_for(cfg, &id).roots {
+            for r in roots {
+                if seen.insert(r.clone()) {
+                    out.push(r);
+                }
+            }
+        }
+    }
+    if let Some(arr) = cfg
+        .get("provider")
+        .and_then(|p| p.get("allowedRoots"))
+        .and_then(Value::as_array)
+    {
+        for r in arr.iter().filter_map(Value::as_str) {
+            if seen.insert(r.to_string()) {
+                out.push(r.to_string());
+            }
         }
     }
     out

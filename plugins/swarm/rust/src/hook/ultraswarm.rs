@@ -1,12 +1,11 @@
 use serde_json::{Value, json};
-use std::collections::HashSet;
 
 use crate::fsx;
 use crate::hook::ctx::Ctx;
 use crate::hook::input;
 use crate::hook::output::Outcome;
 use crate::markers::{now_ms, sweep_on_start};
-use crate::providers::{allowed_roots_for, enabled_provider_ids, provider_config};
+use crate::providers::{configured_roots, enabled_provider_ids};
 use crate::roots::is_under_root;
 use crate::usage::normalize::UsageSnapshot;
 use crate::usage::read_cached_usage;
@@ -93,61 +92,8 @@ pub fn setup_block(mode: &str) -> String {
     block_lines(mode, SETUP_IDENTITY, &[])
 }
 
-fn all_provider_ids(config: Option<&Value>) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut seen = HashSet::new();
-    if let Some(p) = config.and_then(|c| c.get("providers")).and_then(Value::as_object) {
-        for k in p.keys() {
-            if seen.insert(k.clone()) {
-                out.push(k.clone());
-            }
-        }
-    }
-    for id in ["ollama", "codex", "claude"] {
-        if seen.insert(id.to_string()) {
-            out.push(id.to_string());
-        }
-    }
-    out
-}
-
-pub fn configured_roots(config: Option<&Value>) -> Vec<String> {
-    let empty = Value::Object(Default::default());
-    let cfg = config.unwrap_or(&empty);
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    for id in all_provider_ids(config) {
-        if provider_config(cfg, &id)
-            .get("enabled")
-            .and_then(Value::as_bool)
-            == Some(false)
-        {
-            continue;
-        }
-        if let Some(roots) = allowed_roots_for(cfg, &id).roots {
-            for r in roots {
-                if seen.insert(r.clone()) {
-                    out.push(r);
-                }
-            }
-        }
-    }
-    if let Some(arr) = cfg
-        .get("provider")
-        .and_then(|p| p.get("allowedRoots"))
-        .and_then(Value::as_array)
-    {
-        for r in arr.iter().filter_map(Value::as_str) {
-            if seen.insert(r.to_string()) {
-                out.push(r.to_string());
-            }
-        }
-    }
-    out
-}
-
 pub fn mode_for(cwd: &str, config: Option<&Value>) -> &'static str {
-    let roots = configured_roots(config);
+    let roots = configured_roots(config, true);
     if roots.is_empty() || cwd.is_empty() {
         return MODE_UNARMED;
     }
@@ -191,7 +137,7 @@ pub fn decide(
     usage: &[UsageSnapshot],
     now: i64,
 ) -> Option<String> {
-    let unconfigured = event == "SessionStart" && configured_roots(config).is_empty();
+    let unconfigured = event == "SessionStart" && configured_roots(config, true).is_empty();
     let armed = match event {
         "SessionStart" => {
             config

@@ -43,6 +43,27 @@ pub fn heartbeat_ms(cfg: &Value) -> i64 {
     ((secs * 1000.0) as i64).max(50)
 }
 
+pub fn runs_key_for(toplevel: &str) -> String {
+    toplevel
+        .chars()
+        .map(|c| if matches!(c, '\\' | '/' | ':') { '-' } else { c })
+        .collect()
+}
+
+pub fn worktree_branch_prefix(cfg: Option<&Value>) -> &str {
+    cfg.and_then(|c| c.get("worktreeBranchPrefix"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("swarm/")
+}
+
+pub fn prune_nudge_enabled(cfg: Option<&Value>) -> bool {
+    cfg.and_then(|c| c.get("swarm"))
+        .and_then(|s| s.get("pruneNudge"))
+        .and_then(Value::as_bool)
+        != Some(false)
+}
+
 pub fn normalize_config_input(input: &Value) -> Result<Value, String> {
     let Some(user) = input.as_object() else {
         return Err("swarm config must be an object".to_string());

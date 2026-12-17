@@ -1,12 +1,11 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { runsKeyFor } from "../src/config.mjs";
-import { assertParity, realTempDir, runEntry, writeFile } from "./helpers/hook-entry.mjs";
+import { assertParity, makeGitOnlyPath, realTempDir, runEntry, writeFile } from "./helpers/hook-entry.mjs";
 
 const eq = assert.equal;
 
@@ -187,26 +186,6 @@ test("parity: grade-nudge (disabled, enabled, graded, waived, live, Stop, agy)",
     rmSync(repo, { recursive: true, force: true });
   }
 });
-
-function makeGitOnlyPath() {
-  const dir = mkdtempSync(join(tmpdir(), "swarm-git-only-"));
-  const lookup = spawnSync(process.platform === "win32" ? "where" : "which", ["git"], {
-    encoding: "utf8",
-    windowsHide: true,
-  });
-  const gitBin = (lookup.stdout || "").trim().split(/\r?\n/)[0]?.trim();
-  if (gitBin && existsSync(gitBin)) {
-    if (process.platform === "win32") {
-      const gitDir = dirname(gitBin);
-      if (!existsSync(join(gitDir, "node.exe"))) {
-        return { dir: gitDir, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
-      }
-    } else {
-      symlinkSync(gitBin, join(dir, "git"));
-    }
-  }
-  return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
-}
 
 test("no-node: prune-nudge, grade-nudge, and agy-hook Stop run without Node on PATH", () => {
   const repo = makeGitRepo();
