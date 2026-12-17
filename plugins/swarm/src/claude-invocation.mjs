@@ -1,6 +1,6 @@
 import { CONTEXT_WINDOW_1M } from "./contracts.mjs";
 import { deepMerge } from "./config.mjs";
-import { applyWriteGuard } from "../hooks/leaf-write-guard.mjs";
+import { applyWriteGuard } from "./write-guard.mjs";
 
 // A verifier only reads and judges, so it loads just the built-in tools it was given:
 // `--allowedTools` pre-approves but still ships every schema, `--tools` narrows the set.

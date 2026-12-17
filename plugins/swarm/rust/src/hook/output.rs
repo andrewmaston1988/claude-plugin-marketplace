@@ -1,0 +1,72 @@
+use serde_json::{Value, json};
+use std::io::{self, Write};
+
+#[derive(Debug, Clone)]
+pub struct Outcome {
+    pub stdout: Option<String>,
+    pub exit: i32,
+}
+
+impl Outcome {
+    pub fn silent() -> Self {
+        Self {
+            stdout: None,
+            exit: 0,
+        }
+    }
+
+    pub fn json_bare(value: &Value, exit: i32) -> Self {
+        Self {
+            stdout: Some(value.to_string()),
+            exit,
+        }
+    }
+
+    pub fn json_line(value: &Value, exit: i32) -> Self {
+        Self {
+            stdout: Some(format!("{}\n", value)),
+            exit,
+        }
+    }
+
+    pub fn write_and_code(self) -> io::Result<i32> {
+        if let Some(text) = self.stdout {
+            io::stdout().lock().write_all(text.as_bytes())?;
+        }
+        Ok(self.exit)
+    }
+}
+
+pub fn claude_deny(reason: &str) -> Value {
+    json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason
+        }
+    })
+}
+
+pub fn claude_context(event: &str, text: &str) -> Value {
+    json!({
+        "hookSpecificOutput": {
+            "hookEventName": event,
+            "additionalContext": text
+        }
+    })
+}
+
+pub fn cursor_allow() -> Outcome {
+    Outcome::json_bare(&json!({ "permission": "allow" }), 0)
+}
+
+pub fn cursor_deny(reason: &str) -> Outcome {
+    Outcome::json_bare(
+        &json!({
+            "permission": "deny",
+            "user_message": reason,
+            "agent_message": reason
+        }),
+        2,
+    )
+}

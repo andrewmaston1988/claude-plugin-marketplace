@@ -1,0 +1,159 @@
+use std::path::Path;
+
+pub fn is_windows_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+}
+
+/// Normalize a path for containment/equality comparison, matching `src/roots.mjs:11-19`.
+pub fn normalize_for_compare(path: &str) -> String {
+    let win = is_windows_path(path);
+    let resolved = if win {
+        resolve_win32(path)
+    } else if cfg!(windows) && !path.starts_with('/') {
+        resolve_win32(path)
+    } else {
+        resolve_posix(path)
+    };
+    let sep = if win || (cfg!(windows) && !path.starts_with('/')) {
+        '\\'
+    } else {
+        '/'
+    };
+    let mut out = collapse_seps(&resolved, sep);
+    if out.len() > 1 && (out.ends_with('\\') || out.ends_with('/')) {
+        // Keep drive roots like `c:\` intact; `resolve_win32` ensures `C:\` has len 3.
+        if !(win && out.len() == 3 && out.as_bytes()[1] == b':') {
+            out.pop();
+        }
+    }
+    if win || cfg!(windows) {
+        out.to_ascii_lowercase()
+    } else {
+        out
+    }
+}
+
+/// True when `dir` is `root` or lives underneath it (path-boundary aware).
+pub fn is_under_root(dir: &str, root: &str) -> bool {
+    let win = is_windows_path(root);
+    if win != is_windows_path(dir) {
+        return false;
+    }
+    let d = normalize_for_compare(dir);
+    let r = normalize_for_compare(root);
+    let sep = if !win && root.starts_with('/') {
+        '/'
+    } else if win || cfg!(windows) {
+        '\\'
+    } else {
+        '/'
+    };
+    if d == r {
+        return true;
+    }
+    if r.ends_with(sep) {
+        d.starts_with(&r)
+    } else {
+        d.starts_with(&r) && d.as_bytes().get(r.len()) == Some(&(sep as u8))
+    }
+}
+
+fn collapse_seps(path: &str, sep: char) -> String {
+    let mut out = String::with_capacity(path.len());
+    let mut prev_sep = false;
+    let unc = path.starts_with("\\\\") || path.starts_with("//");
+    let rest = if unc {
+        out.push(sep);
+        out.push(sep);
+        &path[2..]
+    } else {
+        path
+    };
+    for ch in rest.chars() {
+        if ch == '/' || ch == '\\' {
+            if !prev_sep {
+                out.push(sep);
+                prev_sep = true;
+            }
+        } else {
+            out.push(ch);
+            prev_sep = false;
+        }
+    }
+    out
+}
+
+fn resolve_win32(path: &str) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let (prefix, rest) = if is_windows_path(path) {
+        (format!("{}:\\", &path[..1]), &path[3..])
+    } else if path.starts_with("\\\\") || path.starts_with("//") {
+        ("\\\\".to_string(), &path[2..])
+    } else {
+        let cwd = std::env::current_dir()
+            .ok()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if !cwd.is_empty() && !Path::new(path).is_absolute() {
+            return resolve_win32(&format!("{cwd}\\{path}"));
+        }
+        (String::new(), path)
+    };
+    for seg in rest.split(['/', '\\']) {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            s => parts.push(s.to_string()),
+        }
+    }
+    format!("{prefix}{}", parts.join("\\"))
+}
+
+fn resolve_posix(path: &str) -> String {
+    let abs = if path.starts_with('/') {
+        path.to_string()
+    } else {
+        let cwd = std::env::current_dir()
+            .ok()
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|| "/".to_string());
+        format!("{cwd}/{path}")
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in abs.split(['/', '\\']) {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            s => parts.push(s),
+        }
+    }
+    format!("/{}", parts.join("/"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_containment_is_case_and_sep_insensitive() {
+        assert!(is_under_root("C:/Code/Repo/file.txt", r"c:\code\repo"));
+        assert!(is_under_root(r"C:\code\repo", "C:/code/repo/"));
+        assert!(!is_under_root(r"C:\code\repo-other", r"C:\code\repo"));
+        assert!(!is_under_root("/home/user/repo", r"C:\code\repo"));
+    }
+
+    #[test]
+    fn posix_root_boundary() {
+        assert!(is_under_root("/a/b/c", "/a/b"));
+        assert!(!is_under_root("/a/bc", "/a/b"));
+        assert!(is_under_root("/a", "/"));
+    }
+}
