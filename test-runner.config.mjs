@@ -79,6 +79,20 @@ export default {
       name: "swarm-rust-wrapper",
       runs: [
         {
+          label: "cargo",
+          cwd: "plugins/swarm/rust",
+          command: ["cargo", "test"],
+          cargo: true,
+          format: "libtest",
+          paths: [
+            "plugins/swarm/rust/**",
+            "plugins/swarm/tests/fixtures/native-hook-targets.json",
+            "plugins/swarm/tests/fixtures/bang-alias-cases.json",
+          ],
+          timeoutMs: TEN_MIN,
+        },
+        {
+          label: "wrapper",
           cwd: "plugins/swarm",
           globs: [
             "tests/swarm-hook-wrapper.test.mjs",
@@ -183,6 +197,8 @@ export default {
   wsl: {
     distro: "ubuntu",
     setup: "TESTING.md, section \"The ubuntu distro\", has the one-time distro setup.",
-    requires: ["git", "rsync", "node", "npm"],
+    keep: ["plugins/swarm/rust/target"],
+    path: ["~/.cargo/bin"],
+    requires: ["git", "rsync", "node", "npm", "cargo"],
   },
 };
