@@ -4,12 +4,14 @@
 // Silent otherwise. Never throws — always exits 0; skips if CORRELATION_ID set.
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { notableLines } from '../src/usage.mjs';
 import { allowedRootsFor, enabledProviderIds, providerConfig } from '../src/providers.mjs';
+import { swarmHome } from '../src/config.mjs';
 
-const CONFIG = path.join(os.homedir(), '.swarm', 'config.json');
+// The same normalized state root every other reader uses: a relative or drive-form SWARM_HOME
+// resolves against the plugin root, never this hook's cwd.
+const CONFIG = path.join(swarmHome(), 'config.json');
 
 // Host-neutral on purpose: a Codex host has no "non-Claude" providers and no Agent tool.
 export const MODE_ARMED = '[swarm leaves launchable here]';

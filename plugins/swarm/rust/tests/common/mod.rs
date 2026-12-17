@@ -95,12 +95,32 @@ impl Drop for Install {
 }
 
 pub fn run(mut command: Command, payload: &[u8]) -> Output {
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+    // Tests run in parallel and each copies the launcher out of the target
+    // directory before exec'ing it; a fork for `spawn` can inherit another
+    // thread's still-open write descriptor, so exec fails ETXTBSY until that
+    // copy closes. Retry briefly rather than fail the suite on the interleaving.
+    let mut child = {
+        let mut last = None;
+        let mut child = None;
+        for _ in 0..100 {
+            match command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+            {
+                Ok(spawned) => {
+                    child = Some(spawned);
+                    break;
+                }
+                Err(e) => {
+                    last = Some(e);
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
+        }
+        child.unwrap_or_else(|| panic!("failed to spawn the launcher: {}", last.unwrap()))
+    };
     let _ = child.stdin.take().unwrap().write_all(payload);
     child.wait_with_output().unwrap()
 }

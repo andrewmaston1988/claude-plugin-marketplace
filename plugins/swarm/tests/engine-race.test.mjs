@@ -142,11 +142,20 @@ test("ask: refused while an engine holds the claim, and its own claim is release
     // A second engine held open by a slow leaf: its claim is on disk for the whole run.
     slow = runCliAsync(["run", manifest, "--force", "--confirm", "test"], { cwd: dir, env: dispatchEnv({ ...env, SWARM_SHIM_WAIT_FILE: join(dir, "leaf.release") }) });
     const deadline = Date.now() + 60_000;
-    while (!existsSync(join(out, "engine.lock")) && Date.now() < deadline) {
+    // The claim is created `wx` before its line is written, so wait for the owner record
+    // itself, not merely the file: reading the create-to-write window yields no pid.
+    let owner = NaN;
+    while (Date.now() < deadline) {
+      try {
+        owner = Number(readFileSync(join(out, "engine.lock"), "utf8").trim().split(" ")[1]);
+      } catch {
+        owner = NaN;
+      }
+      if (Number.isInteger(owner)) break;
       await new Promise((r) => setTimeout(r, 25));
     }
     ok(existsSync(join(out, "engine.lock")), "a running engine must hold its claim");
-    const owner = Number(readFileSync(join(out, "engine.lock"), "utf8").trim().split(" ")[1]);
+    ok(Number.isInteger(owner), "the claim names its owner pid");
 
     const refused = runCli(["ask", out, "t1", "why?"], { cwd: dir, env });
     equal(refused.status, 1, refused.stdout + refused.stderr);

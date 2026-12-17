@@ -1,5 +1,5 @@
 // Fixtures and helpers for the installed `swarm` chain tests.
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -12,7 +12,9 @@ export const PORTED = "version";
 export const UNPORTED = ["status", "run-does-not-exist"];
 export const POSIX_ONLY = process.platform === "win32" && "fake launcher scripts are executable on POSIX only";
 
-export const tmp = () => mkdtempSync(join(tmpdir(), "swarm-cli-launcher-"));
+// Physical path: macOS temp dirs sit under the /var -> /private/var symlink, and Node reports a
+// module's physical location, so a logical tmp path would never match what the engine sees.
+export const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), "swarm-cli-launcher-")));
 
 export function writeJson(path, value) {
   mkdirSync(dirname(path), { recursive: true });

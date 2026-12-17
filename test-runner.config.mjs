@@ -67,6 +67,7 @@ export default {
           exclude: [
             "tests/swarm-hook-wrapper.test.mjs",
             "tests/swarm-hook-wrapper.win.test.mjs",
+            "tests/fetch-windows-launch.win.test.mjs",
             "tests/cli-launcher.test.mjs",
           ],
           timeoutMs: TWENTY_MIN,
@@ -81,6 +82,7 @@ export default {
           globs: [
             "tests/swarm-hook-wrapper.test.mjs",
             "tests/swarm-hook-wrapper.win.test.mjs",
+            "tests/fetch-windows-launch.win.test.mjs",
             "tests/cli-launcher.test.mjs",
           ],
           timeoutMs: TEN_MIN,

@@ -31,3 +31,14 @@ STATE.md
 # scout should skip while indexing.
 .scout/
 /AGENTS.md
+
+# Generated swarm binaries and build output. These are exact paths, never a
+# `bin/swarm*` glob: the committed `bin/swarm.mjs`, `bin/swarm-hook.cmd` and
+# `bin/swarm-hook.sh` must stay trackable, as must `rust/Cargo.lock`. The
+# binaries are fetched from the release named by `bin/release.json`, and
+# `bin/*.part-*` is the in-flight staging file a fetch renames into place.
+plugins/swarm/bin/swarm
+plugins/swarm/bin/swarm.exe
+plugins/swarm/bin/.node-version
+plugins/swarm/bin/*.part-*
+plugins/swarm/rust/target/

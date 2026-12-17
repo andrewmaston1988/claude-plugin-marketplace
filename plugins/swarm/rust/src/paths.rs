@@ -18,10 +18,50 @@ pub fn plugin_root(explicit: Option<OsString>) -> io::Result<PathBuf> {
 pub fn state_dir(root: &Path, explicit: Option<OsString>) -> io::Result<PathBuf> {
     let state = explicit.or_else(|| env::var_os("SWARM_HOME").filter(|value| !value.is_empty()));
     let path = match state {
-        Some(state) => root.join(state),
+        Some(state) => state_path(root, &state),
         None => home()?.join(".swarm"),
     };
     normalize(&path)
+}
+
+/// One rule for every state value: `Path::is_absolute()` on the *raw* value decides
+/// only the fully qualified case; `\state`, `/mnt/c/state` and `C:sw` are anchored
+/// beneath the plugin root, never the caller's current drive or working directory.
+/// Separator normalization runs after that decision.
+fn state_path(root: &Path, raw: &std::ffi::OsStr) -> PathBuf {
+    if Path::new(raw).is_absolute() {
+        return PathBuf::from(slashed(raw));
+    }
+    let anchored = PathBuf::from(slashed(raw));
+    let mut remainder = PathBuf::new();
+    for component in anchored.components() {
+        match component {
+            // Drop a leading separator and, on Windows, a non-qualified `X:`
+            // disk prefix, so a drive-relative `C:sw` keeps no prefix and no
+            // current-directory dependency.
+            Component::RootDir | Component::CurDir | Component::Prefix(_) => {}
+            component => remainder.push(component),
+        }
+    }
+    root.join(remainder)
+}
+
+/// `\` → `/` without touching another byte, so non-UTF-8 POSIX names survive.
+#[cfg(unix)]
+fn slashed(value: &std::ffi::OsStr) -> OsString {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    OsString::from_vec(
+        value
+            .as_bytes()
+            .iter()
+            .map(|&byte| if byte == b'\\' { b'/' } else { byte })
+            .collect(),
+    )
+}
+
+#[cfg(windows)]
+fn slashed(value: &std::ffi::OsStr) -> OsString {
+    state_env(Path::new(value))
 }
 
 /// Canonical form shared by the plugin root and state root: the physical path
@@ -115,15 +155,51 @@ pub fn install_key_path(root: &Path) -> Option<String> {
         };
         ordinary.to_ascii_lowercase()
     };
-    let text = text.replace('\\', "/");
-    let mut normalized = String::new();
-    for ch in text.chars() {
-        if ch != '/' || !normalized.ends_with('/') {
-            normalized.push(ch);
+    Some(stored_path(&text))
+}
+
+/// The one normalized spelling hashed into the install key: `\` → `/`, repeated
+/// separators collapsed (a leading `//` UNC marker kept), and trailing
+/// separators stripped only while a non-root component remains, so `/` and
+/// `X:/` keep their separator and joining `fetch/<key>` onto a root never
+/// yields a relative path.
+fn stored_path(value: &str) -> String {
+    let slashed = value.replace('\\', "/");
+    let (unc, rest) = match slashed.strip_prefix("//") {
+        Some(rest) => ("//", rest),
+        None => ("", slashed.as_str()),
+    };
+    let mut text = String::from(unc);
+    let mut after_separator = false;
+    for character in rest.chars() {
+        if character == '/' {
+            if after_separator {
+                continue;
+            }
+            after_separator = true;
+        } else {
+            after_separator = false;
         }
+        text.push(character);
     }
-    normalized.truncate(normalized.trim_end_matches('/').len());
-    Some(normalized)
+    while text.ends_with('/') && !is_root(&text) {
+        text.pop();
+    }
+    if text.is_empty() {
+        return "/".into();
+    }
+    text
+}
+
+/// `/` and `X:/` are roots: their separator is part of the spelling, not a
+/// trailing separator to strip.
+fn is_root(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    text == "/"
+        || bytes.len() == 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && bytes[2] == b'/'
 }
 
 #[cfg(unix)]
@@ -210,108 +286,5 @@ fn home() -> io::Result<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    fn temp_dir() -> PathBuf {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let dir = env::temp_dir().join(format!(
-            "swarm paths {} {}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        clean(dir.canonicalize().unwrap())
-    }
-
-    #[cfg(unix)]
-    fn directory_link(target: &Path, link: &Path) {
-        std::os::unix::fs::symlink(target, link).unwrap();
-    }
-
-    #[cfg(windows)]
-    fn directory_link(target: &Path, link: &Path) {
-        let status = std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J"])
-            .arg(link)
-            .arg(target)
-            .status()
-            .unwrap();
-        if !status.success() {
-            std::os::windows::fs::symlink_dir(target, link).unwrap();
-        }
-    }
-
-    fn remove_link(link: &Path) {
-        #[cfg(unix)]
-        fs::remove_file(link).unwrap();
-        #[cfg(windows)]
-        fs::remove_dir(link).unwrap();
-    }
-
-    #[test]
-    fn normalize_collapses_duplicate_separators_and_parent_dirs() {
-        let base = temp_dir();
-        let expected = base.join("child");
-        let doubled = format!("{}//missing//..//child//", base.to_str().unwrap());
-        assert_eq!(normalize(Path::new(&doubled)).unwrap(), expected);
-        fs::remove_dir_all(&base).unwrap();
-    }
-
-    #[test]
-    fn normalize_resolves_an_existing_directory_link_to_its_physical_path() {
-        let base = temp_dir();
-        let real = base.join("real");
-        fs::create_dir_all(&real).unwrap();
-        let link = base.join("link");
-        directory_link(&real, &link);
-        assert_eq!(normalize(&link).unwrap(), real);
-        remove_link(&link);
-        fs::remove_dir_all(&base).unwrap();
-    }
-
-    #[test]
-    fn state_dir_canonicalizes_explicit_paths() {
-        let base = temp_dir();
-        let plugin = base.join("plugin");
-        let absolute = base.join("absolute-state");
-        let relative = plugin.join("relative-state");
-        fs::create_dir_all(&absolute).unwrap();
-        fs::create_dir_all(&relative).unwrap();
-        assert_eq!(
-            state_dir(&plugin, Some(absolute.clone().into_os_string())).unwrap(),
-            absolute
-        );
-        assert_eq!(
-            state_dir(&plugin, Some(OsString::from("relative-state"))).unwrap(),
-            relative
-        );
-        let missing = plugin.join("missing-state");
-        assert_eq!(
-            state_dir(&plugin, Some(OsString::from("missing-state//"))).unwrap(),
-            missing
-        );
-        fs::remove_dir_all(&base).unwrap();
-    }
-
-    #[test]
-    fn plugin_root_canonicalizes_explicit_links_and_parent_segments() {
-        let base = temp_dir();
-        let plugin = base.join("plugin");
-        fs::create_dir_all(plugin.join("bin")).unwrap();
-        let link = base.join("plugin-link");
-        directory_link(&plugin, &link);
-        assert_eq!(
-            plugin_root(Some(link.into_os_string())).unwrap(),
-            plugin
-        );
-        assert_eq!(
-            plugin_root(Some(plugin.join("bin").join("..").into_os_string())).unwrap(),
-            plugin
-        );
-        remove_link(&base.join("plugin-link"));
-        fs::remove_dir_all(&base).unwrap();
-    }
-}
+#[path = "paths_tests.rs"]
+mod tests;

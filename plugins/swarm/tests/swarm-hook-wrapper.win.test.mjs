@@ -10,7 +10,7 @@ import { swarmTempDir } from "../src/temp-dir.mjs";
 const winOnly = { skip: process.platform !== "win32" && "needs cmd.exe" };
 
 function install(t) {
-  const cwd = realpathSync(swarmTempDir("hook-win-"));
+  const cwd = realpathSync.native(swarmTempDir("hook-win-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const root = join(cwd, "my plugin & root");
   const state = join(cwd, "state root").replaceAll("\\", "/");
@@ -90,7 +90,7 @@ fn main() {
 }
 
 test("cmd wrapper hot path spawns no powershell when bin/swarm.exe exists", winOnly, (t) => {
-  const cwd = realpathSync(swarmTempDir("hook-win-hot-"));
+  const cwd = realpathSync.native(swarmTempDir("hook-win-hot-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const root = join(cwd, "plugin root");
   mkdirSync(join(root, "bin"), { recursive: true });
@@ -146,6 +146,34 @@ test("cmd wrapper hot path spawns no powershell when bin/swarm.exe exists", winO
   });
 });
 
+// The missing-launcher path resolves the state root, finds no launcher and claims admission in
+// Slow path with no launcher spends one PowerShell launch (resolve + admission + missing JSON).
+// A shim that always fails makes the launch visible while leaving the wrapper on that path.
+test("cmd wrapper spends one powershell launch when no launcher exists", winOnly, (t) => {
+  const cwd = realpathSync.native(swarmTempDir("hook-win-missing-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const root = join(cwd, "plugin root");
+  mkdirSync(join(root, "bin"), { recursive: true });
+  const cmd = join(root, "bin", "swarm-hook.cmd");
+  writeFileSync(cmd, readFileSync(new URL("../bin/swarm-hook.cmd", import.meta.url), "utf8").replace(/\r?\n/g, "\r\n"));
+
+  const shimDir = join(cwd, "shims");
+  mkdirSync(shimDir);
+  compilePowershellShim(shimDir);
+  const spawnLog = join(cwd, "spawns.log");
+  writeFileSync(spawnLog, "");
+  const env = { ...process.env, PATH: `${shimDir};${process.env.PATH}`, SWARM_SPAWN_LOG: spawnLog, SWARM_LEAF: "0" };
+  delete env.SWARM_HOME;
+
+  const shell = process.env.ComSpec || "cmd.exe";
+  const args = ["PreToolUse", "deny", "claude", "hooks/fixture.mjs"];
+  const command = `"${cmd}" ${args.map((arg) => `"${arg}"`).join(" ")}`;
+  spawnSync(shell, ["/d", "/s", "/c", `"${command}"`], {
+    windowsVerbatimArguments: true, env, input: "hook payload\n", encoding: "utf8", cwd, timeout: 20000,
+  });
+  equal(readFileSync(spawnLog, "utf8").trim().split(/\r?\n/).filter(Boolean).length, 1, readFileSync(spawnLog, "utf8"));
+});
+
 test("cmd wrapper launches either published executable with full argv", winOnly, (t) => {
   const { cwd, root, state, run } = install(t);
   const key = createHash("sha256").update(root.replaceAll("\\", "/").replace(/[A-Z]/g, (c) => c.toLowerCase()))
@@ -186,5 +214,48 @@ test("cmd wrapper launches either published executable with full argv", winOnly,
     });
     equal(result.stderr, "");
     if (executable === primary) rmSync(primary);
+  }
+});
+
+// The batch resolver is the Windows half of the one state-root rule. Drive the
+// wrapper's own PowerShell section directly: a root-relative (`\state`,
+// `/mnt/c/state`) or drive-relative (`C:sw`) value must be anchored beneath the
+// plugin root identically from every working directory, never resolved against
+// the caller's current drive.
+test("the batch resolver anchors root-relative and drive-relative SWARM_HOME beneath the plugin root", winOnly, (t) => {
+  const cwd = realpathSync.native(swarmTempDir("hook-win-resolve-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const root = join(cwd, "plugin root");
+  mkdirSync(join(root, "bin"), { recursive: true });
+  const source = readFileSync(new URL("../bin/swarm-hook.cmd", import.meta.url), "utf8").replace(/\r?\n/g, "\r\n");
+  const section = source.split(/:SWARM_POWERSHELL\r\n/)[1].split(/\r\nCMDBLOCK/)[0];
+  const scriptPath = join(cwd, "resolve.ps1");
+  writeFileSync(scriptPath, section);
+  const expectedRoot = root.replaceAll("\\", "/");
+  const dirs = [...new Set([
+    cwd,
+    root,
+    `${process.env.SystemDrive || "C:"}\\`,
+    ...["D:\\", "E:\\"].filter((drive) => existsSync(drive)),
+  ])];
+  const resolve = (value, dir) => {
+    const r = spawnSync("powershell.exe", [
+      "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "resolve",
+    ], { cwd: dir, encoding: "utf8", env: { ...process.env, SWARM_HOOK_PLUGIN_ROOT: root, SWARM_HOME: value } });
+    equal(r.status, 0, r.stderr || `resolve ${value} from ${dir}`);
+    const [verdict, stateRoot] = r.stdout.trim().split("|");
+    equal(verdict, "-", "no launcher is published in this fixture");
+    return stateRoot;
+  };
+  for (const [value, expected] of [
+    ["\\state", `${expectedRoot}/state`],
+    ["/mnt/c/state", `${expectedRoot}/mnt/c/state`],
+    ["C:sw", `${expectedRoot}/sw`],
+  ]) {
+    for (const dir of dirs) equal(resolve(value, dir), expected, `${value} from ${dir}`);
+  }
+  for (const dir of dirs) {
+    const control = resolve("X:/state", dir);
+    ok(/^X:\/state$/.test(control), `a drive-qualified control stays absolute: ${control}`);
   }
 });

@@ -90,6 +90,21 @@ test("the live-stop budget covers every shell x the timeout x both reaps of a st
   ok(REAP_BUDGET_MS >= 2 * 10_000 * 2 + 5_000, String(REAP_BUDGET_MS));
 });
 
+test("a sweep's kills draw on the same budget the stop waits out", () => {
+  const h = winHarness([[100, 1, 1200], [300, 100, 1500], [400, 100, 1600]]);
+  let reads = 0;
+  const clock = () => (reads++ === 0 ? 1_000_000 : 1_000_000 + REAP_BUDGET_MS);
+  const taskkillTimeouts = [];
+  const spawnSync = (cmd, args, o) => {
+    if (cmd === "taskkill") taskkillTimeouts.push(o?.timeout);
+    return h.spawnSync(cmd, args, o);
+  };
+  const r = reapLeaves([{ id: "a", pid: 100, startedMs: 1000, settledMs: 5000 }], winOpts(h, { spawnSync, clock }));
+  deepEqual(taskkillTimeouts, [], "no kill is attempted past the deadline");
+  deepEqual(r.failure?.ids, ["a"]);
+  ok(/sweep deadline/.test(r.failure?.reason), r.failure?.reason);
+});
+
 test("a taskkill that is denied leaves the leaf unreaped and names it in a failure", () => {
   const h = winHarness([[100, 1, 1200], [300, 100, 1500]]);
   const denied = (cmd, args) => (cmd === "taskkill" ? { status: 1, error: undefined } : h.spawnSync(cmd, args));

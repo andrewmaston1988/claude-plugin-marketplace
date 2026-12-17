@@ -5,17 +5,19 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { homedir, userInfo } from "node:os";
-import { basename, dirname, posix, resolve } from "node:path";
+import { basename, dirname, join, posix, resolve } from "node:path";
 import { getConfig, swarmHome as defaultSwarmHome, wslSettings } from "../config.mjs";
 import { lastLine, readToken, runInDistro, shq, tokenPath } from "./distro.mjs";
-import { NODE22_SH, SERVICE_SHIM, winToWsl } from "./paths.mjs";
+import {
+  NODE22_SH, SERVICE_ENTRY_REL, SERVICE_SHIM, SERVICE_SHIM_ENTRY_REL, SERVICE_UNIT, SERVICE_UNIT_REL, winToWsl,
+} from "./paths.mjs";
 import { enabledProviderIds } from "../providers.mjs";
 import { defaultProviderRegistry } from "../default-providers.mjs";
-import { AGY_PLUGIN_DIR, MARKER, PLUGIN_COPY_ROOT, PLUGIN_DIR, pluginIdentity } from "./plugin-copy.mjs";
+import { AGY_PENDING, AGY_PLUGIN_DIR, PLUGIN_COPY_ROOT, PLUGIN_DIR, completeCopyTest, pluginIdentity } from "./plugin-copy.mjs";
 import { PROTOCOL, startService } from "./service.mjs";
 import { serviceRunsRoot } from "./run-dirs.mjs";
 
-export const UNIT = "swarm-service";
+export const UNIT = SERVICE_UNIT;
 const HOLD_INTERVAL_MS = 30_000;
 const HOLD_IDLE_POLLS = 2;
 const HOLD_FAILED_POLLS = 10;
@@ -122,15 +124,46 @@ function ensureToken(home, { platform, user, io }) {
   }
 }
 
+// The vendored record names the identity it was registered from and whether that source copy
+// was complete when it was registered. A pending copy records complete: false before the
+// attempt, so an absent agy still leaves it; the detached fetch re-runs the command once the
+// launcher lands. `complete: null` decides from the copy's own markers inside the distro, so
+// enabling antigravity after the fetch already finished registers complete in one step.
+export const AGY_VERSION_FILE = ".swarm-agy-version";
+
+export function agyRegistrationCommand({ copy, version, complete }) {
+  const vendored = `$HOME/${AGY_PLUGIN_DIR.slice(2)}`;
+  const record = `${vendored}/${AGY_VERSION_FILE}`;
+  const identity = `"identity":"${version}"`;
+  const readiness = complete === null
+    ? `ready=0; ${completeCopyTest(shq(copy))} && ready=1`
+    : `ready=${complete ? 1 : 0}`;
+  const write = (value) => `printf '%s' ${shq(JSON.stringify({ identity: version, complete: value }))} > ${record}.tmp-$$ && mv ${record}.tmp-$$ ${record}`;
+  return [
+    readiness,
+    `rec=$(cat ${record} 2>/dev/null)`,
+    `if [ "$ready" = 1 ]; then case "$rec" in *'${identity},"complete":true'*) echo agy-current; exit 0;; esac; else case "$rec" in *'${identity}'*) echo agy-current; exit 0;; esac; mkdir -p ${vendored}; ${write(false)}; fi`,
+    "command -v agy >/dev/null 2>&1 || { echo agy-absent; exit 0; }",
+    `agy plugin install ${shq(copy)} >/dev/null 2>&1 || { echo agy-failed; exit 0; }`,
+    `[ -d ${vendored} ] || { echo agy-failed; exit 0; }`,
+    `if [ "$ready" = 1 ]; then ${write(true)}; fi`,
+    "echo agy-registered",
+  ].join("; ");
+}
+
+/** Runs inside the distro, from the fetched launcher's completion step. */
+export function completeAgyRegistration(copy, identity) {
+  if (!existsSync(join(copy, AGY_PENDING))) return null;
+  const r = spawnSync("sh", ["-c", agyRegistrationCommand({ copy, version: identity, complete: true })], { encoding: "utf8" });
+  const out = lastLine(r.stdout ?? "");
+  if (out === "agy-registered" || out === "agy-current") rmSync(join(copy, AGY_PENDING), { force: true });
+  return out;
+}
+
 // Antigravity loads hooks only from a plugin installed into agy, and agy vendors a copy, so a
 // leaf in the distro runs unguarded until the current copy is installed there.
 function registerAgyPlugin(io, distro, copy, version) {
-  const marker = `$HOME/${AGY_PLUGIN_DIR.slice(2)}/${MARKER}`;
-  const out = inDistro(io, distro, [
-    "command -v agy >/dev/null 2>&1 || { echo agy-absent; exit 0; }",
-    `[ "$(cat ${marker} 2>/dev/null)" = ${shq(version)} ] && { echo agy-current; exit 0; }`,
-    `agy plugin install ${shq(copy)} >/dev/null && echo agy-registered`,
-  ].join("; "), "register the plugin with agy");
+  const out = inDistro(io, distro, agyRegistrationCommand({ copy, version, complete: null }), "register the plugin with agy");
   if (out.includes("agy-absent")) io.log(`antigravity is enabled but agy is not on the ${distro} login PATH — install agy there, then rerun swarm service install`);
   if (out.includes("agy-registered")) io.log(`swarm plugin ${version} installed into the ${distro} agy`);
 }
@@ -173,23 +206,31 @@ export async function install({
   const loginPath = lastLine(inDistro(io, distro, 'printf %s "$PATH"', "read the login PATH"));
   if (!loginPath) throw new Error(`swarm: the login PATH in ${distro} is empty — check the distro's shell profile`);
   const wslPlugin = winToWsl(pluginRoot);
+  const distroHome = winToWsl(home);
+  // The provider gate is decided once, here, and travels into the copy so a pending copy
+  // carries `.swarm-agy-pending` before its detached fetch spawns.
+  const agy = enabledProviderIds(cfg, defaultProviderRegistry()).includes("antigravity");
   const copyJs = [
     `import { ensurePluginCopy } from ${JSON.stringify(`${wslPlugin}/src/wsl/plugin-copy.mjs`)};`,
-    `process.stdout.write(ensurePluginCopy(${JSON.stringify(wslPlugin)}, ${JSON.stringify(version)}, ${JSON.stringify(PLUGIN_COPY_ROOT)}));`,
+    `process.stdout.write(ensurePluginCopy(${JSON.stringify(wslPlugin)}, ${JSON.stringify(version)}, ${JSON.stringify(PLUGIN_COPY_ROOT)}, { agy: ${agy} }));`,
   ].join("\n");
-  const copy = lastLine(inDistro(io, distro, `printf %s ${base64(copyJs)} | base64 -d | ${node} --input-type=module -`, "copy the plugin"));
+  // SWARM_HOME matches the unit and shim, so install-time and service-startup fetches derive
+  // one state root; the resolved Node 22 runs the copy, so its process.execPath is the
+  // completion executable the detached fetch is handed.
+  const copy = lastLine(inDistro(io, distro,
+    `printf %s ${base64(copyJs)} | base64 -d | SWARM_HOME=${shq(distroHome)} ${shq(node)} --input-type=module -`, "copy the plugin"));
 
-  if (enabledProviderIds(cfg, defaultProviderRegistry()).includes("antigravity")) registerAgyPlugin(io, distro, copy, version);
+  if (agy) registerAgyPlugin(io, distro, copy, version);
 
-  const entry = posix.join(copy, "scripts", "swarm.mjs");
+  const entry = posix.join(copy, SERVICE_ENTRY_REL);
   const unit = unitText({ nodePath: node, entry, swarmHome: winToWsl(home), distro, loginPath });
-  const unitChanged = readInDistro(io, distro, `~/.config/systemd/user/${UNIT}.service`) !== unit;
-  inDistro(io, distro, writeScript(`~/.config/systemd/user/${UNIT}.service`, unit, 644), "write the unit");
+  const unitChanged = readInDistro(io, distro, `~/${SERVICE_UNIT_REL}`) !== unit;
+  inDistro(io, distro, writeScript(`~/${SERVICE_UNIT_REL}`, unit, 644), "write the unit");
   // Linger must be on before the unit starts, or the service dies with the last WSL session.
   enableLinger(io, distro);
   inDistro(io, distro, `systemctl --user daemon-reload && systemctl --user enable --now ${UNIT}`, "enable the unit");
 
-  const shim = shimText({ node, entry: posix.join(copy, "bin", "swarm.mjs"), home });
+  const shim = shimText({ node, entry: posix.join(copy, SERVICE_SHIM_ENTRY_REL), home });
   const shimChanged = readInDistro(io, distro, `~/${SERVICE_SHIM}`) !== shim;
   await restartIfIdle(io, { distro, port, home, version, changed: unitChanged || shimChanged });
 

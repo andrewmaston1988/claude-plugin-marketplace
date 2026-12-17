@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 import { WINDOWS_DRIVE, swarmHome } from "./config-home.mjs";
 import { PLUGINS_OFF_EXAMPLE, isPlainObject, validateMcp, validatePluginNames, validateProjects } from "./config-leaf-checks.mjs";
 
+// The state-root and install-key contract lives in its own module so the wrapper, the
+// launcher and every Node consumer share one rule; this module re-exports it.
 export { swarmHome, fetchStateDir } from "./config-home.mjs";
 
 const DEFAULTS_PATH = fileURLToPath(new URL("../config.default.json", import.meta.url));

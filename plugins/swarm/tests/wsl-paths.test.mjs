@@ -5,7 +5,16 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { NODE22_SH, hostId, isWindowsPath, winToWsl, wslToWin } from "../src/wsl/paths.mjs";
+import { NODE22_SH, hostId, isWindowsPath, trimSep, winToWsl, wslToWin } from "../src/wsl/paths.mjs";
+
+test("trimSep strips a trailing separator but keeps a root intact", () => {
+  equal(trimSep("/"), "/");
+  equal(trimSep("//"), "/");
+  equal(trimSep("X:/"), "X:/", "a drive root is a root, not a trailing separator");
+  equal(trimSep("/a/b/"), "/a/b");
+  equal(trimSep("X:/a/"), "X:/a");
+  equal(trimSep("/a/b"), "/a/b");
+});
 
 test("isWindowsPath accepts a drive letter on either separator only", () => {
   equal(isWindowsPath("C:\\a"), true);

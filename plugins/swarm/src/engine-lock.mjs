@@ -5,6 +5,7 @@
 // status/stop, and overloading it with claim semantics would couple two contracts.
 import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { join } from "node:path";
+import { pidAlive } from "./pid-alive.mjs";
 import { readHeartbeat } from "./results.mjs";
 import { hostId } from "./wsl/paths.mjs";
 
@@ -34,12 +35,9 @@ export function readEngineLock(dir, _fs = REAL_FS) {
 
 const sameLock = (a, b) => a !== null && b !== null && a.ino === b.ino && a.line === b.line && a.mtimeMs === b.mtimeMs;
 
-// The daemon-lifecycle probe: kill(pid, 0) throws ESRCH for a pid whose process is gone, and
-// EPERM for one that exists but cannot be signalled. A permission failure is not death, so
-// only ESRCH — and a null pid — reads as gone; anything else stays alive.
+// The daemon-lifecycle probe, the same liveness rule the fetch lock owner is judged by.
 export function engineAlive(pid, _kill = (p, sig) => process.kill(p, sig)) {
-  if (pid === null || pid === undefined) return false;
-  try { _kill(pid, 0); return true; } catch (e) { return e?.code !== "ESRCH"; }
+  return pidAlive(pid, _kill);
 }
 
 // Stale needs BOTH signals. The pid alone is wrong on Windows pid reuse — a live
