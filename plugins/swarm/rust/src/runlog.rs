@@ -195,10 +195,11 @@ mod tests {
 
     #[test]
     fn run_liveness_finished_stopped_and_superseded() {
+        use serde_json::json;
         let dir = temp_run_dir("fin");
         fs::write(
             dir.join("summary.json"),
-            r#"{"finished":"2026-12-17T12:00:00.000Z"}"#,
+            json!({ "finished": "2026-12-17T12:00:00.000Z" }).to_string(),
         )
         .unwrap();
         let l = run_liveness(&dir, 90_000);
@@ -208,7 +209,7 @@ mod tests {
 
         fs::write(
             dir.join("summary.json"),
-            r#"{"finished":"2026-12-17T12:00:00.000Z","stopped":true}"#,
+            json!({ "finished": "2026-12-17T12:00:00.000Z", "stopped": true }).to_string(),
         )
         .unwrap();
         let l = run_liveness(&dir, 90_000);
@@ -217,11 +218,8 @@ mod tests {
 
         // Write a newer run.log with a run-start after summary.finished + fresh heartbeat
         std::thread::sleep(std::time::Duration::from_millis(20));
-        fs::write(
-            dir.join("run.log"),
-            "{\"event\":\"run-start\",\"ts\":\"2026-12-17T12:05:00.000Z\"}\n",
-        )
-        .unwrap();
+        let event = json!({ "event": "run-start", "ts": "2026-12-17T12:05:00.000Z" });
+        fs::write(dir.join("run.log"), format!("{event}\n")).unwrap();
         fs::write(dir.join("heartbeat"), format!("{}", now_ms())).unwrap();
         let l = run_liveness(&dir, 90_000);
         assert!(l.finished_ms.is_none());
