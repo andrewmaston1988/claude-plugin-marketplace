@@ -310,8 +310,9 @@ test("step0a fails closed when an unowned paused rebase's branch is attached els
   ok(plain.includes(wt.replace(/\\/g, "/")), `expected the paused worktree named:\n${stderr}`);
   ok(/head-name/.test(stderr), `expected the unreadable record named:\n${stderr}`);
   ok(/rebase --quit/.test(stderr), `expected rebase --quit recovery step:\n${stderr}`);
+  ok(/reset --hard/.test(stderr), `expected reset --hard to clear unmerged index:\n${stderr}`);
   ok(!/--(?:continue|skip|abort)/.test(stderr), `must not suggest commands that fail without head-name:\n${stderr}`);
-  ok(!/check out/.test(stderr), `must not advise checkout after --quit:\n${stderr}`);
+  ok(!/check\s*out/i.test(stderr), `must not advise checkout after --quit:\n${stderr}`);
   ok(!/refs\/heads/.test(stderr), `must not suggest a branch name for head-name:\n${stderr}`);
   ok(!/3-way/i.test(stderr), `must not take the merge-tree fallback:\n${stderr}`);
 
@@ -325,10 +326,39 @@ test("step0a fails closed when an unowned paused rebase's branch is attached els
   equal(runGit(["rev-parse", "HEAD"], projectDir).stdout.trim(), tipBefore,
     "the attached checkout must not advance");
 
-  // Executing the advised recovery command clears the unowned state cleanly.
+  // Executing the advised recovery commands clears the unowned state cleanly.
   const quit = runGit(["rebase", "--quit"], wt, { check: false });
   equal(quit.code, 0, `advised rebase --quit must succeed:\n${quit.stderr}`);
+  const reset = runGit(["reset", "--hard"], wt, { check: false });
+  equal(reset.code, 0, `advised reset --hard must succeed:\n${reset.stderr}`);
   ok(!existsSync(stateDir), "rebase --quit must clear the paused rebase state");
+});
+
+test("advised recovery clears a conflict-paused unowned rebase so step0a succeeds on re-run", async (t) => {
+  const { tmp, projectDir } = seedRepo(t, { "shared.txt": "base\n" });
+  const branch = "autonomous/feat-x";
+  const wt = join(tmp, ".worktrees", "proj", "feat-x");
+  mkdirSync(join(tmp, ".worktrees", "proj"), { recursive: true });
+  runGit(["worktree", "add", "-q", "-b", branch, wt, "master"], projectDir);
+  commitFile(wt, "shared.txt", "branch edit\n", "branch edit");
+  commitFile(projectDir, "shared.txt", "master edit\n", "master edit");
+  const paused = runGit(["rebase", "master"], wt, { check: false });
+  ok(paused.code !== 0, "fixture: rebase must pause on conflict");
+  const stateDir = resolve(wt, runGit(["rev-parse", "--git-path", "rebase-merge"], wt).stdout.trim());
+  rmSync(join(stateDir, "head-name"));
+  ok(runGit(["status", "--porcelain"], wt).stdout.includes("UU"), "fixture: index holds unmerged conflict");
+
+  const blocked = await captureStderr(() => step0aRebase(projectDir, "proj", [branch], "master"));
+  equal(blocked.value, false, `unowned conflict pause must block:\n${blocked.stderr}`);
+
+  equal(runGit(["rebase", "--quit"], wt, { check: false }).code, 0, "advised rebase --quit succeeds");
+  equal(runGit(["reset", "--hard"], wt, { check: false }).code, 0, "advised reset --hard clears conflict");
+  equal(runGit(["status", "--porcelain"], wt).stdout.trim(), "", "worktree index is clean after reset --hard");
+
+  // Re-running step0a for a clean branch on the same repo now succeeds without hitting unmerged-index refusal.
+  runGit(["branch", "autonomous/clean-y", "master"], projectDir);
+  const rerun = await captureStderr(() => step0aRebase(projectDir, "proj", ["autonomous/clean-y"], "master"));
+  equal(rerun.value, true, `step0a must succeed after advised recovery:\n${rerun.stderr}`);
 });
 
 // `git am` shares the `rebase-apply` admin directory with `git rebase --apply`
