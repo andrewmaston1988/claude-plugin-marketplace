@@ -6,12 +6,12 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { runsKeyFor } from "../src/config.mjs";
-import { assertParity, runEntry, writeFile } from "./helpers/hook-entry.mjs";
+import { assertParity, realTempDir, runEntry, writeFile } from "./helpers/hook-entry.mjs";
 
 const eq = assert.equal;
 
 function makeGitRepo() {
-  const dir = mkdtempSync(join(tmpdir(), "swarm-parity-b-repo-"));
+  const dir = realTempDir("swarm-parity-b-repo-");
   execFileSync("git", ["init", "-q"], { cwd: dir, windowsHide: true });
   return dir;
 }
@@ -210,7 +210,7 @@ function makeGitOnlyPath() {
 
 test("no-node: prune-nudge, grade-nudge, and agy-hook Stop run without Node on PATH", () => {
   const repo = makeGitRepo();
-  const stateDir = mkdtempSync(join(tmpdir(), "swarm-pb-nonode-"));
+  const stateDir = realTempDir("swarm-pb-nonode-");
   const gitOnly = makeGitOnlyPath();
   try {
     writeFile(stateDir, "config.json", JSON.stringify({ grading: { enabled: true } }));

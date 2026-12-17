@@ -1,10 +1,9 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { PLUGIN_ROOT, assertParity, runEntry, writeFile } from "./helpers/hook-entry.mjs";
+import { PLUGIN_ROOT, assertParity, realTempDir, runEntry, writeFile } from "./helpers/hook-entry.mjs";
 
 const eq = assert.equal;
 
@@ -33,21 +32,23 @@ test("parity: leaf-guard (non-leaf, bang-alias cases, guardless, unparseable)", 
     env: { SWARM_LEAF: "1", SWARM_LEAF_GUARD: "exit 0" },
     stdin: "{not json",
   });
+  const drainAndExit = (code) =>
+    `"${process.execPath}" -e "process.stdin.resume();process.stdin.on('end',()=>process.exit(${code}))"`;
   assertParity("guard-allow", {
     target: "hooks/leaf-guard.mjs",
-    env: { SWARM_LEAF: "1", SWARM_LEAF_GUARD: "exit 0" },
+    env: { SWARM_LEAF: "1", SWARM_LEAF_GUARD: drainAndExit(0) },
     stdin: JSON.stringify({ tool_name: "Bash", tool_input: { command: "echo ok" } }),
   });
   assertParity("guard-exit-2-deny", {
     target: "hooks/leaf-guard.mjs",
-    env: { SWARM_LEAF: "1", SWARM_LEAF_GUARD: "exit 2" },
+    env: { SWARM_LEAF: "1", SWARM_LEAF_GUARD: drainAndExit(2) },
     stdin: JSON.stringify({ tool_name: "Bash", tool_input: { command: "cargo test" } }),
   });
 });
 
 test("parity: leaf-write-guard (argv roots, env roots, Write/Edit/NotebookEdit/apply_patch)", () => {
-  const root = mkdtempSync(join(tmpdir(), "swarm-wg-root-"));
-  const outside = mkdtempSync(join(tmpdir(), "swarm-wg-out-"));
+  const root = realTempDir("swarm-wg-root-");
+  const outside = realTempDir("swarm-wg-out-");
   try {
     assertParity("no-roots-fail-open", {
       target: "hooks/leaf-write-guard.mjs",
@@ -202,7 +203,7 @@ test("parity: agy-hook and cursor-hook adapters", () => {
 
 test("no-Node: all 10 Stage 1a native targets run with an empty PATH", () => {
   const targets = JSON.parse(readFileSync(join(PLUGIN_ROOT, "tests/fixtures/native-hook-targets.json"), "utf8"));
-  const stateDir = mkdtempSync(join(tmpdir(), "swarm-no-node-state-"));
+  const stateDir = realTempDir("swarm-no-node-state-");
   try {
     for (const name of targets) {
       const target = `hooks/${name}`;

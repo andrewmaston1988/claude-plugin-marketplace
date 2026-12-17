@@ -25,9 +25,10 @@ pub fn run(program: &str, args: &[&str], cwd: Option<&Path>, timeout: Option<Dur
 pub fn run_shell(command: &str, input: &str, cwd: &Path, timeout: Duration) -> ShellOutput {
     #[cfg(windows)]
     let mut cmd = {
+        use std::os::windows::process::CommandExt;
         let comspec = std::env::var_os("ComSpec").unwrap_or_else(|| "cmd.exe".into());
         let mut c = Command::new(comspec);
-        c.args(["/d", "/s", "/c", command]);
+        c.raw_arg(format!("/d /s /c \"{command}\""));
         c
     };
     #[cfg(not(windows))]

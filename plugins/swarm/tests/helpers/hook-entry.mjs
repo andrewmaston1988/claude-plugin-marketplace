@@ -2,7 +2,7 @@
 // native Rust launcher (`swarm hook --event ... --host ... --on-missing-node ...`).
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -130,9 +130,13 @@ function normState(state, stateDir) {
   return out;
 }
 
+export function realTempDir(prefix) {
+  return realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
+}
+
 export function runBoth(spec, setupState = null) {
-  const nodeState = mkdtempSync(join(tmpdir(), "swarm-parity-node-"));
-  const rustState = mkdtempSync(join(tmpdir(), "swarm-parity-rust-"));
+  const nodeState = realTempDir("swarm-parity-node-");
+  const rustState = realTempDir("swarm-parity-rust-");
   try {
     setupState?.(nodeState);
     setupState?.(rustState);
