@@ -261,6 +261,7 @@ test("refusal: a held old tree names swarm prune and moves nothing", async () =>
 
 test("refusal: a recordless registration under the old root names the exact git worktree remove", async () => {
   const h = home(); const repo = join(h, "repo"), tree = join(h, "worktrees", "R", "X", "leaf");
+  mkdirSync(repo, { recursive: true });
   w(join(h, "runs", "R", "X", "bases.json"), JSON.stringify({ [repo]: "0".repeat(40) })); w(join(h, "runs", "R", "X", "results", "a.json"), "a");
   const r = await run(h, { cfg: { wsl: null }, deps: { worktreeList: () => [{ path: tree }], runOfTree: () => join(h, "runs", "R", "X") } });
   eq(r.code, 1); ok(r.err.join("\n").includes(`git -C ${repo} worktree remove --force ${tree}`), r.err.join("\n"));
@@ -268,6 +269,7 @@ test("refusal: a recordless registration under the old root names the exact git 
 
 test("registry: a registration already under .worktrees/ does not block the move", async () => {
   const h = home(); const repo = join(h, "repo"), dest = join(h, ".worktrees", "R", "X", "leaf");
+  mkdirSync(repo, { recursive: true });
   w(join(h, "runs", "R", "X", "bases.json"), JSON.stringify({ [repo]: "0".repeat(40) })); w(join(h, "runs", "R", "X", "results", "a.json"), "a");
   w(join(dest, "work.txt"), "kept");
   const r = await run(h, { cfg: { wsl: null }, deps: { worktreeList: () => [{ path: dest }] } });
@@ -276,10 +278,26 @@ test("registry: a registration already under .worktrees/ does not block the move
 
 test("refusal: git that cannot answer the inventory refuses and renames nothing", async () => {
   const h = home(); const repo = join(h, "repo");
+  mkdirSync(repo, { recursive: true });
   w(join(h, "runs", "R", "X", "bases.json"), JSON.stringify({ [repo]: "0".repeat(40) })); w(join(h, "runs", "R", "X", "results", "a.json"), "a");
   const r = await run(h, { cfg: { wsl: null }, deps: { worktreeList: () => null } });
   eq(r.code, 1); ok(r.err.join("\n").includes(repo), r.err.join("\n")); ok(existsSync(join(h, "runs", "R", "X", "results", "a.json")));
   de(r.calls.releases, [join(h, ".migrate.lock")]);
+});
+
+test("registry: deleted historical repos (WSL snapshots, removed worktrees) are skipped without calling git", async () => {
+  const h = home();
+  const gone = join(h, "deleted-worktree");
+  w(join(h, "runs", "R", "X", "bases.json"), JSON.stringify({
+    "/home/ubuntu/.swarm-service/snapshots/deadbeef/0-repo": "0".repeat(40),
+    [gone]: "1".repeat(40),
+  }));
+  w(join(h, "runs", "R", "X", "results", "a.json"), "a");
+  const queried = [];
+  const r = await run(h, { cfg: { wsl: null }, deps: { worktreeList: (_git, repo) => { queried.push(repo); return null; } } });
+  eq(r.code, 0, r.err.join("\n"));
+  de(queried, [], "non-existent repos are never passed to git worktree list");
+  eq(read(join(h, "output", "R", "X", "results", "a.json")), "a");
 });
 
 test("deps: the default wiring reads a finished run's liveness (heartbeat present, summary finished)", async () => {
@@ -302,6 +320,45 @@ test("deps: the default wiring reads a finished run's liveness (heartbeat presen
   });
   eq(code, 0, err.join("\n"));
   eq(read(join(h, "output", "R", "X", "summary.json")), JSON.stringify(summary), "the finished run moved instead of being refused as live");
+});
+
+test("deps: a logless run uses summary.json and heartbeat staleness instead of reading as live", async () => {
+  const wire = (h, extra = {}) => {
+    const out = [], err = [];
+    return migrateHome({
+      home: h, cfg: { wsl: null }, env: {}, retries: 1, retryMs: 0, heartbeatMs: 1_000,
+      out: (l) => out.push(l), err: (l) => err.push(l), sleep: async () => {},
+      deps: {
+        claimMigrationLock: (x) => ({ ok: true, claim: { path: join(x, ".migrate.lock") } }),
+        startLeaseRefresher: () => ({ stop() {}, lost: () => false }), releaseMigrationLock: () => {},
+        heldTrees: () => [], worktreeList: () => [], refreshMigrationLock: () => true, wslSettings: () => null,
+        ...extra,
+      },
+    }).then((r) => ({ ...r, out, err }));
+  };
+  // 1. Finished summary + stale heartbeat, no run.log (e.g. run.log archived to run.log.gz)
+  const h1 = home(); const d1 = join(h1, "runs", "R", "X");
+  w(join(d1, "summary.json"), JSON.stringify({ started: "2026-01-01T00:00:00.000Z", finished: "2026-01-01T00:01:00.000Z" }));
+  w(join(d1, "heartbeat"), "2026-01-01T00:01:00.000Z 123\n");
+  const r1 = await wire(h1);
+  eq(r1.code, 0, r1.err.join("\n"));
+  ok(existsSync(join(h1, "output", "R", "X", "summary.json")), "archived finished run moved");
+
+  // 2. No run.log, no summary, stale heartbeat -> aborted, not live
+  const h2 = home(); const d2 = join(h2, "runs", "R", "X");
+  const hb2 = join(d2, "heartbeat");
+  w(hb2, "");
+  const old = new Date(Date.now() - 60_000);
+  utimesSync(hb2, old, old);
+  const r2 = await wire(h2);
+  eq(r2.code, 0, r2.err.join("\n"));
+  ok(existsSync(join(h2, "output", "R", "X", "heartbeat")), "stale logless heartbeat moved");
+
+  // 3. No run.log, no summary, fresh heartbeat -> live, refuses
+  const h3 = home(); const d3 = join(h3, "runs", "R", "X");
+  w(join(d3, "heartbeat"), `${new Date().toISOString()} 123\n`);
+  const r3 = await wire(h3);
+  eq(r3.code, 1, "fresh logless heartbeat must still refuse as live");
 });
 
 test("lease: claimed before the inventory, a refresher starts at once, and stop precedes release", async () => {

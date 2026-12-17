@@ -302,7 +302,7 @@ function listRunDirs(fs, root) {
 }
 // A run still holding a tree under the OLD root refuses the move: prune is the remedy, and
 // a registration no run can claim gets the exact `git worktree remove` command.
-function refuseOldTrees(io, runDir, oldTreeRoot) {
+function refuseOldTrees(io, runDir, oldTreeRoot, listMemo = null) {
   const { deps } = io;
   let held = [];
   try {
@@ -319,7 +319,10 @@ function refuseOldTrees(io, runDir, oldTreeRoot) {
     refuse(`${runDir} still holds ${held.length} worktree${held.length === 1 ? "" : "s"} under the old tree root — run swarm prune ${runDir}, then re-run swarm migrate-home.`);
   }
   for (const repo of reposOfRun(io, runDir)) {
-    const rows = deps.worktreeList(deps.git, repo);
+    // A deleted historical repo (removed worktree, ephemeral WSL snapshot) cannot hold a
+    // live git registration; an existing dir that fails git still refuses below.
+    if (!io.fs.existsSync(repo)) continue;
+    const rows = deps.worktreeList(deps.git, repo, listMemo);
     if (rows === null) refuse(`git worktree list did not answer in ${repo} — nothing was renamed; check the repository and re-run swarm migrate-home.`);
     for (const row of rows ?? []) {
       const p = resolve(row.path);
@@ -345,11 +348,12 @@ function reposOfRun(io, dir) {
 // The worker keeps the lease alive while a synchronous git call blocks; these between-step
 // refreshes are the second signal for the steps the main thread does run.
 function inventory(io, roots, oldTreeRoot) {
+  const listMemo = new Map();
   for (const root of roots) {
     for (const { dir } of listRunDirs(io.fs, root)) {
       verifyLease(io);
       refuseIfLive(io, dir);
-      refuseOldTrees(io, dir, oldTreeRoot);
+      refuseOldTrees(io, dir, oldTreeRoot, listMemo);
     }
   }
 }

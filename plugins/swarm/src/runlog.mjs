@@ -390,14 +390,14 @@ export function runLiveness(dir, { now = Date.now(), heartbeatMs = 15_000, _read
   dir = resolve(dir);
   const logPath = join(dir, "run.log");
   const summaryPath = join(dir, "summary.json");
-  let logStat;
-  try { logStat = statSync(logPath); } catch { return { finishedMs: null, stoppedMs: null, abortedMs: null }; }
+  let logStat = null;
+  try { logStat = statSync(logPath); } catch { /* absent or archived (e.g. run.log.gz) */ }
   let summaryStat = null;
   try { summaryStat = statSync(summaryPath); } catch { /* never finished */ }
 
   let summary = null;
   if (summaryStat) {
-    const gatedFinished = logStat.mtimeMs <= summaryStat.mtimeMs;
+    const gatedFinished = !logStat || logStat.mtimeMs <= summaryStat.mtimeMs;
     if (gatedFinished) {
       summary = readJson(summaryPath);
     } else {
@@ -417,6 +417,7 @@ export function runLiveness(dir, { now = Date.now(), heartbeatMs = 15_000, _read
   }
   const hb = readHeartbeat(dir);
   if (hb && now - hb.mtimeMs < heartbeatMs * 3) return { finishedMs: null, stoppedMs: null, abortedMs: null };
+  if (!logStat && !hb) return { finishedMs: null, stoppedMs: null, abortedMs: null };
   return { finishedMs: null, stoppedMs: null, abortedMs: hb ? hb.mtimeMs : logStat.mtimeMs };
 }
 
