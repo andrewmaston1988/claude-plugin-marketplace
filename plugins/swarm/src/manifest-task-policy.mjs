@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve, join, dirname, relative, isAbsolute, sep } from "node:path";
-import { treeDirFor, treeRootFor, listTreeRecords, legacyTreeDirs, runOfTree } from "./worktree.mjs";
+import { treeDirFor, treeRootsFor, listTreeRecords, legacyTreeDirs, runOfTree } from "./worktree.mjs";
 import { isUnderRoot } from "./roots.mjs";
 import { defaultProviderRegistry } from "./default-providers.mjs";
 
@@ -101,24 +101,34 @@ export function worktreeNameFromCwd(cwd, resultsDir, cfg) {
   }
   // The formula, for a tree whose record is gone: <treeRoot>/<project>/<run>/<name>.
   // Read from the same three leading segments runOfTree inverts, and checked against
-  // THIS run — a sibling run's tree is not this leaf's.
-  const root = treeRootFor(cfg);
-  if (!isUnderRoot(p, root)) return undefined;
-  const parts = relative(root, p).split(sep);
-  if (parts.length < 3) return undefined;
-  // runOfTree inverts the SAME two-level tail from the runs root this run dir sits in.
+  // THIS run — a sibling run's tree is not this leaf's. Every root the resolver reads
+  // is tried in turn: after the default flips, a pre-upgrade tree is still under
+  // worktrees/, and one root alone would return undefined for it.
   const runsRoot = dirname(dirname(run));
-  return samePath(runOfTree(join(root, ...parts.slice(0, 3)), cfg, { runsRoot }), run)
-    ? parts[2]
-    : undefined;
+  for (const root of treeRootsFor(cfg)) {
+    if (!isUnderRoot(p, root)) continue;
+    const parts = relative(root, p).split(sep);
+    if (parts.length < 3) continue;
+    // runOfTree inverts the SAME two-level tail from the runs root this run dir sits in.
+    // The root is passed explicitly so the inverse is exact for whichever root holds it.
+    if (samePath(runOfTree(join(root, ...parts.slice(0, 3)), { ...cfg, treeRoot: root }, { runsRoot }), run)) {
+      return parts[2];
+    }
+  }
+  return undefined;
 }
 
 // A writer's allowed roots: its own tree, plus `outputDir` when set — that one
 // resolves against the dispatch cwd, i.e. into the live checkout, so it is a
-// second root rather than a directory inside the first.
-export function leafWriteGuardRoots({ worktreeName, resultsDir, outputDir, cfg }) {
+// second root rather than a directory inside the first. The task's repo goes with
+// it: without it treeDirFor cannot see a still-registered legacy tree, and the
+// guard names a formula path isolation never created. `listMemo` is the scheduler
+// pass's per-repo git-listing memo, so a multi-leaf pass asks once per repo.
+export function leafWriteGuardRoots({ worktreeName, resultsDir, outputDir, cfg, repo, listMemo }) {
   return [
-    ...(typeof worktreeName === "string" && worktreeName ? [treeDirFor(resultsDir, worktreeName, cfg)] : []),
+    ...(typeof worktreeName === "string" && worktreeName
+      ? [treeDirFor(resultsDir, worktreeName, cfg, { repo, listMemo })]
+      : []),
     ...(outputDir ? [outputDir] : []),
   ];
 }

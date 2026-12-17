@@ -66,10 +66,6 @@ function shownIdentity(identity) {
   return identity.explicit && identity.provider ? `${identity.provider}/${identity.model}` : identity.model;
 }
 
-// Walk runsRoot/<encoded-repo-toplevel>/<run>/summary.json (two fixed levels, cross-
-// project — per-model cost is a property of the model, not the repo). Rows
-// need state ok + a real model + tokens; pre-D1 summaries lack `model` and
-// simply don't contribute. Every read is best-effort.
 // A provider bills real dollars only when its adapter declares it — the
 // registry is the single home of that fact. An unknown or unregistered
 // provider never bills.
@@ -82,45 +78,81 @@ function billsInUsdViaRegistry(registry, provider) {
   }
 }
 
-export function loadCorpus(runsRoot, { providerRegistry } = {}) {
+// Walk `<root>/<project>/<run>/summary.json` (two levels, cross-project) under the union of
+// the live `output/` root and legacy `runs/`; a single string is accepted for older callers.
+// A run under both roots is read once when the summaries agree and reported as `excluded`
+// when they differ. Rows need state ok + model + tokens; every read is best-effort.
+export function loadCorpus(runsRoots, { providerRegistry } = {}) {
   const registry = providerRegistry || createDefaultProviderRegistry();
   const tokens = new ProviderModelMap();
   const costUsd = new ProviderModelMap();
   const ratio = new ProviderModelMap();
-  let l1 = [];
-  try { l1 = readdirSync(runsRoot); } catch { return { tokens, costUsd, ratio }; }
-  for (const a of l1) {
-    let l2 = [];
-    try { l2 = readdirSync(join(runsRoot, a)); } catch { continue; }
-    for (const b of l2) {
-      let summary;
-      try { summary = JSON.parse(readFileSync(join(runsRoot, a, b, "summary.json"), "utf8")); } catch { continue; }
-      for (const row of summary?.tasks || []) {
-        if (row?.state !== "ok" || typeof row.model !== "string" || isAgentless(row) || !row.tokens) continue;
-        const identity = identityOf(row);
-        const work = workTokens(row.tokens);
-        push(tokens, keyOf(identity), work);
-        // Rows from before inputBytes existed still feed tokens; they cannot
-        // teach a per-byte ratio, so the ratio path warms up as runs land.
-        if (row.inputBytes > 0) push(ratio, keyOf(identity), work / row.inputBytes);
-        // costUsd is real only for a provider that bills in USD — its adapter's
-        // billsInUsd capability, the registry being the single home of that
-        // fact. On a :cloud row the CLI applies its own price table
-        // to token counts, but the provider bills on subscription/GPU cycles with
-        // no token->$ mapping — that dollar figure is fiction, and feeding it to
-        // the estimator would fabricate the cost the operator consents against.
-        // Tokens (above) are real for every model.
-        const billed = row.costClassification === "billed" || row.costObservation?.classification === "billed";
-        // identity.provider already resolves "claude" whether the row recorded it or the
-        // model name implies it; an extra !row.provider would exclude the recorded case,
-        // which is every row a normalised manifest writes.
-        if (Number.isFinite(row.costUsd) && (billsInUsdViaRegistry(registry, identity.provider) || billed)) {
-          push(costUsd, keyOf(identity), row.costUsd);
-        }
+  const roots = Array.isArray(runsRoots) ? runsRoots : [runsRoots];
+  // Group by run identity across roots first, holding only paths: memory stays a path
+  // index, and each run's summaries are compared one pair at a time in the second pass.
+  // Keeping the index (not the text) bounds startup memory to the largest summary rather
+  // than the estate's total summary bytes.
+  const held = new Map();
+  for (const root of roots) {
+    let l1 = [];
+    try { l1 = readdirSync(root); } catch { continue; }
+    for (const a of l1) {
+      let l2 = [];
+      try { l2 = readdirSync(join(root, a)); } catch { continue; }
+      for (const b of l2) {
+        const file = join(root, a, b, "summary.json");
+        const runKey = process.platform === "win32" ? `${a}/${b}`.toLowerCase() : `${a}/${b}`;
+        const seen = held.get(runKey);
+        if (seen) seen.paths.push({ root, file });
+        else held.set(runKey, { project: a, run: b, paths: [{ root, file }] });
       }
     }
   }
-  return { tokens, costUsd, ratio };
+  const excluded = [];
+  for (const { project, run, paths } of held.values()) {
+    // Identical histories under both roots are one sample; differing ones are the shared
+    // two-root conflict, so neither is counted. Only this run's baseline text and parsed
+    // rows are live while its pair is compared — never every run's.
+    let text = null;
+    let divergent = false;
+    const heldRoots = [];
+    for (const { root, file } of paths) {
+      let current;
+      try { current = readFileSync(file, "utf8"); } catch { continue; }
+      heldRoots.push(root);
+      if (text === null) text = current;
+      else if (current !== text) { divergent = true; break; }
+    }
+    if (text === null) continue;
+    if (divergent) {
+      excluded.push({ project, run, roots: heldRoots });
+      continue;
+    }
+    let summary;
+    try { summary = JSON.parse(text); } catch { continue; }
+    for (const row of summary?.tasks || []) {
+      if (row?.state !== "ok" || typeof row.model !== "string" || isAgentless(row) || !row.tokens) continue;
+      const identity = identityOf(row);
+      const work = workTokens(row.tokens);
+      push(tokens, keyOf(identity), work);
+      // Rows from before inputBytes existed still feed tokens; they cannot
+      // teach a per-byte ratio, so the ratio path warms up as runs land.
+      if (row.inputBytes > 0) push(ratio, keyOf(identity), work / row.inputBytes);
+      // costUsd is real only for a provider that bills in USD (its adapter's declared
+      // capability). On a :cloud row the CLI applies its own price table to token
+      // counts, but the provider bills by subscription/GPU cycles with no token->$
+      // mapping: that figure is fiction, and feeding it to the estimator would
+      // fabricate the cost the operator consents against. Tokens (above) are real.
+      const billed = row.costClassification === "billed" || row.costObservation?.classification === "billed";
+      // identity.provider already resolves "claude" whether the row recorded it or the
+      // model name implies it; an extra !row.provider would exclude the recorded case,
+      // which is every row a normalised manifest writes.
+      if (Number.isFinite(row.costUsd) && (billsInUsdViaRegistry(registry, identity.provider) || billed)) {
+        push(costUsd, keyOf(identity), row.costUsd);
+      }
+    }
+  }
+  return { tokens, costUsd, ratio, excluded };
 }
 
 // Worst-case leaf counts per model: forEach counts maxItems (the cap IS the
@@ -221,8 +253,13 @@ export function estimateRun(tasks, digest, corpus) {
     tokens += flat * median(samples) + (ratioPriced ? median(ratios) * identity.inputBytes : 0);
     counted.push({ ...output, leaves: identity.leaves, perLeaf: median(samples) });
   }
-  if (!counted.length) return null;
-  const est = { tokens, counted, unknown, flatLeaves };
+  const excluded = corpus?.excluded || [];
+  // An ambiguous-only corpus is reported, not nulled: the exclusion is why there is no
+  // number, and the unknown models are why there is none for them. Keep both reasons.
+  if (!counted.length) {
+    return excluded.length ? { tokens: 0, counted: [], unknown, flatLeaves: 0, excluded } : null;
+  }
+  const est = { tokens, counted, unknown, flatLeaves, ...(excluded.length && { excluded }) };
   if (!unknown.length && counted.every((c) => lookup(corpus.costUsd, identityOf(c))?.length)) {
     est.usd = counted.reduce((n, c) => n + c.leaves * median(lookup(corpus.costUsd, identityOf(c))), 0);
   }
@@ -236,14 +273,26 @@ export function projectRun({ spent, completed, remaining }) {
   return spent + (spent / completed) * remaining;
 }
 
+// The no-history clause: which models the manifest names and how many leaves each adds.
+function unknownReason(unknown) {
+  const leaves = unknown.reduce((n, u) => n + u.leaves, 0);
+  const names = unknown.map((u) => u.provider ? `${u.provider}/${u.model}` : u.model).join(", ");
+  return `no history for: ${names} — ${leaves} leaves uncounted`;
+}
+
 export function formatEstimate(est) {
   if (!est) return "estimate: none (no run history yet)";
+  const excluded = est.excluded?.length
+    ? `${est.excluded.length} ambiguous two-root sample${est.excluded.length === 1 ? "" : "s"} excluded`
+    : "";
+  if (!est.counted?.length) {
+    // Both reasons there is no number, never one hiding the other.
+    const why = [excluded, est.unknown?.length ? unknownReason(est.unknown) : ""].filter(Boolean).join("; ");
+    return `estimate: none (no usable run history${why ? ` — ${why}` : ""})`;
+  }
   let line = `estimated ~${formatTokens(est.tokens)} tokens`;
   if (est.usd != null) line += ` · ~$${est.usd.toFixed(2)}`;
   if (est.flatLeaves > 0) line += ` · ${est.flatLeaves} leaves at flat per-leaf median — input size not reflected`;
-  if (est.unknown.length) {
-    const leaves = est.unknown.reduce((n, u) => n + u.leaves, 0);
-    line += ` (no history for: ${est.unknown.map((u) => u.provider ? `${u.provider}/${u.model}` : u.model).join(", ")} — ${leaves} leaves uncounted)`;
-  }
-  return line;
+  if (est.unknown.length) line += ` (${unknownReason(est.unknown)})`;
+  return line + (excluded ? ` · ${excluded}` : "");
 }

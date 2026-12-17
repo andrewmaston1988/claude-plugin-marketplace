@@ -4,18 +4,17 @@ import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { loadConfig, swarmHome, wslSettings } from "../config.mjs";
 import { getFlag } from "../flags.mjs";
 import { consumeToken, confirmLine, issueToken, validationKey } from "../validated.mjs";
 import { isPathRef, resolveRef } from "../registry.mjs";
 import { pruneRefusal } from "../prune.mjs";
-import { stopPath } from "../results.mjs";
+import * as resultsModule from "../results.mjs";
 import { isUnderRoot } from "../roots.mjs";
-import { runScopeKey } from "../worktree.mjs";
 import { lockRefusal } from "../engine-lock.mjs";
 import { deriveConfig, writeDerivedConfig } from "./derived-config.mjs";
-import { hostId, winToWsl } from "./paths.mjs";
+import { winToWsl } from "./paths.mjs";
 import { outboundRunPayload } from "./service.mjs";
 import { createPathTranslator, resolveRequester, stageManifest } from "./translate.mjs";
 import { PLUGIN_COPY_ROOT, PLUGIN_DIR, syncPluginCopy } from "./plugin-copy.mjs";
@@ -23,9 +22,11 @@ import { runWorker } from "./worker-handoff.mjs";
 import { readWslRecord, writeWslRecord } from "../wsl-record.mjs";
 import { FORWARDED } from "./route.mjs";
 import { EXIT_CLEAN, EXIT_FAILED } from "../wait.mjs";
-import { cloneIdentity, runGit } from "./repos.mjs";
-import { serviceRunDir, serviceRunsRoot } from "./run-dirs.mjs";
-import { NoRunRecordError, SERVICE_DIR, allowedRoots, checkRecordedPaths, dropSnapshots, isExt4Path, isInPlace, preparePathMap, recordedPathMap, retireSnapshots } from "./request-repos.mjs";
+import { runGit } from "./repos.mjs";
+import { emitTransfers, recordAndEmitTransfers, recordRunStart } from "./run-record.mjs";
+import * as runDirs from "./run-dirs.mjs";
+import { distroLegacyTreeRoots, locateServiceRun } from "./service-lookup.mjs";
+import { NoRunRecordError, SERVICE_DIR, allowedRoots, checkRecordedPaths, dropSnapshots, isExt4Path, preparePathMap, recordedPathMap, retireSnapshots } from "./request-repos.mjs";
 
 const RESULTS_DIR_LINE = /^resultsDir: (.+)$/;
 const WATCH_LINE = /^(watch:\s+node )(.+?) status (.+) --watch$/;
@@ -64,10 +65,15 @@ function sweepDerivedConfigs(dir, cutoff) {
 // Whether an engine stderr line says the claim on the run dir is held by a live engine: matches the
 // engine's own refusal wording for each verb it claims under, built from `lockRefusal` so the two cannot drift.
 const LIVE_ENGINE_REFUSAL = (() => {
-  const [DIR, PID] = ["\u0001dir\u0001", "\u0001pid\u0001"];
+  const [DIR, PID, ORPHAN] = ["\u0001dir\u0001", "\u0001pid\u0001", "\u0001orphan\u0001"];
   const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const shape = (verb, pid) => escape(lockRefusal(DIR, pid, verb)).replaceAll(escape(DIR), ".+").replaceAll(escape(PID), "\\d+(?: on [^)]+)?");
-  return new RegExp(["asking", "re-running"].flatMap((verb) => [shape(verb, PID), shape(verb, null)]).join("|"));
+  const shape = (verb, pid, opts) => escape(lockRefusal(DIR, pid, verb, opts))
+    .replaceAll(escape(DIR), ".+")
+    .replaceAll(escape(PID), "\\d+(?: on [^)]+)?")
+    .replaceAll(escape(ORPHAN), ".+");
+  return new RegExp(["asking", "re-running"].flatMap((verb) => [
+    shape(verb, PID), shape(verb, null), shape(verb, null, { orphanPath: ORPHAN }),
+  ]).join("|"));
 })();
 function refusedForLiveEngine(line) {
   return LIVE_ENGINE_REFUSAL.test(line);
@@ -122,25 +128,9 @@ function pathArgIndex(cmd, argv) {
   return -1;
 }
 
-// The branch locations a settled run's work lives at, for the requester to fetch.
-function emitTransfers({ emit, rec, resultsDir, cfg, git, inPlace }) {
-  const runPrefix = `${cfg.worktreeBranchPrefix || "swarm/"}${runScopeKey(resultsDir)}/`;
-  const pathMap = Array.isArray(rec.pathMap) ? rec.pathMap : [];
-  const clones = new Map(pathMap.filter((entry) => !isInPlace(entry)).map((entry) => [entry.physical, entry]));
-  for (const { physical, logical } of clones.values()) {
-    const requester = cloneIdentity(physical, git) ?? logical;
-    emit({ git: { name: basename(physical), logical: requester, prefix: runPrefix } });
-  }
-}
-
-// A run or ask records its final host and requester spelling, then announces its transfers. A wait
-// must stay read-only: a concurrent run can retire and republish the record while it polls.
-function recordAndEmitTransfers({ emit, rec, resultsDir, paths, cfg, git, inPlace }) {
-  rec.host = hostId();
-  rec.requester = paths.outboundPath(resultsDir);
-  writeWslRecord(resultsDir, rec);
-  emitTransfers({ emit, rec, resultsDir, cfg, git, inPlace });
-}
+// The branch locations a settled run's work lives at, and the run-record writers, live together in
+// one seam; re-exported so every existing import path stays valid.
+export { emitTransfers, recordAndEmitTransfers, recordRunStart } from "./run-record.mjs";
 
 function engineConfig(cfg, entries, paths) {
   const engineCfg = deriveConfig(cfg, paths.sourcePath);
@@ -171,27 +161,15 @@ function withNodeFirst(env) {
   return { ...env, [key]: [dirname(process.execPath), env[key]].filter(Boolean).join(delimiter) };
 }
 
-// Records a run's path map and snapshots as soon as the engine names its results directory, so a service
-// killed mid-run leaves its snapshots on record. Returns `{ previous }`, the record it replaced (null when there
-// was none), or null when nothing was written.
-function recordRunStart(resultsDir, entries, paths, say) {
-  if (!resultsDir) return null;
-  try {
-    const previous = readWslRecord(resultsDir);
-    const older = (previous?.pathMap ?? []).filter((entry) => entry.snapshot && !entries.some((e) => e.snapshot === entry.snapshot));
-    writeWslRecord(resultsDir, { ...previous, host: hostId(), requester: paths.outboundPath(resultsDir), pathMap: [...entries, ...older] });
-    return { previous };
-  } catch (e) {
-    say("err", `swarm: could not record the run in ${resultsDir}: ${e.message}`);
-    return null;
-  }
-}
+// The service-run lookup and the legacy tree-root env live together in one seam; re-exported so
+// every existing import path stays valid.
+export { distroLegacyTreeRoots, locateServiceRun } from "./service-lookup.mjs";
 
 /**
  * Serves one exec request and returns the engine's exit code; `emit({ s, line })` streams each output line.
  * A worker can delegate to the synced copy; `stopped()` true before the engine spawns drops the run.
  */
-export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine, git = runGit, toLocal = winToWsl, inPlace = isExt4Path, stopped = () => false, onEngineLine = () => {}, delegate } = {}) {
+export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine, git = runGit, toLocal = winToWsl, inPlace = isExt4Path, stopped = () => false, onEngineLine = () => {}, delegate, resolveServiceRun = runDirs.resolveServiceRun, swapAnchor = resultsModule.swapAnchor } = {}) {
   let paths;
   const say = (s, line) => {
     const result = RESULTS_DIR_LINE.exec(line);
@@ -244,7 +222,13 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
         return 1;
       }
       requested = resolveRequester(req.cwd, argv[pathAt]);
-      resultsDir = serviceRunDir(requested, serviceRunsRoot());
+      // Address the dir that actually holds the run, not one re-derived from the handed spelling:
+      // during the cutover the service store can still be keyed from the pre-move base. The pair's
+      // requester spelling is the run's own, so a resume re-publishes it rather than the spelling
+      // that happened to arrive in this request.
+      const located = locateServiceRun(runDirs.serviceRunsRoot(), requested, { home, resolveServiceRun, swapAnchor });
+      resultsDir = located.serviceDir;
+      requested = located.requesterDir;
       // Refused before the clones are synced, so a live run's clones and record are left alone.
       const refusal = cmd === "prune" ? pruneRefusal(resultsDir, cfg) : null;
       if (refusal) {
@@ -296,6 +280,8 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
         staged = mkdtempSync(join(dir, "manifest-"));
         manifests = stageManifest({
           manifestPath: ref.path, cwd: req.cwd, fromRegistry: registry, entries, args, paths, dir: staged,
+          // The requester's configured lease, not translate.mjs's shipped 15 s default.
+          heartbeatMs: Math.max(50, (cfg.heartbeatSecs ?? 15) * 1000),
         });
         translatedArgv[registry ? 0 : pathAt] = manifests.destination;
       }
@@ -321,6 +307,7 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
       SWARM_HOME: home,
       SWARM_CONFIG: derivedPath,
       SWARM_LEAF_PLUGIN_DIR: copy,
+      SWARM_LEGACY_TREE_ROOTS: distroLegacyTreeRoots(),
     });
     delete env.SWARM_PATH_MAP;
     delete env.SWARM_LANDED_BASES;
@@ -413,7 +400,7 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
       retireSnapshots(resultsDir, entries, trusted, (e) => say("err", `swarm: ${e.message}`));
     }
     if (cmd === "run" || cmd === "ask") {
-      recordAndEmitTransfers({ emit, rec, resultsDir, paths, cfg, git, inPlace });
+      recordAndEmitTransfers({ emit, rec, resultsDir, requesterDir: cmd === "ask" ? requested : undefined, paths, cfg, git, inPlace });
     } else if (cmd === "wait" && (code === EXIT_CLEAN || code === EXIT_FAILED)) {
       // A concurrent cleanup can replace or remove the record while the wait polls, so read the
       // settled one exactly once: an absent record means no branches to hand back, not a failure.
@@ -462,7 +449,7 @@ export function stopRunOnSigterm(proc = process, onError = () => {}, timer = set
   const write = () => {
     if (ended) return;
     try {
-      writeFileSync(stopPath(resultsDir), "");
+      writeFileSync(resultsModule.stopPath(resultsDir), "");
     } catch (e) {
       if (failed.has(e.code)) return;
       failed.add(e.code);

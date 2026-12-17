@@ -27,7 +27,7 @@ test("prune finds a run's leaf trees when the manifest's cwd worktree is gone", 
     git(["worktree", "add", "-q", "--detach", base], repo);
     const resultsDir = join(root, "run-1");
     mkdirSync(resultsDir);
-    const leaf = treeDirFor(resultsDir, "impl", { treeRoot: join(root, "home", "worktrees") });
+    const leaf = treeDirFor(resultsDir, "impl", { treeRoot: join(root, "home", ".worktrees") });
     git(["worktree", "add", "-q", "-b", "swarm/x/impl", leaf], repo);
     writeFileSync(join(resultsDir, "manifest.json"), JSON.stringify({ cwd: base, tasks: [{ id: "impl" }] }));
     writeFileSync(join(resultsDir, "run.log"), JSON.stringify({ ts: new Date().toISOString(), event: "run-start" }) + "\n");

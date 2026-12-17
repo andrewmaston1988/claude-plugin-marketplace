@@ -1,7 +1,8 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
-import { equal, ok, deepEqual } from "node:assert/strict";
+import { equal, ok, deepEqual, match } from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { median, loadCorpus, estimateRun, projectRun, formatEstimate, leafCounts } from "../src/estimate.mjs";
@@ -47,6 +48,93 @@ test("loadCorpus walks runsRoot/*/*/summary.json and collects per-model samples"
     equal(corpus.costUsd.get("glm-5.2:cloud"), undefined);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("loadCorpus reads a run held under both roots once, and still reads the other root's own runs", () => {
+  const dir = mkdtempSync(join(tmpdir(), "swarm-est-roots-"));
+  try {
+    const live = join(dir, "output");
+    const legacy = join(dir, "runs");
+    const same = [{ id: "a", state: "ok", model: "haiku", tokens: tok(100) }];
+    // During the cutover one run can sit under both roots. The corpus promises no
+    // duplicate rows, so the same run is read once — and a run only the legacy root
+    // holds still contributes.
+    seedRun(live, "proj", "plan-1", same);
+    seedRun(legacy, "proj", "plan-1", same);
+    seedRun(legacy, "proj", "plan-2", [{ id: "b", state: "ok", model: "haiku", tokens: tok(300) }]);
+    const corpus = loadCorpus([live, legacy]);
+    deepEqual(corpus.tokens.get("haiku").sort((x, y) => x - y), [100, 300]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("loadCorpus excludes a divergent two-root run and reports it, never reading the first root only", () => {
+  const dir = mkdtempSync(join(tmpdir(), "swarm-est-divergent-"));
+  try {
+    const live = join(dir, "output");
+    const legacy = join(dir, "runs");
+    seedRun(live, "proj", "plan-1", [{ id: "a", state: "ok", model: "haiku", tokens: tok(100) }]);
+    seedRun(legacy, "proj", "plan-1", [{ id: "a", state: "ok", model: "haiku", tokens: tok(900) }]);
+    const corpus = loadCorpus([live, legacy]);
+    equal(corpus.tokens.get("haiku"), undefined, "neither history may be silently counted");
+    equal(corpus.excluded.length, 1);
+    deepEqual(corpus.excluded[0].roots, [live, legacy]);
+    // The estimate names the exclusion instead of dropping one history quietly.
+    const est = estimateRun([{ id: "x", model: "haiku" }], null, corpus);
+    ok(est, "an ambiguous sample is still reported");
+    match(formatEstimate(est), /ambiguous two-root sample/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("estimateRun keeps the unknown models when an exclusion is the only corpus result", () => {
+  // A divergent two-root pair leaves no counted sample. The manifest's models still have
+  // no history, and the operator must see BOTH reasons there is no number.
+  const corpus = { tokens: new Map(), costUsd: new Map(), ratio: new Map(), excluded: [{ project: "p", run: "r", roots: ["/live", "/legacy"] }] };
+  const est = estimateRun([{ id: "a", model: "haiku" }, { id: "b", model: "haiku" }], undefined, corpus);
+  ok(est, "the exclusion is reported rather than nulled");
+  deepEqual(est.unknown, [{ model: "haiku", leaves: 2 }], "the computed no-history reason survives the excluded-only branch");
+  const line = formatEstimate(est);
+  match(line, /no history for: haiku — 2 leaves uncounted/);
+  match(line, /1 ambiguous two-root sample excluded/);
+});
+
+test("loadCorpus peaks at one summary, not the whole history's bytes", () => {
+  const dir = mkdtempSync(join(tmpdir(), "swarm-est-mem-"));
+  const live = join(dir, "output");
+  const legacy = join(dir, "runs");
+  const PAD = "x".repeat(150_000);
+  const runCount = 80;
+  try {
+    for (let i = 0; i < runCount; i++) {
+      const d = join(i % 2 ? live : legacy, "proj", `plan-${i}`);
+      mkdirSync(d, { recursive: true });
+      writeFileSync(join(d, "summary.json"), JSON.stringify({
+        pad: PAD,
+        tasks: [{ id: "a", state: "ok", model: "haiku", tokens: { input: 100, output: 0, cacheCreation: 0, cacheRead: 0 } }],
+      }));
+    }
+    // The child measures PEAK RSS across the walk: a corpus that holds every text and
+    // parsed summary until the walk ends peaks near the whole history's bytes.
+    const lib = new URL("../src/estimate.mjs", import.meta.url).href;
+    const script = `
+      import { loadCorpus } from ${JSON.stringify(lib)};
+      const before = process.resourceUsage().maxRSS;
+      const corpus = loadCorpus(process.argv.slice(1));
+      const after = process.resourceUsage().maxRSS;
+      process.stdout.write(JSON.stringify({ deltaKb: after - before, samples: corpus.tokens.get("haiku")?.length ?? 0 }));
+    `;
+    const child = spawnSync(process.execPath, ["--input-type=module", "-e", script, live, legacy], { encoding: "utf8" });
+    equal(child.status, 0, child.stderr);
+    const measured = JSON.parse(child.stdout);
+    equal(measured.samples, runCount, "every run is still counted");
+    ok(measured.deltaKb < 8_192,
+      `peak growth ${measured.deltaKb} KB must follow one summary, not ${runCount * 150} KB of history`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

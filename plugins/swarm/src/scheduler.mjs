@@ -29,9 +29,9 @@ import { createHeartbeatTick } from "./scheduler/heartbeat-tick.mjs";
 import { createDeterministicSteps } from "./scheduler/deterministic-steps.mjs";
 import { createLaunch } from "./scheduler/launch.mjs";
 import { priorOk } from "./scheduler/finished-leaf.mjs";
-import { releaseEngine } from "./engine-lock.mjs";
+import { assertClaimHeld, assertEngineClaimBound, withEngineMutation } from "./engine-claim-guard.mjs";
 import { holdNote } from "./usage.mjs";
-import { reclaimRunEnd, reclaimRunTrees } from "./reclaim.mjs";
+import { runEndCleanup, reclaimRunTrees } from "./reclaim.mjs";
 
 export function launcherSession(env = process.env) {
   return env.CODEX_SESSION_ID || env.CLAUDE_CODE_SESSION_ID || null;
@@ -47,6 +47,8 @@ export async function runPlan(plan, cfg, io = makeDefaultIo(), {
   // Leaf ids to redo cold inside an otherwise resumed run; their dependents follow via the closure.
   redo = new Set(),
   ask = null,
+  // The entry point's claim handle; runPlan never binds or releases it.
+  claim = null,
   _writeSummary = writeSummary,
   _reclaim = reclaimRunTrees,
   providerRegistry: suppliedProviderRegistry,
@@ -119,6 +121,8 @@ export async function runPlan(plan, cfg, io = makeDefaultIo(), {
   };
 
   initResultsDir(plan.resultsDir);
+  // The entry point binds its claim before calling here; reject a mismatched handle.
+  if (claim) assertEngineClaimBound(plan.resultsDir, claim);
   // Pin the run's base commits BEFORE anything dispatches: every tree is cut from
   // one of these (worktree.mjs), so a leaf that waits on `after` cannot end up
   // standing on commits that landed in the checkout while the run was in flight.
@@ -213,7 +217,6 @@ export async function runPlan(plan, cfg, io = makeDefaultIo(), {
 
   } catch (e) {
     ctx.offSignals();
-    releaseEngine(plan.resultsDir, process.pid);
     throw e;
   }
 
@@ -325,6 +328,8 @@ export async function runPlan(plan, cfg, io = makeDefaultIo(), {
         // Spawn floor (D3): only once something is already running — the very
         // first leaf of a run must never be gated by the machine's headroom.
         if (ctx.running.size > 0 && ctx.memLow(cfg.minFreeMemMb)) { ctx.parkForMemory(t); continue; }
+        // A displaced engine must not get another leaf.
+        assertClaimHeld(plan.resultsDir);
         ctx.launch(t);
         launched++;
         // An integrate awaits its own add, so a slow one no longer blocks the loop
@@ -385,9 +390,9 @@ export async function runPlan(plan, cfg, io = makeDefaultIo(), {
       // A failed sweep must not skip the engine release or the summary, nor replace the run's outcome.
       try { appendRunLog(plan.resultsDir, { ts: new Date().toISOString(), event: "reap-failed", reason: String(err?.message ?? err), ids: [] }); } catch { /* log unwritable */ }
     }
-    // The run is over on every one of those exits, stop included — the claim goes
-    // with it. A crash never reaches here; the next engine clears that lock itself.
-    releaseEngine(plan.resultsDir, process.pid);
+    // The run is over on every one of those exits, stop included. The entry point still
+    // holds the claim: the summary, report, pages and its own post-runPlan digest are
+    // written after this returns, and the claim is released only after that last write.
   }
 
   // Ask mode changes exactly one row of a run the engine already finished: the
@@ -464,7 +469,7 @@ export async function runPlan(plan, cfg, io = makeDefaultIo(), {
           tasks: summary.tasks.filter((t) => t.id !== DIGEST_ID),
           truncations: ctx.truncations,
         });
-        writeFileSync(p, `${body}\n\n---\n\n${footnote}`);
+        withEngineMutation(plan.resultsDir, () => writeFileSync(p, `${body}\n\n---\n\n${footnote}`));
         reportPath = p;
       }
     } catch {
@@ -480,7 +485,7 @@ export async function runPlan(plan, cfg, io = makeDefaultIo(), {
   // A render failure is reported, never fails the run.
   let pagesError = null;
   try {
-    renderRunPages(plan.resultsDir, { runName: basename(plan.resultsDir) });
+    withEngineMutation(plan.resultsDir, () => renderRunPages(plan.resultsDir, { runName: basename(plan.resultsDir) }));
   } catch (e) { pagesError = e.message; }
 
   // A run keeps its trees for the work nobody landed, never for their build dirs. This runs
@@ -488,7 +493,7 @@ export async function runPlan(plan, cfg, io = makeDefaultIo(), {
   // the trees' leaves are already dead (the finally's reapLeaves). `ask` re-enters runPlan
   // on a finished run: it frees nothing new and could delete a dir the operator has since
   // rebuilt, so it never reclaims.
-  if (!ask) reclaimRunEnd(plan.resultsDir, cfg, { _reclaim, log: (event) => appendRunLog(plan.resultsDir, event) });
+  const cleanup = runEndCleanup(plan.resultsDir, cfg, { _reclaim, skipReclaim: Boolean(ask), log: (event) => appendRunLog(plan.resultsDir, event) });
 
-  return { summary, summaryPath, digestPath: ctx.digestPath, digestFailed: ctx.digestFailed, reportPath, reportMissing, pagesError, worktreesKept: ctx.worktreesKept, memoryParks: ctx.memoryParkCount };
+  return { summary, summaryPath, digestPath: ctx.digestPath, digestFailed: ctx.digestFailed, reportPath, reportMissing, pagesError, worktreesKept: ctx.worktreesKept, memoryParks: ctx.memoryParkCount, strandedRecords: cleanup.stranded.length, sweepFailed: cleanup.sweepFailed };
 }

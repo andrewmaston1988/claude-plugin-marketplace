@@ -67,7 +67,7 @@ export const compareIdentity = (a, b) => displayOf(identityOf(a)).localeCompare(
 //
 // It reads no denylist: Cost is a price reference, not a dispatch roster, so a
 // family's newest member supersedes its elders whether or not it is dispatchable.
-export function costView(rows, costRows, { domain, costDomain, bands = DEFAULT_COST_BANDS, valueMargin, cloudSuffix = ":cloud", now } = {}) {
+export function costView(rows, costRows, { domain, costDomain, bands = DEFAULT_COST_BANDS, valueMargin, cloudSuffix = ":cloud", now, home } = {}) {
   const at = now !== undefined ? { now } : {};
   bands = resolveBands(bands, DEFAULT_COST_BANDS);
   const margin = resolveValueMargin(valueMargin);
@@ -89,7 +89,11 @@ export function costView(rows, costRows, { domain, costDomain, bands = DEFAULT_C
     ranges.set(k, g ? { lo: Math.min(g.lo, r.mult), hi: Math.max(g.hi, r.mult) } : { lo: r.mult, hi: r.mult });
   }
   const isMeter = (r) => !r?.unit || r.unit === "meter-points" || r.unit === "quota-weight" || r.unit === "meter-points/request";
-  const quality = overall(rows, { domain, combineProviders: true, ...at }).cells.filter((c) => c.combined != null);
+  // Both readings are aggregations over the same stored rows, so both need the
+  // caller's home: the table folds a pre-move and a post-move spelling of one run
+  // together, and successor readiness must see the same deduped n — a reading
+  // that missed the home counts the migrated grade twice and flips the verdict.
+  const quality = overall(rows, { domain, combineProviders: true, ...at, home }).cells.filter((c) => c.combined != null);
   const points = quality.flatMap((cell) => {
     const providers = new Set(providersOf(cell));
     for (const cost of costs) if (cost.model === cell.model) providers.add(providerKey(cost));
@@ -139,7 +143,7 @@ export function costView(rows, costRows, { domain, costDomain, bands = DEFAULT_C
     .sort((a, z) => (a.mult ?? Infinity) - (z.mult ?? Infinity) || compareIdentity(a, z));
   // Readiness is the successor's own graded n, per identity: a model two
   // providers share has one reading each, and the merged cost cell has neither.
-  const ready = readyFrom(overall(rows, { domain, ...at }).cells, (cell) => identityOf(cell).provider || "unqualified");
+  const ready = readyFrom(overall(rows, { domain, ...at, home }).cells, (cell) => identityOf(cell).provider || "unqualified");
   markSuperseded([...points, ...spread], { providerKey, cloudSuffix, ready });
 
   // Verdicts are intentionally local. A single global best/worst would imply

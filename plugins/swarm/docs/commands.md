@@ -15,6 +15,7 @@ swarm status --mine       # list this session's finished runs still holding kept
 swarm wait <resultsDir> [--timeout <secs>]  # wait for settlement (exit 0 clean, 1 leaf not ok, 2 engine died, 3 timed out); forwarded to the service for a WSL run [wsl]
 swarm stop <resultsDir>    # cooperatively stop a live engine; reaps every process its leaves started
 swarm prune <resultsDir> [--dry-run] [--discard-unlanded]  # destroy kept trees and branches [wsl]
+swarm migrate-home        # move ~/.swarm/runs → output and ~/.swarm/worktrees → .worktrees under a lease; drives the WSL half when `wsl` is set, local-only when it is null
 swarm compact <path> [--dry-run]  # strip inline image bytes from leaf transcripts
 swarm mcp list [--json]    # list leaf MCP servers and off/on state [wsl]
 swarm mcp set --off <a,b> [--repo <repo>=<servers>]…  # set leaf MCP configuration
@@ -30,7 +31,7 @@ swarm grade --init <resultsDir>   # write grades.json — one skeleton row per m
 swarm grade --file <grades.json> [--new-domain <name>]  # validate the filled batch and append it to the score store; each --new-domain accepts one domain outside the eleven
 swarm grade --waive <resultsDir> --reason "<text>"  # excuse a run from grading
 swarm perf [--aspect X | --aspects] [--model Y] [--domain D] [--task T] [--overall] [--all]   # ranked table by default, --overall is its alias; aspect tables with --aspect/--aspects; --all shows superseded rows
-swarm scores backfill-realmodel [--dry-run]  # rewrite alias-named score rows from transcripts
+swarm scores backfill-realmodel [--dry-run] [--allow-drops]  # rewrite alias-named score rows from transcripts; refuses to drop a row unless allowed
 swarm cost                 # list costs per provider
 swarm refresh-prices [--dry-run]  # refresh published provider price tables
 swarm serve [--daemon]     # start the phone dashboard
@@ -45,7 +46,7 @@ Where each command is explained:
 |---|---|
 | `service` | [platforms](platforms.md#wsl-service-mode) |
 | `models`, `list`, `run` | [manifests](manifests.md) |
-| `status`, `wait`, `stop`, `prune`, `compact`, `ask`, `report`, `quota`, `usage`, `ollama-usage`, `cursor-usage` | [results and recovery](results-and-recovery.md) |
+| `status`, `wait`, `stop`, `prune`, `migrate-home`, `compact`, `ask`, `report`, `quota`, `usage`, `ollama-usage`, `cursor-usage` | [results and recovery](results-and-recovery.md) |
 | `mcp`, `plugins`, `config init` | [setup and config](setup-and-config.md) |
 | `grade`, `perf`, `scores`, `cost`, `refresh-prices` | [grading and cost](grading-and-cost.md) |
 | `serve`, `statusline` | [dashboard and notifications](dashboard-and-notifications.md) |

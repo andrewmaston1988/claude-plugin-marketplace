@@ -32,7 +32,7 @@ not with other model providers. Dispatch to anything other than Claude is theref
 validation. With no list configured, nothing dispatches until `swarm setup` writes one. List
 only the roots that are cleared to leave for your provider.
 
-Swarm's own leaf worktrees live under `treeRoot` (`~/.swarm/worktrees` by default), outside
+Swarm's own leaf worktrees live under `treeRoot` (`~/.swarm/.worktrees` by default), outside
 every root. A task there is judged by the repo its tree was cut from, so each provider's
 roots still apply. In WSL mode, a cwd inside a service clone or snapshot named by the run's
 path map is judged the same way: by its repo's Windows (logical) root.

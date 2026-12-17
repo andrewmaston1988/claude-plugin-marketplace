@@ -19,11 +19,12 @@ import { initRepo, cleanup, commitAll, dropWorktree, CFG, ADD } from "./helpers/
 
 const SESSION = "sess-lifecycle";
 
-// A run dir in the REAL shape — <swarmHome>/runs/<encoded>/<run> — because the
-// resolver's inverse (runOfTree) is only exact against the runs root it was built
-// from, and prune/nudge ownership is judged with it.
-const runDir = (name, key = "C--code-lifecycle") => join(swarmHome(), "runs", runsKeyFor(key), name);
-const scratchTree = (name, tree) => resolve(join(swarmHome(), "worktrees", runsKeyFor("C--code-lifecycle"), name, tree));
+// A run dir in the REAL post-upgrade shape — <swarmHome>/output/<encoded>/<run> —
+// because the resolver's inverse (runOfTree) is only exact against the runs root it was
+// built from, and prune/nudge ownership is judged with it. The scratch tree sits under
+// the .worktrees default.
+const runDir = (name, key = "C--code-lifecycle") => join(swarmHome(), "output", runsKeyFor(key), name);
+const scratchTree = (name, tree) => resolve(join(swarmHome(), ".worktrees", runsKeyFor("C--code-lifecycle"), name, tree));
 
 // A finished run: run.log then summary.json, in that order — runLiveness trusts the
 // summary only while its mtime is the later of the two.
@@ -176,7 +177,7 @@ test("prune (CLI) removes a recorded tree's record and empty treeRoot parents", 
   // Its own project key: the shipped default root is shared with the rows above,
   // whose empty parent dirs would otherwise keep the project directory non-empty.
   const dir = runDir(name, "C--code-lifecycle-recorded");
-  const projectDir = join(swarmHome(), "worktrees", runsKeyFor("C--code-lifecycle-recorded"));
+  const projectDir = join(swarmHome(), ".worktrees", runsKeyFor("C--code-lifecycle-recorded"));
   const runTreeDir = join(projectDir, name);
   const outsideCanary = join(swarmHome(), "tree-root-prune-outside-canary");
   let wt;

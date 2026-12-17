@@ -261,7 +261,7 @@ export async function cmdServe(rest, { readProviderUsage }) {
   if (process.env.NODE_TEST_CONTEXT && process.env.SWARM_SERVE_TEST_CRASH === "after-listen") {
     setTimeout(() => { throw new Error("SWARM_SERVE_TEST_CRASH=after-listen"); }, 20);
   }
-  out(`dashboard: serving ~/.swarm/runs on port ${port}`);
+  out(`dashboard: serving ~/.swarm/output/ on port ${port}`);
   for (const u of urlLines(port, { scheme: cfgScheme })) out(`  ${u}`);
   printTlsHints();
   out(dim(`firewall (once, elevated): ${firewallHint(port)}`));

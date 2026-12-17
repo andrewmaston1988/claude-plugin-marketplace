@@ -12,6 +12,7 @@ import { runCli, runCliInProcess, runValidated, RESET_MODULES } from "./helpers/
 import { currentSink } from "../src/ui.mjs";
 import { writeRosterEntry } from "../src/roster.mjs";
 import { tmp, gateHome } from "./helpers/cli-fixture.mjs";
+import { USAGE } from "../scripts/usage.mjs";
 
 const BIN_ENTRY = fileURLToPath(new URL("../bin/swarm.mjs", import.meta.url));
 const MODEL = "claude-haiku-4-5-20251001";
@@ -217,4 +218,11 @@ test("C3: the bin prints the same output and exit code as before", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("help: the serve line names output/ and the legacy runs/ read during cutover", () => {
+  const line = USAGE.split("\n").find((l) => l.trimStart().startsWith("serve [--daemon]"));
+  ok(line, USAGE);
+  ok(line.includes("~/.swarm/output/"), line);
+  ok(/legacy ~\/\.swarm\/runs\//.test(line), line);
 });

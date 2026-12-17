@@ -2,9 +2,9 @@ import { existsSync } from "node:fs";
 import { join, resolve, dirname, basename } from "node:path";
 import { unlandedCount, isSwarmRef, defaultCommits } from "./landed.mjs";
 import { takenKey, takenVerdict } from "./taken.mjs";
-import { listTreeRecords, treeRecordPath, treeRootFor } from "./worktree.mjs";
-import { isUnderRoot, normalizeForCompare } from "./roots.mjs";
-import { canonicalPath, discoveredLanes, isWorktreeRoot, repoFromRecords, runScratchDir, treeCfg, worktreeList } from "./prune-discover.mjs";
+import { normalizeForCompare } from "./roots.mjs";
+import { discoveredLanes, isWorktreeRoot, repoFromRecords, repoOfWorktree, reposOfTrees } from "./prune-discover.mjs";
+import { branchState } from "./prune-execute.mjs";
 import { runLiveness } from "./runlog.mjs";
 import { dirSize, wslDeps } from "./prune-wsl.mjs";
 
@@ -20,22 +20,14 @@ export function pruneRefusal(dir, cfg) {
 // Discovery moved to prune-discover.mjs; re-exported so every existing import of these
 // names from prune.mjs keeps working.
 export {
-  discoveredLanes, entryCount, heldTrees, isUnlinked, isWorktreeRoot, registeredForRun,
-  repoFromRecords, runScratchDir, treeCfg, treeFacts, worktreeLink, worktreeList,
+  discoveredLanes, entryCount, heldTrees, isUnlinked, isWorktreeRoot, ownerOf, registeredForRun,
+  repoFromRecords, repoOfWorktree, reposOfTrees, runScratchDir, sharedRunTail, treeCfg, treeFacts, treeRoots,
+  worktreeLink, worktreeList,
 } from "./prune-discover.mjs";
 
 // Byte measurement moved to prune-wsl.mjs with the routed filesystem it answers:
 // re-exported so every existing import of `dirSize` keeps working.
 export { dirSize } from "./prune-wsl.mjs";
-
-// A worktree's own `.git` file names its repo's common dir — no need for the
-// run record to carry `repo` at all, so long as at least one kept tree is
-// still on disk to ask.
-export function repoOfWorktree(spawnSync, worktreePath) {
-  const r = spawnSync("git", ["rev-parse", "--git-common-dir"], { cwd: worktreePath, encoding: "utf8", windowsHide: true });
-  if (r.status !== 0) return null;
-  return dirname(resolve(worktreePath, (r.stdout || "").trim()));
-}
 
 // The repo a kept tree belongs to. `repoOfWorktree` asks git INSIDE the directory, and a
 // tree that lost its `.git` link makes that walk up to whichever repo encloses it — in the
@@ -44,24 +36,6 @@ export function repoOfWorktree(spawnSync, worktreePath) {
 function repoForKeptTree(git, spawnSync, resultsDir, wt, fs) {
   if (wt.path && isWorktreeRoot(git, wt.path)) return repoOfWorktree(spawnSync, wt.path);
   return repoFromRecords(resultsDir, wt.name ?? basename(wt.path ?? ""), fs);
-}
-
-// Every tree still sitting in the run dir, asked for its repo — the summary may
-// have recorded none, and the manifest's cwd may be a worktree long since removed.
-export function reposOfTrees(fs, dir, spawnSync, { cfg } = {}) {
-  const out = [];
-  // Both places a run's trees can be: its scratch dir under `treeRoot` (where the resolver
-  // creates them) and the run dir itself (the pre-upgrade <run>/wt-* layout).
-  for (const root of [resolve(dir), runScratchDir(dir, treeCfg(cfg))]) {
-    let entries = [];
-    try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { continue; }
-    for (const e of entries) {
-      if (!e.isDirectory()) continue;
-      const p = join(root, e.name);
-      if (fs.existsSync(join(p, ".git"))) out.push(repoOfWorktree(spawnSync, p));
-    }
-  }
-  return out;
 }
 
 // `input` feeds a path list on stdin. WSL sets the repo directory via `git -C`.
@@ -91,7 +65,7 @@ export function reposFromManifest(fs, dir) {
 // checks stay with each caller: the CLI has messages for them, the nudge only builds
 // finished runs. Returns `{ run, summary, hadSummary }`, or `{ error }` when the run names
 // no repo or its summary will not parse.
-export function runForPrune(dir, { fs, spawnSync }) {
+export function runForPrune(dir, { fs, spawnSync, cfg } = {}) {
   const target = resolve(dir);
   const summaryFile = join(target, "summary.json");
   const hadSummary = fs.existsSync(summaryFile);
@@ -105,7 +79,7 @@ export function runForPrune(dir, { fs, spawnSync }) {
   // first and `git worktree remove` then silently failed against the wrong cwd.
   const git = makeGit(spawnSync);
   const keptWithRepo = worktreesKept.map((wt) => ({ ...wt, repo: wt.repo || repoForKeptTree(git, spawnSync, target, wt, fs) }));
-  const repos = [...new Set([...keptWithRepo.map((wt) => wt.repo), ...reposFromManifest(fs, target), ...reposOfTrees(fs, target, spawnSync)].filter(Boolean))];
+  const repos = [...new Set([...keptWithRepo.map((wt) => wt.repo), ...reposFromManifest(fs, target), ...reposOfTrees(fs, target, spawnSync, { cfg })].filter(Boolean))];
   if (!repos.length) {
     return { error: `could not resolve the repo for ${target} — no kept worktree survives and manifest.json has no cwd.` };
   }
@@ -142,7 +116,7 @@ export function checkoutBase(git, path, repos, prefix) {
 // feature branch that has since landed: content checks cannot see that, the recorded proof
 // can. Consulted only where the content checks already said unlanded, so a clean row costs
 // no extra git call.
-export function plan(run, git, fs, { cfg, extraBases, measureBytes, stopAtBlocker, deadline, taken, measureWsl = true } = {}) {
+export function plan(run, git, fs, { cfg, extraBases, measureBytes, stopAtBlocker, deadline, taken, home, heartbeatMs, isSkeleton, measureWsl = true } = {}) {
   if (!Array.isArray(extraBases)) throw new TypeError("plan requires an extraBases array");
   if (typeof measureBytes !== "boolean") throw new TypeError("plan requires measureBytes");
   if (typeof stopAtBlocker !== "boolean") throw new TypeError("plan requires stopAtBlocker");
@@ -188,7 +162,7 @@ export function plan(run, git, fs, { cfg, extraBases, measureBytes, stopAtBlocke
   // The path is kept AS GIVEN — the injected `fs` keys on it, and a summary's own
   // spelling is what the report prints. Only the dedupe key is normalised, so the three
   // sources agree about a path however each of them spelled it.
-  const addRow = (path, branch, repo, { missing = false, head = null, unlinked = false, entries = 0 } = {}) => {
+  const addRow = (path, branch, repo, { missing = false, head = null, unlinked = false, entries = 0, owner = null, sharedWith = null } = {}) => {
     if (!beginRow()) return;
     const key = normalizeForCompare(path);
     if (seen.has(key)) return;
@@ -198,13 +172,13 @@ export function plan(run, git, fs, { cfg, extraBases, measureBytes, stopAtBlocke
     // nothing prints.
     const bytes = measureBytes ? (missing || isHeldBack({ unlinked, entries }) ? 0 : dirSize(fs, path)) : null;
     finishRow(measureRow({
-      path, branch, bytes, repo,
+      path, branch, bytes, repo, owner, ...(sharedWith && { sharedWith }),
       ...(missing && { missing: true, ...(head && { head }) }),
       ...(unlinked && { unlinked: true, entries }),
     }, git, fs, prefix, extraBases));
   };
   // Deduped on repo + branch, never on a path: there is none.
-  const addBranchRow = (branch, repo) => {
+  const addBranchRow = (branch, repo, { owner = null, sharedWith = null } = {}) => {
     if (!beginRow()) return;
     const key = `${normalizeForCompare(repo)}\n${branch}`;
     if (seenBranches.has(key)) return;
@@ -214,19 +188,24 @@ export function plan(run, git, fs, { cfg, extraBases, measureBytes, stopAtBlocke
       bytes: measureBytes ? 0 : null,
       dirty: 0,
       unlanded: unlandedCount(branch, repo, { prefix, gitRunner: git, extraBases }),
+      owner,
+      ...(sharedWith && { sharedWith }),
     });
   };
 
-  // Every lane the run still holds, wherever the resolver put it.
-  for (const found of discoveredLanes(run, git, fs, { cfg })) {
+  // Every lane the run still holds, wherever the resolver put it. Both discovery inputs
+  // ride through so every path judges a foreign claim against the configured lease.
+  for (const found of discoveredLanes(run, git, fs, { cfg, home, heartbeatMs, isSkeleton })) {
     if (stopped) break;
     if (found.path) {
       addRow(found.path, found.branch, found.repo, {
         ...(found.missing && { missing: true, ...(found.head && { head: found.head }) }),
         ...(found.unlinked && { unlinked: true, entries: found.entries }),
+        owner: found.owner ?? null,
+        ...(found.sharedWith && { sharedWith: found.sharedWith }),
       });
     } else if (!found.orphan && found.branch && found.repo) {
-      addBranchRow(found.branch, found.repo);
+      addBranchRow(found.branch, found.repo, { owner: found.owner ?? null, ...(found.sharedWith && { sharedWith: found.sharedWith }) });
     }
   }
 
@@ -255,15 +234,8 @@ function headUnlanded(git, repo, head) {
   return Number.isFinite(n) ? n : Infinity;
 }
 
-// Whether a branch still exists: `show-ref --verify` exiting 1 is positive evidence it is
-// gone, which is how a deleted branch stops reading as "unmeasurable". Any other failure
-// fails closed — a lookup that could not run proves nothing.
-function branchState(git, repo, branch) {
-  const r = git(["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], repo);
-  if (r.status === 0) return "present";
-  if (r.status === 1) return "absent";
-  return "unknown";
-}
+// branchState lives with the executor (prune-execute.mjs); the plan's measurement asks the
+// same question through that one helper.
 
 function measureRow(row, git, fs, prefix, extraBases) {
   if (row.unlinked) {
@@ -306,144 +278,10 @@ export function blockers(rows) {
     || isHeldBack(row));
 }
 
-// Clearing a leftover directory that is no longer a worktree: drop git's stale registration
-// (only `worktree prune` can, and `branch -D` refuses while it stands), remove the directory
-// — NON-recursively, so a file that appeared since the plan survives instead of being
-// destroyed unmeasured — then the branch, but only once git confirms it exists.
-function clearUnlinked(row, git, fs) {
-  const failed = [];
-  const fail = (reason) => failed.push({ row, reason });
-  if (fs.existsSync(row.repo)) {
-    const pruned = git(["worktree", "prune"], row.repo);
-    if (pruned.status !== 0) fail(pruned.stderr || pruned.stdout || `git exited ${pruned.status}`);
-  }
-  try {
-    fs.rmdirSync(row.path);
-  } catch (e) {
-    // Gone since the plan: already cleared, and the branch still has to be dealt with.
-    if (e.code !== "ENOENT") {
-      // Not empty, or the OS refused — either way this row's bytes stay for the operator.
-      fail(`could not clear ${row.path}: ${e.code || e.message}`);
-      return failed;
-    }
-  }
-  if (!row.branch || !fs.existsSync(row.repo)) return failed;
-  const state = branchState(git, row.repo, row.branch);
-  // A branch that is already gone is the expected half-finished prune; one whose state
-  // could not be read proves nothing, so it is reported rather than forced.
-  if (state === "absent") return failed;
-  if (state === "unknown") { fail(`could not read the state of branch ${row.branch}`); return failed; }
-  const del = git(["branch", "-D", row.branch], row.repo);
-  if (del.status !== 0) fail(del.stderr || del.stdout || `git exited ${del.status}`);
-  return failed;
-}
-
-// `initializing` is git's own marker for a `worktree add` that never finished. It is the one
-// lock reason prune overrides: every other lock — or one with no reason — was set on purpose.
-const INITIALIZING_LOCK = "initializing";
-
-// A tree's lock state from `git worktree list --porcelain`, read once per repo per execute.
-// The listing is git's stable surface; the .git/worktrees/<id>/locked file is internal.
-// `known: false` is a git that could not answer, which is NOT an unlocked tree: a lock
-// prune never saw is a lock it leaves alone.
-function lockReader(git) {
-  const byRepo = new Map();
-  const locksOf = (repo) => {
-    const key = normalizeForCompare(repo);
-    if (!byRepo.has(key)) {
-      const rows = worktreeList(git, repo);
-      byRepo.set(key, rows && new Map(rows.map((row) => [normalizeForCompare(canonicalPath(row.path)), row.lock])));
-    }
-    return byRepo.get(key);
-  };
-  return (repo, path) => {
-    const locks = locksOf(repo);
-    if (!locks) return { known: false, reason: null };
-    const reason = locks.get(normalizeForCompare(canonicalPath(path)));
-    return { known: true, reason: reason ?? null };
-  };
-}
-
-// git's refusal names the lock but not the way out of it. Quoted, so a path with a space
-// is one argument in every shell the operator may paste it into.
-function withUnlockHint(reason, lock, path) {
-  if (!lock.known || lock.reason === null) return reason;
-  const why = lock.reason ? `lock reason: ${lock.reason}` : "no reason recorded";
-  return `${reason}\n  the tree is locked (${why}) — git worktree unlock "${path}" frees it, if you mean to`;
-}
-
-// Destroy in order: the worktree directory, then the branch it sat on — a row
-// whose repo is gone skips git entirely and is just removed from disk. Returns the
-// rows git refused with its own words, so a caller reports what happened, not what
-// it asked for.
-export function execute(rows, git, fs, { resultsDir, cfg } = {}) {
-  const records = resultsDir ? listTreeRecords(resultsDir) : [];
-  const failed = [];
-  const fail = (row, r) => failed.push({ row, reason: r.stderr || r.stdout || `git exited ${r.status}` });
-  const failText = (row, reason) => failed.push({ row, reason });
-  const lockOf = lockReader(git);
-  // A tree record naming a path now gone records nothing.
-  const dropRecord = (path) => {
-    if (!resultsDir || fs.existsSync(path)) return;
-    for (const record of records) {
-      if (normalizeForCompare(record.path) === normalizeForCompare(path)) {
-        fs.rmSync(treeRecordPath(resultsDir, record.name), { force: true });
-      }
-    }
-  };
-  for (const row of rows) {
-    if (row.path != null && row.unlinked) {
-      failed.push(...clearUnlinked(row, git, fs));
-      dropRecord(row.path);
-      continue;
-    }
-    // A branch-only row has nothing on disk: its repo's own ref is the whole row.
-    if (row.path == null) {
-      if (!fs.existsSync(row.repo)) continue;
-      const del = git(["branch", "-D", row.branch], row.repo);
-      if (del.status !== 0) fail(row, del);
-      continue;
-    }
-    if (!fs.existsSync(row.repo)) {
-      fs.rmSync(row.path, { recursive: true, force: true });
-    } else if (row.missing) {
-      // A missing tree may be locked by a killed `worktree add`; only -f -f removes one.
-      const rm = git(["worktree", "remove", "-f", "-f", row.path], row.repo);
-      // A tree git kept still holds the branch; asking for it adds only a second error.
-      if (rm.status !== 0) { fail(row, rm); continue; }
-      if (row.branch) {
-        const del = git(["branch", "-D", row.branch], row.repo);
-        if (del.status !== 0) fail(row, del);
-      }
-    } else {
-      const lock = lockOf(row.repo, row.path);
-      // Only a lock positively read as `initializing` earns the double force. Every other
-      // lock — and every lock prune could not read — keeps the single force git refuses
-      // under, and the failure names the unlock.
-      const double = lock.known && lock.reason === INITIALIZING_LOCK;
-      const rm = git(["worktree", "remove", ...(double ? ["-f", "-f"] : ["--force"]), row.path], row.repo);
-      if (rm.status !== 0) { failText(row, withUnlockHint(rm.stderr || rm.stdout || `git exited ${rm.status}`, lock, row.path)); continue; }
-      if (row.branch) {
-        const del = git(["branch", "-D", row.branch], row.repo);
-        if (del.status !== 0) fail(row, del);
-      }
-    }
-    dropRecord(row.path);
-  }
-  if (resultsDir) removeEmptyTreeParents(resultsDir, cfg, fs);
-  return { failed };
-}
-
-function removeEmptyTreeParents(resultsDir, cfg, fs) {
-  const root = resolve(treeRootFor(cfg));
-  const runDir = runScratchDir(resultsDir, cfg);
-  if (runDir === root || !isUnderRoot(runDir, root)) return;
-  try { fs.rmdirSync(runDir); } catch { return; }
-  const projectDir = dirname(runDir);
-  if (projectDir !== root && isUnderRoot(projectDir, root)) {
-    try { fs.rmdirSync(projectDir); } catch { /* non-empty parents belong to their remaining trees */ }
-  }
-}
+// The destructive half — clearing unlinked rows, removing trees and branches, dropping
+// their records and the emptied parents — lives in prune-execute.mjs; re-exported so every
+// existing import of `execute` from prune.mjs keeps working.
+export { execute } from "./prune-execute.mjs";
 
 function gb(bytes) {
   return (bytes / 1024 ** 3).toFixed(2);

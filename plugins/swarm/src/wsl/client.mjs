@@ -5,11 +5,9 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, posix, resolve } from "node:path";
 import { enginePath, getConfig, swarmHome, userConfigPath, wslSettings } from "../config.mjs";
+import * as engineLock from "../engine-lock.mjs";
 import { defaultCommits } from "../landed.mjs";
-import { argsFingerprint, defaultResultsDir, readManifestJson, realRepoToplevel } from "../manifest.mjs";
-import { manifestCwd } from "../manifest-top.mjs";
 import { makeGit } from "../prune.mjs";
-import { resolveRef } from "../registry.mjs";
 import { out as defaultOut, err as defaultErr } from "../ui.mjs";
 import { WSL_RECORD } from "../wsl-record.mjs";
 import { captureRepo, collectLogicalRepos } from "./capture.mjs";
@@ -20,6 +18,7 @@ import { PROTOCOL, refusalOf } from "./service.mjs";
 import { cloneOrigin, gitRemoteUrl, runRemoteGit } from "./remote.mjs";
 import { SNAPSHOT_REF_PREFIX } from "./repos.mjs";
 import { fetchRunBranches } from "./push-back.mjs";
+import { conflictRefusal, namedRunDir, runDirArgIndex } from "./run-dir-lookup.mjs";
 import { mirrorRuns, readMirrorMark, stopMirroredRun } from "./run-mirror.mjs";
 import { FORWARDED, STAYS_PUT, affinityFor, readManifestHost, shouldForward, startedRefusal } from "./route.mjs";
 
@@ -413,48 +412,9 @@ export async function stopWslRun(dir, { cfg = getConfig(), env = process.env, fe
   return true;
 }
 
-// The run dir loadManifest would use: the manifest's own resultsDir, else the default filed
-// under its repo, resolved the way loadManifest resolves it. Null when the manifest cannot be
-// read or parsed (the engine reports that); any other error propagates.
-function runDirOf(rest, cwd, env, parseArgsFlag) {
-  let ref;
-  let raw;
-  try {
-    ref = resolveRef(rest[0], cwd, env);
-    raw = readManifestJson(ref.path);
-  } catch {
-    return null;
-  }
-  const effective = manifestCwd(raw, cwd, []);
-  if (raw.resultsDir) return resolve(effective, raw.resultsDir);
-  const toplevel = realRepoToplevel(effective);
-  if (!toplevel) return null;
-  return defaultResultsDir(resolve(cwd, ref.path), toplevel, argsFingerprint(parseArgsFlag(rest)));
-}
-
 // A named path made absolute against the cwd, unless it is already absolute: a Windows path, or the
 // distro's own spelling the run-stream fallback hands to `wait`.
 const absoluteArg = (a) => (isWindowsPath(a) || posix.isAbsolute(a) ? a : resolve(process.cwd(), a));
-
-// The position of the run dir that `ask`, `prune` and `wait` name in their arguments, or -1.
-function runDirArgIndex(cmd, rest) {
-  if (cmd === "prune") return rest.findIndex((a) => !a.startsWith("--"));
-  if (cmd === "ask" || cmd === "wait") {
-    for (let i = 0; i < rest.length; i++) {
-      if (rest[i] === "--model" || rest[i] === "--timeout") i += 1;
-      else return i;
-    }
-  }
-  return -1;
-}
-
-// The run dir a command names: `run` names a manifest whose run dir is worked out from it; `ask`
-// and `prune` name the dir itself, read the way their commands read it. Undefined when none is named.
-function namedRunDir(cmd, rest, cwd, env, parseArgsFlag) {
-  if (cmd === "run") return rest[0] === undefined ? undefined : runDirOf(rest, cwd, env, parseArgsFlag);
-  const at = runDirArgIndex(cmd, rest);
-  return at === -1 ? undefined : resolve(cwd, rest[at]);
-}
 
 // The dispatch hook: the exit code of a forwarded request, or null to run it locally.
 export async function routeRequest(cmd, rest, deps = {}) {
@@ -467,7 +427,25 @@ export async function routeRequest(cmd, rest, deps = {}) {
   const say = deps.out ?? defaultOut;
   const complain = deps.err ?? defaultErr;
   const host = readManifestHost(cmd, rest, process.cwd());
-  const dir = namedRunDir(cmd, rest, process.cwd(), env, deps.parseArgsFlag);
+  const lookup = {
+    home: deps.home ?? swarmHome(env),
+    // The effective lease, not stale()'s 15 s default: a foreign claim inside the configured
+    // heartbeat must not read as a dead skeleton.
+    heartbeatMs: Math.max(50, (cfg.heartbeatSecs ?? 15) * 1000),
+    isSkeleton: deps.isSkeleton ?? engineLock.unstartedRunSkeleton,
+    resolveDefault: deps.defaultResultsDir,
+  };
+  const dir = namedRunDir(cmd, rest, process.cwd(), env, deps.parseArgsFlag, lookup);
+  // A name present in both roots is a conflict, not a coin toss: refuse before the affinity
+  // decision or any forward, naming both directories and the way out.
+  if (dir !== null && dir !== undefined && typeof dir === "object") {
+    if (Array.isArray(dir.conflict)) {
+      complain(conflictRefusal(dir.conflict));
+      return 1;
+    }
+    complain(`swarm: could not resolve the run's results directory: ${JSON.stringify(dir)}`);
+    return 1;
+  }
   if (dir !== undefined) {
     const affinity = dir === null ? { route: null, notice: null, refusal: null } : affinityFor(dir, host);
     if (affinity.refusal) {

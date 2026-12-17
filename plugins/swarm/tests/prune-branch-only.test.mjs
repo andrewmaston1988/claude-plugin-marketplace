@@ -15,7 +15,7 @@ import {
   CFG, tmp as schedTmp, fakeSpawnFactory, makeIo, integrateLeaf, fixCloneTasks, initGitRepo, commitAllInRepo,
 } from "./helpers/scheduler-fixtures.mjs";
 
-const cliCfg = (dir) => ({ worktreeBranchPrefix: "swarm/", treeRoot: join(dir, "home", "worktrees") });
+const cliCfg = (dir) => ({ worktreeBranchPrefix: "swarm/", treeRoot: join(dir, "home", ".worktrees") });
 
 function gitIn(repo, args) {
   const r = spawnSync("git", args, { cwd: repo, encoding: "utf8", windowsHide: true });

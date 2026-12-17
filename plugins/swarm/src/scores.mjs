@@ -14,6 +14,7 @@ import { isSentinelModel } from "./manifest.mjs";
 import { costEntry, costIndex } from "./cost-match.mjs";
 import { PRIOR_WEIGHT, fairPrior, shrink, decayWeight, laterTs } from "./scores-prior.mjs";
 import { checkDomain, checkTask } from "./grade-fields.mjs";
+import { anchorPath, replacementKey } from "./results.mjs";
 
 export { PRIOR_WEIGHT, fairPrior, shrink };
 
@@ -124,12 +125,14 @@ export function validateRow(row) {
 }
 
 // Re-grading a run must REPLACE its rows, not append a second set. Keyed on
-// resultsDir (the run's actual identity, printed at dispatch) — the engine
-// exposes no run id.
-export function dedupeKey(row) {
+// the run's replacement key (resultsDir folded at a recognised Swarm anchor) —
+// the engine exposes no run id. A repository-local runs/ row keeps its own
+// full-path key, so it never shares a sample with a Swarm-home run of the same
+// tail; a pre-move runs/ row and a post-move output/ row for one run share one.
+export function dedupeKey(row, { home = swarmHome() } = {}) {
   // JSON-encoded pair, not a joined string: a resultsDir is an absolute path and
   // may contain any separator character you would otherwise pick.
-  return JSON.stringify([row.resultsDir, row.leaf]);
+  return JSON.stringify([replacementKey(row.resultsDir, { home }), row.leaf]);
 }
 
 
@@ -178,17 +181,20 @@ export function hideDisabledRows(rows, config, registry, roster) {
 // two segments after it, keeps the full normalised path.
 // Returns null for what cannot identify a run — not a string, empty, or "."
 // (a real row in the store): such a key is skipped, never guessed at.
-export function canonicalRunKey(p) {
+// The fold itself is results.mjs's `anchorPath`: a runs/ anchor folds
+// unconditionally (today's behaviour, and the one documented exception that
+// keeps a repo-local runs/ row sharing a grading key with a Swarm-home run), and
+// an output/ anchor folds only when it is recognised as a Swarm anchor.
+export function canonicalRunKey(p, { home = swarmHome() } = {}) {
   if (typeof p !== "string") return null;
   const t = p.trim();
   if (!t || t === ".") return null;
-  const normalized = t.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
-  const segments = normalized.split("/");
-  const runsIdx = segments.lastIndexOf("runs");
-  if (runsIdx !== -1 && segments.length - runsIdx - 1 >= 2) {
-    return `${segments[runsIdx + 1]}/${segments[runsIdx + 2]}`;
-  }
-  return normalized;
+  // anchorPath preserves the path's own case (the replacement key must), but the
+  // grading key has always case-folded in full — that is what keeps the 25k stored
+  // rows' keys still on a case-insensitive Windows volume, and the documented
+  // exception that shares a grading key across case-distinct repository paths.
+  const key = anchorPath(t, { home });
+  return key == null ? null : key.toLowerCase();
 }
 
 // Canonical keys of every resultsDir the store holds ANY row for. A dir is
@@ -196,10 +202,10 @@ export function canonicalRunKey(p) {
 // output for a dead leaf — and however many times it was re-graded (re-grading
 // appends a superseding row; any of them names the dir). Rows whose resultsDir
 // will not canonicalise contribute nothing.
-export function gradedRunKeys(rows) {
+export function gradedRunKeys(rows, { home = swarmHome() } = {}) {
   const keys = new Set();
   for (const row of rows || []) {
-    const key = canonicalRunKey(row?.resultsDir);
+    const key = canonicalRunKey(row?.resultsDir, { home });
     if (key != null) keys.add(key);
   }
   return keys;
@@ -223,11 +229,13 @@ export function appendRows(rows, path = scoresPath()) {
   return rows.length;
 }
 
-// Newest row per (resultsDir, leaf) — later lines win, so a re-grade replaces
-// rather than double-weighting the model in every cell it touches.
-export function dedupe(rows) {
+// Newest row per (replacement key, leaf) — later lines win, so a re-grade
+// replaces rather than double-weighting the model in every cell it touches.
+// `home` reaches the key fold so a pre-move runs/ row and a post-move output/
+// row for one run replace each other.
+export function dedupe(rows, { home = swarmHome() } = {}) {
   const byKey = new Map();
-  for (const row of rows) byKey.set(dedupeKey(row), row);
+  for (const row of rows) byKey.set(dedupeKey(row, { home }), row);
   return [...byKey.values()];
 }
 
@@ -238,14 +246,14 @@ export function dedupe(rows) {
 // the n a successor needs before it takes over an elder's family.
 export const PROVISIONAL_N = 5;
 
-export function aggregate(rows, { aspect, model, provider, domain, task, combineProviders = false, now = Date.now() } = {}) {
+export function aggregate(rows, { aspect, model, provider, domain, task, combineProviders = false, now = Date.now(), home = swarmHome() } = {}) {
   if (aspect && !ASPECTS.includes(aspect)) {
     throw new Error(`unknown aspect ${JSON.stringify(aspect)} — use one of ${ASPECTS.join(" | ")}`);
   }
   const wanted = aspect ? [aspect] : ASPECTS;
   // The model filter narrows the output, never the field: the prior is every model's, so a
   // drill-in shows the same shrunk score the full table ranks on.
-  const scoped = dedupe(rows).filter((r) => {
+  const scoped = dedupe(rows, { home }).filter((r) => {
     const identity = identityOf(r);
     return (provider === undefined || identity.provider === String(provider).toLowerCase())
       && (!domain || r.domain === domain)
@@ -369,8 +377,8 @@ function blankOutcomes() {
 // stressed them, so averaging them in would punish exactly the models seated
 // on hard capability work. Same definition as the seat-economics chart's
 // quality axis, but owned here.
-export function overall(rows, { model, provider, domain, task, combineProviders = false, now } = {}) {
-  const report = aggregate(rows, { model, ...(provider !== undefined && { provider }), domain, task, combineProviders, ...(now !== undefined && { now }) });
+export function overall(rows, { model, provider, domain, task, combineProviders = false, now, home = swarmHome() } = {}) {
+  const report = aggregate(rows, { model, ...(provider !== undefined && { provider }), domain, task, combineProviders, ...(now !== undefined && { now }), home });
   const universals = report.aspects.filter((a) => a.universal);
   const keyFor = (v) => (combineProviders ? JSON.stringify([identityOf(v).model]) : identityKey(identityOf(v)));
   const infraByKey = new Map(report.infra.map((e) => [keyFor(e), e.n]));
@@ -441,12 +449,12 @@ export const dominates = (a, b) => a.wtd >= b.wtd && a.multiplier <= b.multiplie
 // Infinity (dear); absence is not evidence in either direction.
 // `canDominate(entry)` limits which participants may dominate, so the seats
 // block can name only a model the reader can actually seat.
-export function frontier(rows, costs, { aspect, model, provider, domain, task, costDomain, bands = DEFAULT_COST_BANDS, canDominate, now } = {}) {
+export function frontier(rows, costs, { aspect, model, provider, domain, task, costDomain, bands = DEFAULT_COST_BANDS, canDominate, now, home = swarmHome() } = {}) {
   const costOf = costIndex(costs);
   const at = now !== undefined ? { now } : {};
   const cells = aspect
-    ? aggregate(rows, { aspect, model, ...(provider !== undefined && { provider }), domain, task, ...at }).aspects[0].cells
-    : overall(rows, { model, ...(provider !== undefined && { provider }), domain, task, ...at }).cells;
+    ? aggregate(rows, { aspect, model, ...(provider !== undefined && { provider }), domain, task, ...at, home }).aspects[0].cells
+    : overall(rows, { model, ...(provider !== undefined && { provider }), domain, task, ...at, home }).cells;
   // The aggregate's own order is the return order: quality-ranked, never
   // re-ranked by cost — the frontier marks rows, it does not reorder them.
   const entries = cells.map((c) => ({

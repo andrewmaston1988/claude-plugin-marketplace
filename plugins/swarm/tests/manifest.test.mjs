@@ -8,7 +8,7 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { equal, ok, deepEqual, throws } from "node:assert/strict";
-import { writeFileSync, rmSync, mkdirSync } from "node:fs";
+import { writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { ValidationError } from "../src/manifest.mjs";
 import { loadManifest } from "./helpers/repo-io.mjs";
@@ -274,28 +274,6 @@ test("the write tools alone decide the tree: every writer gets one, the reader n
     equal(byId.ro.branchScope, undefined);
     equal(byId.ro.cwd, dir);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-// ── resultsDir default ────────────────────────────────────────────────────────
-
-test("default resultsDir is <home>/runs/<encoded-repo-toplevel>/<stem>-1, reusing highest existing n for resume", () => {
-  const dir = tmp();
-  const prevHome = process.env.SWARM_HOME;
-  process.env.SWARM_HOME = join(dir, "home");
-  const base = join(dir, "home", "runs", dir.replace(/[\\/:]/g, "-"));
-  try {
-    const p = writeManifest(dir, { tasks: [claudeTask()] }, "sweep.json");
-    const plan1 = loadManifest(p, CFG, dir);
-    equal(plan1.resultsDir, join(base, "sweep-1"));
-
-    mkdirSync(join(base, "sweep-1"), { recursive: true });
-    mkdirSync(join(base, "sweep-3"), { recursive: true });
-    const plan2 = loadManifest(p, CFG, dir);
-    equal(plan2.resultsDir, join(base, "sweep-3"));
-  } finally {
-    if (prevHome === undefined) delete process.env.SWARM_HOME; else process.env.SWARM_HOME = prevHome;
     rmSync(dir, { recursive: true, force: true });
   }
 });

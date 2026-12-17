@@ -5,9 +5,11 @@ import { inferStoredIdentity } from "./contracts.mjs";
 import { listLeavesFrom } from "./leaf-list.mjs";
 import { gradeFooter, renderStatus as renderRunStatus, formatKeptWorktrees } from "./results-render.mjs";
 import { runLiveness } from "./runlog.mjs";
-import { enginePath } from "./config.mjs";
+import { enginePath, swarmHome } from "./config.mjs";
 import { appendRunLog } from "./runlog-append.mjs";
 import { readWslRecord } from "./wsl-record.mjs";
+import { winToWsl } from "./wsl/paths.mjs";
+import { withEngineMutation } from "./engine-claim-guard.mjs";
 
 export { appendRunLog };
 
@@ -57,11 +59,126 @@ export { appendRunLog };
 //   grade-waiver.json   { waivedAt, reason } — written by `swarm grade --waive`; excuses the run from
 //                       ungradedRuns/the grading nudges without ever counting as a grade
 
-export function initResultsDir(dir) {
-  mkdirSync(join(dir, "results"), { recursive: true });
-  const gi = join(dir, ".gitignore");
-  if (!existsSync(gi)) writeFileSync(gi, "*\n");
-  return dir;
+// One recognition predicate answers three different questions: the grading key, the dedupe
+// key and the filesystem spelling. Recognition case-folds only the `.swarm` prefix.
+
+const ANCHOR_WORDS = new Set(["runs", "output"]);
+
+function normaliseHome(home) {
+  return String(home ?? swarmHome()).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+}
+
+// The index of the LAST `runs` or `output` segment, or -1. `output` after `runs`
+// is the one the rule names, so it wins even though it is not a fold candidate.
+function lastAnchorIndex(segments) {
+  for (let i = segments.length - 1; i >= 0; i--) {
+    if (ANCHOR_WORDS.has(segments[i].toLowerCase())) return i;
+  }
+  return -1;
+}
+
+function anchorRecognised(segments, idx, home) {
+  if (idx <= 0) return false;
+  if (segments[idx - 1].toLowerCase() === ".swarm") return true;
+  const prefix = segments.slice(0, idx).join("/").replace(/\/+$/, "").toLowerCase();
+  return prefix === normaliseHome(home) && prefix !== "";
+}
+
+// The two segments after the anchor — the run's <project>/<run> tail — or null
+// when the path is too shallow to identify a run (the full normalised path is
+// kept then, exactly as canonicalRunKey always did).
+function anchorTail(segments, idx) {
+  return segments.length - idx - 1 >= 2 ? `${segments[idx + 1]}/${segments[idx + 2]}` : null;
+}
+
+function normaliseForRead(p) {
+  return p.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+}
+
+// Grading key: folds a `runs` anchor unconditionally and an `output` anchor only when recognised.
+export function anchorPath(p, { home = swarmHome() } = {}) {
+  if (typeof p !== "string") return null;
+  const t = p.trim();
+  if (!t || t === ".") return null;
+  const normalised = normaliseForRead(t);
+  const segments = normalised.split("/");
+  const idx = lastAnchorIndex(segments);
+  if (idx === -1) return normalised;
+  const isRuns = segments[idx].toLowerCase() === "runs";
+  if (!isRuns && !anchorRecognised(segments, idx, home)) return normalised;
+  return anchorTail(segments, idx) ?? normalised;
+}
+
+// Dedupe key: folds a recognised anchor of either spelling, keeping a repo-local path whole.
+export function replacementKey(p, { home = swarmHome() } = {}) {
+  if (typeof p !== "string") return null;
+  const t = p.trim();
+  if (!t) return null;
+  const normalised = normaliseForRead(t);
+  if (normalised === ".") return ".";
+  const segments = normalised.split("/");
+  const idx = lastAnchorIndex(segments);
+  if (idx === -1 || !anchorRecognised(segments, idx, home)) return normalised;
+  return anchorTail(segments, idx) ?? normalised;
+}
+
+// The prefix before a segment match, read the same way anchorPath reads a whole
+// path (separators normalised, trailing separator stripped).
+function prefixRecognised(prefix, home) {
+  const segments = prefix.replace(/\\/g, "/").replace(/\/+$/, "").split("/");
+  if (segments[segments.length - 1]?.toLowerCase() === ".swarm") return true;
+  const normalised = prefix.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  return normalised !== "" && normalised === normaliseHome(home);
+}
+
+// Filesystem spelling: swaps a recognised anchor of either spelling and never reaches into a repo.
+export function swapAnchor(p, { home = swarmHome() } = {}) {
+  if (typeof p !== "string") return p;
+  // Find the LAST exact `runs`/`output` segment while keeping every byte of the
+  // path's own spelling; only the anchor word is replaced.
+  const re = /(^|[\\/])(runs|output)(?=[\\/]|$)/gi;
+  let match = null;
+  for (let m = re.exec(p); m; m = re.exec(p)) match = m;
+  if (!match) return p;
+  const wordStart = match.index + match[1].length;
+  if (!prefixRecognised(p.slice(0, wordStart), home)) return p;
+  const swapped = match[2].toLowerCase() === "runs" ? "output" : "runs";
+  return p.slice(0, wordStart) + swapped + p.slice(wordStart + match[2].length);
+}
+
+// The first spelling of a stored row's directory that exists: the stored one, its
+// anchor swap, and (on a host that cannot open the stored spelling directly) the
+// translated spelling and its swap. null when none does — never a guess, so a
+// repository-local `runs/` row cannot be repaired from an unrelated `output/` twin.
+export function resolveStoredRunDir(p, { home = swarmHome() } = {}) {
+  if (typeof p !== "string" || !p.trim()) return null;
+  const candidates = [];
+  const push = (candidate) => {
+    if (typeof candidate === "string" && candidate && !candidates.includes(candidate)) candidates.push(candidate);
+  };
+  push(p);
+  push(swapAnchor(p, { home }));
+  const translated = winToWsl(p);
+  if (translated !== p) {
+    push(translated);
+    push(swapAnchor(translated, { home }));
+  }
+  for (const candidate of candidates) if (existsSync(candidate)) return candidate;
+  return null;
+}
+
+// Every writer below runs inside the per-resultsDir mutation fence
+// (engine-claim-guard.mjs): the mutex orders it against claim creation, takeover and
+// release, and the bound claim is re-verified inside the mutex at the commit point — a
+// displaced engine throws EngineClaimLost and writes nothing. `pause` is the guard's test
+// seam (after verification, before the first byte); callers never pass it.
+export function initResultsDir(dir, { pause } = {}) {
+  return withEngineMutation(dir, () => {
+    mkdirSync(join(dir, "results"), { recursive: true });
+    const gi = join(dir, ".gitignore");
+    if (!existsSync(gi)) writeFileSync(gi, "*\n");
+    return dir;
+  }, { pause });
 }
 
 export function resultPath(dir, id) {
@@ -106,10 +223,12 @@ function withStoredOutput(record) {
   return { ...record, output: JSON.stringify(record.outputJson) };
 }
 
-export function writeResult(dir, id, obj) {
-  const p = resultPath(dir, id);
-  writeFileSync(p, JSON.stringify(withoutDuplicateOutput(obj), null, 2) + "\n");
-  return p;
+export function writeResult(dir, id, obj, { pause } = {}) {
+  return withEngineMutation(dir, () => {
+    const p = resultPath(dir, id);
+    writeFileSync(p, JSON.stringify(withoutDuplicateOutput(obj), null, 2) + "\n");
+    return p;
+  }, { pause });
 }
 
 export function readResult(dir, id) {
@@ -152,16 +271,20 @@ export function mechanicalOf(result) {
   };
 }
 
-export function writeManifestSnapshot(dir, doc) {
-  const p = join(dir, "manifest.json");
-  writeFileSync(p, JSON.stringify(doc, null, 2) + "\n");
-  return p;
+export function writeManifestSnapshot(dir, doc, { pause } = {}) {
+  return withEngineMutation(dir, () => {
+    const p = join(dir, "manifest.json");
+    writeFileSync(p, JSON.stringify(doc, null, 2) + "\n");
+    return p;
+  }, { pause });
 }
 
-export function writeSummary(dir, obj) {
-  const p = join(dir, "summary.json");
-  writeFileSync(p, JSON.stringify(obj, null, 2) + "\n");
-  return p;
+export function writeSummary(dir, obj, { pause } = {}) {
+  return withEngineMutation(dir, () => {
+    const p = join(dir, "summary.json");
+    writeFileSync(p, JSON.stringify(obj, null, 2) + "\n");
+    return p;
+  }, { pause });
 }
 
 export function readSummary(dir, { normalize = true } = {}) {
@@ -179,14 +302,16 @@ export function readSummary(dir, { normalize = true } = {}) {
   }
 }
 
-export function writeDigestMd(dir, text, gradeable) {
-  const p = join(dir, "digest.md");
-  let out = text.endsWith("\n") ? text : text + "\n";
-  if (gradeable?.count > 0) {
-    out += "\n" + gradeFooter(gradeable) + "\n";
-  }
-  writeFileSync(p, out);
-  return p;
+export function writeDigestMd(dir, text, gradeable, { pause } = {}) {
+  return withEngineMutation(dir, () => {
+    const p = join(dir, "digest.md");
+    let out = text.endsWith("\n") ? text : text + "\n";
+    if (gradeable?.count > 0) {
+      out += "\n" + gradeFooter(gradeable) + "\n";
+    }
+    writeFileSync(p, out);
+    return p;
+  }, { pause });
 }
 
 // id -> the last provider/session identity run.log recorded for it, across every generation.

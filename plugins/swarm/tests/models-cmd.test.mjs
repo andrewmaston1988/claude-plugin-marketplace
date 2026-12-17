@@ -139,3 +139,31 @@ test("R8: a launchable roster carries no setup sentence", async () => {
   const text = (await modelLines([modelDescriptor({ provider: "fixture", model: "glm-5.2:cloud", runner: "fixture" })])).join("\n");
   ok(!text.includes("/swarm:swarm setup"), text);
 });
+
+// The frontier marks are computed from the store `scoresPath(env)` just read, so they
+// must key with that same env's home. The process default is a different home here, so
+// a dropped `home` changes the keying instead of silently matching.
+test("models keys the frontier under the same home it reads the store from", async () => {
+  const root = mkdtempSync(join(tmpdir(), "swarm-models-home-"));
+  const envHome = join(root, "env-home");
+  const prev = process.env.SWARM_HOME;
+  process.env.SWARM_HOME = join(root, "process-home");
+  let seen = null;
+  const scores = {
+    readRows: () => [],
+    scoresPath: (env) => join(env.SWARM_HOME, "model-scores.jsonl"),
+    frontier: (rows, costs, opts) => { seen = opts; return []; },
+  };
+  try {
+    const env = { ...process.env, SWARM_HOME: envHome, HOME: root, USERPROFILE: root };
+    const cfg = loadConfig(join(root, "config.json"), env);
+    equal(await cmdModels([], {
+      cfg, env, registry: defaultProviderRegistry(), fetchImpl: async () => ({ ok: true }),
+      write: () => {}, scores,
+    }), 0);
+  } finally {
+    if (prev === undefined) delete process.env.SWARM_HOME; else process.env.SWARM_HOME = prev;
+    rmSync(root, { recursive: true, force: true });
+  }
+  equal(seen.home, envHome, "frontier keys with the home the store was read from");
+});

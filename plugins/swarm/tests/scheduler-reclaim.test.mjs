@@ -103,6 +103,20 @@ test("an injected _reclaim that throws logs reclaim-failed, and the run still re
   }
 });
 
+test("run end drops a record whose tree is gone — collect's deferred cleanup is retried", async () => {
+  const dir = tmp();
+  try {
+    const p = plan(dir, [task("a")]);
+    mkdirSync(join(p.resultsDir, "trees"), { recursive: true });
+    writeFileSync(join(p.resultsDir, "trees", "dead.json"), JSON.stringify({ name: "dead", path: join(dir, "no-such-tree") }));
+    const r = await runPlan(p, CFG, makeIo(fakeSpawnFactory(() => ({ output: streamOut("done", "sess-record") })), { worktree: fakeWorktree([]) }));
+    ok(!existsSync(join(p.resultsDir, "trees", "dead.json")), "a record naming a removed tree does not survive the run");
+    equal(r.summary.tasks.find((t) => t.id === "a").state, "ok");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("reclaim is skipped on an ask pass and runs on the original run", async () => {
   const dir = tmp();
   try {

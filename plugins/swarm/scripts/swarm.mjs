@@ -22,6 +22,7 @@ import { cmdServe } from "./cmd-serve.mjs";
 import { cmdService } from "./cmd-service.mjs";
 import { cmdStatus } from "./cmd-status.mjs";
 import { cmdPrune } from "./cmd-prune.mjs";
+import { cmdMigrateHome } from "../src/migrate-home.mjs";
 import { cmdCompact } from "./cmd-compact.mjs";
 import { cmdStop } from "./cmd-stop.mjs";
 import { cmdMcp } from "./cmd-mcp.mjs";
@@ -98,6 +99,7 @@ async function cmdModels(rest = [], {
   fetchImpl = globalThis.fetch,
   registry = defaultProviderRegistry(),
   write = out,
+  scores: scoresMod = null,
 } = {}) {
   // Catalogue stays the catalogue (discovery.mjs is pure) — the meter is
   // annotated here, above the :cloud list, so it reads as a preflight rather
@@ -153,10 +155,12 @@ async function cmdModels(rest = [], {
   if (!shown.length) {
     write(dim("no launchable models — run /swarm:swarm setup to enable a provider and set allowedRoots"));
   }
-  const { readRows, scoresPath, frontier } = await import("../src/scores.mjs");
+  const { readRows, scoresPath, frontier } = scoresMod ?? await import("../src/scores.mjs");
   const costRows = await seatCostRows({ cfg, env, registry, models: liveRoster });
   const multOf = new Map(costRows.map((r) => [identityKey(r), r.mult]));
-  const onFrontier = new Set(frontier(readRows(scoresPath(env)), costRows, { bands: await costBands(cfg) })
+  // The frontier must key under the same home its rows were read from, or a migrated
+  // runs/+output/ pair counts twice on this screen.
+  const onFrontier = new Set(frontier(readRows(scoresPath(env)), costRows, { bands: await costBands(cfg), home: swarmHome(env) })
     .filter((e) => e.onFrontier).map(identityKey));
   for (const m of shown) {
     const mark = showAll && m.supersededBy && !visible.has(identityKey(m)) ? ` [superseded by ${m.supersededBy}]` : "";
@@ -245,6 +249,9 @@ async function dispatch(argv) {
       }
       case "prune": {
         return await cmdPrune(rest, { usage: USAGE });
+      }
+      case "migrate-home": {
+        return await cmdMigrateHome(rest, { usage: USAGE });
       }
       case "compact": {
         return await cmdCompact(rest, { usage: USAGE });
@@ -345,6 +352,10 @@ async function dispatch(argv) {
         out(r.answer);
         out("");
         out(dim([workTokens(r.tokens) > 0 && `tokens: ${formatTokens(workTokens(r.tokens))}`, costOfFor(cfg)([r]), r.tokens?.cacheRead && `cache read ${formatTokens(r.tokens.cacheRead)}`, `session ${r.sessionId}`, `log: results/${taskId}.ask.log`].filter(Boolean).join(" · ")));
+        if (r.strandedRecords) {
+          err(`swarm: ${r.strandedRecords} dead tree record${r.strandedRecords === 1 ? "" : "s"} in ${resultsDir} could not be removed while another writer held the fence — the next run will retry automatically.`);
+        }
+        if (r.sweepFailed) err(`swarm: the run-end cleanup sweep failed in ${resultsDir} — see the run log.`);
         return 0;
       }
       case "grade": {

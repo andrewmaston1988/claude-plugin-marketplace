@@ -3,6 +3,7 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { equal, ok } from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cmdPrune } from "../scripts/cmd-prune.mjs";
@@ -12,7 +13,7 @@ import { commitAll, gateConfig, gitOut, tmp } from "./helpers/cli-fixture.mjs";
 import { prepareIsolation, WORKTREE_ADD_TIMEOUT_MS } from "../src/worktree.mjs";
 import { initPruneRepo, writeFinishedRun, unlinkedTree, dropSnapPrune } from "./helpers/prune-fixture.mjs";
 
-const cliCfg = (dir) => ({ worktreeBranchPrefix: "swarm/", treeRoot: join(dir, "home", "worktrees") });
+const cliCfg = (dir) => ({ worktreeBranchPrefix: "swarm/", treeRoot: join(dir, "home", ".worktrees") });
 const configFor = (dir, extra = {}) => ({ ...cliCfg(dir), reclaimDirs: ["target"], ...extra });
 const env = (dir) => ({ SWARM_HOME: join(dir, "home") });
 
@@ -105,7 +106,7 @@ test("a reclaim that throws prints could not reclaim, keeps the exit code, and s
     // A row whose path is gone is dropped by any live prune's rewrite; its survival after a
     // throwing reclaim would prove the rewrite never ran.
     const summary = JSON.parse(readFileSync(join(resultsDir, "summary.json"), "utf8"));
-    summary.worktreesKept.push({ name: "gone", branch: "swarm/gone", path: join(dir, "home", "worktrees", "gone") });
+    summary.worktreesKept.push({ name: "gone", branch: "swarm/gone", path: join(dir, "home", ".worktrees", "gone") });
     writeFileSync(join(resultsDir, "summary.json"), JSON.stringify(summary));
 
     const r = await pruneDirect(dir, [], () => { throw new Error("boom"); });
@@ -143,5 +144,48 @@ test("a held-back leftover row is never handed to reclaim, while a worktree stay
     ok(existsSync(join(leftover, "leftover.txt")), "the held-back directory and its file survive");
   } finally {
     dropSnapPrune({ dir, repo });
+  }
+});
+
+// One physical tree, named by a run whose <project>/<run> tail also exists, non-empty,
+// under the other results root: neither run owns it, so a prune of one must not strip the
+// other's ignored build output. The assertion is on the bytes, not the exit code — today
+// the row is refused whole and still handed to reclaim, which deletes target/ and its
+// files even though the tree itself survives.
+test("a kept tree shared by two same-name runs is never handed to reclaim", async () => {
+  const repo = repoIgnoringTarget();
+  const dir = tmp();
+  try {
+    const home = join(dir, "home");
+    const config = configFor(dir, { treeRoot: join(dir, "trees") });
+    const tree = join(dir, "trees", "C--proj", "X", "impl");
+    spawnSync("git", ["worktree", "add", "-q", "-b", "swarm/impl", tree, "HEAD"], { cwd: repo, windowsHide: true });
+    mkdirSync(join(tree, "target", "debug"), { recursive: true });
+    writeFileSync(join(tree, "target", "debug", "obj.o"), "x".repeat(4096));
+    writeFileSync(join(tree, "work.txt"), "unlanded\n");
+    commitAll(tree, "unlanded work");
+
+    const mine = join(home, "runs", "C--proj", "X");
+    const theirs = join(home, "output", "C--proj", "X");
+    const kept = [{ name: "impl", branch: "swarm/impl", path: tree, repo }];
+    writeFinishedRun(mine, kept);
+    // The sibling is a real, finished run — not an unstarted skeleton — so it competes
+    // for the tail and neither side owns the single physical tree.
+    writeFinishedRun(theirs, []);
+
+    const live = await runCliInProcess(["prune", mine], { cwd: dir, env: env(dir), config });
+    equal(live.status, 1, live.stdout + live.stderr);
+    ok(existsSync(join(tree, "target", "debug", "obj.o")), `a non-owner live prune left the build output alone: ${live.stdout}${live.stderr}`);
+    ok(existsSync(join(tree, "work.txt")), "and the uncommitted work is still there");
+
+    // A live prune rewrites the summary; restore the kept row before the dry run.
+    writeFinishedRun(mine, kept);
+    const dry = await runCliInProcess(["prune", mine, "--dry-run"], { cwd: dir, env: env(dir), config });
+    equal(dry.status, 0, dry.stdout + dry.stderr);
+    ok(!/would reclaim /i.test(dry.stdout), `a non-owner dry run must not plan a reclaim: ${dry.stdout}`);
+    ok(existsSync(join(tree, "target", "debug", "obj.o")), "dry-run removes nothing");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
   }
 });

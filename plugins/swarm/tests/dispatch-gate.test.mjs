@@ -2,7 +2,7 @@ import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { equal, ok } from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { gateDispatch, markerPath, groupingMarkerPath, shapeMarkerPath, readMarker, settleMarker } from "../hooks/dispatch-gate.mjs";
 import { swarmTempDir } from "../src/temp-dir.mjs";
 import { shouldAck, ackTargets } from "../hooks/skill-ack.mjs";
@@ -206,6 +206,7 @@ test("row 18: a bare-number marker reads as armed with no token", () => {
   const home = swarmTempDir("gate-legacy-");
   try {
     const marker = markerPath("sess-18a", home);
+    mkdirSync(dirname(marker), { recursive: true });
     writeFileSync(marker, String(Date.now()), "utf8");
     const state = readMarker(marker, home);
     equal(state.exists, true);
@@ -220,6 +221,7 @@ test("row 18: a passing confirm writes {token} into the marker", () => {
   const home = swarmTempDir("gate-record-");
   try {
     const marker = markerPath("sess-18b", home);
+    mkdirSync(dirname(marker), { recursive: true });
     writeFileSync(marker, String(Date.now()), "utf8");
     settleMarker({ block: false, recordToken: "abc123" }, marker, home);
     equal(JSON.parse(readFileSync(marker, "utf8")).token, "abc123");
@@ -234,6 +236,8 @@ test("row 18: clearing one session's spent marker leaves another marker with the
     const marker = markerPath("sess-18c", home);
     const other = markerPath("sess-18d", home);
     mkdirSync(join(home, "validated", "spent"), { recursive: true });
+    mkdirSync(dirname(marker), { recursive: true });
+    mkdirSync(dirname(other), { recursive: true });
     writeFileSync(marker, JSON.stringify({ token: "abc123" }));
     writeFileSync(other, JSON.stringify({ token: "abc123" }));
     writeFileSync(join(home, "validated", "spent", "abc123"), "");
@@ -408,3 +412,4 @@ test("the recorded token is the last --confirm, unquoted — what the shell hand
   equal(gateDispatch({ ...base, command: `${RUN} --confirm='abc123'` }).recordToken, "abc123");
   equal(gateDispatch({ ...base, command: 'node swarm.mjs run "x --confirm decoy.json" --confirm abc123' }).recordToken, "abc123");
 });
+

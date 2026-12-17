@@ -120,7 +120,7 @@ function validateProviderConfig(cfg) {
 }
 
 // treeRoot moves every leaf tree out of the run dir. null is the documented
-// "default" (<swarmHome>/worktrees) — the shipped file is shared by every machine,
+// "default" (<swarmHome>/.worktrees) — the shipped file is shared by every machine,
 // so it cannot carry a real path. A relative value is refused for the same reason
 // allowedRoots are: it would resolve against whatever cwd launched swarm, and one
 // config would put trees somewhere different per invocation.
@@ -128,7 +128,7 @@ function validateTreeRoot(cfg) {
   const v = cfg.treeRoot;
   if (v === null || v === undefined) return;
   if (typeof v !== "string" || !v || (!isAbsolute(v) && !WINDOWS_DRIVE.test(v))) {
-    throw new Error(`treeRoot must be null (the default, <swarmHome>/worktrees) or an absolute path — e.g. "C:/swarm-trees" or "/mnt/d/swarm-trees" instead of '${v}'`);
+    throw new Error(`treeRoot must be null (the default, <swarmHome>/.worktrees) or an absolute path — e.g. "C:/swarm-trees" or "/mnt/d/swarm-trees" instead of '${v}'`);
   }
 }
 
@@ -211,7 +211,7 @@ export function wslSettings(cfg) {
     distro: w.distro,
     port: w.port ?? 7332,
     cloneRoot: w.cloneRoot ?? "~/code",
-    treeRoot: w.treeRoot ?? "~/.swarm/worktrees",
+    treeRoot: w.treeRoot ?? "~/.swarm/.worktrees",
     overrides: w.overrides ?? {},
   };
 }

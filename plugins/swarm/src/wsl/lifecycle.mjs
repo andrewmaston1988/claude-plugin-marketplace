@@ -93,8 +93,13 @@ function settingsOf(cfg) {
 
 const base64 = (text) => Buffer.from(text).toString("base64");
 
+// The distro-local legacy tree root is computed by the distro's own Node, and JSON.stringify
+// escapes a home containing a quote or a backslash — never interpolated into a JSON literal.
+const LEGACY_TREE_ROOTS = 'process.stdout.write(JSON.stringify([require("node:path").posix.join(require("node:os").homedir(), ".swarm/worktrees")]))';
+
 export function shimText({ node, entry, home }) {
-  return `#!/bin/sh\nSWARM_HOME=${shq(winToWsl(home))} exec ${shq(node)} ${shq(entry)} "$@"\n`;
+  const legacyRoots = `"$(${shq(node)} -e ${shq(LEGACY_TREE_ROOTS)})"`;
+  return `#!/bin/sh\nSWARM_HOME=${shq(winToWsl(home))} SWARM_LEGACY_TREE_ROOTS=${legacyRoots} exec ${shq(node)} ${shq(entry)} "$@"\n`;
 }
 
 const writeScript = (file, text, mode) =>

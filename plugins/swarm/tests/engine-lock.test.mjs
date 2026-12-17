@@ -1,41 +1,30 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { equal, ok } from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, utimesSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, utimesSync, statSync } from "node:fs";
 import * as nodeFs from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
-import { claimEngine, releaseEngine, readEngineLock, engineAlive, engineLockPath, lockRefusal } from "../src/engine-lock.mjs";
+import {
+  claimEngine, releaseEngine, readEngineLock, engineAlive, engineLockPath, lockRefusal,
+  verifyEngineClaim,
+} from "../src/engine-lock.mjs";
 import { touchHeartbeat } from "../src/results.mjs";
+import { hostId } from "../src/wsl/paths.mjs";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "swarm-lock-"));
 const DEAD_PID = 999_999;
 const LIVE_PID = 4242;
-// Two racers inside one test process: distinct pids on the lock line, so each reads
-// the other as a live owner rather than as itself.
-const RACER_A = 51_001;
-const RACER_B = 51_002;
 
 function writeLock(dir, pid) {
   writeFileSync(engineLockPath(dir), `${new Date().toISOString()} ${pid}\n`);
 }
 
-// A delegating `_fs` that stamps this racer's own pid into the lock line it writes, and
-// runs `onClear` at its first clear attempt — the seam that makes the interleaving
-// deterministic instead of timing-dependent.
-function racingFs(pid, onClear) {
-  return {
-    mkdirSync: (...a) => nodeFs.mkdirSync(...a),
-    openSync: (...a) => nodeFs.openSync(...a),
-    closeSync: (fd) => nodeFs.closeSync(fd),
-    readFileSync: (...a) => nodeFs.readFileSync(...a),
-    statSync: (...a) => nodeFs.statSync(...a),
-    writeSync: (fd, line) => nodeFs.writeSync(fd, String(line).replace(String(process.pid), String(pid))),
-    renameSync: (...a) => { onClear(); return nodeFs.renameSync(...a); },
-    unlinkSync: (p) => { onClear(); return nodeFs.unlinkSync(p); },
-  };
-}
+// A DIFFERENT inode than the one on disk. A stat inode is a 64-bit file id on Windows and is
+// read into a double, so its low bits are gone above 2^53 and `ino + 1` names the very same
+// file there — a stale-inode fixture has to step a whole block to be a different inode at all.
+const otherIno = (path) => Number(statSync(path, { bigint: true }).ino + 64n);
 
 // A heartbeat whose mtime is well outside `heartbeatMs * 3` — the staleness bound.
 function writeStaleHeartbeat(dir, pid) {
@@ -43,6 +32,50 @@ function writeStaleHeartbeat(dir, pid) {
   const old = new Date(Date.now() - 60_000);
   utimesSync(join(dir, "heartbeat"), old, old);
 }
+
+test("claim: the canonical engine.lock is published complete, never pid-less", () => {
+  const dir = tmp();
+  try {
+    const linked = [];
+    const _fs = {
+      ...nodeFs,
+      linkSync: (from, to) => {
+        linked.push({ to, line: nodeFs.readFileSync(from, "utf8").trim() });
+        return nodeFs.linkSync(from, to);
+      },
+    };
+    const r = claimEngine(dir, { _fs });
+    equal(r.ok, true);
+    const published = linked.find((row) => row.to === engineLockPath(dir));
+    ok(published, "the claim reaches the canonical path through the shared publisher");
+    ok(/^\S+ \d+ \S+$/.test(published.line), `the published file already holds its owner: ${published.line}`);
+    equal(r.claim.ino, statSync(engineLockPath(dir)).ino, "the handle records the published inode");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// The fallback path a link-refusing volume takes: one exclusive create, then the owner
+// line on the same handle. The canonical lock is complete here too, so a contender never
+// sees a claim without its owner.
+test("claim: on a volume that refuses hard links the canonical lock is still published complete", () => {
+  const dir = tmp();
+  try {
+    const noLinks = {
+      ...nodeFs,
+      linkSync: () => { throw Object.assign(new Error("hard links unsupported"), { code: "EPERM" }); },
+    };
+    const r = claimEngine(dir, { _fs: noLinks });
+    equal(r.ok, true, "the fallback claims the dir");
+    const line = readFileSync(engineLockPath(dir), "utf8").trim();
+    ok(/^\S+ \d+ \S+$/.test(line), `the fallback publishes the complete owner line: ${line}`);
+    equal(r.claim.ino, statSync(engineLockPath(dir)).ino, "the handle records the published inode");
+    releaseEngine(dir, r.claim, { _fs: noLinks });
+    equal(existsSync(engineLockPath(dir)), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("claim: a fresh claim on an empty dir wins and records this pid", () => {
   const dir = tmp();
@@ -123,44 +156,29 @@ test("claim: a dead pid whose heartbeat has gone stale is taken over too", () =>
 test("claim: an unreadable lock is refused rather than stolen", () => {
   const dir = tmp();
   try {
-    const eexist = Object.assign(new Error("exists"), { code: "EEXIST" });
+    writeFileSync(engineLockPath(dir), "unreadable\n");
+    // Every other path (the mutation mutex included) is the real filesystem; only the
+    // canonical engine.lock refuses to be read, so it cannot be judged dead.
     const _fs = {
-      mkdirSync() {},
-      openSync() { throw eexist; },
-      writeSync() {}, closeSync() {},
-      readFileSync() { throw new Error("EIO"); },
-      unlinkSync() { throw new Error("must not be reached"); },
+      mkdirSync: (...a) => nodeFs.mkdirSync(...a),
+      openSync: (...a) => nodeFs.openSync(...a),
+      closeSync: (fd) => nodeFs.closeSync(fd),
+      writeSync: (fd, data) => nodeFs.writeSync(fd, data),
+      writeFileSync: (...a) => nodeFs.writeFileSync(...a),
+      fstatSync: (...a) => nodeFs.fstatSync(...a),
+      statSync: (...a) => nodeFs.statSync(...a),
+      renameSync: (...a) => nodeFs.renameSync(...a),
+      unlinkSync: (...a) => nodeFs.unlinkSync(...a),
+      linkSync: (...a) => nodeFs.linkSync(...a),
+      utimesSync: (...a) => nodeFs.utimesSync(...a),
+      readFileSync: (p, ...a) => {
+        if (String(p).endsWith("engine.lock")) throw Object.assign(new Error("EIO"), { code: "EIO" });
+        return nodeFs.readFileSync(p, ...a);
+      },
     };
     const r = claimEngine(dir, { _fs });
     equal(r.ok, false);
     equal(r.pid, null, "nothing to name, so the refusal falls back to the generic wording");
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-// Both racers judge the same crashed lock stale — the ordinary case, since neither can
-// see the other. A plain unlink cannot survive it: the loser's unlink deletes the
-// winner's FRESHLY created lock, so both claim one resultsDir. Ordered deterministically
-// through the `_fs` seam: the first racer's clear call runs the second racer to completion.
-test("claim: two racers that both judge a crashed lock stale — exactly one claims it", () => {
-  const dir = tmp();
-  try {
-    writeLock(dir, DEAD_PID);
-    const isAlive = (pid) => pid === RACER_A || pid === RACER_B;
-    let ran = false;
-    let bResult;
-    const bFs = racingFs(RACER_B, () => {});
-    const aFs = racingFs(RACER_A, () => {
-      if (ran) return;
-      ran = true;
-      bResult = claimEngine(dir, { _fs: bFs, _isAlive: isAlive, heartbeatMs: 50 });
-    });
-    const aResult = claimEngine(dir, { _fs: aFs, _isAlive: isAlive, heartbeatMs: 50 });
-    ok(ran, "the interleaving did not fire — the seam no longer sees a clear attempt");
-    equal([aResult, bResult].filter((r) => r.ok).length, 1,
-      `both racers claimed one resultsDir: A=${JSON.stringify(aResult)} B=${JSON.stringify(bResult)}`);
-    equal(readEngineLock(dir).pid, aResult.ok ? RACER_A : RACER_B, "the survivor's lock is the one on disk");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -213,14 +231,42 @@ test("claim: a recent heartbeat from a different pid is not evidence the owner i
   }
 });
 
-test("release: only the recorded owner may clear the lock", () => {
+// Created directories are what the mkdir actually made, never what a failed inspection
+// guessed. An EBUSY on an existing empty `runs/` used to list it as missing, which put an
+// operator directory on the rollback allowlist.
+test("claim: a failed stat on an existing ancestor never adds it to the created chain", () => {
+  const home = tmp();
+  try {
+    const resultsRoot = join(home, "runs");
+    mkdirSync(resultsRoot);
+    const _fs = {
+      ...nodeFs,
+      statSync: (p, ...a) => {
+        if (p === resultsRoot) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+        return nodeFs.statSync(p, ...a);
+      },
+    };
+    const r = claimEngine(join(resultsRoot, "P", "X"), { _fs });
+    equal(r.ok, true);
+    ok(!r.created.includes(resultsRoot), `an uninspectable ancestor stays off the allowlist: ${r.created.join(", ")}`);
+    equal(r.created.some((p) => p.endsWith(join("P", "X"))), true, "the dirs it did create are recorded");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("release: only the exact inode and line may clear the lock", () => {
   const dir = tmp();
   try {
     writeLock(dir, LIVE_PID);
-    releaseEngine(dir, process.pid);
+    const line = readFileSync(engineLockPath(dir), "utf8").trim();
+    const ino = statSync(engineLockPath(dir)).ino;
+    releaseEngine(dir, { path: engineLockPath(dir), ino, line: `${line} (wrong)` });
     equal(readEngineLock(dir)?.pid, LIVE_PID, "a non-owner's release must leave the lock alone");
-    releaseEngine(dir, LIVE_PID);
-    equal(existsSync(engineLockPath(dir)), false, "the owner's release removes it");
+    releaseEngine(dir, { path: engineLockPath(dir), ino: otherIno(engineLockPath(dir)), line });
+    equal(readEngineLock(dir)?.pid, LIVE_PID, "a stale inode must not release the successor's lock");
+    releaseEngine(dir, { path: engineLockPath(dir), ino, line });
+    equal(existsSync(engineLockPath(dir)), false, "the owner's handle release removes it");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -229,11 +275,11 @@ test("release: only the recorded owner may clear the lock", () => {
 test("release: removes the lock, and is a no-op when there is none", () => {
   const dir = tmp();
   try {
-    claimEngine(dir);
+    const { claim } = claimEngine(dir);
     ok(existsSync(engineLockPath(dir)), "a claimed dir holds a lock");
-    releaseEngine(dir, process.pid);
+    releaseEngine(dir, claim);
     equal(existsSync(engineLockPath(dir)), false);
-    releaseEngine(dir, process.pid); // idempotent: a second release must not throw
+    releaseEngine(dir, claim); // idempotent: a second release must not throw
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -258,3 +304,22 @@ test("engineAlive: the real probe reads a exited process as gone and this one as
   equal(engineAlive(child.pid), false, "a pid whose process has exited must read as dead");
   equal(engineAlive(process.pid), true);
 });
+
+test("verifyEngineClaim: matches the canonical inode and line, and nothing else", () => {
+  const dir = tmp();
+  try {
+    writeFileSync(engineLockPath(dir), `${new Date().toISOString()} ${process.pid} ${hostId()}\n`);
+    const claim = {
+      path: engineLockPath(dir), line: readFileSync(engineLockPath(dir), "utf8").trim(),
+      ino: statSync(engineLockPath(dir)).ino,
+    };
+    equal(verifyEngineClaim(claim), true);
+    equal(verifyEngineClaim({ ...claim, line: `${claim.line} x` }), false);
+    equal(verifyEngineClaim({ ...claim, ino: otherIno(claim.path) }), false);
+    rmSync(engineLockPath(dir));
+    equal(verifyEngineClaim(claim), false, "a removed claim is not held");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+

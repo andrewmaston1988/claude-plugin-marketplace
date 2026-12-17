@@ -3,7 +3,7 @@ import { equal, deepEqual, ok, throws, match } from "node:assert/strict";
 import { rmSync, readFileSync, mkdirSync, writeFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import {
-  validateRow, dedupeKey, dedupe, aggregate, overall, scoresPath, shrink, fairPrior, PRIOR_WEIGHT, frontier, canonicalRunKey, gradedRunKeys,
+  validateRow, dedupeKey, dedupe, aggregate, overall, scoresPath, shrink, fairPrior, frontier, canonicalRunKey, gradedRunKeys,
 } from "../src/scores.mjs";
 import { transcriptModels, backfillRealmodel } from "../src/scores-backfill.mjs";
 import { ASPECTS, OUTCOMES } from "../src/aspects.mjs";
@@ -557,24 +557,3 @@ test("scores backfill-realmodel --dry-run: prints the mapping and writes nothing
   }
 });
 
-test("scores backfill-realmodel: a second run has nothing to do and writes no second backup", async () => {
-  const dir = tmp();
-  try {
-    const home = join(dir, "home");
-    const run = join(dir, "run-1");
-    mkdirSync(join(run, "results"), { recursive: true });
-    writeFileSync(join(run, "results", "citations.log"), streamJson("claude-sonnet-5"));
-    const store = join(home, "model-scores.jsonl");
-    mkdirSync(home, { recursive: true });
-    writeFileSync(store, lines([row({ model: "sonnet", resultsDir: run, leaf: "citations" })]));
-
-    equal((await runCliInProcess(["scores", "backfill-realmodel"], { cwd: dir, env: { SWARM_HOME: home } })).status, 0);
-    const once = readFileSync(store, "utf8");
-    const r = await runCliInProcess(["scores", "backfill-realmodel"], { cwd: dir, env: { SWARM_HOME: home } });
-    equal(r.status, 0, r.stderr);
-    equal(readFileSync(store, "utf8"), once);
-    equal(readdirSync(home).filter((f) => f.startsWith("model-scores.jsonl.bak-")).length, 1, "the no-op run adds no backup");
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});

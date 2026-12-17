@@ -67,10 +67,11 @@ test("governance: a tree cwd under an out-of-home treeRoot passes the manifest g
     const io = { treeRoot, repoToplevel: () => repo, repoLookup: () => ({ repo }) };
     equal(loadManifest(p, cfg, repo, { io }).tasks[0].cwd, wt);
 
-    // The same run without the root threaded is the refusal this test exists to
-    // catch: the io carries `home`, which an out-of-home tree is not under.
+    // The same run without the roots threaded is the refusal this test exists to
+    // catch: the io carries `home`, which an out-of-home tree is not under. Both the
+    // singular `treeRoot` and the reader union's `treeRoots` must be absent.
     const errs = errorsOf(() => loadManifest(p, cfg, repo, {
-      io: { treeRoot: undefined, repoToplevel: () => repo, repoLookup: () => ({ repo }) },
+      io: { treeRoot: undefined, treeRoots: [], repoToplevel: () => repo, repoLookup: () => ({ repo }) },
     }));
     ok(errs.some((e) => e.includes("data governance") && e.includes(wt)), errs.join("|"));
   } finally {

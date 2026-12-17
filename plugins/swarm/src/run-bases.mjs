@@ -4,6 +4,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolveWorktreeName } from "./manifest-task-policy.mjs";
+import { withEngineMutation } from "./engine-claim-guard.mjs";
 import { checkoutToplevel, repoHead } from "./worktree.mjs";
 
 export const BASES_FILE = "bases.json";
@@ -32,11 +33,14 @@ function readPersisted(file) {
   return new Map(Object.entries(raw));
 }
 
-function writeBases(file, bases) {
-  // Atomic: a torn bases.json would poison every later resume of this run.
-  const tmp = `${file}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(Object.fromEntries(bases), null, 2)}\n`);
-  renameSync(tmp, file);
+function writeBases(file, bases, resultsDir) {
+  // Atomic: a torn bases.json would poison every later resume of this run. The
+  // write-and-rename runs under the engine fence like every other results mutation.
+  withEngineMutation(resultsDir, () => {
+    const tmp = `${file}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify(Object.fromEntries(bases), null, 2)}\n`);
+    renameSync(tmp, file);
+  });
 }
 
 // True when this task cuts a tree of its own. `resolveWorktreeName` answers
@@ -82,7 +86,7 @@ export function captureBases(tasks, { resultsDir, cwd }, io = {}, { force = fals
   }
   // Unconditional: a `force` recapture that pins nothing must still clear the stale
   // file, or the next resume reads bases from the run --force was meant to redo.
-  writeBases(file, bases);
+  writeBases(file, bases, resultsDir);
   return bases;
 }
 

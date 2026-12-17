@@ -1,10 +1,9 @@
 // One leaf, from seat to settle: ask mode, isolation, the resume/corrective
 // decision, the dispatch, worktree collection, retry/fallback and the cost warn.
-import { mkdirSync, createWriteStream, appendFileSync, writeFileSync, renameSync, rmSync } from "node:fs";
+import { mkdirSync, createWriteStream, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { storedTurnCount } from "../contracts.mjs";
-import { withLeafNotices, READS_PART_CEILING } from "../leaf-notices.mjs";
-import { resolveMustRead, codexCoverable, codexReadPlan, splitReadPlan } from "../coverage.mjs";
+import { withLeafNotices } from "../leaf-notices.mjs";
 import { scratchPath as digestScratchPath } from "../digest.mjs";
 import { readResult, writeResult, appendRunLog, writeDigestMd, formatTokens } from "../results.mjs";
 import { sameDefinition, writeTaskResult } from "../task-key.mjs";
@@ -16,36 +15,19 @@ import { projectRun } from "../estimate.mjs";
 import { isAgentless } from "../manifest.mjs";
 import * as defaultWorktree from "../worktree.mjs";
 import { runTask, classifyFailure, substituteTemplates } from "./run-task.mjs";
+import { writeReadPlan } from "./read-plan.mjs";
 import { tryParseJson, enforceLeafContract } from "./leaf-contract.mjs";
 import { enforceCommitted, gateNote, UNCOMMITTED_WORK } from "./commit-gate.mjs";
 import { priorOk, keepPriorOnQuota } from "./finished-leaf.mjs";
+import { withEngineMutation } from "../engine-claim-guard.mjs";
+import { unstartedRunSkeleton } from "../engine-lock.mjs";
 
-// A codex leaf's first command is usually a batch, and past the model-visible cap codex
-// shows the model only its first and last halves — the files it was told to read are
-// simply not in it. So the plan is written to part files, each sized to arrive whole,
-// and the leaf is told to run one command per call from the start. Paths resolve against
-// the cwd the leaf actually RUNS in (its worktree), which is the only cwd its shell has.
-function writeReadPlan(task, taskCwd, resultsDir, cfg, runner, writeFile = writeFileSync) {
-  if (runner !== "codex" || !task.mustRead?.length) return { files: [], omitted: 0 };
-  const { required } = resolveMustRead(task.mustRead, {
-    cwd: taskCwd,
-    substitute: (s) => substituteTemplates(s, resultsDir, cfg.resultInlineCap ?? 4000).prompt,
-  });
-  const parts = splitReadPlan(codexReadPlan(codexCoverable(required).required));
-  const omitted = Math.max(0, parts.length - READS_PART_CEILING);
-  const files = parts.slice(0, READS_PART_CEILING).map((lines, i) => {
-    const path = join(resultsDir, "results", `${task.id}.reads-${i + 1}.txt`);
-    const tmp = `${path}.tmp`;
-    try {
-      writeFile(tmp, lines.join("\n") + "\n");
-      renameSync(tmp, path);
-    } catch (e) {
-      try { rmSync(tmp, { force: true }); } catch { /* best effort */ }
-      throw e;
-    }
-    return path;
-  });
-  return { files, omitted };
+export { writeReadPlan } from "./read-plan.mjs";
+
+// The ask transcript is a results write like any other: fenced, so a displaced engine
+// cannot append into the successor's run dir.
+export function appendAskLog(resultsDir, taskId, question, answer) {
+  withEngineMutation(resultsDir, () => appendFileSync(join(resultsDir, "results", `${taskId}.ask.log`), `Q: ${question}\nA: ${answer}\n\n`));
 }
 
 export function createLaunch(ctx) {
@@ -71,7 +53,7 @@ export function createLaunch(ctx) {
           ...(ctx.ask.provider || task.provider || prior.provider ? { provider: ctx.ask.provider || task.provider || prior.provider } : {}),
           resume: prior.sessionId,
         }, ctx.ask.question, cfg, io, null, ctx.streamHooks(task), ctx.runtime);
-        appendFileSync(join(plan.resultsDir, "results", `${task.id}.ask.log`), `Q: ${ctx.ask.question}\nA: ${r.output}\n\n`);
+        appendAskLog(plan.resultsDir, task.id, ctx.ask.question, r.output);
         const askEntry = {
           question: ctx.ask.question,
           answer: r.output,
@@ -116,6 +98,9 @@ export function createLaunch(ctx) {
             base: ctx.baseFor(task.originalCwd || task.cwd),
             // A stop must abort the add and its retry pause, not wait the ladder out.
             isCancelled: () => ctx.stopRequested === true,
+            heartbeatMs: Math.max(50, (cfg.heartbeatSecs ?? 15) * 1000),
+            // Classify a same-name pair beside a branch holder exactly as resume does.
+            isSkeleton: unstartedRunSkeleton,
           });
           // Every tree-holding leaf sits at its declared depth. Unconditionally: the old
           // mode test skipped this for a hand-written tree and landed it at the root.

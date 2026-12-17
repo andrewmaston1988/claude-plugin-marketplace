@@ -5,7 +5,7 @@ reaches for swarm.
 
 ## Dashboard
 
-A read-only web dashboard over `~/.swarm/runs`, built for a phone on your local network. It
+A read-only web dashboard over `~/.swarm/output/` (reading the legacy `~/.swarm/runs/` during cutover), built for a phone on your local network. It
 shows:
 
 - every project's runs

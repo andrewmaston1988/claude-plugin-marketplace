@@ -4,10 +4,12 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { equal, ok, deepEqual, match } from "node:assert/strict";
-import { writeFileSync, rmSync } from "node:fs";
-import { join, basename } from "node:path";
+import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { join, basename, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { hasWriteTools } from "../src/manifest.mjs";
+import { defaultManifestIo } from "../src/manifest-leaf-guard.mjs";
+import { swarmHome } from "../src/config.mjs";
 import { runTask } from "../src/scheduler.mjs";
 import { treeDirFor } from "../src/worktree.mjs";
 import { fakeSpawnFactory, makeIo } from "./helpers/fake-io.mjs";
@@ -221,6 +223,40 @@ test("write guard: a task's own hooks cannot replace it", async () => {
     ok(hooks.Stop, "unrelated hook events survive");
     equal(settings.env.OTHER, "x", "unrelated settings survive");
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ── manifest io tree roots ────────────────────────────────────────────────────
+// defaultManifestIo is the seam the loader and normalizer merge into the io that
+// governance judges a task's cwd against. Across the layout cutover a leaf can still be
+// working in a pre-upgrade <home>/worktrees tree while the configured root is the new
+// .worktrees one, so the io must carry every tree root that exists — not one.
+test("defaultManifestIo: carries every existing tree root, so a leaf in a pre-upgrade tree stays governed", () => {
+  const dir = tmp();
+  const custom = join(dir, "custom-trees");
+  const legacy = join(swarmHome(), "worktrees");
+  try {
+    mkdirSync(join(custom, "repo", "run"), { recursive: true });
+    mkdirSync(join(legacy, "repo", "run", "leaf"), { recursive: true });
+    const cfg = { ...CFG, treeRoot: custom };
+
+    deepEqual(defaultManifestIo(cfg).treeRoots, [resolve(custom), resolve(legacy)],
+      "the io must name the configured root and the pre-upgrade root, configured first");
+    equal(defaultManifestIo(cfg).treeRoot, undefined,
+      "the single-root field is replaced by the array, never kept beside it");
+
+    // Only roots that exist are reader roots: a configured root that was never created
+    // is not a place the gate can recognise a cwd under.
+    rmSync(custom, { recursive: true, force: true });
+    deepEqual(defaultManifestIo(cfg).treeRoots, [resolve(legacy)],
+      "a configured root that does not exist is not carried");
+
+    // An operator pointing treeRoot at the legacy root names that root once, not twice.
+    deepEqual(defaultManifestIo({ ...CFG, treeRoot: legacy }).treeRoots, [resolve(legacy)],
+      "the same root reached two ways is listed once");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(legacy, { recursive: true, force: true });
+  }
 });
 
 test("write guard: the emitted command actually denies when a shell runs it", async () => {

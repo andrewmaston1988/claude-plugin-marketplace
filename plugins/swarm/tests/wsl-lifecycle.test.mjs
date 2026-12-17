@@ -133,7 +133,7 @@ test("the distro shim single-quotes paths with spaces", () => {
     entry: "/home/ubuntu/.swarm/plugin/0.1.0/bin/swarm.mjs",
     home: "C:\\Users\\First Last\\.swarm",
   });
-  match(text, /^SWARM_HOME='\/mnt\/c\/Users\/First Last\/\.swarm' exec '\/home\/ubuntu\/\.nvm\/versions\/node\/v22\.14\.0\/bin\/node' '\/home\/ubuntu\/\.swarm\/plugin\/0\.1\.0\/bin\/swarm\.mjs' "\$@"$/m);
+  match(text, /^SWARM_HOME='\/mnt\/c\/Users\/First Last\/\.swarm' SWARM_LEGACY_TREE_ROOTS="\$\('\/home\/ubuntu\/\.nvm\/versions\/node\/v22\.14\.0\/bin\/node' -e '[^']*'\)" exec '\/home\/ubuntu\/\.nvm\/versions\/node\/v22\.14\.0\/bin\/node' '\/home\/ubuntu\/\.swarm\/plugin\/0\.1\.0\/bin\/swarm\.mjs' "\$@"$/m);
 });
 
 test("install enables linger before it enables and starts the unit", async () => {
@@ -387,6 +387,16 @@ const ANTIGRAVITY_ON = (() => {
   return { ...base, wsl: { distro: "my-distro" }, providers: { ...base.providers, antigravity: { ...base.providers?.antigravity, enabled: true } } };
 })();
 const POSIX_ONLY = { skip: process.platform === "win32" && "the distro script needs a POSIX sh" };
+
+test("the distro shim exports the distro-local legacy tree root computed by the distro's node", POSIX_ONLY, () => {
+  const home = mkdtempSync(join(tmpdir(), "swarm-shim-"));
+  const entry = join(home, "print-env.mjs");
+  writeFileSync(entry, "process.stdout.write(process.env.SWARM_LEGACY_TREE_ROOTS ?? '');\n");
+  const text = shimText({ node: process.execPath, entry, home: "C:\\Users\\me\\.swarm" });
+  const r = spawnSync("sh", ["-c", text], { encoding: "utf8", env: { HOME: home, PATH: "/usr/bin:/bin" } });
+  equal(r.status, 0, r.stderr);
+  deepEqual(JSON.parse(r.stdout), [join(home, ".swarm", "worktrees")]);
+});
 
 async function installWith({ cfg = ANTIGRAVITY_ON, version, wsl, logs = [] }) {
   const home = mkdtempSync(join(tmpdir(), "swarm-lifecycle-"));

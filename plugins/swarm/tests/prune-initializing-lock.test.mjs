@@ -12,7 +12,7 @@ import { runCliInProcess } from "./helpers/cli.mjs";
 import { commitAll, gitOut } from "./helpers/cli-fixture.mjs";
 import { dropSnapPrune, pruneFixture, writeFinishedRun } from "./helpers/prune-fixture.mjs";
 
-const cfgOf = (f) => ({ treeRoot: join(f.dir, "home", "worktrees") });
+const cfgOf = (f) => ({ treeRoot: join(f.dir, "home", ".worktrees") });
 
 // A real tree a killed `worktree add` leaves: a branch off the base commit (so it reads as
 // landed) or a detached HEAD, locked with `reason` when given and with no reason otherwise.
@@ -28,7 +28,7 @@ function addLockedTree(f, { name = "impl", branch = true, reason = null } = {}) 
   return { tree, branch: branchName };
 }
 
-const rowOf = (f, t) => ({ path: t.tree, branch: t.branch, repo: f.repo, bytes: 0, dirty: 0, unlanded: 0 });
+const rowOf = (f, t) => ({ path: t.tree, branch: t.branch, repo: f.repo, bytes: 0, dirty: 0, unlanded: 0, owner: f.resultsDir });
 
 const pruneRows = (f, rows) => execute(rows, makeGit(spawnSync), nodeFs, { resultsDir: f.resultsDir, cfg: cfgOf(f) });
 

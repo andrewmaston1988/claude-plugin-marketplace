@@ -6,6 +6,7 @@ import { writeTaskResult, cacheHit, pinKey } from "../task-key.mjs";
 import { cloneId, childId, ALIVE_STATES } from "../runlog.mjs";
 import { TEMPLATE_RE } from "../coverage.mjs";
 import { substituteTemplates, substituteItems } from "./run-task.mjs";
+import { unstartedRunSkeleton } from "../engine-lock.mjs";
 
 const OK_STATES = new Set(["ok", "skipped"]);
 
@@ -103,7 +104,8 @@ export function createDeterministicSteps(ctx) {
       const sources = ctx.resolveIntegrateFrom(task.integrate.from).map(ctx.branchOf);
       const out = await ctx.worktree.integrate(
         { ...task, worktreeName: task.integrate.into, sources }, cfg, plan.resultsDir,
-        { repo: task.originalCwd || plan.cwd, base: ctx.baseFor(task.originalCwd || plan.cwd) });
+        { repo: task.originalCwd || plan.cwd, base: ctx.baseFor(task.originalCwd || plan.cwd),
+          heartbeatMs: Math.max(50, (cfg.heartbeatSecs ?? 15) * 1000), isSkeleton: unstartedRunSkeleton });
       // A conflict stops the merge at that source; `pending` is what the next
       // leaf must still merge once it has resolved and committed.
       const mergedList = out.merged.length ? out.merged.join(", ") : "nothing";

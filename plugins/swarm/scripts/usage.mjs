@@ -10,6 +10,7 @@ export const USAGE = `usage: swarm.mjs <command>
   wait <resultsDir> [--timeout <secs>]  block until the run settles, then print the final roster (exit 0 clean · 1 leaf not ok · 2 engine died · 3 timed out)
   stop <resultsDir>          cooperative stop: signal a live engine and wait, or record a dead one — never kills a process
   prune <resultsDir> [--dry-run] [--discard-unlanded]   deletes at once — --dry-run previews; refuses a live run, keeps unlanded or dirty work and names it
+  migrate-home [--distro] [--requester-home <winHome>]   move runs/ → output/ and worktrees/ → .worktrees/ under a lease; local-only when the config has no wsl block
   compact <path> [--dry-run]  strip inline image bytes from every leaf transcript under a results dir, run dir or runs root — --dry-run measures only, a live run is skipped
   mcp list [--json]          MCP servers a leaf starts, with today's off/on state and the repos that turn one on
   mcp set --off <a,b> [--repo <repo>=<servers>]…   write the leaf MCP config: the off list plus the repos that turn one back on
@@ -26,10 +27,10 @@ export const USAGE = `usage: swarm.mjs <command>
   grade --file <grades.json> [--new-domain <name>]   validate the filled batch and append it to ~/.swarm/model-scores.jsonl (a domain outside the eleven is refused once unless --new-domain confirms it for this batch; repeat the flag per domain)
   grade --waive <resultsDir> --reason "<text>"   excuse a run from grading — writes grade-waiver.json, never a store row
   perf [--aspects | --aspect X] [--model Y] [--domain D] [--task T] [--overall] [--all]   ranked table by default; --aspects = every aspect table; --overall = default (alias); --all = show superseded rows
-  scores backfill-realmodel [--dry-run]   rewrite alias-named score rows to the model their leaf transcript reports
+  scores backfill-realmodel [--dry-run] [--allow-drops]   rewrite alias-named score rows to the model their leaf transcript reports
   cost                       one cost list per provider, cheapest to dearest (meter + static rate cards)
   refresh-prices [--dry-run]   re-read both vendors' published price tables and bank them at ~/.swarm/rate-cards.json
-  serve [--daemon]           phone dashboard over ~/.swarm/runs on the LAN (config: dashboard.enabled/port/bind/token)
+  serve [--daemon]           phone dashboard over ~/.swarm/output/ on the LAN, reading legacy ~/.swarm/runs/ during cutover (config: dashboard.enabled/port/bind/token)
   serve restart | doctor | stop | status | enable | disable | install-autostart | uninstall-autostart
   service install | start | stop | restart | status | doctor   the WSL service in the distro (doctor exits 1 when any check fails)
   config init                write every shipped key into ~/.swarm/config.json, keeping what is set and folding an old-shaped file ("provider"/"codex") into "providers" — it prints the mapping and leaves the previous file at config.json.bak; the /swarm:swarm setup skill walks it

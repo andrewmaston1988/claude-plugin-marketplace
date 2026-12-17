@@ -14,7 +14,7 @@
 // Wired via settings.json through the self-resolving shim `swarm statusline
 // install` writes — never at this file's plugin-cache path, which changes on
 // every plugin update.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { pathToFileURL } from "node:url";
@@ -22,6 +22,7 @@ import { workTokens } from "../src/stream.mjs";
 import { formatTokens } from "../src/results.mjs";
 import { readRun, runLiveness } from "../src/runlog.mjs";
 import { runsKeyFor } from "../src/config.mjs";
+import { readRoots } from "../src/worktree.mjs";
 
 const QUIET_FLAG_MS = 5 * 60 * 1000; // flag leaves silent longer than this
 
@@ -61,37 +62,42 @@ export function identityLabel(task) {
 }
 
 export function liveRuns({ home = join(homedir(), ".swarm"), now = Date.now(), session = sessionInfo() } = {}) {
-  const runsRoot = join(home, "runs");
+  // Every results root that exists — `output/` after the move, the legacy `runs/`
+  // for the pre-upgrade history — the same union every results reader iterates.
+  // Reading only the legacy root silently painted nothing once new runs moved to
+  // `output/`, because the root was absent rather than the fleet being idle.
   const out = [];
-  if (!existsSync(runsRoot)) return out;
+  const roots = readRoots(home);
   const sid = session.session_id || null;
   const cwdEnc = encodeCwd(session.workspace?.current_dir ?? session.cwd ?? "");
   const mine = (cwdDir, launcher) => !sid || launcher === sid || (launcher === null && cwdDir === cwdEnc);
-  for (const cwdDir of listDir(runsRoot)) {
-    for (const run of listDir(join(runsRoot, cwdDir))) {
-      const rd = join(runsRoot, cwdDir, run);
-      const { finishedMs, stoppedMs, abortedMs } = runLiveness(rd, { now });
-      if (finishedMs != null || stoppedMs != null || abortedMs != null) continue; // resolved — no read
-      const rr = readRun(rd, { now });
-      if (!rr || rr.digestPath) continue;
-      const running = rr.tasks.filter((t) => t.state === "running" || t.state === "retrying").map((t) => t.id);
-      let ok = 0, failed = 0, quiet = 0;
-      const model = new Map();
-      const leafTokens = new Map();
-      const providerTokens = new Map();
-      for (const t of rr.tasks) {
-        model.set(t.id, identityLabel(t));
-        leafTokens.set(t.id, workTokens(t.tokens));
-        const provider = t.provider || "unknown";
-        providerTokens.set(provider, (providerTokens.get(provider) || 0) + workTokens(t.tokens));
-        if (t.state === "ok" || t.state === "skipped") ok++;
-        // "failed:timeout" and a stopped-mid-run leaf both count as failed here.
-        else if (t.state === "failed" || t.state === "failed:timeout" || t.state === "failed:stopped" || t.state === "blocked") failed++;
-        if ((t.state === "running" || t.state === "retrying") && t.quietMs != null) quiet = Math.max(quiet, t.quietMs);
+  for (const runsRoot of roots) {
+    for (const cwdDir of listDir(runsRoot)) {
+      for (const run of listDir(join(runsRoot, cwdDir))) {
+        const rd = join(runsRoot, cwdDir, run);
+        const { finishedMs, stoppedMs, abortedMs } = runLiveness(rd, { now });
+        if (finishedMs != null || stoppedMs != null || abortedMs != null) continue; // resolved — no read
+        const rr = readRun(rd, { now });
+        if (!rr || rr.digestPath) continue;
+        const running = rr.tasks.filter((t) => t.state === "running" || t.state === "retrying").map((t) => t.id);
+        let ok = 0, failed = 0, quiet = 0;
+        const model = new Map();
+        const leafTokens = new Map();
+        const providerTokens = new Map();
+        for (const t of rr.tasks) {
+          model.set(t.id, identityLabel(t));
+          leafTokens.set(t.id, workTokens(t.tokens));
+          const provider = t.provider || "unknown";
+          providerTokens.set(provider, (providerTokens.get(provider) || 0) + workTokens(t.tokens));
+          if (t.state === "ok" || t.state === "skipped") ok++;
+          // "failed:timeout" and a stopped-mid-run leaf both count as failed here.
+          else if (t.state === "failed" || t.state === "failed:timeout" || t.state === "failed:stopped" || t.state === "blocked") failed++;
+          if ((t.state === "running" || t.state === "retrying") && t.quietMs != null) quiet = Math.max(quiet, t.quietMs);
+        }
+        const total = rr.tasks.length;
+        const { tokens, launcher } = runMeta(join(rd, "run.log"));
+        out.push({ run, ok, failed, total, running, quiet, model, leafTokens, tokens, providerTokens, mine: mine(cwdDir, launcher) });
       }
-      const total = rr.tasks.length;
-      const { tokens, launcher } = runMeta(join(rd, "run.log"));
-      out.push({ run, ok, failed, total, running, quiet, model, leafTokens, tokens, providerTokens, mine: mine(cwdDir, launcher) });
     }
   }
   return out;

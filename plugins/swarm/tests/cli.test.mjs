@@ -1117,14 +1117,14 @@ test("status: missing run.log reports cleanly", async () => {
   }
 });
 
-test("run: default resultsDir lands under <home>/runs/<encoded-repo-toplevel>/<stem>-1 with .gitignore", async () => {
+test("run: default resultsDir lands under <home>/output/<encoded-repo-toplevel>/<stem>-1 with .gitignore", async () => {
   const dir = tmp();
   try {
     const manifest = join(dir, "myplan.json");
     writeFileSync(manifest, JSON.stringify({ tasks: [{ id: "a", prompt: "x", provider: "claude", model: "claude-haiku-4-5-20251001" }] }));
     const r = await runValidated(["run", manifest], { inProcess: true, cwd: dir, env: { SWARM_HOME: join(dir, "home") } });
     equal(r.status, 0, r.stderr);
-    const rd = join(dir, "home", "runs", gitOut(["rev-parse", "--show-toplevel"], dir).replace(/[\\/:]/g, "-"), "myplan-1");
+    const rd = join(dir, "home", "output", gitOut(["rev-parse", "--show-toplevel"], dir).replace(/[\\/:]/g, "-"), "myplan-1");
     ok(existsSync(join(rd, "summary.json")), readdirSync(dir).join(","));
     equal(readFileSync(join(rd, ".gitignore"), "utf8"), "*\n");
   } finally {

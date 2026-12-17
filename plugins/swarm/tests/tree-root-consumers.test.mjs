@@ -5,12 +5,14 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { equal, ok } from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { leafWriteGuardRoots, worktreeNameFromCwd } from "../src/manifest-task-policy.mjs";
 import { treeDirFor } from "../src/worktree.mjs";
 import { swarmHome } from "../src/config.mjs";
+import { initPruneRepo } from "./helpers/prune-fixture.mjs";
 
 const CFG = { worktreeBranchPrefix: "swarm/" };
 // Runs filed the way the CLI files them — under <swarmHome>/runs/<encoded>/<run> —
@@ -105,4 +107,49 @@ test("worktreeNameFromCwd: nothing outside this run's trees is a name", () => {
       "a sibling run's tree is not this run's leaf");
     equal(worktreeNameFromCwd("", results, cfgWith(root)), undefined);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+// A tree is where the resolver says it is, and the resolver asks the repo before
+// trusting the formula: a tree git still has registered at the pre-upgrade
+// <run>/wt-<name> location is the one isolation uses, so the guard must not compute
+// a formula path the leaf was never placed in and deny every write it makes.
+test("leafWriteGuardRoots: the task's repo lets a registered legacy tree win over the formula", () => {
+  const results = runDir("run-guard-legacy");
+  const root = treesDir();
+  const repo = initPruneRepo();
+  const tree = join(results, "wt-impl");
+  try {
+    mkdirSync(results, { recursive: true });
+    spawnSync("git", ["worktree", "add", "-q", "-b", "swarm/impl", tree, "HEAD"], { cwd: repo, windowsHide: true });
+    const cfg = cfgWith(root);
+    equal(leafWriteGuardRoots({ worktreeName: "impl", resultsDir: results, cfg })[0], treeDirFor(results, "impl", cfg),
+      "without the repo the guard can only derive the formula");
+    equal(leafWriteGuardRoots({ worktreeName: "impl", resultsDir: results, cfg, repo })[0], resolve(tree),
+      "with the repo it resolves the same registered tree prepareIsolation resolves");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(results, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+// The old tree root outlives the default flip: a tree created before the upgrade is
+// still <home>/worktrees/<project>/<run>/<leaf>, and its recordless cwd must still map
+// back to its leaf. One root would return undefined the moment `treeRoot` points at
+// .worktrees, and the leaf would be denied writes in the tree it is running in.
+test("worktreeNameFromCwd: a recordless tree under the pre-upgrade tree root still names its tree", () => {
+  const results = runDir("run-name-old-root");
+  const newRoot = treesDir();
+  const legacyRoot = join(swarmHome(), "worktrees");
+  const tree = join(legacyRoot, "C--code-repo", "run-name-old-root", "impl");
+  try {
+    mkdirSync(tree, { recursive: true });
+    mkdirSync(results, { recursive: true });
+    equal(worktreeNameFromCwd(tree, results, { ...CFG, treeRoot: newRoot }), "impl",
+      "after the default flips, a tree still under worktrees/ is still this run's leaf");
+  } finally {
+    rmSync(newRoot, { recursive: true, force: true });
+    rmSync(results, { recursive: true, force: true });
+    rmSync(legacyRoot, { recursive: true, force: true });
+  }
 });

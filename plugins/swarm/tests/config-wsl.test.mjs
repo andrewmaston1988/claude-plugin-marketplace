@@ -27,10 +27,15 @@ test("the shipped config.default.json carries wsl as null", () => {
 test("wsl null means off", () => { equal(wslSettings(loadWith({})), null); });
 test("defaults fill in", () => {
   deepEqual(wslSettings(loadWith({ wsl: { distro: "my-distro" } })),
-    { distro: "my-distro", port: 7332, cloneRoot: "~/code", treeRoot: "~/.swarm/worktrees", overrides: {} });
+    { distro: "my-distro", port: 7332, cloneRoot: "~/code", treeRoot: "~/.swarm/.worktrees", overrides: {} });
 });
 test("an unknown key inside wsl is refused by name, with the allowed keys", () => {
   throws(() => loadWith({ wsl: { distro: "d", clonRoot: "~/x" } }), /wsl has unknown key 'clonRoot' — known keys: distro, port, cloneRoot, treeRoot, overrides/);
+});
+test("the treeRoot default comment and refusal message name .worktrees", () => {
+  const cfgSrc = readFileSync(fileURLToPath(new URL("../src/config.mjs", import.meta.url)), "utf8");
+  ok(cfgSrc.includes('"default" (<swarmHome>/.worktrees)'), "the default-path comment names .worktrees");
+  throws(() => loadWith({ treeRoot: "worktrees" }), /<swarmHome>\/\.worktrees/, "the refusal message names .worktrees");
 });
 
 test("bad values are refused by name", () => {

@@ -211,3 +211,12 @@ test("SKILL.md's leaf-prompt block names the standalone-sleep block and the unti
   ok(/standalone `?sleep/.test(block), `the leaf-prompt block must name the harness's standalone-sleep block; got: ${block}`);
   ok(block.includes("until <check>; do sleep 2; done"), "the leaf-prompt block must give the until-loop wait form");
 });
+
+// commands.md routes `migrate-home` to this page. It is the destructive cutover command:
+// an operator sent there by a refusal must find the lease, the refusals and the WSL half.
+test("the results page documents the migrate-home command commands.md routes there", () => {
+  const page = readFileSync(join(swarmDir, "docs", "results-and-recovery.md"), "utf8");
+  ok(page.includes("swarm migrate-home"), "results-and-recovery.md must name migrate-home");
+  ok(page.includes(".migrate.lock"), "the page must name the lease");
+  ok(/local-only/.test(page), "the page must describe the shipped local-only config");
+});

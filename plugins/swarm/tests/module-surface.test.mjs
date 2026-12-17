@@ -5,10 +5,11 @@ import { deepEqual } from "node:assert/strict";
 
 const SCHEDULER = ["classifyFailure", "launcherSession", "makeDefaultIo", "pickNewestRunning", "runPlan", "runTask", "substituteItems", "substituteTemplates"];
 const RESULTS = [
-  "appendRunLog", "displayIdentity", "formatClosing", "formatKeptWorktrees", "formatTokens", "gradeFooter",
+  "anchorPath", "appendRunLog", "displayIdentity", "formatClosing", "formatKeptWorktrees", "formatTokens", "gradeFooter",
   "heartbeatPath", "inferStoredIdentity", "initResultsDir", "keptWorktreesOnDisk", "listLeaves", "mechanicalOf", "normalizeStoredIdentity",
   "readHeartbeat", "readResult", "readSummary", "recordedSessionIds", "recordedSessionRecords", "renderProvenance",
-  "renderRoster", "renderRun", "renderStatus", "resultPath", "stopPath", "touchHeartbeat", "transcriptPath",
+  "renderRoster", "renderRun", "renderStatus", "replacementKey", "resolveStoredRunDir", "resultPath", "stopPath",
+  "swapAnchor", "touchHeartbeat", "transcriptPath",
   "truncationLines", "waiverPath", "writeDigestMd", "writeManifestSnapshot", "writeResult", "writeSummary",
 ];
 

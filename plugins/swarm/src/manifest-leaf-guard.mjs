@@ -5,7 +5,7 @@
 import { spawnSync as nodeSpawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
-import { checkoutToplevel, treeRootFor } from "./worktree.mjs";
+import { checkoutToplevel, treeRootsFor } from "./worktree.mjs";
 import { swarmHome } from "./config.mjs";
 import { mcpTools } from "./manifest-task-policy.mjs";
 import { namesEqual } from "./leaf-mcp.mjs";
@@ -70,8 +70,11 @@ export function defaultManifestIo(cfg) {
     // The machine's own MCP servers, for the leaf toolset normalize fills in.
     mcpTools,
     // Governance judges a tree under the swarm home by its repo; tests point this at a temp dir.
+    // Every existing tree root, not one: across the cutover a leaf can still be working in a
+    // pre-upgrade <home>/worktrees tree while the configured root is the new one, and the
+    // shared gate must recognise a cwd under either.
     home: swarmHome(),
-    treeRoot: treeRootFor(cfg),
+    treeRoots: treeRootsFor(cfg),
     platform: process.platform,
   };
 }

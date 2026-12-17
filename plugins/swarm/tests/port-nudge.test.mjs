@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { deepEqual, equal, notEqual, ok } from "node:assert/strict";
 import * as fs from "node:fs";
 import { spawnSync } from "node:child_process";
-import { join, resolve } from "node:path";
+import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkoutBase, plan, blockers, runForPrune } from "../src/prune.mjs";
 import { pruneMarkerPath } from "../src/prune-nudge.mjs";
@@ -14,6 +14,8 @@ import {
   PORT_RE, portingTree, namedSwarmBranches, recordTouched, readTouched, touchedPath, portMarkerPath,
   foreignTouchedRuns, portedRuns, portReason, runPortNudge, candidateRuns,
 } from "../src/port-nudge.mjs";
+import { legacyTouchedPath } from "../src/session-dir.mjs";
+import { swarmTempDir } from "../src/temp-dir.mjs";
 import { portFixture, must, writeCommit } from "./helpers/port-fixture.mjs";
 import { runScopeKey } from "../src/worktree.mjs";
 
@@ -185,7 +187,11 @@ test("row 6: port-nudged silences this session only, and prune-nudged never does
     // Dispatched elsewhere: the run is reachable for either session only through the
     // branch each session's own commands named.
     const dir = f.run("run-1", { launcher: "sess-X", leaves: [leaf] });
-    for (const id of [SESSION, OTHER, "sess-C"]) fs.writeFileSync(touchedPath(f.home, id), `${leaf.branch}\n`);
+    for (const id of [SESSION, OTHER, "sess-C"]) {
+      const path = touchedPath(f.home, id);
+      fs.mkdirSync(dirname(path), { recursive: true });
+      fs.writeFileSync(path, `${leaf.branch}\n`);
+    }
     const nudge = (sessionId) => runPortNudge({
       payload: payload({ session_id: sessionId, cwd: port, tool_input: { command: `git cherry-pick ${leaf.sha}` } }),
       env: {}, config: f.cfg, home: f.home, git: f.git, spawn: f.spawn, fs,
@@ -376,22 +382,44 @@ test("row 20: a run whose plan stops at the deadline is silent and unmarked", ()
   }
 });
 
-test("row 23: recordTouched reaps a fortnight-old log and keeps fresh ones", () => {
+test("row 23: recordTouched appends its own log and never walks or reaps another session", () => {
   const f = portFixture();
   try {
     const stale = touchedPath(f.home, "sess-old");
     const fresh = touchedPath(f.home, "sess-fresh");
-    fs.writeFileSync(stale, "swarm/run-9/leaf\n");
-    fs.writeFileSync(fresh, "swarm/run-8/leaf\n");
+    for (const path of [stale, fresh]) {
+      fs.mkdirSync(dirname(path), { recursive: true });
+      fs.writeFileSync(path, "swarm/run-9/leaf\n");
+    }
     const longAgo = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000);
     fs.utimesSync(stale, longAgo, longAgo);
 
     recordTouched({ home: f.home, sessionId: SESSION, branches: ["swarm/run-1/leaf"], fs });
 
-    ok(!fs.existsSync(stale), "a fortnight-old log is reaped");
+    // The 14-day TTL is the SessionStart sweep's job; the qualifying-hook path must not
+    // walk .sessions/ at all, so a foreign stale log is left for the sweep.
+    ok(fs.existsSync(stale), "the append path never reaps another session's log");
     ok(fs.existsSync(fresh), "a fresh foreign log survives");
     deepEqual(readTouched({ home: f.home, sessionId: SESSION, fs }), ["swarm/run-1/leaf"], "the session's own log is kept");
   } finally { f.cleanup(); }
+});
+
+test("row 24: a pre-upgrade home-root port-touch log is still read, and both forms dedupe", () => {
+  const home = swarmTempDir("port-legacy-");
+  try {
+    const legacy = legacyTouchedPath(home, SESSION);
+    const current = touchedPath(home, SESSION);
+    fs.mkdirSync(dirname(current), { recursive: true });
+    fs.writeFileSync(legacy, "swarm/old/leaf\nswarm/shared\n");
+    fs.writeFileSync(current, "swarm/new/leaf\nswarm/shared\n");
+
+    deepEqual(readTouched({ home, sessionId: SESSION, fs }), ["swarm/new/leaf", "swarm/shared", "swarm/old/leaf"],
+      "the cutover reads both the encoded log and the pre-upgrade one, deduped");
+
+    equal(legacy, join(home, `.port-touched-${SESSION}`), "the legacy location is the pre-upgrade one");
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test("namedSwarmBranches reads the configured prefix out of a command", () => {
