@@ -1,3 +1,4 @@
+mod cli;
 mod command;
 #[allow(dead_code)]
 mod config;
@@ -6,12 +7,18 @@ mod config_leaf_checks;
 #[allow(dead_code)]
 mod discover;
 #[allow(dead_code)]
+mod error;
+#[allow(dead_code)]
+mod flags;
+#[allow(dead_code)]
 mod fsx;
 #[allow(dead_code)]
 mod git;
 #[allow(dead_code)]
 mod grade_nudge;
 mod hook;
+#[allow(dead_code)]
+mod host;
 #[allow(dead_code)]
 mod leaf_ids;
 #[allow(dead_code)]
@@ -31,6 +38,8 @@ mod prune;
 #[allow(dead_code)]
 mod prune_nudge;
 #[allow(dead_code)]
+mod registry;
+#[allow(dead_code)]
 mod results;
 mod roots;
 #[allow(dead_code)]
@@ -40,6 +49,8 @@ mod scores;
 mod sha256;
 #[allow(dead_code)]
 mod tree_records;
+#[allow(dead_code)]
+mod ui;
 #[allow(dead_code)]
 mod usage;
 #[allow(dead_code)]
@@ -54,7 +65,17 @@ use std::process::{self as std_process, Command};
 use hook::ctx::Ctx;
 use hook::{Hook, Host, Posture};
 
-const NODE_REQUIRED: &str = "Swarm requires Node 22 or later.";
+pub(crate) const NODE_REQUIRED: &str = "Swarm requires Node 22 or later.";
+
+enum Mode {
+    Resolve(Vec<OsString>),
+    Hook(Invocation),
+    Cli {
+        plugin_root: PathBuf,
+        state_dir: PathBuf,
+        args: Vec<OsString>,
+    },
+}
 
 struct Invocation {
     plugin_root: PathBuf,
@@ -65,7 +86,7 @@ struct Invocation {
 }
 
 impl Invocation {
-    fn parse() -> Result<Self, Box<dyn std::error::Error>> {
+    fn parse() -> Result<Mode, Box<dyn std::error::Error>> {
         let mut args = env::args_os().skip(1).peekable();
         let mut root = None;
         let mut state = None;
@@ -91,50 +112,55 @@ impl Invocation {
             );
         }
 
-        let (target, hook) = if hook_mode {
-            let event = event
-                .and_then(|s| s.into_string().ok())
-                .filter(|s| !s.is_empty())
-                .ok_or("expected --event <Event>")?;
-            let host = match host.as_deref().and_then(|s| s.to_str()) {
-                Some("claude" | "codex") => Host::Claude,
-                Some("antigravity") => Host::Antigravity,
-                Some("cursor") => Host::Cursor,
-                _ => return Err("expected --host <claude|antigravity|cursor>".into()),
-            };
-            let posture = match posture.as_deref().and_then(|s| s.to_str()) {
-                Some("allow") => Posture::Allow,
-                Some("deny") => Posture::Deny,
-                _ => return Err("expected --on-missing-node <deny|allow>".into()),
-            };
-            let target = PathBuf::from(
-                args.next()
-                    .ok_or("expected a plugin-root-relative hook target")?,
-            );
-            if target.as_os_str().is_empty() || !paths::is_plugin_relative(&target) {
-                return Err("expected a plugin-root-relative hook target".into());
-            }
-            (
-                target,
-                Some(Hook {
-                    event,
-                    host,
-                    posture,
-                }),
-            )
-        } else {
-            (PathBuf::from("scripts/swarm.mjs"), None)
-        };
+        if !hook_mode && args.next_if(|arg| arg == "resolve").is_some() {
+            return Ok(Mode::Resolve(args.collect()));
+        }
 
         let plugin_root = paths::plugin_root(root)?;
         let state_dir = paths::state_dir(&plugin_root, state)?;
-        Ok(Self {
+
+        if !hook_mode {
+            return Ok(Mode::Cli {
+                plugin_root,
+                state_dir,
+                args: args.collect(),
+            });
+        }
+
+        let event = event
+            .and_then(|s| s.into_string().ok())
+            .filter(|s| !s.is_empty())
+            .ok_or("expected --event <Event>")?;
+        let host = match host.as_deref().and_then(|s| s.to_str()) {
+            Some("claude" | "codex") => Host::Claude,
+            Some("antigravity") => Host::Antigravity,
+            Some("cursor") => Host::Cursor,
+            _ => return Err("expected --host <claude|antigravity|cursor>".into()),
+        };
+        let posture = match posture.as_deref().and_then(|s| s.to_str()) {
+            Some("allow") => Posture::Allow,
+            Some("deny") => Posture::Deny,
+            _ => return Err("expected --on-missing-node <deny|allow>".into()),
+        };
+        let target = PathBuf::from(
+            args.next()
+                .ok_or("expected a plugin-root-relative hook target")?,
+        );
+        if target.as_os_str().is_empty() || !paths::is_plugin_relative(&target) {
+            return Err("expected a plugin-root-relative hook target".into());
+        }
+
+        Ok(Mode::Hook(Self {
             target: paths::normalize(&plugin_root.join(target))?,
             plugin_root,
             state_dir,
             args: args.collect(),
-            hook,
-        })
+            hook: Some(Hook {
+                event,
+                host,
+                posture,
+            }),
+        }))
     }
 
     fn run(self) -> io::Result<i32> {
@@ -177,8 +203,29 @@ fn forward(mut command: Command) -> io::Result<i32> {
     Ok(command.status()?.code().unwrap_or(1))
 }
 
+fn is_resolver_argv0() -> bool {
+    let Some(arg0) = env::args_os().next() else {
+        return false;
+    };
+    PathBuf::from(arg0)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .is_some_and(|stem| stem.eq_ignore_ascii_case("swarm-resolver"))
+}
+
 fn main() {
-    let result = Invocation::parse().and_then(|call| Ok(call.run()?));
+    if is_resolver_argv0() {
+        std_process::exit(cli::resolve::run(env::args_os().skip(1).collect()));
+    }
+    let result = Invocation::parse().and_then(|mode| match mode {
+        Mode::Resolve(args) => Ok(cli::resolve::run(args)),
+        Mode::Hook(call) => Ok(call.run()?),
+        Mode::Cli {
+            plugin_root,
+            state_dir,
+            args,
+        } => Ok(cli::run(args, plugin_root, state_dir)),
+    });
     match result {
         Ok(code) => std_process::exit(code),
         Err(error) => {

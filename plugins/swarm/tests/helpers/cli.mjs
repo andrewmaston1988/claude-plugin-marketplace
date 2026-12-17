@@ -3,9 +3,18 @@ import { join, delimiter } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { PLUGIN_ROOT, rustBinary } from "./rust-bin.mjs";
 
 export const CLI = fileURLToPath(new URL("../../scripts/swarm.mjs", import.meta.url));
 export const SHIMS = fileURLToPath(new URL("../shims", import.meta.url));
+const USE_RUST = Boolean(process.env.SWARM_CLI_BIN);
+
+function spawnSpec(args) {
+  if (USE_RUST) {
+    return { cmd: rustBinary(), argv: ["--plugin-root", PLUGIN_ROOT, ...args] };
+  }
+  return { cmd: process.execPath, argv: [CLI, ...args] };
+}
 
 // POSIX shim needs the exec bit; harmless no-op on Windows.
 try { chmodSync(join(SHIMS, "claude"), 0o755); } catch { /* windows */ }
@@ -54,8 +63,9 @@ function runEnv(childEnv) {
 
 export function runCli(args, { cwd, env = {}, quotaPreflight = false, config = {} } = {}) {
   const { configDir, childEnv } = configOverlay(env, quotaPreflight, config);
+  const { cmd, argv } = spawnSpec(args);
   try {
-    return spawnSync(process.execPath, [CLI, ...args], {
+    return spawnSync(cmd, argv, {
       cwd,
       encoding: "utf8",
       timeout: CLI_TIMEOUT_MS,
@@ -71,8 +81,9 @@ export function runCli(args, { cwd, env = {}, quotaPreflight = false, config = {
 // spawnSync would block the event loop and the server could never respond.
 export function runCliAsync(args, { cwd, env = {}, quotaPreflight = false, config = {} } = {}) {
   const { configDir, childEnv } = configOverlay(env, quotaPreflight, config);
+  const { cmd, argv } = spawnSpec(args);
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [CLI, ...args], {
+    const child = spawn(cmd, argv, {
       cwd,
       timeout: CLI_TIMEOUT_MS,
       windowsHide: true,
@@ -166,6 +177,9 @@ async function callInProcess(args, { cwd, env, quotaPreflight, config, timeoutMs
 }
 
 export function runCliInProcess(args, opts = {}) {
+  // On the Rust leg, spawn asynchronously so in-process HTTP fixtures in cli.test.mjs
+  // are never deadlocked by a blocking spawnSync call.
+  if (USE_RUST) return runCliAsync(args, opts);
   const call = inProcessQueue.then(() => callInProcess(args, opts));
   inProcessQueue = call.then(({ settled }) => settled, () => {});
   return call.then(({ promise }) => promise);

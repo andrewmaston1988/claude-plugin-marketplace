@@ -97,13 +97,13 @@ fn forwards_hook_and_cli_byte_for_byte() {
         .arg(&install.0)
         .arg("--state-dir")
         .arg(&state)
-        .args(["dispatch", "--state-dir", "engine flag"])
+        .args(["status", "--state-dir", "engine flag"])
         .current_dir(&install.0);
     for (command, target, args) in [
         (
             cli,
             "scripts/swarm.mjs",
-            "dispatch\n--state-dir\nengine flag",
+            "status\n--state-dir\nengine flag",
         ),
         (
             install.hook("PreToolUse", "antigravity", "deny"),
