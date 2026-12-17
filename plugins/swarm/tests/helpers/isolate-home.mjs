@@ -43,17 +43,21 @@ if (!process.env.SWARM_HOME || process.env.SWARM_TEST_HOME !== "1") {
   process.env.SWARM_TEST_HOME = "1";
   process.env.SWARM_CREDENTIALS = join(dir, "claude-credentials.json");
   process.env.PATH = `${binDir}${delimiter}${process.env.PATH || ""}`;
-  // Keep tests off the live Codex meter with a PATH-first stub. Bare win32 spawn
-  // resolves only .exe/.com, so hostname.exe (40 KB) rejects app-server's arguments
-  // and exits 1. A node copy would cost ~90 MB per home.
+  // Keep tests off the live vendor CLIs with PATH-first stubs. A real `agy models` or
+  // `codex` run under this home writes its state there (a sqlite WAL, an updater lock,
+  // crash logs) and its handles outlast the test, so the home's rmSync fails with EPERM.
+  // Bare win32 spawn resolves only .exe/.com, so hostname.exe (40 KB) rejects their
+  // arguments and exits 1. A node copy would cost ~90 MB per home. Cursor and agy's
+  // fallback both resolve from LOCALAPPDATA, so that points at an empty dir.
   if (process.platform === "win32") {
     const systemBinary = join(process.env.SystemRoot || "C:\\Windows", "System32", "hostname.exe");
     if (!existsSync(systemBinary)) {
-      throw new Error(`test codex stub source missing: ${systemBinary}`);
+      throw new Error(`test vendor-CLI stub source missing: ${systemBinary}`);
     }
-    copyFileSync(systemBinary, join(binDir, "codex.exe"));
+    for (const name of ["codex", "agy"]) copyFileSync(systemBinary, join(binDir, `${name}.exe`));
+    process.env.LOCALAPPDATA = join(dir, "localappdata");
   } else {
-    writeFileSync(join(binDir, "codex"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    for (const name of ["codex", "agy"]) writeFileSync(join(binDir, name), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   }
   // Only the process that minted them removes them; a worker would pull a dir out
   // from under its siblings.

@@ -356,6 +356,25 @@ test("--against passes when the committed range is clean", (t) => {
   assert.equal(r.status, 0, r.stdout + r.stderr);
 });
 
+test("--against fails a history where a file crossed the bar and shrank back", (t) => {
+  const repo = makeRepo(t);
+  writeLines(repo, "wizard.mjs", 400);
+  commitAll(repo, "seed");
+  const base = git(repo, "rev-parse", "HEAD").trim();
+
+  writeLines(repo, "wizard.mjs", BAR + 20);
+  commitAll(repo, "grow past the bar");
+  writeLines(repo, "wizard.mjs", 450);
+  commitAll(repo, "shrink back under");
+
+  // The endpoints are 400 -> 450, both under the bar, so an endpoint-only diff
+  // reads as clean while the middle commit was 520 lines.
+  const r = runChecker(repo, "--against", base);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /wizard\.mjs/);
+  assert.match(r.stderr, /400 -> 520/, `the intermediate pair must be the measured row: ${r.stderr}`);
+});
+
 test("an all-zero predecessor is reported as no comparable base and passes", (t) => {
   const repo = makeRepo(t);
   writeLines(repo, "big.mjs", BAR + 100);

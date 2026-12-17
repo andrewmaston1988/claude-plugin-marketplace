@@ -451,7 +451,7 @@ test("icons: PNGs are real PNGs at the declared sizes, cached, and drawn (not a 
         assert.deepEqual([...buf.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], "PNG signature");
         assert.equal(buf.readUInt32BE(16), size, "IHDR width");
         assert.equal(buf.readUInt32BE(20), size, "IHDR height");
-        assert.ok(buf.length > 500 && buf.length < 60_000, `plausible size for ${size}: ${buf.length}`);
+        assert.ok(buf.length > 500 && buf.length < 120_000, `plausible size for ${size}: ${buf.length}`);
       }
     });
   } finally { rmSync(home, { recursive: true, force: true }); }

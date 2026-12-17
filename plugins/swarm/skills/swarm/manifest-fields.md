@@ -5,7 +5,7 @@ these fields; the decision of *whether* to use them lives in SKILL.md.
 
 ### Where a leaf runs — the write tools decide
 
-**A leaf that can write gets its own tree; a leaf that cannot reads the live repo** (under WSL mode, a repo the service cloned into the distro is read through a snapshot cut at its head that carries the requester's uncommitted edits; a repo on the distro's own disk is read as it stands). For
+**A leaf that can write gets its own tree; a leaf that cannot reads the live repo** (under WSL mode, a repo the service cloned into the distro is read through a snapshot cut at its head that carries the requester's tracked edits and deletions; a new untracked file is absent, so commit it before dispatch; a repo on the distro's own disk is read as it stands). For
 Claude, Ollama and Codex, `allowedTools` determines this. Cursor and Antigravity always count as writers.
 
 Defaults vary by runner: Claude and Ollama get `Read,Grep,Glob,Skill` plus the machine's MCP servers, minus `mcp.off` unless the repo's `projects[].mcp.on` or the task's own `allowedTools` turns one back on; Codex and Antigravity get `Read,Grep,Glob`. An explicit `allowedTools` list replaces that default. It is only an allow-list: under `bypassPermissions`, unlisted tools can still run. A deny rule is the other half, and it is path-aware — `Tool(specifier)` form, so `Edit(//secrets/**)` holds in every permission mode — but no path rule can see `Bash`, which reaches any file through a shell command. Swarm passes no deny rules itself, so only a matching `projects[].hooks.preToolUse` guard denies the `Bash` route mechanically.

@@ -190,8 +190,9 @@ export function portedRuns({ home, toplevel, sessionId, base, branch, portingTre
     if (built.error) continue;
     // A WSL run must measure every lane to prove its blockers are only unmeasurable rows.
     const wslDir = carriesWslRecord(dir);
+    // The nudge uses the requester's HEAD and must still see dirt in local worktrees.
     const planned = plan(built.run, git, fs, {
-      cfg, extraBases: [base], measureBytes: false, stopAtBlocker: !wslDir, deadline: startedMs + budgetMs, taken,
+      cfg, extraBases: [base], measureBytes: false, measureWsl: false, stopAtBlocker: !wslDir, deadline: startedMs + budgetMs, taken,
     });
     // A stopped plan proves nothing; the run is measured again on the next port verb.
     if (planned.stopped) continue;

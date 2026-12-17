@@ -6,11 +6,11 @@ import { writeAtomic } from "./config.mjs";
 
 export const WSL_RECORD = "wsl.json";
 
-export function readWslRecord(resultsDir) {
+export function readWslRecord(resultsDir, readFile = readFileSync) {
   const file = join(resolve(resultsDir), WSL_RECORD);
   let rec;
   try {
-    rec = JSON.parse(readFileSync(file, "utf8"));
+    rec = JSON.parse(readFile(file, "utf8"));
   } catch (err) {
     if (err.code === "ENOENT") return null;
     throw new Error(`${file} is unreadable (${err.message}) — fix or delete it`);

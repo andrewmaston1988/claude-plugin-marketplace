@@ -130,7 +130,9 @@ test("maskable icon route returns a 512 PNG", async () => {
       assert.equal(ordinary.pixel(0, 0)[3], 0);
       assert.equal(ordinary.pixel(5, 5)[3], 0, "the master's padding region is transparent");
       assert.equal(maskable.pixel(5, 5)[3], 255, "the maskable tile's padding region is opaque");
-      assert.notDeepEqual(maskable.pixel(256, 256), ordinary.pixel(256, 256), "the maskable tile's padding is opaque, the cut-out's gap is not");
+      let differing = 0;
+      for (let y = 128; y < 384; y += 8) for (let x = 128; x < 384; x += 8) if (String(maskable.pixel(x, y)) !== String(ordinary.pixel(x, y))) differing++;
+      assert.ok(differing > 512, `the maskable tile re-renders the mark smaller, not a copy of the master: ${differing} of 1024 sampled centre pixels differ`);
       const colours = new Set();
       for (let y = 0; y < 512; y += 16) for (let x = 0; x < 512; x += 16) colours.add(maskable.pixel(x, y).join(","));
       assert.ok(colours.size > 2, `the maskable tile carries the mark, not a flat square (${colours.size} colours)`);

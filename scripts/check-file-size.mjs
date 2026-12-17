@@ -25,8 +25,10 @@
 //     node scripts/check-file-size.mjs --against <ref>  # <ref>..HEAD (CI)
 //     node scripts/check-file-size.mjs --all           # inventory the tree
 //
-// `--against` compares the `<ref>` and `HEAD` endpoints only, so a file that
-// crossed the bar and came back within the range reads as unchanged.
+// `--against` walks every commit in `<ref>..HEAD`, not just first parents, so
+// the PR's own commits are charged even when HEAD is CI's synthetic merge. A
+// merge's baseline is its first parent plus any other parent already on the
+// base, so base growth is never charged and a resolution edit still is.
 //
 // Exit codes:
 //     0: no violations
@@ -191,26 +193,142 @@ export function readBlob(ref, path, cwd) {
   return r.stdout.toString("utf8");
 }
 
+/** Lines at `ref` for `path`, 0 where the file does not exist there. */
+function linesAt(ref, path, cwd, _readBlob) {
+  const text = _readBlob(ref, path, cwd);
+  return text === null ? 0 : lineCount(text);
+}
+
+/** True when the base tree already holds `content`: a squash lands the change as
+ *  a new commit whose tree the base has, so those lines are the base's cost. */
+function landedOnBase(base, path, content, cwd, _readBlob) {
+  return _readBlob(base, path, cwd) === content;
+}
+
+function pairRows({ oldRef, newRef, diffRefs, label, base = null, cwd, _readBlob, _nameStatus }) {
+  const rows = [];
+  for (const { path, oldPath } of _nameStatus(diffRefs, cwd)) {
+    const after = _readBlob(newRef, path, cwd);
+    if (after === null) throw new RatchetError(`${path}'s ${label} content`);
+    if (base !== null && landedOnBase(base, path, after, cwd, _readBlob)) continue;
+    rows.push([path, linesAt(oldRef, oldPath, cwd, _readBlob), lineCount(after)]);
+  }
+  return rows;
+}
+
+/** The commit `ref` names. A merge's parents come back as full hashes while the
+ *  caller may name the base by a branch or an abbreviation, so both sides must
+ *  be resolved to the same id before they can be compared. */
+function resolveCommit(ref, cwd) {
+  return gitCapture(["rev-parse", "--verify", `${ref}^{commit}`], cwd, "the base commit")
+    .toString("utf8")
+    .trim();
+}
+
+/** Whether `ancestor` is reachable from `descendant`, i.e. is already on the
+ *  base. A failure other than "no" raises: reading a merge's base side wrongly
+ *  is how base growth gets charged to the feature. */
+function isAncestor(ancestor, descendant, cwd) {
+  const r = spawnSync("git", ["merge-base", "--is-ancestor", ancestor, descendant], { cwd });
+  if (r.status === 0) return true;
+  if (!r.error && r.status === 1) return false;
+  throw new RatchetError(`the ancestry of ${ancestor} (git merge-base --is-ancestor)`);
+}
+
+/** Rows for a merge commit: the baseline is its first parent plus any other
+ *  parent already on the base, so base growth is never charged while growth
+ *  above that baseline -- a resolution edit included -- is this change's. */
+function mergeRows({ commit, parents, base, cwd, _readBlob, _nameStatus, _isAncestor }) {
+  const baselineParents = [
+    parents[0],
+    ...parents.slice(1).filter((parent) => _isAncestor(parent, base, cwd)),
+  ];
+  const rows = [];
+  for (const { path, oldPath } of _nameStatus([parents[0], commit], cwd)) {
+    const after = _readBlob(commit, path, cwd);
+    if (after === null) throw new RatchetError(`${path}'s committed content`);
+    // The base side is read once: it settles the squash skip and, when a baseline
+    // parent IS the base, that parent's line count too.
+    const baseText = _readBlob(base, path, cwd);
+    if (baseText === after) continue;
+    const baseLines = baseText === null ? 0 : lineCount(baseText);
+    let before = 0;
+    for (const ref of baselineParents) {
+      for (const name of new Set([path, oldPath])) {
+        const lines = ref === base && name === path ? baseLines : linesAt(ref, name, cwd, _readBlob);
+        before = Math.max(before, lines);
+      }
+    }
+    rows.push([path, before, lineCount(after)]);
+  }
+  return rows;
+}
+
 /** Triples for `violations()`.
  *
- *  `base = null` reads the index (the pre-commit view); a ref reads
- *  `base..HEAD` (CI's view). Both feed the same rule -- CI must not carry a
- *  second copy of it.
+ *  `base = null` reads the index (the pre-commit view); a ref walks every
+ *  off-base commit in `base..HEAD` and applies the rule to each parent ->
+ *  commit pair, a merge included (see `mergeRows`). Both feed the same rule --
+ *  CI must not carry a second copy of it.
  *
  *  `--diff-filter=ACMR` never lists a deletion, so a listed path whose after
  *  blob cannot be read is an error, never a legitimate 0-line file. */
-export function collectRows({ base = null, cwd = process.cwd(), _readBlob = readBlob, _nameStatus = nameStatus } = {}) {
-  const staged = base === null;
-  const oldRef = staged ? "HEAD" : base;
-  const newRef = staged ? "" : "HEAD";
-  const rows = [];
-  for (const { path, oldPath } of _nameStatus(staged ? ["--cached"] : [base, "HEAD"], cwd)) {
-    const before = _readBlob(oldRef, oldPath, cwd);
-    const after = _readBlob(newRef, path, cwd);
-    if (after === null) throw new RatchetError(`${path}'s ${staged ? "staged" : "committed"} content`);
-    rows.push([path, before === null ? 0 : lineCount(before), lineCount(after)]);
+export function collectRows({
+  base = null,
+  cwd = process.cwd(),
+  _readBlob = readBlob,
+  _nameStatus = nameStatus,
+  _isAncestor = isAncestor,
+} = {}) {
+  if (base === null) {
+    return pairRows({
+      oldRef: "HEAD",
+      newRef: "",
+      diffRefs: ["--cached"],
+      label: "staged",
+      cwd,
+      _readBlob,
+      _nameStatus,
+    });
   }
-  return rows;
+  // Every off-base commit, not the first-parent chain: CI's synthetic merge
+  // has the base as its first parent and the PR head as its second, so a
+  // first-parent walk would see only the merge and miss the PR's own commits.
+  const baseId = resolveCommit(base, cwd);
+  const commits = gitCapture(["rev-list", "--parents", `${baseId}..HEAD`], cwd, "the commit list")
+    .toString("utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => line.trim().split(" "));
+  const rows = [];
+  for (const [commit, ...parents] of commits) {
+    if (parents.length > 1) {
+      rows.push(...mergeRows({ commit, parents, base: baseId, cwd, _readBlob, _nameStatus, _isAncestor }));
+      continue;
+    }
+    const parent = `${commit}^`;
+    rows.push(
+      ...pairRows({
+        oldRef: parent,
+        newRef: commit,
+        diffRefs: [parent, commit],
+        label: "committed",
+        base: baseId,
+        cwd,
+        _readBlob,
+        _nameStatus,
+      }),
+    );
+  }
+  // Walking past a merge re-derives the growth its second parent's commits
+  // already reported; one message per measured pair is enough.
+  const seen = new Set();
+  return rows.filter((row) => {
+    const key = JSON.stringify(row);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 /** Absolute repository root for `cwd`. Every git call is then made from the

@@ -28,11 +28,17 @@ test("forward pushes the dirty snapshot and fetches only this run's branches ove
   mkdirSync(requester);
   git(requester, ["init", "-q"]);
   git(requester, ["commit", "-qm", "base", "--allow-empty"]);
-  const head = git(requester, ["rev-parse", "HEAD"]);
+  // The snapshot carries tracked edits only, so commit both files before dirtying them.
   const manifest = join(requester, "sweep.json");
-  writeFileSync(manifest, JSON.stringify({ cwd: requester, tasks: [] }));
+  const data = join(requester, "data.bin");
+  writeFileSync(data, Buffer.alloc(64));
+  writeFileSync(manifest, JSON.stringify({ tasks: [] }));
+  git(requester, ["add", "data.bin", "sweep.json"]);
+  git(requester, ["commit", "-qm", "seed"]);
+  const head = git(requester, ["rev-parse", "HEAD"]);
   const binary = randomBytes(128 * 1024);
-  writeFileSync(join(requester, "data.bin"), binary);
+  writeFileSync(data, binary);
+  writeFileSync(manifest, JSON.stringify({ cwd: requester, tasks: [] }));
 
   const cloneRoot = join(dir, "clones");
   const view = join(dir, "view");
