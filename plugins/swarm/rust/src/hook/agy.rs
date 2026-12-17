@@ -102,15 +102,20 @@ pub fn run_with_stdin(ctx: &Ctx, args: &[OsString], stdin_opt: Option<&str>) -> 
         .and_then(|s| s.to_str())
         .unwrap_or("");
 
-    let child_stdout = if let Some(entry) = native::lookup(target_name) {
+    let (child_stdout, after_write) = if let Some(entry) = native::lookup(target_name) {
         let out = native::invoke_guarded(entry, &inner_ctx, &args[1..], Some(&translated_json));
-        out.stdout.unwrap_or_default()
+        (out.stdout.unwrap_or_default(), out.after_write)
     } else {
-        forward_inner_node(&inner_ctx, target_rel, &translated_json).unwrap_or_default()
+        (
+            forward_inner_node(&inner_ctx, target_rel, &translated_json).unwrap_or_default(),
+            None,
+        )
     };
 
     let out = translate_output(event, &child_stdout);
-    Outcome::json_line(&out, 0)
+    let mut outcome = Outcome::json_line(&out, 0);
+    outcome.after_write = after_write;
+    outcome
 }
 
 fn forward_inner_node(ctx: &Ctx, target_rel: &str, stdin_json: &str) -> Option<String> {

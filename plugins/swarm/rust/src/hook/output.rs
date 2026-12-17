@@ -1,10 +1,10 @@
 use serde_json::{Value, json};
 use std::io::{self, Write};
 
-#[derive(Debug, Clone)]
 pub struct Outcome {
     pub stdout: Option<String>,
     pub exit: i32,
+    pub after_write: Option<Box<dyn FnOnce()>>,
 }
 
 impl Outcome {
@@ -12,6 +12,7 @@ impl Outcome {
         Self {
             stdout: None,
             exit: 0,
+            after_write: None,
         }
     }
 
@@ -19,6 +20,7 @@ impl Outcome {
         Self {
             stdout: Some(value.to_string()),
             exit,
+            after_write: None,
         }
     }
 
@@ -26,12 +28,23 @@ impl Outcome {
         Self {
             stdout: Some(format!("{}\n", value)),
             exit,
+            after_write: None,
         }
+    }
+
+    pub fn with_after_write(mut self, f: impl FnOnce() + 'static) -> Self {
+        self.after_write = Some(Box::new(f));
+        self
     }
 
     pub fn write_and_code(self) -> io::Result<i32> {
         if let Some(text) = self.stdout {
-            io::stdout().lock().write_all(text.as_bytes())?;
+            let mut out = io::stdout().lock();
+            out.write_all(text.as_bytes())?;
+            out.flush()?;
+        }
+        if let Some(after) = self.after_write {
+            after();
         }
         Ok(self.exit)
     }

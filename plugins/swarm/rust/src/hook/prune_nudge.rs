@@ -47,8 +47,10 @@ pub fn run_with_stdin(ctx: &Ctx, stdin_opt: Option<&str>) -> Outcome {
     let Some(reason) = decide_prune_nudge(&runs, ctx, Some(&cfg)) else {
         return Outcome::silent();
     };
-    for r in &runs.mine {
-        write_prune_marker(&r.dir, &session_id);
-    }
-    Outcome::json_line(&nudge_output(&payload, ctx, &reason), 0)
+    let dirs: Vec<_> = runs.mine.into_iter().map(|r| r.dir).collect();
+    Outcome::json_line(&nudge_output(&payload, ctx, &reason), 0).with_after_write(move || {
+        for dir in dirs {
+            write_prune_marker(&dir, &session_id);
+        }
+    })
 }
