@@ -35,6 +35,14 @@ pub fn get_path<'a>(obj: &'a Value, key: &str) -> Option<&'a Value> {
     Some(cur)
 }
 
+pub fn heartbeat_ms(cfg: &Value) -> i64 {
+    let secs = cfg
+        .get("heartbeatSecs")
+        .and_then(Value::as_f64)
+        .unwrap_or(15.0);
+    ((secs * 1000.0) as i64).max(50)
+}
+
 pub fn normalize_config_input(input: &Value) -> Result<Value, String> {
     let Some(user) = input.as_object() else {
         return Err("swarm config must be an object".to_string());

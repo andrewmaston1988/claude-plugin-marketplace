@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+
+use crate::fsx;
 
 #[derive(Debug, Clone)]
 pub struct Heartbeat {
@@ -19,13 +20,7 @@ pub fn stop_path(dir: &Path) -> PathBuf {
 pub fn read_heartbeat(dir: &Path) -> Option<Heartbeat> {
     let p = heartbeat_path(dir);
     let text = fs::read_to_string(&p).ok()?;
-    let meta = fs::metadata(&p).ok()?;
-    let mtime_ms = meta
-        .modified()
-        .ok()?
-        .duration_since(UNIX_EPOCH)
-        .ok()?
-        .as_millis() as i64;
+    let mtime_ms = fsx::mtime_ms(&p)?;
     let pid = text
         .trim()
         .split(' ')

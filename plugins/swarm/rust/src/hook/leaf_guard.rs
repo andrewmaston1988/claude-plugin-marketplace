@@ -8,7 +8,7 @@ use crate::hook::input;
 use crate::hook::output::{Outcome, claude_deny};
 use crate::process::{ShellOutput, run_shell};
 
-const ALIAS_DENIAL: &str = "swarm leaf guard: a git `!` alias leaks GIT_DIR/GIT_WORK_TREE into everything it runs -- run the command directly instead of through an alias";
+pub(crate) const ALIAS_DENIAL: &str = "swarm leaf guard: a git `!` alias leaks GIT_DIR/GIT_WORK_TREE into everything it runs -- run the command directly instead of through an alias";
 
 pub fn bang_alias_denial(payload: Option<&Value>) -> Option<Value> {
     let cmd = payload?
@@ -71,10 +71,7 @@ pub fn run_with_stdin(ctx: &Ctx, stdin_opt: Option<&str>) -> Outcome {
     if ctx.env_var("SWARM_LEAF") != Some("1") {
         return Outcome::silent();
     }
-    let raw = match stdin_opt {
-        Some(s) => s.to_string(),
-        None => input::read_stdin(),
-    };
+    let raw = input::read_raw(stdin_opt);
     let payload = input::parse_json(&raw);
     let cwd = ctx.cwd();
     let out = decide(ctx, payload.as_ref(), &cwd, |cmd, inp, dir| {

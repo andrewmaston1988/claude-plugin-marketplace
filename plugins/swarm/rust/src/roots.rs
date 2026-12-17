@@ -88,7 +88,6 @@ fn collapse_seps(path: &str, sep: char) -> String {
 }
 
 fn resolve_win32(path: &str) -> String {
-    let mut parts: Vec<String> = Vec::new();
     let (prefix, rest) = if is_windows_path(path) {
         (format!("{}:\\", &path[..1]), &path[3..])
     } else if path.starts_with("\\\\") || path.starts_with("//") {
@@ -103,15 +102,7 @@ fn resolve_win32(path: &str) -> String {
         }
         (String::new(), path)
     };
-    for seg in rest.split(['/', '\\']) {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                parts.pop();
-            }
-            s => parts.push(s.to_string()),
-        }
-    }
+    let parts = collapse_segments(rest);
     format!("{prefix}{}", parts.join("\\"))
 }
 
@@ -125,8 +116,13 @@ fn resolve_posix(path: &str) -> String {
             .unwrap_or_else(|| "/".to_string());
         format!("{cwd}/{path}")
     };
+    let parts = collapse_segments(&abs);
+    format!("/{}", parts.join("/"))
+}
+
+fn collapse_segments(path: &str) -> Vec<&str> {
     let mut parts: Vec<&str> = Vec::new();
-    for seg in abs.split(['/', '\\']) {
+    for seg in path.split(['/', '\\']) {
         match seg {
             "" | "." => {}
             ".." => {
@@ -135,7 +131,13 @@ fn resolve_posix(path: &str) -> String {
             s => parts.push(s),
         }
     }
-    format!("/{}", parts.join("/"))
+    parts
+}
+
+/// Resolve `path` to a clean absolute path and normalize it for cross-platform key comparison.
+pub fn compare_key(path: &Path) -> String {
+    let abs = crate::paths::clean_absolute(path);
+    normalize_for_compare(&abs.to_string_lossy())
 }
 
 #[cfg(test)]

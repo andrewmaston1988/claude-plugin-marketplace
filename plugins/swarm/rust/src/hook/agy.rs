@@ -82,11 +82,7 @@ pub fn run_with_stdin(ctx: &Ctx, args: &[OsString], stdin_opt: Option<&str>) -> 
     let Some(target_rel) = args.first().and_then(|a| a.to_str()) else {
         return Outcome::json_line(&json!({}), 0);
     };
-    let raw = match stdin_opt {
-        Some(s) => s.to_string(),
-        None => input::read_stdin(),
-    };
-    let agy = input::parse_json(&raw).unwrap_or_else(|| json!({}));
+    let agy = input::read_json_payload(stdin_opt).unwrap_or_else(|| json!({}));
     let event = agy
         .get("hookEventName")
         .and_then(Value::as_str)

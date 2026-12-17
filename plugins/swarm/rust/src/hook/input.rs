@@ -1,12 +1,27 @@
 use regex::Regex;
 use serde_json::{Map, Value, json};
+use std::borrow::Cow;
 use std::io::{self, Read};
 use std::sync::OnceLock;
+
+pub const SWARM_SKILLS: &[&str] = &["swarm", "orchestrating-agents", "executing-swarms"];
+pub const SWARM_SKILLS_PATTERN: &str = "swarm|orchestrating-agents|executing-swarms";
 
 pub fn read_stdin() -> String {
     let mut buf = String::new();
     let _ = io::stdin().lock().read_to_string(&mut buf);
     buf
+}
+
+pub fn read_raw(stdin_opt: Option<&str>) -> Cow<'_, str> {
+    match stdin_opt {
+        Some(s) => Cow::Borrowed(s),
+        None => Cow::Owned(read_stdin()),
+    }
+}
+
+pub fn read_json_payload(stdin_opt: Option<&str>) -> Option<Value> {
+    parse_json(&read_raw(stdin_opt))
 }
 
 pub fn parse_json(raw: &str) -> Option<Value> {
@@ -57,8 +72,7 @@ pub fn translate_cursor(cursor: &Value) -> Option<Value> {
 pub fn translate_antigravity(agy: &Value, default_cwd: &str) -> Value {
     static SKILLS_RE: OnceLock<Regex> = OnceLock::new();
     let skills_re = SKILLS_RE.get_or_init(|| {
-        Regex::new(r"(?i)skills[\\/](swarm|orchestrating-agents|executing-swarms)[\\/]SKILL\.md$")
-            .unwrap()
+        Regex::new(&format!(r"(?i)skills[\\/]({SWARM_SKILLS_PATTERN})[\\/]SKILL\.md$")).unwrap()
     });
 
     let event = agy

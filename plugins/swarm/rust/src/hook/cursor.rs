@@ -25,11 +25,7 @@ fn to_cursor_outcome(decision: Option<&Value>) -> Outcome {
 }
 
 pub fn run_with_stdin(ctx: &Ctx, stdin_opt: Option<&str>) -> Outcome {
-    let raw = match stdin_opt {
-        Some(s) => s.to_string(),
-        None => input::read_stdin(),
-    };
-    let cursor = input::parse_json(&raw);
+    let cursor = input::read_json_payload(stdin_opt);
     let payload = cursor.as_ref().and_then(input::translate_cursor);
     let leaf_ctx = ctx.with_env("SWARM_LEAF", "1");
     let cwd = cursor

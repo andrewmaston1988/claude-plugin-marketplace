@@ -4,16 +4,18 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PLUGIN_ROOT, runBoth, runEntry, writeFile } from "./helpers/hook-entry.mjs";
+import { PLUGIN_ROOT, assertParity, runEntry, writeFile } from "./helpers/hook-entry.mjs";
 
 const eq = assert.equal;
-const de = assert.deepEqual;
 
-function assertParity(name, spec, setup = null) {
-  const { node, rust } = runBoth(spec, setup);
-  eq(rust.status, node.status, `${name}: exit code mismatch (rust=${rust.status} node=${node.status})`);
-  eq(rust.stdout, node.stdout, `${name}: stdout mismatch`);
-  de(rust.state, node.state, `${name}: state mismatch`);
+function seedSkillAcks(home, sid) {
+  for (const s of ["swarm", "orchestrating-agents", "executing-swarms"]) {
+    runEntry("node", {
+      target: "hooks/skill-ack.mjs",
+      stateDir: home,
+      stdin: JSON.stringify({ session_id: sid, tool_name: "Skill", tool_input: { skill: s } }),
+    });
+  }
 }
 
 test("parity: leaf-guard (non-leaf, bang-alias cases, guardless, unparseable)", () => {
@@ -131,27 +133,11 @@ test("parity: skill-ack and dispatch-gate (Claude + Codex)", () => {
   assertParity("dispatch-gate-foreground-denied", {
     target: "hooks/dispatch-gate.mjs",
     stdin: JSON.stringify({ session_id: sid, tool_name: "Bash", tool_input: { command: "swarm run m.json --confirm abc123", run_in_background: false } }),
-  }, (home) => {
-    for (const s of ["swarm", "orchestrating-agents", "executing-swarms"]) {
-      runEntry("node", {
-        target: "hooks/skill-ack.mjs",
-        stateDir: home,
-        stdin: JSON.stringify({ session_id: sid, tool_name: "Skill", tool_input: { skill: s } }),
-      });
-    }
-  });
+  }, (home) => seedSkillAcks(home, sid));
   assertParity("dispatch-gate-passing-confirm-records-token", {
     target: "hooks/dispatch-gate.mjs",
     stdin: JSON.stringify({ session_id: sid, tool_name: "Bash", tool_input: { command: "swarm run m.json --confirm abc123", run_in_background: true } }),
-  }, (home) => {
-    for (const s of ["swarm", "orchestrating-agents", "executing-swarms"]) {
-      runEntry("node", {
-        target: "hooks/skill-ack.mjs",
-        stateDir: home,
-        stdin: JSON.stringify({ session_id: sid, tool_name: "Skill", tool_input: { skill: s } }),
-      });
-    }
-  });
+  }, (home) => seedSkillAcks(home, sid));
 });
 
 test("parity: agent-nudge and workflow-nudge", () => {

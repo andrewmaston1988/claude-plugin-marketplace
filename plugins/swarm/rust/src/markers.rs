@@ -150,11 +150,7 @@ pub fn sweep_spent(home: &Path, max_age_ms: i64) {
         let path = entry.path();
         if let Ok(meta) = fs::metadata(&path) {
             if meta.is_file() {
-                if let Ok(modified) = meta.modified() {
-                    let mtime_ms = modified
-                        .duration_since(UNIX_EPOCH)
-                        .map(|d| d.as_millis() as i64)
-                        .unwrap_or(0);
+                if let Some(mtime_ms) = fsx::mtime_ms(&path) {
                     if mtime_ms < cutoff {
                         let _ = fs::remove_file(&path);
                     }

@@ -44,25 +44,18 @@ pub fn provider_config<'a>(config: &'a Value, id: &str) -> &'a Map<String, Value
     empty
 }
 
+fn string_array(val: Option<&Value>) -> Option<Vec<String>> {
+    val.and_then(Value::as_array).map(|arr| {
+        arr.iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect()
+    })
+}
+
 pub fn allowed_roots_for(config: &Value, id: &str) -> AllowedRootsResult {
-    let top: Option<Vec<String>> = config
-        .get("allowedRoots")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        });
-    let own: Option<Vec<String>> = provider_config(config, id)
-        .get("allowedRoots")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        });
+    let top = string_array(config.get("allowedRoots"));
+    let own = string_array(provider_config(config, id).get("allowedRoots"));
     let top_label = "allowedRoots".to_string();
     let has_canonical = config
         .get("providers")

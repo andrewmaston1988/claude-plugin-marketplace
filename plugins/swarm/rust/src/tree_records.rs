@@ -63,8 +63,7 @@ pub fn tree_record_path(results_dir: &Path, name: &str) -> PathBuf {
 }
 
 pub fn read_tree_record(file: &Path) -> Option<TreeRecord> {
-    let text = fs::read_to_string(file).ok()?;
-    let val: Value = serde_json::from_str(&text).ok()?;
+    let val = crate::fsx::read_json(file)?;
     let obj = val.as_object()?;
     let path = obj.get("path")?.as_str()?.to_string();
     if path.is_empty() {

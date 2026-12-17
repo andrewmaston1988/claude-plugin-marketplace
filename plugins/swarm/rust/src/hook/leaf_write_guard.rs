@@ -96,10 +96,7 @@ fn roots_from(args: &[OsString], ctx: &Ctx) -> Vec<String> {
 
 pub fn run_with_stdin(ctx: &Ctx, args: &[OsString], stdin_opt: Option<&str>) -> Outcome {
     let roots = roots_from(args, ctx);
-    let raw = match stdin_opt {
-        Some(s) => s.to_string(),
-        None => input::read_stdin(),
-    };
+    let raw = input::read_raw(stdin_opt);
     if roots.is_empty() {
         return Outcome::silent();
     }

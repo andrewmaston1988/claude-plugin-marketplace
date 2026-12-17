@@ -116,6 +116,11 @@ pub fn slash_trim(path: &str) -> String {
         .to_string()
 }
 
+/// Resolve a path to an absolute path with any Windows `\\?\` prefix stripped.
+pub fn clean_absolute(path: &Path) -> PathBuf {
+    clean(std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()))
+}
+
 pub fn is_plugin_relative(path: &Path) -> bool {
     let mut depth = 0;
     for component in path.components() {
@@ -152,17 +157,10 @@ pub fn state_env(path: &Path) -> OsString {
 }
 
 pub fn install_key_path(root: &Path) -> Option<String> {
-    let physical = root.canonicalize().ok()?;
+    let physical = clean(root.canonicalize().ok()?);
     let text = physical.to_str()?;
     #[cfg(windows)]
-    let text = {
-        let ordinary = if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
-            format!(r"\\{unc}")
-        } else {
-            text.strip_prefix(r"\\?\").unwrap_or(text).to_owned()
-        };
-        ordinary.to_ascii_lowercase()
-    };
+    let text = text.to_ascii_lowercase();
     Some(stored_path(&text))
 }
 

@@ -1,5 +1,6 @@
 // Parity harness for comparing Node hook scripts (`node hooks/<target>`) against the
 // native Rust launcher (`swarm hook --event ... --host ... --on-missing-node ...`).
+import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -114,6 +115,21 @@ export function runEntry(mode, {
   }
 }
 
+function maskStateDir(text, stateDir) {
+  const fwd = stateDir.replace(/\\/g, "/");
+  const jsonEsc = JSON.stringify(stateDir).slice(1, -1);
+  return text
+    .split(jsonEsc).join("<STATE>")
+    .split(stateDir).join("<STATE>")
+    .split(fwd).join("<STATE>");
+}
+
+function normState(state, stateDir) {
+  const out = {};
+  for (const [k, v] of Object.entries(state)) out[k] = maskStateDir(v, stateDir);
+  return out;
+}
+
 export function runBoth(spec, setupState = null) {
   const nodeState = mkdtempSync(join(tmpdir(), "swarm-parity-node-"));
   const rustState = mkdtempSync(join(tmpdir(), "swarm-parity-rust-"));
@@ -123,13 +139,29 @@ export function runBoth(spec, setupState = null) {
     const nodeRes = runEntry("node", { ...spec, stateDir: nodeState });
     const rustRes = runEntry("rust", { ...spec, stateDir: rustState });
     return {
-      node: { ...nodeRes, state: snapshotState(nodeState) },
-      rust: { ...rustRes, state: snapshotState(rustState) },
+      node: {
+        ...nodeRes,
+        stdout: maskStateDir(nodeRes.stdout, nodeState),
+        state: normState(snapshotState(nodeState), nodeState),
+      },
+      rust: {
+        ...rustRes,
+        stdout: maskStateDir(rustRes.stdout, rustState),
+        state: normState(snapshotState(rustState), rustState),
+      },
     };
   } finally {
     rmSync(nodeState, { recursive: true, force: true });
     rmSync(rustState, { recursive: true, force: true });
   }
+}
+
+export function assertParity(name, spec, setup = null) {
+  const { node, rust } = runBoth(spec, setup);
+  assert.equal(rust.status, node.status, `${name}: exit code mismatch (rust=${rust.status} node=${node.status})`);
+  assert.equal(rust.stdout, node.stdout, `${name}: stdout mismatch`);
+  assert.deepEqual(rust.state, node.state, `${name}: state mismatch`);
+  return { node, rust };
 }
 
 export function writeFile(dir, rel, content) {

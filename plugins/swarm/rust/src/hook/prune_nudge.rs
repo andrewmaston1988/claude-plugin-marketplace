@@ -5,28 +5,17 @@ use crate::config;
 use crate::git::real_repo_toplevel;
 use crate::hook::ctx::Ctx;
 use crate::hook::input;
-use crate::hook::nudge::{nudge_event_for, nudge_output};
+use crate::hook::nudge::{nudge_output, parse_nudge_event};
 use crate::hook::output::Outcome;
 use crate::prune_nudge::{
     decide_prune_nudge, in_leaf_or_autonomous, project_runs_holding_worktrees, write_prune_marker,
 };
 
 pub fn run_with_stdin(ctx: &Ctx, stdin_opt: Option<&str>) -> Outcome {
-    let raw = match stdin_opt {
-        Some(s) => s.to_string(),
-        None => input::read_stdin(),
-    };
-    let Some(payload) = input::parse_json(&raw) else {
+    let Some((payload, session_id)) = parse_nudge_event(ctx, stdin_opt) else {
         return Outcome::silent();
     };
-    if input::str_field(&payload, "hook_event_name") != Some(nudge_event_for(&payload, ctx)) {
-        return Outcome::silent();
-    }
-    if input::bool_field(&payload, "stop_hook_active") || in_leaf_or_autonomous(ctx) {
-        return Outcome::silent();
-    }
-    let session_id = input::session_id(&payload);
-    if session_id.is_empty() {
+    if in_leaf_or_autonomous(ctx) {
         return Outcome::silent();
     }
     let Some(cwd) = input::str_field(&payload, "cwd").filter(|s| !s.is_empty()) else {
@@ -46,17 +35,12 @@ pub fn run_with_stdin(ctx: &Ctx, stdin_opt: Option<&str>) -> Outcome {
     {
         return Outcome::silent();
     }
-    let heartbeat_secs = cfg
-        .get("heartbeatSecs")
-        .and_then(Value::as_f64)
-        .unwrap_or(15.0);
-    let heartbeat_ms = ((heartbeat_secs * 1000.0) as i64).max(50);
     let runs = project_runs_holding_worktrees(
         ctx.state_dir(),
         &toplevel,
         &session_id,
         true,
-        heartbeat_ms,
+        config::heartbeat_ms(&cfg),
         Some(&cfg),
         ctx.env_var("SWARM_LEGACY_TREE_ROOTS"),
     );

@@ -1,8 +1,8 @@
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
 
+use crate::fsx;
 use crate::markers::now_ms;
 use crate::results::log::read_heartbeat;
 use crate::results::store::read_summary;
@@ -12,6 +12,25 @@ pub struct Liveness {
     pub finished_ms: Option<i64>,
     pub stopped_ms: Option<i64>,
     pub aborted_ms: Option<i64>,
+}
+
+impl Liveness {
+    pub fn is_ended(&self) -> bool {
+        self.finished_ms.is_some() || self.stopped_ms.is_some()
+    }
+}
+
+/// Read `<dir>/run.log` and return the `launcher` string from its latest `run-start` event.
+/// Returns `None` if `run.log` is absent or has no `run-start`; `Some(None)` if `run-start` has no `launcher`.
+pub fn run_launcher(dir: &Path) -> Option<Option<String>> {
+    let text = fs::read_to_string(dir.join("run.log")).ok()?;
+    let start = last_run_start_event(&text)?;
+    Some(
+        start
+            .get("launcher")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+    )
 }
 
 /// Port of `lastRunStart(text)` from `src/grade-nudge.mjs:26-35`.
@@ -74,22 +93,12 @@ pub fn summary_superseded(finished_ms: Option<i64>, started_ms: Option<i64>) -> 
     }
 }
 
-fn mtime_ms(path: &Path) -> Option<i64> {
-    fs::metadata(path)
-        .ok()?
-        .modified()
-        .ok()?
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .map(|d| d.as_millis() as i64)
-}
-
 /// Port of `runLiveness` from `src/runlog.mjs:389-422` (including logless summary/heartbeat handling).
 pub fn run_liveness(dir: &Path, heartbeat_ms: i64) -> Liveness {
     let log_path = dir.join("run.log");
     let summary_path = dir.join("summary.json");
-    let log_mtime = mtime_ms(&log_path);
-    let summary_mtime = mtime_ms(&summary_path);
+    let log_mtime = fsx::mtime_ms(&log_path);
+    let summary_mtime = fsx::mtime_ms(&summary_path);
 
     let mut summary = None;
     if let Some(sm) = summary_mtime {

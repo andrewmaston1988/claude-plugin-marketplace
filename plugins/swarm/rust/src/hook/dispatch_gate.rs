@@ -1,7 +1,6 @@
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
 
 use crate::command::{
     confirm_token, dispatch_run_re, has_nohup, has_redirect, has_trailing_amp,
@@ -59,11 +58,8 @@ fn read_marker(marker: &Path, home: &Path) -> MarkerState {
             spent: false,
         };
     };
-    let expired = fs::metadata(marker)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .is_some_and(|d| now_ms() - d.as_millis() as i64 > SPENT_MAX_AGE_MS);
+    let expired = crate::fsx::mtime_ms(marker)
+        .is_some_and(|mtime| now_ms() - mtime > SPENT_MAX_AGE_MS);
     MarkerState {
         exists: true,
         spent: is_spent(home, token) || expired,
@@ -210,11 +206,7 @@ fn settle_marker(decision: &Decision, marker: &Path, home: &Path, session_id: &s
 }
 
 pub fn run_with_stdin(ctx: &Ctx, stdin_opt: Option<&str>) -> Outcome {
-    let raw = match stdin_opt {
-        Some(s) => s.to_string(),
-        None => input::read_stdin(),
-    };
-    let Some(payload) = input::parse_json(&raw) else {
+    let Some(payload) = input::read_json_payload(stdin_opt) else {
         return Outcome::silent();
     };
     let session_id = input::session_id(&payload);

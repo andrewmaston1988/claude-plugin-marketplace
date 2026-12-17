@@ -8,8 +8,7 @@ import { providerConfig } from "./providers.mjs";
 import { normalizeForCompare } from "./roots.mjs";
 import "./cursor-stream.mjs"; // registers the "cursor" runner parser
 
-import { fileURLToPath } from "node:url";
-const HOOK_WRAPPER = fileURLToPath(new URL("../bin/swarm-hook.cmd", import.meta.url));
+import { WRAPPER_PATH as HOOK_WRAPPER } from "./write-guard.mjs";
 
 // Cursor leaves never load the plugin's hooks.json, so the leaf guard reaches them
 // through `<tree>/.cursor/hooks.json`. Written before spawn; the returned restore puts

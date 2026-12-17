@@ -6,56 +6,14 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { runsKeyFor } from "../src/config.mjs";
-import { runEntry, snapshotState, writeFile } from "./helpers/hook-entry.mjs";
+import { assertParity, runEntry, writeFile } from "./helpers/hook-entry.mjs";
 
 const eq = assert.equal;
-const de = assert.deepEqual;
 
 function makeGitRepo() {
   const dir = mkdtempSync(join(tmpdir(), "swarm-parity-b-repo-"));
   execFileSync("git", ["init", "-q"], { cwd: dir, windowsHide: true });
   return dir;
-}
-
-function norm(text, stateDir) {
-  const fwd = stateDir.replace(/\\/g, "/");
-  const jsonEsc = JSON.stringify(stateDir).slice(1, -1);
-  return text
-    .split(jsonEsc).join("<STATE>")
-    .split(stateDir).join("<STATE>")
-    .split(fwd).join("<STATE>");
-}
-
-function normState(state, stateDir) {
-  const out = {};
-  for (const [k, v] of Object.entries(state)) out[k] = norm(v, stateDir);
-  return out;
-}
-
-function runPair(spec, setup) {
-  const nodeState = mkdtempSync(join(tmpdir(), "swarm-pb-node-"));
-  const rustState = mkdtempSync(join(tmpdir(), "swarm-pb-rust-"));
-  try {
-    setup?.(nodeState);
-    setup?.(rustState);
-    const node = runEntry("node", { ...spec, stateDir: nodeState });
-    const rust = runEntry("rust", { ...spec, stateDir: rustState });
-    return {
-      node: { ...node, stdout: norm(node.stdout, nodeState), state: normState(snapshotState(nodeState), nodeState) },
-      rust: { ...rust, stdout: norm(rust.stdout, rustState), state: normState(snapshotState(rustState), rustState) },
-    };
-  } finally {
-    rmSync(nodeState, { recursive: true, force: true });
-    rmSync(rustState, { recursive: true, force: true });
-  }
-}
-
-function assertParity(name, spec, setup = null) {
-  const { node, rust } = runPair(spec, setup);
-  eq(rust.status, node.status, `${name}: exit code mismatch (rust=${rust.status} node=${node.status})`);
-  eq(rust.stdout, node.stdout, `${name}: stdout mismatch`);
-  de(rust.state, node.state, `${name}: state mismatch`);
-  return { node, rust };
 }
 
 function seedKeptRun(stateDir, {

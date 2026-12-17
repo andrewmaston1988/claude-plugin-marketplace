@@ -5,10 +5,9 @@ use std::path::{Path, PathBuf};
 
 use crate::discover::held_trees;
 use crate::hook::ctx::Ctx;
-use crate::paths;
 use crate::results::kept_worktrees_on_disk;
-use crate::roots::normalize_for_compare;
-use crate::runlog::{last_run_start_event, read_roots, run_liveness};
+use crate::roots::{compare_key, normalize_for_compare};
+use crate::runlog::{read_roots, run_launcher, run_liveness};
 
 const PRUNE_MARKER: &str = "prune-nudged";
 
@@ -51,17 +50,13 @@ fn held_tree_count(
     heartbeat_ms: i64,
     extra_legacy_env: Option<&str>,
 ) -> usize {
-    let live = run_liveness(dir, heartbeat_ms);
-    if live.finished_ms.is_none() && live.stopped_ms.is_none() {
+    if !run_liveness(dir, heartbeat_ms).is_ended() {
         return 0;
     }
     let mut seen: HashSet<String> = HashSet::new();
     let mut count = 0;
     for wt in kept_worktrees_on_disk(dir, heartbeat_ms) {
-        let abs = paths::clean(
-            std::path::absolute(Path::new(&wt.path)).unwrap_or_else(|_| PathBuf::from(&wt.path)),
-        );
-        seen.insert(normalize_for_compare(&abs.to_string_lossy()));
+        seen.insert(compare_key(Path::new(&wt.path)));
         count += 1;
     }
     for t in held_trees(dir, cfg, home, extra_legacy_env) {
@@ -99,11 +94,9 @@ pub fn project_runs_holding_worktrees(
             if skip_nudged && !session_id.is_empty() && already_nudged(&dir, session_id) {
                 continue;
             }
-            let Ok(text) = fs::read_to_string(dir.join("run.log")) else {
+            let Some(launcher) = run_launcher(&dir) else {
                 continue;
             };
-            let launcher = last_run_start_event(&text)
-                .and_then(|e| e.get("launcher").and_then(Value::as_str).map(str::to_string));
             match launcher {
                 Some(ref l) if !session_id.is_empty() && l == session_id => {
                     out.mine.push(HeldRun { dir, kept });

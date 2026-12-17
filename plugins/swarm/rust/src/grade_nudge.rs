@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::results::waiver_path;
-use crate::runlog::{last_run_start_event, run_dirs, run_liveness};
+use crate::runlog::{run_dirs, run_launcher, run_liveness};
 use crate::scores::canonical_run_key;
 
 pub struct UngradedRun {
@@ -40,20 +40,12 @@ pub fn ungraded_runs(
         if !has_result_json {
             continue;
         }
-        let live = run_liveness(&dir, heartbeat_ms);
-        if live.finished_ms.is_none() && live.stopped_ms.is_none() {
+        if !run_liveness(&dir, heartbeat_ms).is_ended() {
             continue;
         }
-        let Ok(text) = fs::read_to_string(dir.join("run.log")) else {
+        let Some(launcher) = run_launcher(&dir) else {
             continue;
         };
-        let Some(start) = last_run_start_event(&text) else {
-            continue;
-        };
-        let launcher = start
-            .get("launcher")
-            .and_then(Value::as_str)
-            .map(str::to_string);
         out.push(UngradedRun { dir, key, launcher });
     }
     out

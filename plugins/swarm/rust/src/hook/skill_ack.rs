@@ -1,11 +1,11 @@
 use regex::Regex;
 use serde_json::Value;
-use std::fs;
 use std::sync::OnceLock;
 
+use crate::fsx;
 use crate::hook::ctx::Ctx;
 use crate::hook::dispatch_gate::{grouping_marker_path, marker_path, shape_marker_path};
-use crate::hook::input;
+use crate::hook::input::{self, SWARM_SKILLS, SWARM_SKILLS_PATTERN};
 use crate::hook::output::Outcome;
 use crate::markers::{now_ms, with_session_write};
 
@@ -19,8 +19,7 @@ fn acked_skill(payload: &Value) -> Option<String> {
             .and_then(Value::as_str)
             .unwrap_or("");
         let skill = raw.strip_prefix("swarm:").unwrap_or(raw);
-        return matches!(skill, "swarm" | "orchestrating-agents" | "executing-swarms")
-            .then(|| skill.to_string());
+        return SWARM_SKILLS.contains(&skill).then(|| skill.to_string());
     }
     if tool == "Bash" && input::is_codex_payload(payload) {
         let cmd = payload
@@ -29,9 +28,9 @@ fn acked_skill(payload: &Value) -> Option<String> {
             .and_then(Value::as_str)
             .unwrap_or("");
         let re = CODEX_READ_RE.get_or_init(|| {
-            Regex::new(
-                r"(?i)(?:^|[;&|])\s*(?:get-content|gc|cat|head|type|sed|less|more)(?-u:\b).*skills[\\/]+(swarm|orchestrating-agents|executing-swarms)[\\/]+SKILL\.md",
-            )
+            Regex::new(&format!(
+                r"(?i)(?:^|[;&|])\s*(?:get-content|gc|cat|head|type|sed|less|more)(?-u:\b).*skills[\\/]+({SWARM_SKILLS_PATTERN})[\\/]+SKILL\.md"
+            ))
             .unwrap()
         });
         return re.captures(cmd).map(|c| c[1].to_ascii_lowercase());
@@ -40,11 +39,7 @@ fn acked_skill(payload: &Value) -> Option<String> {
 }
 
 pub fn run_with_stdin(ctx: &Ctx, stdin_opt: Option<&str>) -> Outcome {
-    let raw = match stdin_opt {
-        Some(s) => s.to_string(),
-        None => input::read_stdin(),
-    };
-    let Some(payload) = input::parse_json(&raw) else {
+    let Some(payload) = input::read_json_payload(stdin_opt) else {
         return Outcome::silent();
     };
     let Some(skill) = acked_skill(&payload) else {
@@ -61,11 +56,6 @@ pub fn run_with_stdin(ctx: &Ctx, stdin_opt: Option<&str>) -> Outcome {
         _ => shape_marker_path(home, &session_id),
     };
     let stamp = now_ms().to_string();
-    let _ = with_session_write(home, &session_id, || {
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(&target, &stamp)
-    });
+    let _ = with_session_write(home, &session_id, || fsx::write_text(&target, &stamp));
     Outcome::silent()
 }

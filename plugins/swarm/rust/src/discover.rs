@@ -29,7 +29,7 @@ pub fn held_trees(
         if !p.exists() {
             return;
         }
-        let abs = paths::clean(std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()));
+        let abs = paths::clean_absolute(p);
         let abs_str = abs.to_string_lossy().into_owned();
         if seen.insert(normalize_for_compare(&abs_str)) {
             out.push(TreeRecord {

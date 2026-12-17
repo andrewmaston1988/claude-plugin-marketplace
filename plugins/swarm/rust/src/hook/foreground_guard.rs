@@ -32,11 +32,7 @@ pub fn run_with_stdin(ctx: &Ctx, stdin_opt: Option<&str>) -> Outcome {
     if ctx.env_var("SWARM_LEAF") != Some("1") {
         return Outcome::silent();
     }
-    let raw = match stdin_opt {
-        Some(s) => s.to_string(),
-        None => input::read_stdin(),
-    };
-    let payload = input::parse_json(&raw);
+    let payload = input::read_json_payload(stdin_opt);
     match decide(ctx, payload.as_ref()) {
         Some(val) => Outcome::json_bare(&val, 0),
         None => Outcome::silent(),

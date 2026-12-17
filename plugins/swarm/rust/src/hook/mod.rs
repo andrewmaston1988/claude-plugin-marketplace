@@ -19,14 +19,14 @@ pub mod workflow_nudge;
 use serde_json::{Value, json};
 use std::env;
 use std::ffi::OsString;
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::Path;
 
 use crate::NODE_REQUIRED;
 use crate::command::bang_alias;
 use ctx::Ctx;
-
-const ALIAS_DENIAL: &str = "swarm leaf guard: a git `!` alias leaks GIT_DIR/GIT_WORK_TREE into everything it runs -- run the command directly instead of through an alias";
+use leaf_guard::ALIAS_DENIAL;
+use output::{claude_deny, cursor_allow, cursor_deny};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Host {
@@ -73,37 +73,20 @@ impl Hook {
             Posture::Deny => None,
         };
 
-        let (response, code) = match (self.host, self.event.as_str(), denial) {
-            (Host::Cursor, _, Some(reason)) => (
-                json!({
-                    "permission": "deny",
-                    "user_message": reason,
-                    "agent_message": reason
-                }),
-                2,
-            ),
-            (Host::Cursor, _, None) => (json!({ "permission": "allow" }), 0),
-            (Host::Claude, _, Some(reason)) => (
-                json!({
-                    "hookSpecificOutput": {
-                        "hookEventName": "PreToolUse",
-                        "permissionDecision": "deny",
-                        "permissionDecisionReason": reason
-                    }
-                }),
-                0,
-            ),
+        let outcome = match (self.host, self.event.as_str(), denial) {
+            (Host::Cursor, _, Some(reason)) => cursor_deny(&reason),
+            (Host::Cursor, _, None) => cursor_allow(),
+            (Host::Claude, _, Some(reason)) => output::Outcome::json_bare(&claude_deny(&reason), 0),
             (Host::Claude, _, None) => return Ok(0),
             (Host::Antigravity, "PreToolUse", Some(reason)) => {
-                (json!({"decision": "deny", "reason": reason}), 0)
+                output::Outcome::json_bare(&json!({"decision": "deny", "reason": reason}), 0)
             }
-            (Host::Antigravity, "PreToolUse" | "Stop", _) => (json!({"decision": "allow"}), 0),
-            (Host::Antigravity, _, _) => (json!({}), 0),
+            (Host::Antigravity, "PreToolUse" | "Stop", _) => {
+                output::Outcome::json_bare(&json!({"decision": "allow"}), 0)
+            }
+            (Host::Antigravity, _, _) => output::Outcome::json_bare(&json!({}), 0),
         };
-        io::stdout()
-            .lock()
-            .write_all(response.to_string().as_bytes())?;
-        Ok(code)
+        outcome.write_and_code()
     }
 
     fn leaf_denial(&self) -> Option<String> {

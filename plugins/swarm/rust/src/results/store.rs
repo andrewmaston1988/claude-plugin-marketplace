@@ -1,7 +1,7 @@
 use serde_json::Value;
-use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::fsx;
 use crate::runlog;
 use crate::wsl_record::read_wsl_record;
 
@@ -16,8 +16,7 @@ pub fn waiver_path(dir: &Path) -> PathBuf {
 }
 
 pub fn read_summary(dir: &Path) -> Option<Value> {
-    let raw = fs::read_to_string(dir.join("summary.json")).ok()?;
-    serde_json::from_str(&raw).ok()
+    fsx::read_json(&dir.join("summary.json"))
 }
 
 fn wsl_run_host(dir: &Path) -> Option<String> {
@@ -67,9 +66,5 @@ pub fn kept_worktrees_on_disk(dir: &Path, heartbeat_ms: i64) -> Vec<KeptWorktree
         return Vec::new();
     }
     let live = runlog::run_liveness(dir, heartbeat_ms);
-    if live.finished_ms.is_none() && live.stopped_ms.is_none() {
-        Vec::new()
-    } else {
-        kept
-    }
+    if live.is_ended() { kept } else { Vec::new() }
 }
