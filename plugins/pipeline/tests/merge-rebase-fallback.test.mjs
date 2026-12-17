@@ -22,7 +22,7 @@ async function captureStderr(fn) {
   }
 }
 
-function makeRepo(t) {
+function seedRepo(t, extraFiles = {}) {
   const tmp = mkdtempSync(join(tmpdir(), "merge-fallback-"));
   t.after(() => rmSync(tmp, { recursive: true, force: true }));
   const projectDir = join(tmp, "project");
@@ -31,10 +31,16 @@ function makeRepo(t) {
   runGit(["config", "user.email", "test@example.com"], projectDir);
   runGit(["config", "user.name", "Test"], projectDir);
   writeFileSync(join(projectDir, "README.md"), "fixture\n");
-  writeFileSync(join(projectDir, "shared.txt"), "base\n");
+  for (const [name, content] of Object.entries(extraFiles)) {
+    writeFileSync(join(projectDir, name), content);
+  }
   runGit(["add", "-A"], projectDir);
   runGit(["commit", "-q", "-m", "seed"], projectDir);
+  return { tmp, projectDir };
+}
 
+function makeRepo(t) {
+  const { tmp, projectDir } = seedRepo(t, { "shared.txt": "base\n" });
   const wt = join(tmp, "wt");
   runGit(["worktree", "add", "-q", "-b", "autonomous/feat-x", wt, "master"], projectDir);
   return { projectDir, wt };
@@ -44,16 +50,7 @@ function makeRepo(t) {
 // hides it from `worktree list`, so step 0a resolves the fallback to the project
 // root and its checkout succeeds — the case that reaches the abort.
 function makeRepoOnBranch(t) {
-  const tmp = mkdtempSync(join(tmpdir(), "merge-fallback-"));
-  t.after(() => rmSync(tmp, { recursive: true, force: true }));
-  const projectDir = join(tmp, "project");
-  mkdirSync(projectDir, { recursive: true });
-  runGit(["init", "-q", "-b", "master"], projectDir);
-  runGit(["config", "user.email", "test@example.com"], projectDir);
-  runGit(["config", "user.name", "Test"], projectDir);
-  writeFileSync(join(projectDir, "README.md"), "fixture\n");
-  runGit(["add", "-A"], projectDir);
-  runGit(["commit", "-q", "-m", "seed"], projectDir);
+  const { projectDir } = seedRepo(t);
   runGit(["checkout", "-q", "-b", "autonomous/feat-x"], projectDir);
   return { projectDir };
 }
@@ -298,7 +295,7 @@ test("step0a fails closed when an unowned paused rebase's branch is attached els
     "fixture: the pause originated at the branch tip");
 
   // Advance master while the project root still holds it, so a rebase would move
-  // the branch; then attach the branch at the project root, as the reviewer did.
+  // the branch; attach the branch at the project root while the paused worktree stays detached.
   commitFile(projectDir, "other.txt", "other\n", "advance master");
   const co = runGit(["checkout", branch], projectDir, { check: false });
   equal(co.code, 0, `fixture: the detached worktree frees the branch for checkout:\n${co.stderr}`);
@@ -312,6 +309,8 @@ test("step0a fails closed when an unowned paused rebase's branch is attached els
   const plain = stderr.replace(/\\/g, "/");
   ok(plain.includes(wt.replace(/\\/g, "/")), `expected the paused worktree named:\n${stderr}`);
   ok(/head-name/.test(stderr), `expected the unreadable record named:\n${stderr}`);
+  ok(/rebase --quit/.test(stderr), `expected rebase --quit recovery step:\n${stderr}`);
+  ok(!/--(?:continue|skip|abort)/.test(stderr), `must not suggest commands that fail without head-name:\n${stderr}`);
   ok(!/refs\/heads/.test(stderr), `must not suggest a branch name for head-name:\n${stderr}`);
   ok(!/3-way/i.test(stderr), `must not take the merge-tree fallback:\n${stderr}`);
 
@@ -331,16 +330,7 @@ test("step0a fails closed when an unowned paused rebase's branch is attached els
 // no branch, so it must not be read as a rebase whose branch identity is lost —
 // that would block an unrelated merge with a recovery step it never wrote.
 test("step0a ignores a paused git am in a detached linked worktree", async (t) => {
-  const tmp = mkdtempSync(join(tmpdir(), "merge-fallback-"));
-  t.after(() => rmSync(tmp, { recursive: true, force: true }));
-  const projectDir = join(tmp, "project");
-  mkdirSync(projectDir, { recursive: true });
-  runGit(["init", "-q", "-b", "master"], projectDir);
-  runGit(["config", "user.email", "test@example.com"], projectDir);
-  runGit(["config", "user.name", "Test"], projectDir);
-  writeFileSync(join(projectDir, "README.md"), "fixture\n");
-  runGit(["add", "-A"], projectDir);
-  runGit(["commit", "-q", "-m", "seed"], projectDir);
+  const { tmp, projectDir } = seedRepo(t);
   const branch = "autonomous/feat-x";
   runGit(["branch", branch], projectDir);
 

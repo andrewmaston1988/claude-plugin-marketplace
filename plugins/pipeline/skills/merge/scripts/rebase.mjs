@@ -218,15 +218,8 @@ export function worktreeFor(projectRoot, branch, _rebaseState = rebaseState) {
   return null;
 }
 
-// Every paused rebase whose branch identity cannot be read. A paused rebase
-// detaches HEAD, so `worktree list` hides its branch; if `head-name` is also
-// missing, nothing says which branch (if any) it owns. Ownership is unknown, so
-// no requested branch can be shown to be a different one: any of them may be the
-// one the paused worktree holds. Such a state must block step 0a for every
-// branch, before any checkout or replay — the branch can be free to check out
-// at the project root while its real worktree stays detached, and rebasing it
-// there would advance it under the paused operation. A paused `git am` is not a
-// rebase: it shares `rebase-apply` but marks `applying`, and owns no branch.
+// Paused rebases with an unreadable `head-name` have unknown branch ownership and
+// must block step 0a before any checkout. `rebase-apply/applying` is `git am`, not a rebase.
 function unownedPausedRebases(projectRoot) {
   const unowned = [];
   for (const { path, detached } of listWorktrees(projectRoot)) {
@@ -273,21 +266,16 @@ function rebaseInProgress(cwd) {
 }
 
 export async function step0aRebase(projectRoot, project, branches, targetBranch, { _config } = {}) {
-  // Before any branch is checked out or replayed: a paused rebase whose head-name
-  // is unreadable cannot be attributed to a branch, so it may own any of the
-  // requested branches — including one whose lookup finds it attached elsewhere.
-  // No branch name may be inferred for it; the operator resolves it where it sits.
   const unowned = unownedPausedRebases(projectRoot);
   if (unowned.length > 0) {
     const where = unowned.map((o) => `${o.worktree} (${o.state})`).join(", ");
     const recover = unowned.map((o) =>
-      `\`git -C "${o.worktree}" rebase --continue\` (or \`--skip\`) or ` +
-      `\`git -C "${o.worktree}" rebase --abort\``).join("; ");
+      `\`git -C "${o.worktree}" rebase --quit\` then check out the intended branch`).join("; ");
     const requested = branches.join(", ") || "any branch";
     process.stderr.write(
       `BLOCKER: a rebase is paused in ${where} without a readable head-name, so step 0a ` +
       `cannot tell which branch it owns. Refusing to rebase ${requested}: its real ` +
-      `worktree may be detached there. Finish or abort that rebase in the worktree that ` +
+      `worktree may be detached there. Clear that paused rebase in the worktree that ` +
       `holds it — ${recover} — then re-run the merge.\n`,
     );
     return false;

@@ -400,7 +400,6 @@ test("a forced roster refresh runs no real vendor CLI under the test home", asyn
   try {
     await cmdModels([], { cfg, env, registry: defaultProviderRegistry(), fetchImpl: async () => ({ ok: true }), write: () => {} });
     deepEqual(readdirSync(home).filter((name) => name.startsWith(".")), [], "a vendor CLI left its dot-directory under the home");
-    rmSync(home, { recursive: true, force: true });
   } finally {
     rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
