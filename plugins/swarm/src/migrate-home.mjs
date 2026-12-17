@@ -424,13 +424,17 @@ async function localHalf(io) {
 }
 async function driveDistro(io, { home, wsl }) {
   const { deps, options } = io;
-  const entry = options.distroEntry ?? (() => {
+  // `$HOME` must expand in the distro shell; single-quoting it via `shq` passes a literal `$HOME`.
+  let quotedEntry;
+  if (options.distroEntry) {
+    quotedEntry = deps.shq(options.distroEntry);
+  } else {
     let version;
     try { version = options.pluginVersion ?? deps.pluginIdentity?.(deps.pluginDir); } catch { version = null; }
-    return version ? `$HOME/.swarm/plugin/${version}/scripts/swarm.mjs` : null;
-  })();
-  if (!entry) refuse("could not locate the distro plugin copy — run swarm service install, then re-run swarm migrate-home.");
-  const script = `SWARM_HOME="$HOME/.swarm" exec ${deps.shq(options.distroNode ?? "node")} ${deps.shq(entry)} migrate-home --distro --requester-home ${deps.shq(home)}`;
+    quotedEntry = version ? `"$HOME"/${deps.shq(`.swarm/plugin/${version}/scripts/swarm.mjs`)}` : null;
+  }
+  if (!quotedEntry) refuse("could not locate the distro plugin copy — run swarm service install, then re-run swarm migrate-home.");
+  const script = `SWARM_HOME="$HOME/.swarm" exec ${deps.shq(options.distroNode ?? "node")} ${quotedEntry} migrate-home --distro --requester-home ${deps.shq(home)}`;
   const result = await deps.wslRun({ distro: wsl.distro, script });
   if ((result?.status ?? 1) !== 0) {
     io.err(`swarm: the distro half failed — ${(result?.stderr || result?.error?.message || `exit ${result?.status}`).trim()}`);
