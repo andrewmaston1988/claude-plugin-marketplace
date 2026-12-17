@@ -270,7 +270,7 @@ export async function step0aRebase(projectRoot, project, branches, targetBranch,
   if (unowned.length > 0) {
     const where = unowned.map((o) => `${o.worktree} (${o.state})`).join(", ");
     const recover = unowned.map((o) =>
-      `\`git -C "${o.worktree}" rebase --quit\` then check out the intended branch`).join("; ");
+      `\`git -C "${o.worktree}" rebase --quit\``).join("; ");
     const requested = branches.join(", ") || "any branch";
     process.stderr.write(
       `BLOCKER: a rebase is paused in ${where} without a readable head-name, so step 0a ` +

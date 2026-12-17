@@ -311,6 +311,7 @@ test("step0a fails closed when an unowned paused rebase's branch is attached els
   ok(/head-name/.test(stderr), `expected the unreadable record named:\n${stderr}`);
   ok(/rebase --quit/.test(stderr), `expected rebase --quit recovery step:\n${stderr}`);
   ok(!/--(?:continue|skip|abort)/.test(stderr), `must not suggest commands that fail without head-name:\n${stderr}`);
+  ok(!/check out/.test(stderr), `must not advise checkout after --quit:\n${stderr}`);
   ok(!/refs\/heads/.test(stderr), `must not suggest a branch name for head-name:\n${stderr}`);
   ok(!/3-way/i.test(stderr), `must not take the merge-tree fallback:\n${stderr}`);
 
@@ -323,6 +324,11 @@ test("step0a fails closed when an unowned paused rebase's branch is attached els
     "the branch tip must not move");
   equal(runGit(["rev-parse", "HEAD"], projectDir).stdout.trim(), tipBefore,
     "the attached checkout must not advance");
+
+  // Executing the advised recovery command clears the unowned state cleanly.
+  const quit = runGit(["rebase", "--quit"], wt, { check: false });
+  equal(quit.code, 0, `advised rebase --quit must succeed:\n${quit.stderr}`);
+  ok(!existsSync(stateDir), "rebase --quit must clear the paused rebase state");
 });
 
 // `git am` shares the `rebase-apply` admin directory with `git rebase --apply`
