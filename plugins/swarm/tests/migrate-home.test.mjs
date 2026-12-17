@@ -427,7 +427,8 @@ test("service: an idle configured WSL moves the local stores, then drives the di
     wslRun: async ({ distro, script }) => { spawned.push({ distro, script, moved: existsSync(join(h, "output", "R", "X", "results", "a.json")) }); return { status: 0, stdout: "", stderr: "" }; } });
   eq(r.code, 0, r.err.join("\n")); eq(spawned.length, 1); eq(spawned[0].distro, "Ubuntu"); ok(spawned[0].moved, "the local runs move lands first");
   ok(spawned[0].script.includes('SWARM_HOME="$HOME/.swarm"'), spawned[0].script);
-  ok(spawned[0].script.includes("$HOME/.swarm/plugin/1.2.3/scripts/swarm.mjs"), spawned[0].script);
+  ok(spawned[0].script.includes(`"$HOME"/'.swarm/plugin/1.2.3/scripts/swarm.mjs'`), spawned[0].script);
+  ok(!spawned[0].script.includes("'$HOME"), "must not single-quote $HOME or bash passes it literally");
   ok(spawned[0].script.includes(`--requester-home '${h}'`), spawned[0].script); ok(!r.out.some((l) => l.includes("local-only")), r.out.join("\n"));
 });
 
