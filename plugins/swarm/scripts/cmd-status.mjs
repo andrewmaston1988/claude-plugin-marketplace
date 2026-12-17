@@ -20,6 +20,7 @@ async function mine() {
   }
   const { projectRunsHoldingWorktrees, formatMineStatus } = await import("../src/prune-nudge.mjs");
   const { realRepoToplevel } = await import("../src/manifest-leaf-guard.mjs");
+  const { unstartedRunSkeleton } = await import("../src/engine-lock.mjs");
   // A missing toplevel is not an all-clear: runs are filed per repo, so the scan below
   // would find nothing and print the empty case from anywhere outside a checkout.
   const cwd = process.cwd();
@@ -28,7 +29,13 @@ async function mine() {
     err(`swarm: status --mine needs a git repo — ${cwd} is not inside one.`);
     return 1;
   }
-  const runs = projectRunsHoldingWorktrees({ home: swarmHome(process.env), toplevel, sessionId });
+  // One config read for the scan's treeRoot, its configured lease, and the skeleton
+  // verdict — the same inputs the prune CLI and the nudge hook pass.
+  const cfg = getConfig();
+  const heartbeatMs = Math.max(50, (cfg.heartbeatSecs ?? 15) * 1000);
+  const runs = projectRunsHoldingWorktrees({
+    home: swarmHome(process.env), toplevel, sessionId, cfg, heartbeatMs, isSkeleton: unstartedRunSkeleton,
+  });
   for (const line of formatMineStatus(runs)) out(line);
   return 0;
 }

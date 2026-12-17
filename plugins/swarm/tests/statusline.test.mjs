@@ -1,10 +1,12 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync, readFileSync, rmSync, mkdtempSync, utimesSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync, rmSync, mkdtempSync, utimesSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
 import { touchHeartbeat, heartbeatPath } from "../src/results.mjs";
+import { runCliInProcess } from "./helpers/cli.mjs";
 
 // ---- the fleet bar (swarm-statusline.mjs): session-scoped live runs ----
 import { render as renderFleet, liveRuns } from "../statusline/swarm-statusline.mjs";
@@ -12,9 +14,9 @@ import { render as renderFleet, liveRuns } from "../statusline/swarm-statusline.
 // `a` finishes ok, `b` is still running as of `quietMs` ago — state and ts are
 // explicit on every event, since liveRuns now derives everything from run.log,
 // not from results/ file presence.
-function fleetHome({ now, quietMs = 0, finished = false, launcher = "sess-1" }) {
+function fleetHome({ now, quietMs = 0, finished = false, launcher = "sess-1", root = "runs" }) {
   const home = mkdtempSync(join(tmpdir(), "swarm-fleet-"));
-  const rd = join(home, "runs", "C--code-x", "sweep-1");
+  const rd = join(home, root, "C--code-x", "sweep-1");
   mkdirSync(rd, { recursive: true });
   const startTs = new Date(now - quietMs - 60_000).toISOString();
   const aTs = new Date(now - quietMs - 30_000).toISOString();
@@ -46,6 +48,52 @@ test("fleet bar: shows this session's live run — done/total, live symbol, the 
     assert.match(line, /minimax-m3/, "the model on the running leaf");
     assert.match(line, /2\.5k/, "900+100+1000+500, cacheRead excluded"); // 7.5k until 2026-09-29, when cache reads left the headline
     assert.equal(renderFleet({ home, now, session: { session_id: "someone-else" } }), "", "another session's run is not ours");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("fleet bar: a run under output/ paints when the legacy runs/ root does not exist", () => {
+  const now = Date.now();
+  const home = fleetHome({ now, root: "output" });
+  try {
+    assert.ok(!existsSync(join(home, "runs")), "the pre-upgrade root is absent");
+    const line = renderFleet({ home, now, session: { session_id: "sess-1" } }).replace(/[[0-9;]*m/g, "");
+    assert.match(line, /sweep 1\/2 ◐/, line);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("installed shim: paints a run under output/ when the legacy runs/ root is absent", async () => {
+  const home = mkdtempSync(join(tmpdir(), "swarm-statusline-install-"));
+  try {
+    const r = await runCliInProcess(["statusline", "install"], { cwd: home, env: { SWARM_HOME: home } });
+    assert.equal(r.status, 0, r.stderr);
+    const shim = join(home, "statusline.mjs");
+    // A fake registry whose installPath is THIS working tree — the shipped statusline
+    // source, not a stand-in.
+    const registry = join(home, "installed_plugins.json");
+    writeFileSync(registry, JSON.stringify({ plugins: { "swarm@andrewmaston1988-claude-plugins": [{ scope: "user", installPath: join(import.meta.dirname, ".."), lastUpdated: "2026-09-05T00:00:00Z" }] } }));
+    const now = Date.now();
+    const rd = join(home, "output", "C--code-x", "sweep-1");
+    mkdirSync(rd, { recursive: true });
+    const ts = new Date(now - 60_000).toISOString();
+    writeFileSync(join(rd, "run.log"), [
+      JSON.stringify({ ts, event: "run-start", pid: 1, launcher: "sess-1", tasks: [{ id: "a", provider: "ollama", model: "glm-5.2:cloud" }, { id: "b", provider: "ollama", model: "minimax-m3:cloud" }] }),
+      JSON.stringify({ ts: new Date(now - 30_000).toISOString(), id: "a", state: "ok", tokens: { input: 10, output: 1, cacheCreation: 0, cacheRead: 0 } }),
+      JSON.stringify({ ts: new Date(now).toISOString(), id: "b", state: "running", tokens: { input: 10, output: 1, cacheCreation: 0, cacheRead: 0 } }),
+    ].join("\n") + "\n");
+    utimesSync(join(rd, "run.log"), now / 1000, now / 1000);
+    touchHeartbeat(rd, new Date(now).toISOString(), 1);
+    utimesSync(heartbeatPath(rd), now / 1000, now / 1000);
+    assert.equal(existsSync(join(home, "runs")), false, "the pre-upgrade root does not exist");
+    const out = spawnSync(process.execPath, [shim], {
+      encoding: "utf8", input: JSON.stringify({ session_id: "sess-1" }),
+      env: { ...process.env, SWARM_HOME: home, SWARM_PLUGIN_REGISTRY: registry },
+    });
+    assert.equal(out.status, 0, out.stderr);
+    assert.match(out.stdout.replace(/\x1B\[[0-9;]*m/g, ""), /sweep 1\/2 ◐/, out.stdout);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

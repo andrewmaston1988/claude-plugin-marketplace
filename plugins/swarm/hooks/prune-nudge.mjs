@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { swarmHome, loadConfig } from '../src/config.mjs';
 import { realRepoToplevel } from '../src/manifest-leaf-guard.mjs';
 import { projectRunsHoldingWorktrees, decidePruneNudge, writePruneMarker, inLeafOrAutonomous } from '../src/prune-nudge.mjs';
+import { unstartedRunSkeleton } from '../src/engine-lock.mjs';
 import { nudgeEventFor, nudgeOutput } from './nudge-host.mjs';
 
 async function main() {
@@ -29,8 +30,14 @@ async function main() {
   if (config?.swarm?.pruneNudge === false) process.exit(0);
   // `skipNudged` is this path's alone: `swarm status --mine` still names a run the hook
   // has already announced, or the line would point at an empty listing. The config is
-  // handed in so tree discovery reads `treeRoot` without loading it once per run.
-  const runs = projectRunsHoldingWorktrees({ home: swarmHome(process.env), toplevel, sessionId, skipNudged: true, cfg: config });
+  // handed in so tree discovery reads `treeRoot` without loading it once per run; the
+  // configured lease and the one skeleton verdict reach the scan so a foreign claim is
+  // judged against the operator's heartbeat, not stale()'s default.
+  const heartbeatMs = Math.max(50, (config?.heartbeatSecs ?? 15) * 1000);
+  const runs = projectRunsHoldingWorktrees({
+    home: swarmHome(process.env), toplevel, sessionId, skipNudged: true, cfg: config,
+    heartbeatMs, isSkeleton: unstartedRunSkeleton,
+  });
   const decision = decidePruneNudge({ ...runs, env: process.env, config });
   if (!decision.block) process.exit(0);
 

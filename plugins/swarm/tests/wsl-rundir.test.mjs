@@ -89,7 +89,7 @@ test("a forwarded run is filed on the service's disk and reaches the requester o
   const [name] = readdirSync(join(serviceRunsRoot(), keys[0]));
   const serviceDir = join(serviceRunsRoot(), keys[0], name);
   const { requester } = readWslRecord(serviceDir);
-  match(requester, /[\\/]runs[\\/]/);
+  match(requester, /[\\/]output[\\/]/);
   equal(serviceRunDir(requester, serviceRunsRoot()), serviceDir);
   equal(existsSync(requester), false, "the requester's dir was written outside the service");
 
@@ -124,7 +124,7 @@ test("a run forwarded from a git worktree is filed under the repo's main checkou
   equal(code, 0, JSON.stringify(lines));
 
   // The key a Windows-local run of this manifest gets: the main worktree, via `git worktree list`.
-  const expected = join(swarmHome(), "runs", runsKeyFor(realRepoToplevel(worktree)), "m-1");
+  const expected = join(swarmHome(), "output", runsKeyFor(realRepoToplevel(worktree)), "m-1");
   // Looked up by name: the runs root also holds the earlier tests' runs.
   const serviceDir = serviceRunDir(expected, serviceRunsRoot());
   ok(existsSync(serviceDir), `the run was not filed under the main checkout: ${JSON.stringify(lines)}`);

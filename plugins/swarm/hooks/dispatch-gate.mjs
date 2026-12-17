@@ -9,28 +9,48 @@
 // Standing mode records no token. The grouping markers are never consumed.
 import fs from "node:fs";
 import path from "node:path";
-import os from "node:os";
 import { randomBytes } from "node:crypto";
 import { swarmSubcommandRe } from "./swarm-command.mjs";
 import { SPENT_MAX_AGE_MS, isSpent } from "../src/spent-tokens.mjs";
+import { swarmHome } from "../src/config.mjs";
+import { sessionDir, trySessionLock, releaseSessionLock, withSessionWrite } from "../src/session-dir.mjs";
 
-const SWARM_HOME = process.env.SWARM_HOME || path.join(os.homedir(), ".swarm");
-const CONFIG = path.join(SWARM_HOME, "config.json");
+// The one home rule, read at call time so a fixture SWARM_HOME is honoured.
+const configPath = () => path.join(swarmHome(), "config.json");
 
 function readJSON(p) {
   try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return null; }
 }
 
-export function markerPath(sessionId, home = SWARM_HOME) {
-  return path.join(home, `.skill-ack-${sessionId}`);
+// Every per-session artifact lives in the encoded session directory, and its basename is
+// fixed: the payload id is never interpolated into a filename, so a separator or `..`
+// cannot split or climb out of `.sessions/<encoded>/`.
+export function markerPath(sessionId, home = swarmHome()) {
+  return path.join(sessionDir(home, sessionId), "skill-ack");
 }
 
-export function groupingMarkerPath(sessionId, home = SWARM_HOME) {
-  return path.join(home, `.grouping-ack-${sessionId}`);
+export function groupingMarkerPath(sessionId, home = swarmHome()) {
+  return path.join(sessionDir(home, sessionId), "grouping-ack");
 }
 
-export function shapeMarkerPath(sessionId, home = SWARM_HOME) {
-  return path.join(home, `.shape-ack-${sessionId}`);
+export function shapeMarkerPath(sessionId, home = swarmHome()) {
+  return path.join(sessionDir(home, sessionId), "shape-ack");
+}
+
+// A dispatch is the session's activity signal: touch the session directory (its newest
+// mtime is the sweep's clock), never a marker (a swept stamp's age is its evidence).
+// Every failure is swallowed — a session with no directory yet is ordinary.
+export function touchSessionActivity(home, sessionId) {
+  try {
+    return withSessionWrite(home, sessionId, () => {
+      const dir = sessionDir(home, sessionId);
+      fs.mkdirSync(dir, { recursive: true });
+      const at = new Date();
+      fs.utimesSync(dir, at, at);
+    });
+  } catch {
+    return false;
+  }
 }
 
 // The engine word and its anchor live in swarm-command.mjs, shared with output-guard.
@@ -52,7 +72,7 @@ function confirmToken(cmd) {
 // recorded yet) or `{"token":"…"}` (written by a passing confirm). Only the latter can
 // be spent. An empty, numeric, non-object or unparseable file is armed with no token —
 // a legacy marker from before this change must keep working, not block.
-export function readMarker(marker, home = SWARM_HOME, now = Date.now()) {
+export function readMarker(marker, home = swarmHome(), now = Date.now()) {
   let raw;
   try {
     raw = fs.readFileSync(marker, "utf8");
@@ -86,25 +106,40 @@ function writeMarker(marker, text) {
   fs.renameSync(tmp, marker);
 }
 
-// Act on a gate decision. A spent marker is removed from disk the first time the gate
-// sees it, so the cost is one blocked dispatch, not one blocked Bash call. A passing
-// confirm records its token in the marker; a preview leaves the marker as it found it.
-export function settleMarker(decision, marker, home = SWARM_HOME) {
+// Marker writes take the same per-session lock the sweep does, so a marker cannot be
+// written into a directory the sweep is about to remove. The encoded directory name keys
+// the lock when the raw id is not at hand (the sweep can only name that).
+function withMarkerLock(home, marker, fn, sessionId) {
+  if (sessionId) {
+    try { return withSessionWrite(home, sessionId, fn); } catch { return false; }
+  }
+  let handle;
+  try { handle = trySessionLock(home, path.basename(path.dirname(marker))); } catch { return false; }
+  if (!handle) return false;
+  try { fn(); return true; } finally { try { releaseSessionLock(handle); } catch { /* best effort */ } }
+}
+
+// Act on a gate decision. A spent marker is removed on sight, so the cost is one blocked
+// dispatch, not one per Bash call. A passing confirm records its token; a preview leaves
+// the marker alone. Returns false when the token write was skipped for a held lock.
+export function settleMarker(decision, marker, home = swarmHome(), { sessionId } = {}) {
   if (decision.recordToken) {
     try {
-      writeMarker(marker, JSON.stringify({ token: decision.recordToken }));
+      return withMarkerLock(home, marker, () => writeMarker(marker, JSON.stringify({ token: decision.recordToken })), sessionId) === true;
     } catch {
-      /* a marker we cannot write blocks the next run, never the session */
+      return false;
     }
-    return;
   }
   if (decision.clearMarker) {
     try {
-      fs.unlinkSync(marker);
+      withMarkerLock(home, marker, () => {
+        try { fs.unlinkSync(marker); } catch { /* already gone */ }
+      }, sessionId);
     } catch {
       /* already gone */
     }
   }
+  return true;
 }
 
 // Shell decorations that steal the stream from the operator.
@@ -199,6 +234,10 @@ async function main() {
   if (!sessionId) process.exit(0); // fail open — cannot locate a marker without it
 
   const marker = markerPath(sessionId);
+  // The dispatch itself is the activity signal: record it on the session directory before
+  // reading the marker, so an active session is protected without refreshing any marker's
+  // mtime. A failed touch is swallowed and can never change the decision below.
+  if (DISPATCH_RE.test(String(input.command || ""))) touchSessionActivity(swarmHome(), sessionId);
   const markerState = readMarker(marker);
   const decision = gateDispatch({
     command: input.command,
@@ -207,13 +246,13 @@ async function main() {
     markerSpent: markerState.spent,
     groupingMarkerExists: fs.existsSync(groupingMarkerPath(sessionId)),
     shapeMarkerExists: fs.existsSync(shapeMarkerPath(sessionId)),
-    standingMode: readJSON(CONFIG)?.swarm?.always === true,
+    standingMode: readJSON(configPath())?.swarm?.always === true,
     codex: isCodexPayload(payload),
   });
 
   // Settle even when blocking: a spent marker and its stamp are cleared here so they
   // do not cost one blocked dispatch per Bash call.
-  settleMarker(decision, marker);
+  const consumed = settleMarker(decision, marker, swarmHome(), { sessionId });
 
   if (decision.block) {
     process.stdout.write(JSON.stringify({
@@ -221,6 +260,19 @@ async function main() {
         hookEventName: "PreToolUse",
         permissionDecision: "deny",
         permissionDecisionReason: decision.reason,
+      },
+    }));
+    process.exit(0);
+  }
+
+  // A confirm may pass only once its token is on disk. A dropped write would leave the
+  // bare marker armed, so one skill invocation would authorise every later dispatch.
+  if (decision.recordToken && !consumed) {
+    process.stdout.write(JSON.stringify({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: "The swarm skill acknowledgement could not be recorded: another hook holds the session marker lock. Nothing was spent — re-issue the same dispatch.",
       },
     }));
     process.exit(0);

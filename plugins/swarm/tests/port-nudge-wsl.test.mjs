@@ -5,7 +5,7 @@ import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { equal, notEqual, ok } from "node:assert/strict";
 import * as fs from "node:fs";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import { portMarkerPath, portReason, runPortNudge, touchedPath } from "../src/port-nudge.mjs";
 import { writeWslRecord } from "../src/wsl-record.mjs";
 import { portFixture, must } from "./helpers/port-fixture.mjs";
@@ -28,7 +28,9 @@ const fire = (f, port, command = "git commit -m port") => runPortNudge({
 });
 
 const touch = (f, ...branches) => {
-  fs.writeFileSync(touchedPath(f.home, SESSION), `${branches.join("\n")}\n`);
+  const path = touchedPath(f.home, SESSION);
+  fs.mkdirSync(dirname(path), { recursive: true });
+  fs.writeFileSync(path, `${branches.join("\n")}\n`);
 };
 
 // A finished WSL run as Windows sees it: its tree record and summary name the service's

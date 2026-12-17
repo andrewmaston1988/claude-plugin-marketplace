@@ -1,11 +1,18 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { swarmHome } from "./config.mjs";
-import { unlandedCount } from "./landed.mjs";
 import { isUnderRoot } from "./roots.mjs";
 import { addWorktree, timeoutMessage, gitRunAsync } from "./worktree-add.mjs";
+import { makeCollect } from "./worktree-collect.mjs";
+import { assertClaimHeld } from "./engine-claim-guard.mjs";
+import { readTreeRecord, legacyTreeDirFor, writeTreeRecord } from "./worktree-record.mjs";
+// The record store lives in worktree-record.mjs; every name stays exported from here.
+export {
+  treeRecordPath, readTreeRecord, listTreeRecords, legacyTreeDirFor, legacyTreeDirs,
+  writeTreeRecord, removeTreeRecord, dropTreeRecord, sweepDeadTreeRecords,
+} from "./worktree-record.mjs";
 
 export const WORKTREE_ADD_TIMEOUT_MS = 180000;
 
@@ -19,6 +26,9 @@ export function git(args, cwd, { timeout, env, input }) {
   });
   return { status: r.status, stdout: (r.stdout || "").trim(), stderr: (r.stderr || "").trim(), timedOut: r.error?.code === "ETIMEDOUT", error: r.error };
 }
+
+// The sweep verdict lives in worktree-collect.mjs; the runner is injected here.
+export const collect = makeCollect(git);
 
 // Maps every ref-illegal sequence to "-". expandManifest names a child's tree `<node>~<child>`,
 // and `git check-ref-format` rejects "~".
@@ -41,143 +51,179 @@ export function branchNameFor(task, cfg) {
   return `${cfg.worktreeBranchPrefix || "swarm/"}${task.branchScope ? task.branchScope + "/" : ""}${name}`;
 }
 
-// True when `path` is already a registered worktree of `repo` — the kept tree
-// a prior failed/timed-out leaf left behind.
-function isRegisteredWorktree(path, repo) {
-  const list = git(["worktree", "list", "--porcelain"], repo, { timeout: 60000 });
-  if (list.status !== 0) return false;
-  // Case-insensitive on win32: git records the case the filesystem reports, which need
-  // not match the one swarm derived, and a miss here re-creates a live tree.
-  const key = (p) => (process.platform === "win32" ? resolve(p).toLowerCase() : resolve(p));
-  const want = key(path);
-  return list.stdout.split("\n").some((l) =>
-    l.startsWith("worktree ") && key(l.slice("worktree ".length).trim()) === want);
+// True when `path` is already a registered worktree of `repo` — the kept tree a prior
+// failed/timed-out leaf left behind. `listMemo` (a Map) is valid only for a read-only
+// resolution pass that creates and removes no trees; a caller that supplies one gets one
+// SUCCESSFUL `git worktree list` per repo for that pass. A failed listing is never cached,
+// so the next caller retries it. Worktree creation passes no memo (see prepareIsolation).
+function isRegisteredWorktree(path, repo, { listMemo } = {}) {
+  const key = (p) => (process.platform === "win32" ? resolve(p).toLowerCase() : resolve(p)); // win32 case-fold
+  let list = listMemo?.get?.(key(repo));
+  if (list === undefined) {
+    list = git(["worktree", "list", "--porcelain"], repo, { timeout: 60000 });
+    if (list.status === 0) listMemo?.set?.(key(repo), list);
+  }
+  return list.status === 0 && list.stdout.split("\n").some((l) =>
+    l.startsWith("worktree ") && key(l.slice("worktree ".length).trim()) === key(path));
 }
-
 // Tree paths use <treeRoot>/<encoded-project>/<run>/<name>; results stay in the run.
 // Guards, prune, ask and CLI use this resolver so a moved root cannot split creation
 // from cleanup.
 
-// The scratch root: `treeRoot` when set, else <swarmHome>/worktrees. Both the
+// The scratch root: `treeRoot` when set, else <swarmHome>/.worktrees. Both the
 // resolver and the consumers that only need the root (governance, discovery) call
 // this rather than recomputing it.
 export function treeRootFor(cfg, { env = process.env } = {}) {
-  return resolve(cfg?.treeRoot || join(swarmHome(env), "worktrees"));
+  return resolve(cfg?.treeRoot || join(swarmHome(env), ".worktrees"));
 }
 
-// The <encoded-project>/<run> tail a tree path is built from, read off the END of
-// resultsDir so the formula holds whatever the runs root is.
+// The data root for engine-chosen run dirs: <swarmHome>/output. Kept separate from
+// the scratch root so a cleanup of trees can never reach run records. An explicit
+// manifest `resultsDir` is resolved against the caller's cwd and stays wherever it
+// points; this is only the default target.
+export function outputRoot(home = swarmHome()) {
+  return join(home, "output");
+}
+// The pre-upgrade runs root — read-only, but every reader unions it until the mover moves.
+export function legacyRunsRoot(home = swarmHome()) { return join(home, "runs"); }
+// Every results root that exists, new root first; readers never spell a root themselves.
+export function readRoots(home = swarmHome()) { return [outputRoot(home), legacyRunsRoot(home)].filter(existsSync); }
+// The pre-upgrade tree root: an unfiltered DEFINITION, so it classifies a recorded path even
+// after the mover removes the root.
+export function legacyTreeRoot(env = process.env) { return resolve(join(swarmHome(env), "worktrees")); }
+const LEGACY_TREE_ROOTS_FORMAT = 'a JSON array of absolute paths, e.g. ["/home/x/.swarm/worktrees"]';
+// SWARM_LEGACY_TREE_ROOTS: one JSON array of absolute legacy roots (the SWARM_LANDED_BASES
+// encoding). A forwarded WSL process has SWARM_HOME at the mounted Windows home while its
+// configured root expands inside the distro, so only this input reaches distro-local legacy
+// trees. Malformed is refused, never silently dropped.
+export function extraLegacyTreeRoots(env = process.env) {
+  const raw = env?.SWARM_LEGACY_TREE_ROOTS;
+  if (raw === undefined || raw === null || raw === "") return [];
+  const fail = () => { throw new Error(`SWARM_LEGACY_TREE_ROOTS must be ${LEGACY_TREE_ROOTS_FORMAT}`); };
+  let parsed;
+  try { parsed = JSON.parse(raw); } catch { fail(); }
+  if (!Array.isArray(parsed)) fail();
+  if (!parsed.every((p) => typeof p === "string" && p && isAbsolute(p))) fail();
+  return parsed.map((p) => resolve(p));
+}
+// The unfiltered legacy definitions; treeRootsFor filters them to the roots that exist.
+export function legacyTreeRoots(cfg, { env = process.env } = {}) { return [legacyTreeRoot(env), ...extraLegacyTreeRoots(env)]; }
+// Every tree root a reader must scan, existing only, configured first, deduped.
+export function treeRootsFor(cfg, { env = process.env } = {}) {
+  const seen = new Set();
+  return [treeRootFor(cfg, { env }), ...legacyTreeRoots(cfg, { env })].map((r) => resolve(r)).filter((root) => {
+    const key = process.platform === "win32" ? root.toLowerCase() : root;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return existsSync(root);
+  });
+}
+// The one remedy for a run name that holds history under both roots (or both WSL service
+// keys): inspect, preserve, select explicitly, reconcile. The mover refuses this same
+// state, so no caller may offer `swarm migrate-home` alone as the way out.
+export const CONFLICT_REMEDY = "inspect each run (swarm status <dir>, swarm list), preserve both histories, pass the intended directory explicitly (an explicit resultsDir in the manifest, or name the run's directory on the command line), and reconcile the duplicate before retrying";
+// One argument, quoted for the shell the operator will paste it into. On POSIX a double
+// quote protects spaces and the backslash escapes `"`, `\`, `$` and a backtick; on Windows
+// a doubled quote is the cmd/PowerShell spelling. A plain path is unchanged either way.
+function shellQuote(value) {
+  const text = String(value);
+  return process.platform === "win32"
+    ? `"${text.replace(/"/g, '""')}"`
+    : `"${text.replace(/[\\"$`]/g, (c) => `\\${c}`)}"`;
+}
+// Render the shared remedy for a known pair: one runnable status command per directory,
+// so the operator compares the two runs instead of filling in a placeholder.
+export function conflictRemedy(dirs = []) {
+  const commands = dirs.filter(Boolean).map((dir) => `swarm status ${shellQuote(dir)}`).join(" and ");
+  return commands ? CONFLICT_REMEDY.replace("swarm status <dir>", () => commands) : CONFLICT_REMEDY;
+}
+
+// The one collision rule for a (project, name) under both results roots: the root that
+// holds it wins even when the run dir is empty, an empty side never outvotes history, two
+// populated sides are `{ conflict: [both] }`, and both empty resolve to output/. `null`
+// when neither holds it. engine-lock.mjs is injected, never imported — that edge is a cycle.
+export function runRootsFor(home = swarmHome(), project, name, { heartbeatMs, isSkeleton } = {}) {
+  const candidates = [outputRoot(home), legacyRunsRoot(home)].map((root) => resolve(join(root, String(project), String(name))));
+  const held = candidates.filter(existsSync);
+  if (held.length === 0) return null;
+  if (held.length === 1) return held[0];
+  const populated = held.filter((dir) => !runDirEmpty(dir, { heartbeatMs, isSkeleton }));
+  if (populated.length === 2) return { conflict: populated };
+  return populated[0] ?? held[0];
+}
+// The one empty/skeleton-side rule: absent or entryless is empty; a skeleton only under
+// the caller's injected verdict; unreadable is not. runRootsFor and the WSL service lookup
+// both ask this, so resume and a forwarded re-run cannot disagree about which side survived.
+export function runDirEmpty(dir, { heartbeatMs, isSkeleton, fs = { readdirSync } } = {}) {
+  let entries;
+  try { entries = fs.readdirSync(dir); } catch (err) { return err?.code === "ENOENT"; }
+  return entries.length === 0 || Boolean(isSkeleton?.(dir, { heartbeatMs }));
+}
+// The <encoded-project>/<run> tail a tree path is built from, read off the END of resultsDir.
 function runTail(resultsDir) {
   const dir = resolve(resultsDir);
   return [basename(dirname(dir)), basename(dir)];
 }
-
-// The ONE place a tree path is built: the run's own record for `name` first (the only
-// thing that survives a legacy tree, a reconfigured `treeRoot`, or a tree moved by
-// hand), then a legacy <run>/wt-<name> git still has registered — resuming a pre-upgrade
-// run would otherwise compute the new path and `worktree add -b` would fail "branch
-// already used by worktree" while the guard root pointed at nothing — then the formula.
-export function treeDirFor(resultsDir, name, cfg, { repo, env = process.env } = {}) {
+// The ONE place a tree path is built: the record, a registered legacy <run>/wt-<name>, formula.
+export function treeDirFor(resultsDir, name, cfg, { repo, env = process.env, listMemo } = {}) {
   const recorded = readTreeRecord(resultsDir, name);
-  if (recorded?.path) return resolve(recorded.path);
+  if (recorded?.path) {
+    const path = resolve(recorded.path);
+    // A legacy record survives only while its tree exists or git still holds it, classified
+    // against the unfiltered definitions — after the mover removes worktrees/ a stale
+    // `creating` record must not resurrect it.
+    const legacyRecord = legacyTreeRoots(cfg, { env }).some((root) => isUnderRoot(path, root));
+    if (!legacyRecord || existsSync(path) || (repo && isRegisteredWorktree(path, repo, { listMemo }))) return path;
+  }
   const legacy = legacyTreeDirFor(resultsDir, name);
-  if (repo && isRegisteredWorktree(legacy, repo)) return legacy;
+  if (repo && isRegisteredWorktree(legacy, repo, { listMemo })) return legacy;
   return resolve(join(treeRootFor(cfg, { env }), ...runTail(resultsDir), String(name)));
 }
-
-// treeDirFor's inverse: a tree under `treeRoot` is <project>/<run>/<name>, so its run dir
-// is <runsRoot>/<project>/<run>; anything else is a legacy tree IN its run dir, so the
-// tree's own parent is the answer. `runsRoot` defaults to <swarmHome>/runs — pass
-// `runsRootFor(resultsDir)` when the caller holds a run dir of its OWN in that root, and
-// the inverse is then exact whatever the root is.
-export function runOfTree(path, cfg, { env = process.env, runsRoot } = {}) {
+// <project>/<run> when `p` sits at least three segments under `root`, else null — the one
+// inverse of the tree formula, shared by runOfTree and the branch-holder diagnostic.
+function treeTailUnder(root, p) {
+  if (!isUnderRoot(p, root)) return null;
+  const parts = relative(root, p).split(sep);
+  return parts.length >= 3 ? [parts[0], parts[1]] : null;
+}
+// treeDirFor's inverse: a tree under a tree root maps to <project>/<run> under the results
+// root that actually HOLDS that run, falling back to outputRoot — never a literal
+// <swarmHome>/runs. Anything outside a tree root is an in-run legacy tree, whose parent is the
+// run dir. `runsRoot` pins one root (the mover's inventory); `treeRoot` pins the tree root.
+export function runOfTree(path, cfg, { env = process.env, runsRoot, treeRoot } = {}) {
   const p = resolve(path);
-  const root = treeRootFor(cfg, { env });
-  if (isUnderRoot(p, root)) {
-    const rel = relative(root, p);
-    const parts = !isAbsolute(rel) && !rel.startsWith("..") ? rel.split(sep) : [];
-    if (parts.length >= 3) {
-      return resolve(join(runsRoot ? resolve(runsRoot) : join(swarmHome(env), "runs"), parts[0], parts[1]));
-    }
+  for (const root of treeRoot ? [resolve(treeRoot)] : [treeRootFor(cfg, { env }), ...legacyTreeRoots(cfg, { env })]) {
+    const tail = treeTailUnder(root, p);
+    if (!tail) continue;
+    if (runsRoot) return resolve(join(resolve(runsRoot), ...tail));
+    const home = swarmHome(env);
+    const found = readRoots(home).map((r) => resolve(join(r, ...tail))).find((dir) => existsSync(dir));
+    return found ?? resolve(join(outputRoot(home), ...tail));
   }
   return resolve(dirname(p));
 }
-
-// The runs root `resultsDir` sits in — the one whose two-level tail IS resultsDir.
-// The same assumption runTail() makes, read from the other side, so a caller that
-// knows one run dir in the root can hand the root to runOfTree and get its siblings
-// back exactly.
-function runsRootFor(resultsDir) {
-  const dir = resolve(resultsDir);
-  return dirname(dirname(dir));
-}
-
-// A run's own record of where it put one tree: <run>/trees/<name>.json. ONE FILE
-// PER TREE, never a shared index — an index is a read-modify-write race between the
-// writer leaves of one engine, and a single `.tmp` collides when they land together.
-export function treeRecordPath(resultsDir, name) {
-  return join(resolve(resultsDir), "trees", `${String(name)}.json`);
-}
-
-// The record for `name`, or null when there is none (or it is unreadable — a
-// half-written file is a tree about to be recorded, not a reason to fail).
-export function readTreeRecord(resultsDir, name) {
-  try {
-    const rec = JSON.parse(readFileSync(treeRecordPath(resultsDir, name), "utf8"));
-    return rec !== null && typeof rec === "object" && !Array.isArray(rec) ? rec : null;
-  } catch { return null; }
-}
-
-// Every tree this run recorded. Discovery unions this with the `treeRoot` scan and
-// the legacy scan; a malformed record is skipped rather than thrown, so one bad
-// file cannot take the whole discovery down.
-export function listTreeRecords(resultsDir) {
-  let names;
-  try { names = readdirSync(join(resolve(resultsDir), "trees")); } catch { return []; }
-  const out = [];
-  for (const n of names) {
-    // `.json.tmp` is a write in flight; anything else in here is not a record.
-    if (!n.endsWith(".json")) continue;
-    const rec = readTreeRecord(resultsDir, n.slice(0, -".json".length));
-    if (rec) out.push(rec);
+// The run dirs that own a branch holder: both results roots are asked for its tail, because
+// the holder may be a sibling under the other root. Both POPULATED is the same-name conflict
+// resume refuses — a side holding only startup residue is not a competitor there either. An
+// explicit resultsDir outside the swarm home reconstructs its own two-level root, but only
+// when it exists.
+function holderRunDirs(holder, cfg, resultsDir, { env = process.env, heartbeatMs, isSkeleton } = {}) {
+  const p = resolve(holder);
+  for (const root of [treeRootFor(cfg, { env }), ...legacyTreeRoots(cfg, { env })]) {
+    const tail = treeTailUnder(root, p);
+    if (!tail) continue;
+    const home = swarmHome(env);
+    // The one collision rule, not a second copy of it: an empty/skeleton side is ignored.
+    const resolved = runRootsFor(home, tail[0], tail[1], { heartbeatMs, isSkeleton });
+    if (typeof resolved === "string") return [resolved];
+    if (resolved) return resolved.conflict;
+    const dirs = [outputRoot(home), legacyRunsRoot(home)].map((r) => resolve(join(r, ...tail)));
+    const explicit = resolve(join(dirname(dirname(resolve(resultsDir))), ...tail));
+    return existsSync(explicit) ? [explicit] : [dirs[0]];
   }
-  return out;
+  return [resolve(dirname(p))];
 }
 
-const LEGACY_TREE_PREFIX = "wt-";
-
-// The single-name legacy location. Private: callers that want a legacy tree ask the
-// resolver, which knows whether git still has it registered.
-function legacyTreeDirFor(resultsDir, name) {
-  return resolve(join(resultsDir, `${LEGACY_TREE_PREFIX}${name}`));
-}
-
-// The pre-upgrade trees a run left in its own dir: <run>/wt-<name>. Discovery needs
-// all of them, not just the ones a name resolves to.
-export function legacyTreeDirs(resultsDir) {
-  const dir = resolve(resultsDir);
-  let entries;
-  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return []; }
-  return entries
-    .filter((e) => e.isDirectory() && e.name.startsWith(LEGACY_TREE_PREFIX) && e.name.length > LEGACY_TREE_PREFIX.length)
-    .map((e) => ({ name: e.name.slice(LEGACY_TREE_PREFIX.length), path: join(dir, e.name) }));
-}
-
-// Atomic (`.tmp` + rename) so no reader ever sees a half-written record. The
-// `.tmp` is per-tree, which is what makes two concurrent leaves safe.
-function writeTreeRecord(resultsDir, record) {
-  const path = treeRecordPath(resultsDir, record.name);
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path + ".tmp", JSON.stringify(record, null, 2) + "\n");
-  renameSync(path + ".tmp", path);
-  return path;
-}
-
-// Drop a tree's record with the tree. A record left saying "ready" for a swept
-// path is a tree that discovery would try to remove a second time.
-function removeTreeRecord(resultsDir, name) {
-  try { rmSync(treeRecordPath(resultsDir, name), { force: true }); } catch { /* best effort */ }
-}
 
 // Create — or re-enter — an isolated worktree for an implementation leaf:
 //   git worktree add <treeDirFor(…)> -b <prefix><name> --no-track <base>
@@ -188,7 +234,11 @@ function removeTreeRecord(resultsDir, name) {
 //
 // `base` is REQUIRED — the run's pinned dispatch commit for this repo (run-bases.mjs),
 // never a live HEAD read; defaulting it is how a caller silently keeps the old behaviour.
-export async function prepareIsolation(task, cfg, resultsDir, { reset = false, addTimeoutMs, base, isCancelled, lockWindowMs } = {}) {
+// `heartbeatMs`/`isSkeleton` are the effective lease and the injected startup-residue
+// classifier, so the branch-holder diagnostic classifies a same-name pair exactly as resume.
+// No `listMemo` here: creating a tree changes `git worktree list`, so a memo would be stale
+// by the next leaf. The listing cache is for read-only resolution (treeDirFor's callers).
+export async function prepareIsolation(task, cfg, resultsDir, { reset = false, addTimeoutMs, base, isCancelled, lockWindowMs, heartbeatMs, isSkeleton } = {}) {
   if (!(Number.isFinite(addTimeoutMs) && addTimeoutMs > 0)) throw new Error("prepareIsolation requires a positive addTimeoutMs");
   if (typeof base !== "string" || !base.trim()) {
     throw new Error("prepareIsolation requires the run's pinned base commit — reading the live HEAD here would cut the tree from a commit the run never saw");
@@ -233,6 +283,12 @@ export async function prepareIsolation(task, cfg, resultsDir, { reset = false, a
   // Whether this path predates the attempt is what tells a half-made tree (ours, safe
   // to delete) from a directory someone else owns (never deleted).
   const existedBefore = existsSync(path);
+  // Cutting a tree is an engine action, so it runs under the bound fence like every
+  // results write: a claim displaced between the write-ahead record and the add stops
+  // here instead of creating a tree the successor has to reap. The add itself is not
+  // held under the mutation mutex — it can run for the full add timeout, and the mutex is
+  // for one write — so the record writes remain the commit points.
+  assertClaimHeld(resultsDir);
   // LFS files stay pointers: smudging every object into every tree filled the disk.
   // A leaf that needs one runs `git lfs pull --include=<path>`.
   const { add, attempts, timeoutMs, cancelled } = await addWorktree({
@@ -250,12 +306,15 @@ export async function prepareIsolation(task, cfg, resultsDir, { reset = false, a
     // here, and the raw "already used by worktree" reads as corruption.
     if (/already (used by|checked out at) worktree/i.test(add.stderr)) {
       const holder = add.stderr.match(/worktree at '([^']+)'/)?.[1];
-      // The holder is the TREE; `swarm prune` takes the RUN dir that holds it, and
-      // the tree path fails with "no run at … (no run.log)". A tree under `treeRoot`
-      // is no longer the run dir's child, so the run dir has to be resolved — and
-      // the holder belongs to a sibling of OUR run, which is where the root comes
-      // from. Printed the way git printed the holder: one path style in one message.
-      const runDir = holder ? runOfTree(holder, cfg, { runsRoot: runsRootFor(resultsDir) }).replaceAll("\\", "/") : null;
+      // The holder is the TREE; `swarm prune` takes the RUN dir that holds it. The holder
+      // belongs to a sibling run, which may live under either results root, so resolve the
+      // tail across both — never through the requesting run's root.
+      const holderDirs = holder ? holderRunDirs(holder, cfg, resultsDir, { heartbeatMs, isSkeleton }) : null;
+      if (holderDirs && holderDirs.length > 1) {
+        const [a, b] = holderDirs.map((dir) => dir.replaceAll("\\", "/"));
+        throw new Error(`branch '${branch}' is checked out in another worktree (${holder}) — its run is ambiguous: both ${a} and ${b} hold it — ${conflictRemedy([a, b])}`);
+      }
+      const runDir = holderDirs ? holderDirs[0].replaceAll("\\", "/") : null;
       throw new Error(
         `branch '${branch}' is checked out in another worktree${holder ? ` (${holder})` : ""} — ` +
         `finish or prune that run (swarm prune ${runDir || "…"}), or name a different branch/workspace`);
@@ -280,62 +339,6 @@ export function repoHead(repo) {
   return r.status === 0 && r.stdout ? r.stdout : null;
 }
 
-// Collect after the leaf ran: unchanged worktrees are removed (and their
-// branches deleted — they point at the start HEAD and carry nothing); changed
-// ones are kept and reported for the session to inspect/merge.
-// `isChainFollower`: true only when this task shares its worktree with other
-// chain members (group size > 1) AND the tree was reused. A resumed SOLO task
-// also gets `wt.reused: true` on re-entry, but it has no predecessor commits to
-// protect — an unchanged solo resend must still be swept, same as before chains
-// existed.
-// `isIntegrateSource`: true when some `integrate` node names this task's
-// branch. The worktree directory still goes — nothing merges a directory —
-// but the branch survives even carrying nothing, because the merge needs the
-// REF, not its contents: `git merge` on an empty branch reports "Already up
-// to date".
-export function collect(task, cfg, wt, { isChainFollower = false, isIntegrateSource = false, _git = git } = {}) {
-  const status = _git(["status", "--porcelain"], wt.path, { timeout: 60000 });
-  const headNow = _git(["rev-parse", "HEAD"], wt.path, { timeout: 60000 });
-  const changed = status.stdout !== "" || (headNow.status === 0 && headNow.stdout !== wt.head);
-
-  // Destroy only a tree that carries nothing: a leaf changing nothing of its OWN
-  // may still sit on a branch holding earlier phases' commits (or an integrate node's
-  // merges), and `branch -D` would take them with it. `isChainFollower` only sees THIS
-  // plan's group, so ask git as well — and only when a sweep is still possible.
-  const sweepable = !changed && !(wt.reused && isChainFollower);
-  if (sweepable
-    && unlandedCount(wt.branch, wt.repo, { prefix: cfg.worktreeBranchPrefix || "swarm/", gitRunner: _git, extraBases: [] }) === 0) {
-    _git(["worktree", "remove", "--force", wt.path], wt.repo, { timeout: 60000 });
-    if (!isIntegrateSource) _git(["branch", "-D", wt.branch], wt.repo, { timeout: 60000 });
-    // The record goes with the tree: a record still saying "ready" would name a path
-    // that discovery would then try to remove all over again.
-    if (wt.resultsDir) removeTreeRecord(wt.resultsDir, wt.name);
-    return { kept: false, branchKept: isIntegrateSource, branch: wt.branch, path: wt.path };
-  }
-
-  // Diff against the start HEAD covers both committed and uncommitted changes.
-  const diffstat = _git(["diff", "--stat", wt.head], wt.path, { timeout: 60000 });
-  return {
-    kept: true,
-    branch: wt.branch,
-    path: wt.path,
-    porcelain: status.stdout,
-    diffstat: diffstat.stdout,
-    uncommitted: measureUncommitted(wt, _git),
-  };
-}
-
-// What the leaf left outside git history. `--untracked-files=all` so a new directory
-// counts its files, not one path. Commits ahead is a plain rev-list count, not the
-// landed check, which answers Infinity when git fails.
-function measureUncommitted(wt, runner) {
-  const dirty = runner(["status", "--porcelain", "--untracked-files=all"], wt.path, { timeout: 60000 });
-  const ahead = runner(["rev-list", "--count", `${wt.head}..HEAD`], wt.path, { timeout: 60000 });
-  // null, not 0: a status git could not answer must never read as a clean tree.
-  const files = dirty.status === 0 ? dirty.stdout.split(/\r?\n/).filter(Boolean).length : null;
-  return { files, commitsAhead: ahead.status === 0 ? Number(ahead.stdout) || 0 : 0 };
-}
-
 // Fold sibling branches into one tree so a later leaf can carry on from the
 // combined state. Deliberately NOT atomic: a conflicted merge is left in the
 // tree with its markers, because the next link is a model that can read them
@@ -348,9 +351,10 @@ function measureUncommitted(wt, runner) {
 //
 // The node owns the target tree: it creates it (or re-enters a kept one) rather
 // than borrowing a tree a leaf is using, so nothing races.
-export async function integrate(task, cfg, resultsDir, { repo: repoOverride, base, _git = git } = {}) {
+export async function integrate(task, cfg, resultsDir, { repo: repoOverride, base, _git = git, heartbeatMs, isSkeleton } = {}) {
   const repo = repoOverride || task.originalCwd || task.cwd;
-  const wt = await prepareIsolation({ ...task, originalCwd: repo }, cfg, resultsDir, { addTimeoutMs: WORKTREE_ADD_TIMEOUT_MS, base });
+  const wt = await prepareIsolation({ ...task, originalCwd: repo }, cfg, resultsDir,
+    { addTimeoutMs: WORKTREE_ADD_TIMEOUT_MS, base, heartbeatMs, isSkeleton });
 
   // A tree re-entered mid-merge would pin the earlier attempt's conflict paths on
   // the first source below, so refuse it rather than report a merge it never made.

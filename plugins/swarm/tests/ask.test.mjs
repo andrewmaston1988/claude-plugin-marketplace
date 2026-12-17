@@ -13,27 +13,8 @@ import {
 import { readRun } from "../src/runlog.mjs";
 import { fakeSpawnFactory, makeIo, promptOf, STREAM } from "./helpers/fake-io.mjs";
 import { transcript } from "./helpers/codex-events.mjs";
+import { CFG, setup } from "./helpers/ask-fixture.mjs";
 import * as leafGuard from "../src/manifest-leaf-guard.mjs";
-
-const CFG = {
-  provider: { mode: "env", url: "http://127.0.0.1:1", authToken: "ollama", allowedRoots: [] },
-  // An ask is root-gated for every provider now, Claude included — it does not reload the
-  // manifest, so this is the only root check on the path. Every fixture lives under tmpdir.
-  providers: { claude: { enabled: true, allowedRoots: [tmpdir()] } },
-  timeoutMs: 600000,
-};
-
-function setup(resultOver = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "swarm-ask-"));
-  initResultsDir(dir);
-  writeResult(dir, "leaf", {
-    id: "leaf", provider: "claude", model: "claude-haiku-4-5-20251001", ok: true, exit: 0, durationMs: 5,
-    output: "original finding", sessionId: "s-1", cwd: tmpdir(), allowedTools: "Read,Grep",
-    ...resultOver,
-  });
-  writeManifestSnapshot(dir, { cwd: tmpdir(), resultsDir: dir, tasks: [{ id: "leaf", provider: "claude", model: "claude-haiku-4-5-20251001" }] });
-  return dir;
-}
 
 test("askLeaf resumes the leaf session with its own model, cwd, and tools", async () => {
   const dir = setup();
@@ -470,6 +451,11 @@ test("askLeaf: run.log, readRun and summary.json all read the leaf's cumulative 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// `ask` claims the same resultsDir a run does and `claimEngine` mkdirs it, so an ask that
+// starts while `swarm migrate-home` holds the home lease could create a run dir inside a
+// root being renamed. The lease is checked before the claim (nothing is created) and again
+// after it (the second check closes the race). Those two tests live in ask-migrate.test.mjs.
 
 test("askLeaf: a failed real repo lookup retries once and reports git failure", async () => {
   const dir = setup({ originalCwd: tmpdir() });

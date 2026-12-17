@@ -8,6 +8,7 @@ import path, { posix } from "node:path";
 import { dirSize, makeGit, worktreeLink } from "./prune.mjs";
 import { isDistroPath } from "./prune-wsl.mjs";
 import { listTreeRecords } from "./worktree.mjs";
+import { sweepDeadTreeRecords } from "./worktree-record.mjs";
 
 const EMPTY = () => ({ removed: [], bytes: 0 });
 
@@ -78,20 +79,28 @@ export function reclaimRunTrees(resultsDir, cfg, deps = {}) {
   return out;
 }
 
-// Run end: reclaim every recorded tree and record the outcome. A per-tree error and a
-// whole-call error are both log rows, never a thrown run — the summary is already on disk
-// and the run's return value must not change here. `log` is the caller's appendRunLog, so
-// this module keeps no dependency on the run log.
-export function reclaimRunEnd(resultsDir, cfg, { _reclaim = reclaimRunTrees, log }) {
-  try {
-    for (const tree of _reclaim(resultsDir, cfg)) {
-      if (tree.error) {
-        log({ ts: new Date().toISOString(), event: "reclaim-failed", name: tree.name, path: tree.path, reason: tree.error });
-      } else if (tree.removed.length) {
-        log({ ts: new Date().toISOString(), event: "reclaimed", name: tree.name, path: tree.path, bytes: tree.bytes, removed: tree.removed.map((entry) => entry.path) });
+// Run end, both storage cleanups: reclaim every recorded tree's build dirs (unless `skipReclaim`),
+// then retry tree-record drops collect() deferred on a busy fence and return any still stranded.
+// Every failure is a log row, never a thrown run.
+export function runEndCleanup(resultsDir, cfg, { _reclaim = reclaimRunTrees, sweepRecords = sweepDeadTreeRecords, skipReclaim = false, log }) {
+  if (!skipReclaim) {
+    try {
+      for (const tree of _reclaim(resultsDir, cfg)) {
+        if (tree.error) {
+          log({ ts: new Date().toISOString(), event: "reclaim-failed", name: tree.name, path: tree.path, reason: tree.error });
+        } else if (tree.removed.length) {
+          log({ ts: new Date().toISOString(), event: "reclaimed", name: tree.name, path: tree.path, bytes: tree.bytes, removed: tree.removed.map((entry) => entry.path) });
+        }
       }
+    } catch (err) {
+      try { log({ ts: new Date().toISOString(), event: "reclaim-failed", reason: String(err?.message ?? err) }); } catch { /* log unwritable */ }
     }
-  } catch (err) {
-    try { log({ ts: new Date().toISOString(), event: "reclaim-failed", reason: String(err?.message ?? err) }); } catch { /* log unwritable */ }
   }
+  let stranded = [];
+  let sweepFailed = false;
+  try { stranded = sweepRecords(resultsDir, { log }) ?? []; } catch (err) {
+    sweepFailed = true;
+    try { log({ ts: new Date().toISOString(), event: "record-cleanup-failed", reason: String(err?.message ?? err) }); } catch { /* log unwritable */ }
+  }
+  return { stranded, sweepFailed };
 }

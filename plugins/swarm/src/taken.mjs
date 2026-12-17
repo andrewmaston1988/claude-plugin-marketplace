@@ -5,6 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { runsKeyFor } from "./config.mjs";
 import { gitOf, landedOnDefault } from "./landed.mjs";
 import { normalizeForCompare } from "./roots.mjs";
+import { readRoots } from "./worktree.mjs";
 
 const MAX_LOG_BYTES = 1024 * 1024;
 
@@ -67,10 +68,12 @@ function logFiles(logPath, fs) {
 // handful of stats rather than thousands.
 export function readTaken({ home, toplevel, fs }) {
   const logPath = takenLogPath(home, toplevel);
-  const runsRoot = join(home, "runs", runsKeyFor(toplevel));
+  // A run is history no prune can act on only when NO results root still holds it —
+  // the pre-upgrade runs/ root included, until the mover collapses the two.
+  const runsRoots = readRoots(home).map((root) => join(root, runsKeyFor(toplevel)));
   const alive = new Map();
   const runAlive = (run) => {
-    if (!alive.has(run)) alive.set(run, fs.existsSync(join(runsRoot, run)));
+    if (!alive.has(run)) alive.set(run, runsRoots.some((root) => fs.existsSync(join(root, run))));
     return alive.get(run);
   };
   const out = new Map();

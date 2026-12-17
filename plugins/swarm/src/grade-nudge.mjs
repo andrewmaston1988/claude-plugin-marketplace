@@ -11,6 +11,7 @@ import { swarmHome, enginePath } from "./config.mjs";
 import { canonicalRunKey } from "./scores.mjs";
 import { listLeaves, waiverPath } from "./results.mjs";
 import { runLiveness } from "./runlog.mjs";
+import { readRoots } from "./worktree.mjs";
 
 // The engine CLI the block reason names — the same command shape the run's
 // own closing block prints, pasteable from any shell.
@@ -33,15 +34,18 @@ export function lastRunStart(text) {
   return last;
 }
 
-// Every run dir under <home>/runs/<encoded-repo-toplevel>/, across every encoding.
+// Every run dir under either results root (<home>/output and the pre-upgrade
+// <home>/runs), across every encoding. The union is decided in worktree.mjs so a
+// pre-upgrade run is graded exactly like a post-move one.
 export function* runDirs(home) {
-  const runsRoot = join(home, "runs");
-  let encodings = [];
-  try { encodings = readdirSync(runsRoot); } catch { return; }
-  for (const enc of encodings) {
-    let names = [];
-    try { names = readdirSync(join(runsRoot, enc)); } catch { continue; }
-    for (const name of names) yield join(runsRoot, enc, name);
+  for (const runsRoot of readRoots(home)) {
+    let encodings = [];
+    try { encodings = readdirSync(runsRoot); } catch { continue; }
+    for (const enc of encodings) {
+      let names = [];
+      try { names = readdirSync(join(runsRoot, enc)); } catch { continue; }
+      for (const name of names) yield join(runsRoot, enc, name);
+    }
   }
 }
 

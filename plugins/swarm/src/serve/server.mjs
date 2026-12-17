@@ -1,6 +1,5 @@
-// The dashboard's HTTP + SSE server. Read-only over <home>/runs; every route
-// segment is validated and re-resolved under the runs root, so a request can
-// never name a file outside it. Zero deps — node:http only.
+// The dashboard's HTTP + SSE server. Read-only over the estate roots (`output/`
+// plus the legacy `runs/`); every route segment is re-resolved under one of them.
 import http from "node:http";
 import https from "node:https";
 import { Worker } from "node:worker_threads";
@@ -9,6 +8,8 @@ import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readRun, projectKeys, resultSuperseded, resolveTaskId } from "../runlog.mjs";
 import { readResult } from "../results.mjs";
+import { conflictRemedy, readRoots, runRootsFor } from "../worktree.mjs";
+import { unstartedRunSkeleton } from "../engine-lock.mjs";
 import { DIGEST_ID } from "../digest.mjs";
 import { readRows, hideDisabledRows, dedupe, aggregate, overall, scoresPath, PRIOR_WEIGHT } from "../scores.mjs";
 import { ASPECTS, UNIVERSAL } from "../aspects.mjs";
@@ -65,7 +66,6 @@ function decodeSegments(pathname) {
 }
 
 export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _watch = fsWatch, _heartbeatMs = 5000, _debounceMs = 250, _pollMs, _projectKeys = projectKeys, _estate, _Worker = Worker, _setTimeout = setTimeout, _firstWaitMs = 5000, _readProviderUsage, _refreshPrices = refreshStaleRateCards, _modelRoster = modelRoster, _refreshRoster = refreshRoster }) {
-  const runsRoot = resolve(join(home, "runs"));
   const dash = cfg.dashboard || {};
   // Shared by Cost, Performance and the per-run cost text.
   const cloudSuffix = cloudSuffixOf(cfg);
@@ -75,11 +75,20 @@ export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _
   const finishedPerProject = dash.finishedPerProject ?? FINISHED_PER_PROJECT;
   const dlog = createLogger({ logDir: home }).log;
 
-  // Resolve a run dir from validated segments and prove it sits under the root.
-  const runDir = (project, name) => {
-    const dir = resolve(runsRoot, project, name);
-    return dir.startsWith(runsRoot + sep) ? dir : null;
+  // Both roots, read as one estate; the roots that exist, newest spelling first.
+  const runRoots = () => readRoots(home);
+  const underRunRoot = (dir) => runRoots().some((root) => dir === resolve(root) || dir.startsWith(resolve(root) + sep));
+  // The one collision rule: the single non-empty directory, or the conflict object when
+  // both roots hold the name. `runDir` is the watchers' plain view — a conflict yields none.
+  const resolveRun = (project, name) => {
+    if (!safeSegment(project) || !safeSegment(name)) return null;
+    const found = runRootsFor(home, project, name, { heartbeatMs, isSkeleton: unstartedRunSkeleton });
+    if (!found) return null;
+    if (typeof found !== "string") return Array.isArray(found.conflict) ? found : null;
+    const dir = resolve(found);
+    return existsSync(dir) && underRunRoot(dir) ? dir : null;
   };
+  const runDir = (project, name) => { const found = resolveRun(project, name); return typeof found === "string" ? found : null; };
 
   // Holds the latest snapshot for the server's lifetime — independent of whether any
   // SSE client is connected, since /api/runs needs it either way.
@@ -94,12 +103,11 @@ export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _
   // ── SSE hub ────────────────────────────────────────────────────────────────
   const clients = new Set();
   const runWatchers = new Map(); // dir -> watcher
-  let rootWatcher = null;
+  let rootWatchers = [];
   let heartbeat = null;
   let poll = null;
-  // Hub liveness is its own flag, NOT `rootWatcher != null`: a watcher handle stays
-  // non-null after it stops delivering, so gating on it let a dead hub refuse every
-  // rebuild — the run a client never saw appear.
+  // Hub liveness is its own flag, NOT a watcher handle: a handle stays non-null
+  // after it stops delivering, so gating on it let a dead hub refuse every rebuild.
   let started = false;
   const pending = new Map(); // dir -> timer
 
@@ -120,10 +128,10 @@ export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _
   const projectWatchers = new Map(); // project dir -> watcher (a new run dir appears here, not at the root)
   const onRootOrProject = () => { refreshProjectWatchers(); estate.refresh(); };
   const refreshProjectWatchers = () => {
-    // fs.watch is not recursive: the root sees new PROJECT dirs, each project dir sees
+    // fs.watch is not recursive: each root sees new PROJECT dirs, each project dir sees
     // new RUN dirs. Run.log watchers are driven by snapshot rows, not this scan.
-    let projects = [];
-    try { projects = readdirSync(runsRoot).map((p) => join(runsRoot, p)); } catch {}
+    const projects = [];
+    for (const root of runRoots()) try { for (const p of readdirSync(root)) projects.push(join(root, p)); } catch {}
     for (const [dir, w] of projectWatchers) if (!projects.includes(dir)) { try { w.close(); } catch {} projectWatchers.delete(dir); }
     for (const dir of projects) {
       if (projectWatchers.has(dir)) continue;
@@ -154,9 +162,10 @@ export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _
   const startHub = () => {
     if (started) return;
     started = true;
-    try {
-      rootWatcher = _watch(runsRoot, onRootOrProject);
-    } catch (e) { log(`watch ${runsRoot}: ${e.message}`); rootWatcher = { close() {} }; }
+    // One root watcher per existing results root: a new project dir can appear under either.
+    for (const root of runRoots()) {
+      try { rootWatchers.push(_watch(root, onRootOrProject)); } catch (e) { log(`watch ${root}: ${e.message}`); rootWatchers.push({ close() {} }); }
+    }
     refreshProjectWatchers();
     refreshRunWatchers(lastRows);
     // `lastRows` is only set by a snapshot notification, which may not have fired yet
@@ -171,8 +180,8 @@ export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _
   const stopHub = () => {
     if (!started) return;
     started = false;
-    try { rootWatcher?.close(); } catch {}
-    rootWatcher = null;
+    for (const w of rootWatchers) { try { w.close(); } catch {} }
+    rootWatchers = [];
     for (const w of runWatchers.values()) { try { w.close(); } catch {} }
     runWatchers.clear();
     for (const w of projectWatchers.values()) { try { w.close(); } catch {} }
@@ -321,6 +330,8 @@ export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _
       bands: resolveBands(ollama?.cloud?.ollama?.costBands),
       valueMargin: ollama?.cloud?.ollama?.valueMargin,
       cloudSuffix,
+      // The store was opened under this home; both costView overall calls key under it.
+      home,
     });
   };
   const perf = (res, url) => {
@@ -329,20 +340,20 @@ export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _
     if (aspect && !ASPECTS.includes(aspect)) return send(res, 400, { error: `unknown aspect ${aspect}`, aspects: ASPECTS });
     if (!grading) return send(res, 200, { grading, path: scoresFile }); // off means off: nothing ranked, nothing listed
     const rows = scoreRows();
-    const live = dedupe(rows);
+    const live = dedupe(rows, { home });
     const domains = [...new Set(live.map((r) => r.domain).filter(Boolean))].sort();
     // One clock for every reading in this response: decay ages rows against it.
     const at = now();
-    const report = aggregate(rows, { aspect, model, domain, combineProviders: true, now: at });
+    const report = aggregate(rows, { aspect, model, domain, combineProviders: true, now: at, home });
     const cost = costOf(rows, domain, at);
-    const overallCells = overall(rows, { model, domain, combineProviders: true, now: at }).cells;
+    const overallCells = overall(rows, { model, domain, combineProviders: true, now: at, home }).cells;
     send(res, 200, {
       grading, path: scoresFile, lines: rows.length, rows: live.length, priorWeight: PRIOR_WEIGHT,
       aspects: ASPECTS, universals: UNIVERSAL, domains,
       filters: report.filters,
       overall: rankCells(overallCells, { cloudSuffix, view: cost }),
       // Drill-in: where this model sits among the models the ranking draws, not every graded one.
-      ...(model ? { rank: rankOf(overall(rows, { domain, combineProviders: true, now: at }).cells, model) } : {}),
+      ...(model ? { rank: rankOf(overall(rows, { domain, combineProviders: true, now: at, home }).cells, model) } : {}),
       report: report.aspects,
       views: {
         coverage: coverage(report), reliability: reliability(live), leaders: leaders(report, 3, { overallCells, cloudSuffix }),
@@ -410,8 +421,11 @@ export function createServer({ home, cfg, tls, now = Date.now, log = () => {}, _
     if (!p.startsWith("/api/runs/") || p.endsWith("/")) return notFound(res);
     const seg = decodeSegments(p.slice("/api/runs/".length));
     if (!seg || seg.length < 2) return notFound(res);
-    const dir = runDir(seg[0], seg[1]);
-    if (!dir) return notFound(res);
+    // Both roots hold this name: name both and the way out; the page draws the panel.
+    const found = resolveRun(seg[0], seg[1]);
+    if (found && typeof found !== "string") return send(res, 409, { conflict: found.conflict, remedy: conflictRemedy(found.conflict) });
+    if (!found) return notFound(res);
+    const dir = found;
 
     if (seg.length === 2) {
       const run = readRun(dir, { now: now(), quietWarnMs, heartbeatMs });

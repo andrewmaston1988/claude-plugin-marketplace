@@ -20,15 +20,15 @@ test("the shipped config.default.json carries the treeRoot key", () => {
   ok(Object.hasOwn(shipped, "treeRoot"),
     "a key the operator can only learn about from the source is a key they will never set");
   equal(shipped.treeRoot, null,
-    "null means 'default', because the real value is <swarmHome>/worktrees and the shipped file is shared by every machine");
+    "null means 'default', because the real value is <swarmHome>/.worktrees and the shipped file is shared by every machine");
 });
 
-test("an unset treeRoot resolves to <swarmHome>/worktrees", () => {
+test("an unset treeRoot resolves to <swarmHome>/.worktrees", () => {
   const dir = tmp();
   try {
     writeFileSync(join(dir, "config.json"), JSON.stringify({}));
     const cfg = loadConfig(join(dir, "config.json"));
-    equal(treeRootFor(cfg), resolve(join(swarmHome(), "worktrees")));
+    equal(treeRootFor(cfg), resolve(join(swarmHome(), ".worktrees")));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

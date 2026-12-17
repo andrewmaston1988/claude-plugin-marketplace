@@ -40,7 +40,7 @@ Every key other than `distro` is optional, and all paths are Linux paths inside 
 
 - `port` defaults to 7332.
 - `cloneRoot` defaults to `~/code`.
-- `treeRoot` defaults to `~/.swarm/worktrees`.
+- `treeRoot` defaults to `~/.swarm/.worktrees`.
 
 `overrides` may set only `projects`, `notifyCmd`, `claudePath` and `mcp`, for the distro's
 own commands and paths:
@@ -166,7 +166,7 @@ new `resultsDir`. `wsl --shutdown` stops the service and every live engine, so r
 same manifest once the service is back.
 
 On either host, a run started from a git worktree is filed under the repo's main checkout,
-`~/.swarm/runs/<main checkout>/`, not under the worktree's own path.
+`~/.swarm/output/<main checkout>/`, not under the worktree's own path.
 
 ### Choosing the host per run
 

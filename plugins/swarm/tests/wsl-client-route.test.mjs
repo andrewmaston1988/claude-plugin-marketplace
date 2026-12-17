@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { routeRequest } from "../src/wsl/client.mjs";
 import { writeWslRecord } from "../src/wsl-record.mjs";
+import { runsKeyFor } from "../src/config.mjs";
 import { winToWsl } from "../src/wsl/paths.mjs";
 import { startService } from "../src/wsl/service.mjs";
 
@@ -296,4 +297,41 @@ test("help is never routed, even with an invalid config.json in place", async ()
   } finally {
     process.env.SWARM_HOME = previous;
   }
+});
+
+test("a run name held non-empty in both results roots is refused before affinity or dispatch", async () => {
+  const home = root();
+  const repo = makeRepo(join(root(), "repo"));
+  const manifest = join(repo, "sweep.json");
+  writeFileSync(manifest, JSON.stringify({ cwd: repo, tasks: [] }));
+  const top = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd: repo, encoding: "utf8" }).stdout.trim();
+  const key = runsKeyFor(top);
+  const outRun = join(home, "output", key, "sweep-1");
+  const legacyRun = join(home, "runs", key, "sweep-1");
+  for (const dir of [outRun, legacyRun]) {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "summary.json"), "{}");
+  }
+  const stderr = [];
+  const { spawnImpl, calls } = fakeSpawn();
+  let sent = 0;
+  const code = await withPlatform("win32", () => routeRequest("run", [manifest], {
+    cfg: cfgFor(7332),
+    env: { ...process.env, SWARM_HOME: home },
+    spawnImpl,
+    fetchImpl: async () => {
+      sent += 1;
+      throw new Error("a conflicting name must not be forwarded");
+    },
+    out: () => {},
+    err: (line) => stderr.push(line),
+    parseArgsFlag: () => undefined,
+  }));
+  equal(code, 1);
+  const text = stderr.join("\n");
+  match(text, new RegExp(outRun.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  match(text, new RegExp(legacyRun.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  match(text, /reconcile/);
+  equal(sent, 0, "nothing forwarded");
+  equal(calls.length, 0, "nothing spawned");
 });

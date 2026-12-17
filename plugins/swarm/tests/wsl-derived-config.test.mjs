@@ -26,7 +26,7 @@ test("derived config sets wsl to null so the engine never re-forwards", () => {
 });
 
 test("derived config expands a leading ~ in treeRoot and keeps an absolute one", () => {
-  equal(deriveConfig(winCfg({ distro: "my-distro" })).treeRoot, posix.join(homedir(), ".swarm/worktrees"));
+  equal(deriveConfig(winCfg({ distro: "my-distro" })).treeRoot, posix.join(homedir(), ".swarm/.worktrees"));
   equal(deriveConfig(winCfg({ distro: "my-distro", treeRoot: "/srv/trees" })).treeRoot, "/srv/trees");
 });
 

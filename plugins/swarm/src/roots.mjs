@@ -37,3 +37,27 @@ export function isUnderRoot(dir, root, { _path = nodePath } = {}) {
 export function isAbsoluteish(p) {
   return /^[A-Za-z]:[\\/]/.test(p) || p.startsWith("/") || p.startsWith("\\");
 }
+
+// The rules a path is spelled by: win32 for a drive or UNC spelling, posix for one rooted at
+// `/`, the host's own for a relative path.
+function spellingOf(p) {
+  if (typeof p === "string" && (isWindowsPath(p) || /^[\\/]{2}/.test(p))) return nodePath.win32;
+  return typeof p === "string" && (p.startsWith("/") || p.startsWith("\\")) ? nodePath.posix : nodePath;
+}
+
+// Resolve a path in the spelling it carries. A caller-supplied or git-printed path keeps its
+// own root: resolving `/repo` with the host's win32 rules re-roots it onto the current drive
+// (`C:\repo`), which is not the path anyone named. The anchor is the last absolute part — the
+// same argument `resolve` itself would root on.
+export function resolveSpelled(...parts) {
+  const text = parts.filter((p) => typeof p === "string");
+  const anchor = [...text].reverse().find((p) => isAbsoluteish(p)) ?? text[0];
+  const p = spellingOf(anchor);
+  const local = p === nodePath.posix ? parts.map((part) => part.replace(/\\/g, "/")) : parts;
+  return p.resolve(...local);
+}
+
+// `dirname` under the same spelling rule, for a path whose parent is named in its own form.
+export function dirnameSpelled(path) {
+  return spellingOf(path).dirname(path);
+}

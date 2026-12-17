@@ -3,6 +3,7 @@
 // located error rather than a full redraft. Removed before collect.
 import { mkdirSync, readFileSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { withEngineMutation } from "../engine-claim-guard.mjs";
 
 const REASK_DIR = ".swarm-reask";
 
@@ -34,9 +35,17 @@ export function reaskFilePath(task, taskCwd, resultsDir) {
     : join(resultsDir, "reask", name);
 }
 
-export function writeReaskFile(path, text) {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, String(text ?? ""));
+export function writeReaskFile(path, text, { resultsDir } = {}) {
+  const write = () => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, String(text ?? ""));
+  };
+  return resultsDir ? withEngineMutation(resultsDir, write) : write();
+}
+
+// The schema a re-ask tells the leaf to satisfy, when there is no native strict file.
+export function writeSchemaFile(resultsDir, path, value) {
+  withEngineMutation(resultsDir, () => writeFileSync(path, JSON.stringify(value)));
 }
 
 export function readReaskFile(path) {

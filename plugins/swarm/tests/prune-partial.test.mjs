@@ -11,7 +11,7 @@ import { commitAll, gitOut } from "./helpers/cli-fixture.mjs";
 import { prepareIsolation, runScopeKey, WORKTREE_ADD_TIMEOUT_MS } from "../src/worktree.mjs";
 import { dropSnapPrune, pruneFixture, writeFinishedRun } from "./helpers/prune-fixture.mjs";
 
-const cfgFor = (dir) => ({ worktreeBranchPrefix: "swarm/", treeRoot: join(dir, "home", "worktrees") });
+const cfgFor = (dir) => ({ worktreeBranchPrefix: "swarm/", treeRoot: join(dir, "home", ".worktrees") });
 
 // One finished run holding: a landed clean tree, a tree whose commit never landed,
 // and a landed branch the run made that no tree holds.

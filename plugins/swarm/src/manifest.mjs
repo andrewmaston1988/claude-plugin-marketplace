@@ -22,6 +22,7 @@ import { roleErrors, roleWarnings } from "./manifest-role.mjs";
 import { resumePreview } from "./resume-preview.mjs";
 import { selectClaudeCatalog } from "./claude-catalog.mjs";
 import { ValidationError } from "./validation-error.mjs";
+import { conflictRemedy, outputRoot, readRoots, runRootsFor } from "./worktree.mjs";
 
 // The loader is the public surface: every name this module exported before it was
 // split into the manifest-*.mjs modules is still exported from here, so no call
@@ -84,20 +85,40 @@ export function argsFingerprint(args) {
   return createHash("sha1").update(JSON.stringify(canonicalize(args))).digest("hex").slice(0, 8);
 }
 
-// Default resultsDir: ~/.swarm/runs/<encoded-repo-toplevel>/<manifest-stem>-<n> — run
-// artefacts live in the user's home, never inside a code dir. Reuse the
-// highest-numbered existing dir so a bare re-run resumes into the same run
-// (resume skips ok results); first run gets -1. An explicit resultsDir in the
-// manifest is always used verbatim (resolved against cwd). With --args the
-// stem carries the args fingerprint — a differently-parameterized run must
-// never resume into another parameterization's dir.
-export function defaultResultsDir(manifestPath, toplevel, argsFp) {
-  return latestRunDir(join(swarmHome(), "runs", runsKeyFor(toplevel)), manifestPath, argsFp);
+// Default resultsDir: <home>/output/<encoded-toplevel>/<stem>-<n>; a bare re-run resumes the
+// highest run under either root, and an explicit resultsDir is used verbatim. `isSkeleton` is
+// injected (importing engine-lock.mjs here would close a load cycle); `heartbeatMs` is the
+// effective lease.
+export function defaultResultsDir(manifestPath, toplevel, argsFp, { home = swarmHome(), heartbeatMs, isSkeleton } = {}) {
+  const project = runsKeyFor(toplevel);
+  const stem = runStem(manifestPath, argsFp);
+  let highest = 0;
+  for (const root of readRoots(home)) highest = Math.max(highest, highestRunN(join(root, project), stem));
+  const name = `${stem}-${highest || 1}`;
+  const resolved = runRootsFor(home, project, name, { heartbeatMs, isSkeleton });
+  // A conflict is the caller's to refuse; two empty sides (or no root at all)
+  // resolve to the output/ path, which is where a fresh run is minted.
+  if (resolved && typeof resolved === "object" && Array.isArray(resolved.conflict)) return resolved;
+  return typeof resolved === "string" ? resolved : join(outputRoot(home), project, name);
 }
 
-// The highest-numbered `<stem>-<n>` dir under `base`, or `<stem>-1` when there is none.
-export function latestRunDir(base, manifestPath, argsFp) {
-  const stem = basename(manifestPath).replace(/\.json$/i, "") + (argsFp ? `.${argsFp}` : "");
+// A `(project, name)` held non-empty by both roots is a conflict, never a coin
+// toss: preferring either silently hides a divergent run. The mover refuses this
+// same state, so the remedy is inspect → preserve → select explicitly → reconcile,
+// never `swarm migrate-home` alone.
+function runConflictError(conflict) {
+  const [a, b] = conflict.conflict;
+  return `run '${basename(a)}' holds history under both results roots: '${a}' and '${b}' — refusing to choose one; ${conflictRemedy([a, b])}. Do not rely on "swarm migrate-home" alone: it refuses this same state.`;
+}
+
+function runStem(manifestPath, argsFp) {
+  return basename(manifestPath).replace(/\.json$/i, "") + (argsFp ? `.${argsFp}` : "");
+}
+
+// The highest `<stem>-<n>` number under `base`, or 0 when the base is absent or
+// holds no such run. Existence decides the NUMBER; the shared resolver decides
+// whether an existing side is empty.
+function highestRunN(base, stem) {
   let n = 0;
   if (existsSync(base)) {
     const re = new RegExp(`^${stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-(\\d+)$`);
@@ -106,7 +127,23 @@ export function latestRunDir(base, manifestPath, argsFp) {
       if (m) n = Math.max(n, parseInt(m[1], 10));
     }
   }
-  return join(base, `${stem}-${n || 1}`);
+  return n;
+}
+
+// The highest-numbered `<stem>-<n>` dir under `base`, or `<stem>-1` when there is none.
+export function latestRunDir(base, manifestPath, argsFp) {
+  const stem = runStem(manifestPath, argsFp);
+  return join(base, `${stem}-${highestRunN(base, stem) || 1}`);
+}
+
+// Miss-aware sibling of latestRunDir: `null` when the base is absent or holds no
+// `<stem>-<n>`. The WSL service key lookup searches two keys and must tell a miss
+// from a synthesized `<stem>-1` — latestRunDir reports one for every absent base,
+// which would turn a legacy-only run into a phantom two-key conflict.
+export function latestRunDirOrNull(base, manifestPath, argsFp) {
+  const stem = runStem(manifestPath, argsFp);
+  const n = highestRunN(base, stem);
+  return n ? join(base, `${stem}-${n}`) : null;
 }
 
 // Fence-tolerant JSON read — manifests may be model-authored, and models fence
@@ -188,7 +225,7 @@ function loadChild(node, parentPath, cwd, cfg, resultsDir, errors, warnings, { a
 // `await getUsage(cfg)` — so callers that can fetch inject it and tests can
 // inject a fake; the default is the cache-only usageFromCache, which never
 // touches the network, so validation stays offline unless the caller fetches).
-export function loadManifest(path, cfg, cwd = process.cwd(), { args, fromRegistry = false, ref, cache = [], io, headroom = usageFromCache(cfg), providerRegistry = PROVIDERS, runnerRegistry, previewResume = false } = {}) {
+export function loadManifest(path, cfg, cwd = process.cwd(), { args, fromRegistry = false, ref, cache = [], io, headroom = usageFromCache(cfg), providerRegistry = PROVIDERS, runnerRegistry, previewResume = false, home, heartbeatMs, isSkeleton } = {}) {
   const errors = [];
   const warnings = [];
   const resolvedIo = { ...defaultManifestIo(cfg), ...io };
@@ -242,9 +279,24 @@ export function loadManifest(path, cfg, cwd = process.cwd(), { args, fromRegistr
       `swarm: '${cwd}' is not inside a git repository, so this run has no project to be filed under. Run from the repo the work belongs to and pass the manifest by absolute path: cd <repo>; swarm run "<abs manifest path>"`,
     ]);
   }
-  const resultsDir = raw.resultsDir
-    ? resolve(cwd, raw.resultsDir)
-    : defaultResultsDir(manifestPath, toplevel, argsFingerprint(args));
+  let resultsDir;
+  if (raw.resultsDir) {
+    // An explicit resultsDir is the operator's answer to a conflict — it never
+    // reaches the resolver.
+    resultsDir = resolve(cwd, raw.resultsDir);
+  } else {
+    const resolved = defaultResultsDir(manifestPath, toplevel, argsFingerprint(args), {
+      home,
+      heartbeatMs: heartbeatMs ?? Math.max(50, (cfg.heartbeatSecs ?? 15) * 1000),
+      isSkeleton,
+    });
+    if (resolved && typeof resolved === "object" && Array.isArray(resolved.conflict)) {
+      // Thrown here, inside the loader both preview and --confirm share, so
+      // neither prints manifest OK / resultsDir nor claims or creates a dir.
+      throw new ValidationError([runConflictError(resolved)]);
+    }
+    resultsDir = resolved;
+  }
 
   // config.concurrency is a ceiling: the machine paying for the sessions sets
   // it, and a manifest may run narrower but never wider.

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { T, finished, RUNS, runPayload, OPENED, OPENED_URL, isRunUrl, replies, settle, hub, rowNamed, sourceScreen, keys } from "./helpers/overview-hub.mjs";
-import { loadPage, serialize } from "./helpers/page-harness.mjs";
+import { loadPage, listData, serialize } from "./helpers/page-harness.mjs";
 
 // ── the run opened in place ──────────────────────────────────────────────
 
@@ -125,7 +125,7 @@ test("the hub with no runs says so in the Runs screen's own words", async () => 
   const P = loadPage({ layout: "desktop", clock: () => T });
   await settle(P, [[(u) => /^\/api\/runs(\?|$)/.test(u), { ...RUNS, runs: [] }], ...replies().slice(1)]);
   const empty = P.findByClass("empty").map((e) => e.textContent);
-  assert.ok(empty.some((t) => /no runs under ~\/\.swarm\/runs yet/.test(t)), "the hub's empty feed: " + JSON.stringify(empty));
+  assert.ok(empty.some((t) => /no runs under output\/ yet/.test(t)), "the hub's empty feed: " + JSON.stringify(empty));
 });
 
 // The flyout's reads are optional: one that never answers must not hold the feed back.
@@ -214,6 +214,43 @@ test("the hub's leaf opens and closes its output like the leaf screen", async ()
 test("the flyout's tab row does not grow with the feed", () => {
   const css = readFileSync(new URL("../src/serve/desktop.css", import.meta.url), "utf8");
   assert.match(css, /main:has\(> \.ovfeed\) \{ grid-template-rows:auto 1fr; \}/);
+});
+
+// A same-name pair under both results roots is two rows. The 409 belongs under the row
+// that was tapped: one panel, one toggle, and the other row stays closed.
+test("a same-name pair opens its conflict panel under the row that was tapped, once", async () => {
+  const dup = (rootLabel) => ({ ...finished("DUP", 1), rootLabel });
+  const runs = { ...listData(dup("output")), runs: [dup("output"), dup("runs")] };
+  const table = [[(u) => /^\/api\/runs(\?|$)/.test(u), runs], ...replies().slice(1)];
+  const P = loadPage({ layout: "desktop", clock: () => T });
+  await settle(P, table);
+  const hubs = () => P.findByClass("row").map((e) => e.getAttribute("data-hub")).filter(Boolean);
+  assert.deepEqual(hubs(), ["output/C--code-listproj/DUP", "runs/C--code-listproj/DUP"],
+    "each row carries its own root, so the pair is two toggles, not one");
+
+  P.tap(P.findByClass("row").find((e) => e.getAttribute("data-hub") === "runs/C--code-listproj/DUP"));
+  // The rebuild refetches the feed first; the run detail is asked for once that lands.
+  for (let n = 0; n < 6 && !P.pendingUrls().includes("/api/runs/C--code-listproj/DUP"); n++) {
+    await P.flush();
+    for (const url of P.pendingUrls()) {
+      if (url === "/api/runs/C--code-listproj/DUP") continue;
+      const reply = table.find(([m]) => m(url));
+      assert.ok(reply, "unexpected request: " + url);
+      P.respond((u) => u === url, reply[1]);
+    }
+  }
+  P.fail((u) => u === "/api/runs/C--code-listproj/DUP", 409, {
+    conflict: ["/home/output/C--code-listproj/DUP", "/home/runs/C--code-listproj/DUP"], remedy: "reconcile the duplicate",
+  });
+  for (let n = 0; n < 4; n++) await P.flush();
+
+  const opened = P.findByClass("ovrun");
+  assert.equal(P.findByClass("conflict").length, 1, "the 409 panel is drawn once");
+  assert.equal(opened.length, 1, "only the tapped row opens");
+  assert.equal(opened[0].getAttribute("data-key"), "ov:runs/C--code-listproj/DUP", "under the runs/ row");
+  const row = P.findByClass("row").find((e) => e.getAttribute("data-hub") === "runs/C--code-listproj/DUP");
+  assert.equal(row.parentNode.childNodes.indexOf(opened[0]), row.parentNode.childNodes.indexOf(row) + 1, "beneath THAT row");
+  assert.ok(P.fetchLog.includes("/api/runs/C--code-listproj/DUP"), "the detail route still keys on project/name");
 });
 
 test("a wave label in the hub's opened run folds its wave", async () => {

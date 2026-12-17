@@ -29,7 +29,9 @@ test("plan: a kept tree becomes a row with path, branch, measured bytes and repo
   };
   const run = { repos: ["/repo"], resultsDir: "/results", worktreesKept: [{ branch: "swarm/impl", path: "/results/wt-impl", repo: "/repo" }] };
   const { rows } = plan(run, git, fs, { extraBases: [], measureBytes: true, stopAtBlocker: false, deadline: Infinity, taken: null });
-  deepEqual(rows, [{ path: "/results/wt-impl", branch: "swarm/impl", bytes: 1024, repo: "/repo", unlanded: Infinity, dirty: Infinity }]);
+  // Ownership is the run dir in the spelling it carries, not the host's: resolving "/results"
+  // with win32 rules would re-root it onto the current drive, which is not the dir named.
+  deepEqual(rows, [{ path: "/results/wt-impl", branch: "swarm/impl", bytes: 1024, repo: "/repo", owner: "/results", unlanded: Infinity, dirty: Infinity }]);
 });
 
 test("plan: a tree registered in git under resultsDir but absent from worktreesKept is still found", () => {
@@ -76,7 +78,7 @@ test("plan: a repo that no longer exists is never asked for its orphaned worktre
   };
   const run = { repos: ["/gone-repo"], resultsDir: "/results", worktreesKept: [{ branch: "swarm/gone", path: "/results/wt-gone", repo: "/gone-repo" }] };
   const { rows } = plan(run, git, fs, { extraBases: [], measureBytes: true, stopAtBlocker: false, deadline: Infinity, taken: null });
-  deepEqual(rows, [{ path: "/results/wt-gone", branch: "swarm/gone", bytes: 512, repo: "/gone-repo", unlanded: Infinity, dirty: Infinity }]);
+  deepEqual(rows, [{ path: "/results/wt-gone", branch: "swarm/gone", bytes: 512, repo: "/gone-repo", owner: "/results", unlanded: Infinity, dirty: Infinity }]);
   equal(calls.length, 0, "must not run git against a repo that doesn't exist");
 });
 
@@ -86,10 +88,10 @@ test("execute: worktree remove --force then branch -D, in that order; a repo-mis
   const rmCalls = [];
   const fs = { existsSync: (p) => p !== "/gone", rmSync: (p, opts) => rmCalls.push({ p, opts }) };
   const rows = [
-    { path: "/r/wt-a", branch: "swarm/a", bytes: 10, repo: "/repo" },
-    { path: "/r/wt-gone", branch: "swarm/gone", bytes: 5, repo: "/gone" },
+    { path: "/r/wt-a", branch: "swarm/a", bytes: 10, repo: "/repo", owner: "/results" },
+    { path: "/r/wt-gone", branch: "swarm/gone", bytes: 5, repo: "/gone", owner: "/results" },
   ];
-  execute(rows, git, fs);
+  execute(rows, git, fs, { resultsDir: "/results" });
   deepEqual(calls, [
     // The tree's lock reason is asked before either removal; this fake answers with none.
     { args: ["worktree", "list", "--porcelain"], cwd: "/repo" },
@@ -108,10 +110,10 @@ test("execute never rm's anything outside the rows it was given — run.log, sum
     rmSync: (p) => rmCalls.push(p),
   };
   const rows = [
-    { path: "/run/wt-a", branch: "swarm/a", bytes: 10, repo: "/repo" },
-    { path: "/run/wt-gone", branch: "swarm/gone", bytes: 5, repo: "/gone" },
+    { path: "/run/wt-a", branch: "swarm/a", bytes: 10, repo: "/repo", owner: "/run" },
+    { path: "/run/wt-gone", branch: "swarm/gone", bytes: 5, repo: "/gone", owner: "/run" },
   ];
-  execute(rows, git, fs);
+  execute(rows, git, fs, { resultsDir: "/run" });
   deepEqual(rmCalls, ["/run/wt-gone"], "rmSync must be called only for the repo-missing row's own worktree path");
   const forbidden = ["/run/run.log", "/run/summary.json", "/run/results", "/run/digest.md", "/run/report.md", "/run/manifest.json"];
   for (const f of forbidden) ok(!rmCalls.includes(f), `execute must never rm ${f}`);
@@ -137,7 +139,7 @@ test("execute: a branchless row with no lock read is removed with one force and 
   const calls = [];
   const git = (args, cwd) => { calls.push({ args, cwd }); return { status: 0, stdout: "", stderr: "" }; };
   const fs = { existsSync: () => true, rmSync: () => {} };
-  execute([{ path: "/r/wt-snapshot-abc", branch: null, bytes: 1, repo: "/repo" }], git, fs);
+  execute([{ path: "/r/wt-snapshot-abc", branch: null, bytes: 1, repo: "/repo", owner: "/r" }], git, fs, { resultsDir: "/r" });
   deepEqual(calls, [
     { args: ["worktree", "list", "--porcelain"], cwd: "/repo" },
     { args: ["worktree", "remove", "--force", "/r/wt-snapshot-abc"], cwd: "/repo" },
@@ -267,7 +269,7 @@ test("row 20: a deadline already passed measures no row and stops the plan", () 
 
 test("row 15: the CLI measures through a custom worktreeBranchPrefix, so a sibling agents/ branch is not a landing place", async () => {
   const f = pruneFixture();
-  const cfg = { worktreeBranchPrefix: "agents/", treeRoot: join(f.dir, "home", "worktrees") };
+  const cfg = { worktreeBranchPrefix: "agents/", treeRoot: join(f.dir, "home", ".worktrees") };
   let wt;
   try {
     wt = await prepareIsolation({ id: "impl", originalCwd: f.repo, cwd: f.repo }, cfg, f.resultsDir,
@@ -353,7 +355,7 @@ test("row 7: execute gives a path-less row branch -D alone, and a gone repo noth
   const git = (args, cwd) => { calls.push({ args, cwd }); return { status: 0, stdout: "", stderr: "" }; };
   const rmCalls = [];
   const fs = { existsSync: () => true, rmSync: (p, opts) => rmCalls.push({ p, opts }) };
-  execute([{ path: null, branch: "swarm/k/leaf", repo: "/repo", bytes: 0, dirty: 0, unlanded: 0 }], git, fs);
+  execute([{ path: null, branch: "swarm/k/leaf", repo: "/repo", bytes: 0, dirty: 0, unlanded: 0, owner: "/results" }], git, fs, { resultsDir: "/results" });
   deepEqual(calls, [{ args: ["branch", "-D", "swarm/k/leaf"], cwd: "/repo" }],
     "no worktree remove for a tree that does not exist");
   equal(rmCalls.length, 0, "execute must never rm anything for a branch-only row");
@@ -361,7 +363,7 @@ test("row 7: execute gives a path-less row branch -D alone, and a gone repo noth
   const goneCalls = [];
   const gone = (args) => { goneCalls.push(args); return { status: 0, stdout: "", stderr: "" }; };
   const goneFs = { existsSync: () => false, rmSync: (p) => rmCalls.push({ p }) };
-  execute([{ path: null, branch: "swarm/k/leaf", repo: "/gone", bytes: 0, dirty: 0, unlanded: 0 }], gone, goneFs);
+  execute([{ path: null, branch: "swarm/k/leaf", repo: "/gone", bytes: 0, dirty: 0, unlanded: 0, owner: "/results" }], gone, goneFs, { resultsDir: "/results" });
   deepEqual(goneCalls, [], "a path-less row whose repo is gone runs nothing");
   equal(rmCalls.length, 0, "and rms nothing — there is no path to remove");
 });
@@ -370,7 +372,7 @@ test("row 7: execute removes a missing tree with -f -f, then its branch", () => 
   const calls = [];
   const git = (args, cwd) => { calls.push({ args, cwd }); return { status: 0, stdout: "", stderr: "" }; };
   const fs = { existsSync: () => true, rmSync: () => {} };
-  execute([{ path: "/results/wt-gone", branch: "swarm/k/leaf", repo: "/repo", missing: true, bytes: 0, dirty: 0, unlanded: 0 }], git, fs);
+  execute([{ path: "/results/wt-gone", branch: "swarm/k/leaf", repo: "/repo", missing: true, bytes: 0, dirty: 0, unlanded: 0, owner: "/results" }], git, fs, { resultsDir: "/results" });
   deepEqual(calls, [
     { args: ["worktree", "remove", "-f", "-f", "/results/wt-gone"], cwd: "/repo" },
     { args: ["branch", "-D", "swarm/k/leaf"], cwd: "/repo" },
@@ -392,7 +394,7 @@ test("row 7: a branch-only row is measured from its ref alone — no git status,
   const { rows } = plan({ repos: ["/repo"], resultsDir: "/results", worktreesKept: [] }, git, fs,
     { extraBases: [], measureBytes: true, stopAtBlocker: false, deadline: Infinity, taken: null });
 
-  deepEqual(rows, [{ path: null, branch, repo: "/repo", bytes: 0, dirty: 0, unlanded: 0 }]);
+  deepEqual(rows, [{ path: null, branch, repo: "/repo", bytes: 0, dirty: 0, unlanded: 0, owner: "/results" }]);
   ok(!calls.some(({ args }) => args[0] === "status"), "there is no tree to ask for a working state");
   ok(!reads.includes(null), `a branch-only row must never be walked for bytes: ${reads.join(", ")}`);
   const scan = calls.find(({ args }) => args[0] === "for-each-ref" && !args.includes("--contains"));
@@ -443,7 +445,7 @@ test("row 21: a branch row is keyed by repo, so the same branch name in another 
 test("row 3: one discovery pass asks a directory's toplevel once", () => {
   const f = pruneFixture();
   try {
-    const cfg = { treeRoot: join(f.dir, "home", "worktrees") };
+    const cfg = { treeRoot: join(f.dir, "home", ".worktrees") };
     // A tree no record names: discovery asks it both whether it is unlinked and what its
     // facts are — two questions, one `rev-parse --show-toplevel`.
     const stray = join(runScratchDir(f.resultsDir, cfg), "stray");

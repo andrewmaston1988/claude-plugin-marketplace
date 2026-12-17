@@ -5,7 +5,7 @@
 // under questioning.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { DEFAULT_TIMEOUT_MS } from "./config.mjs";
+import { DEFAULT_TIMEOUT_MS, swarmHome } from "./config.mjs";
 import { DIGEST_ID } from "./digest.mjs";
 import { defaultToolsFor, mcpTools, worktreeNameFromCwd } from "./manifest-task-policy.mjs";
 import { readResult } from "./results.mjs";
@@ -13,14 +13,18 @@ import { cwdAllowed, defaultGovernanceIo } from "./governance.mjs";
 import { allowedRootsFor, providerConfig } from "./providers.mjs";
 import { defaultProviderRegistry } from "./default-providers.mjs";
 import { runPlan, makeDefaultIo } from "./scheduler.mjs";
-import { claimEngine, lockRefusal } from "./engine-lock.mjs";
+import { claimEngine, lockRefusal, migrationLockLive, migrationRefusal, releaseEngine, startLeaseRefresher } from "./engine-lock.mjs";
+import { bindEngineClaim, unbindEngineClaim } from "./engine-claim-guard.mjs";
+import { legacyRunsRoot, outputRoot } from "./worktree.mjs";
+import { rollbackClaimDirs } from "./empty-chain.mjs";
+import { sleepSync } from "./lock-file.mjs";
 import { defaultManifestIo, projectFor } from "./manifest-leaf-guard.mjs";
 import { leafMcpOff, toolUsesServer } from "./leaf-mcp.mjs";
 import { leafPluginsOff } from "./leaf-plugins.mjs";
 
 const PROVIDERS = defaultProviderRegistry();
 
-export async function askLeaf({ resultsDir, taskId, question, model, provider, cfg, io = makeDefaultIo(), providerRegistry = PROVIDERS, runnerRegistry, _governanceIo = defaultGovernanceIo(cfg), _mcpTools = mcpTools, _projectFor = (dir) => projectFor(dir, cfg, defaultManifestIo(cfg)) }) {
+export async function askLeaf({ resultsDir, taskId, question, model, provider, cfg, io = makeDefaultIo(), providerRegistry = PROVIDERS, runnerRegistry, _governanceIo = defaultGovernanceIo(cfg), _mcpTools = mcpTools, _claimEngine = claimEngine, _projectFor = (dir) => projectFor(dir, cfg, defaultManifestIo(cfg)) }) {
   const prior = readResult(resultsDir, taskId);
   if (!prior) throw new Error(`no result for '${taskId}' under ${resultsDir}`);
   if (!prior.sessionId) {
@@ -56,7 +60,7 @@ export async function askLeaf({ resultsDir, taskId, question, model, provider, c
     const { roots, deniedBy } = allowedRootsFor(cfg, identity.provider);
     let result = cwdAllowed(govCwd, roots || [], _governanceIo);
     if (result.reason === "lookup-failed") {
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+      sleepSync(1000);
       result = cwdAllowed(govCwd, roots || [], _governanceIo);
     }
     if (result.reason === "lookup-failed") {
@@ -126,31 +130,54 @@ export async function askLeaf({ resultsDir, taskId, question, model, provider, c
       ];
   // An ask drives the same resultsDir a run does, so it takes the same claim: two
   // asks, or an ask against a run still in its pre-heartbeat startup, are otherwise
-  // one engine each.
-  const claimed = claimEngine(resultsDir, { heartbeatMs: Math.max(50, (cfg.heartbeatSecs ?? 15) * 1000) });
-  if (!claimed.ok) throw new Error(lockRefusal(resultsDir, claimed.pid, "asking"));
-  // No release here: `runPlan` releases on its own exit path, `finally` included, and it
-  // is the one that knows the run ended. A second release would race a contender that
-  // claimed the dir afterwards and delete that live claim.
-  // An ask is a one-off answer, not a monitored run: no roster/live-view
-  // frames, only the CLI's own answer + tokens line. Suppressing io.snapshot
-  // is what runPlan's paint() checks before rendering anything.
-  await runPlan({ ...manifest, tasks, concurrency: 1 }, cfg, { ...io, snapshot: undefined }, {
-    providerRegistry,
-    runnerRegistry,
-    ask: { taskId, question, model: askModel, provider: identity.provider },
-  });
+  // one engine each. The migration lease is read once before the claim (which would
+  // otherwise create the run dir inside a root being renamed) and again after it, so
+  // whichever of the two locks is taken second sees the first and yields.
+  const heartbeatMs = Math.max(50, (cfg.heartbeatSecs ?? 15) * 1000);
+  const home = swarmHome();
+  if (migrationLockLive(home, { heartbeatMs })) throw new Error(migrationRefusal(home, "no leaf may be resumed"));
+  const claimed = _claimEngine(resultsDir, { heartbeatMs });
+  if (!claimed.ok) throw new Error(lockRefusal(resultsDir, claimed.pid, "asking", { orphanPath: claimed.orphanPath }));
+  const claim = claimed.claim;
+  if (migrationLockLive(home, { heartbeatMs })) {
+    releaseEngine(resultsDir, claim);
+    rollbackClaimDirs(resultsDir, { home, created: claimed.created, roots: [legacyRunsRoot(home), outputRoot(home)] });
+    throw new Error(migrationRefusal(home, "no leaf may be resumed"));
+  }
+  // The claim is bound for the whole engine lifetime and released only after the last
+  // write; the lease refresher keeps its mtime fresh so a finalizing ask is not taken for
+  // a dead one across hosts. `runPlan` neither binds nor releases.
+  let refresher;
+  try {
+    bindEngineClaim(resultsDir, claim);
+    refresher = startLeaseRefresher(claim, { heartbeatMs });
+    // An ask is a one-off answer, not a monitored run: no roster/live-view
+    // frames, only the CLI's own answer + tokens line. Suppressing io.snapshot
+    // is what runPlan's paint() checks before rendering anything.
+    const r = await runPlan({ ...manifest, tasks, concurrency: 1 }, cfg, { ...io, snapshot: undefined }, {
+      providerRegistry,
+      runnerRegistry,
+      claim,
+      ask: { taskId, question, model: askModel, provider: identity.provider },
+    });
 
-  const updated = readResult(resultsDir, taskId);
-  const askEntry = updated.asks[updated.asks.length - 1];
-  return {
-    answer: askEntry.answer,
-    tokens: askEntry.tokens,
-    model: askEntry.model,
-    ...(askEntry.numTurns != null && { numTurns: askEntry.numTurns }),
-    sessionId: updated.sessionId,
-    ok: askEntry.ok,
-    ...(askEntry.provider && { provider: askEntry.provider }),
-    ...(askEntry.runner && { runner: askEntry.runner }),
-  };
+    const updated = readResult(resultsDir, taskId);
+    const askEntry = updated.asks[updated.asks.length - 1];
+    return {
+      answer: askEntry.answer,
+      tokens: askEntry.tokens,
+      model: askEntry.model,
+      ...(askEntry.numTurns != null && { numTurns: askEntry.numTurns }),
+      sessionId: updated.sessionId,
+      ok: askEntry.ok,
+      ...(askEntry.provider && { provider: askEntry.provider }),
+      ...(askEntry.runner && { runner: askEntry.runner }),
+      ...(r.strandedRecords && { strandedRecords: r.strandedRecords }),
+      ...(r.sweepFailed && { sweepFailed: true }),
+    };
+  } finally {
+    refresher?.stop();
+    unbindEngineClaim(resultsDir);
+    releaseEngine(resultsDir, claim);
+  }
 }

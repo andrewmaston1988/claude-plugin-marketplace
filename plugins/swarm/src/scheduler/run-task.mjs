@@ -7,6 +7,7 @@ import { spawn as nodeSpawn, spawnSync as nodeSpawnSync } from "node:child_proce
 import { toSpawnable, buildDispatch } from "../dispatch.mjs";
 import { strictSchema } from "../native-schema.mjs";
 import { resultPath, readResult } from "../results.mjs";
+import { withEngineMutation } from "../engine-claim-guard.mjs";
 import { createRunnerParser, emptyTokens } from "../stream.mjs";
 import { createLogLineFilter } from "../log-line-filter.mjs";
 import { createSnapshotWriter, liveViewLines, out } from "../ui.mjs";
@@ -121,26 +122,28 @@ export function pickNewestRunning(ids, state, startedAt, children) {
 
 // The strict copy codex demands, beside the transcript it belongs to. None when the
 // schema has no strict form: codex then runs unbound and the re-ask is the backstop.
-function writeStrictSchema(resultsDir, id, returns) {
+export function writeStrictSchema(resultsDir, id, returns) {
   const strict = strictSchema(returns);
   if (strict === null) return undefined;
   const path = join(resultsDir, `${id}.schema.json`);
-  writeFileSync(path, JSON.stringify(strict, null, 2));
+  withEngineMutation(resultsDir, () => writeFileSync(path, JSON.stringify(strict, null, 2)));
   return path;
 }
 
-// The write guard's roots, appended at SPAWN rather than at normalize. Roots frozen
-// earlier would name the wrong tree for a forEach clone (renamed after normalize), the
-// wrong provider for a quota fallback (which flips `provider` in place), and would miss
-// the generated digest entirely. One typed list; each runner translates it (Claude:
-// the PreToolUse guard in `--settings`; Codex: SWARM_WRITE_GUARD_ROOTS).
-function withWriteGuardRoots(task, resultsDir, cfg) {
+// The write guard's roots are appended at SPAWN, not normalize; one typed list each runner
+// translates (Claude: the PreToolUse guard in `--settings`; Codex: SWARM_WRITE_GUARD_ROOTS).
+// Roots frozen at normalize name the wrong tree for a forEach clone, the wrong provider for
+// a quota fallback, and miss the generated digest. `repo` is the context `prepareIsolation`
+// used, so the guard and isolation resolve ONE tree; `listMemo` bounds the git probe.
+function withWriteGuardRoots(task, resultsDir, cfg, listMemo) {
   if (!resultsDir || task.isDigest || !hasWriteTools(task.allowedTools)) return task;
   const roots = leafWriteGuardRoots({
     worktreeName: resolveWorktreeName(task),
     resultsDir,
     outputDir: task.outputDir,
     cfg,
+    repo: task.originalCwd || task.cwd,
+    listMemo,
   });
   if (!roots.length) return task;
   const existing = Array.isArray(task.writeRoots) ? task.writeRoots : [];
@@ -162,13 +165,19 @@ export function runTask(task, prompt, cfg, io, leafLog, { onTokens, onActivity, 
       settleTask(value);
     };
     // Codex only accepts a schema in strict form, and the builders stay pure — so the
-    // strict copy is written here, where resultsDir already is.
-    const schemaPath = task.returns && runtime.resultsDir
-      ? writeStrictSchema(runtime.resultsDir, task.id, task.returns)
-      : undefined;
-    let dispatch;
+    // strict copy is written here, where resultsDir already is. A refused write (a busy
+    // mutex or a displaced claim) settles a failed leaf row like any dispatch error; it
+    // must never reject the scheduler's promise.
+    let dispatch, schemaPath;
     try {
-      dispatch = buildDispatch(withWriteGuardRoots(task, runtime.resultsDir, cfg), prompt, cfg, {
+      schemaPath = task.returns && runtime.resultsDir
+        ? writeStrictSchema(runtime.resultsDir, task.id, task.returns)
+        : undefined;
+      // One git-listing memo per scheduler pass: `runtime` is the object the scheduler
+      // hands every leaf of one run (scheduler.mjs), mirroring `runtime.identity`. A
+      // caller may supply its own; otherwise the first leaf creates it.
+      const listMemo = runtime.listMemo ?? (runtime.listMemo = new Map());
+      dispatch = buildDispatch(withWriteGuardRoots(task, runtime.resultsDir, cfg, listMemo), prompt, cfg, {
         providerRegistry: runtime.providerRegistry,
         runnerRegistry: runtime.runnerRegistry,
         cache: runtime.cache,

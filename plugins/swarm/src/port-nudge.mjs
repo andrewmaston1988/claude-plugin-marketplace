@@ -4,14 +4,16 @@
 // extra landing base. Never a second definition of "landed".
 import { basename, join, resolve } from "node:path";
 import { enginePath, runsKeyFor } from "./config.mjs";
+import { unstartedRunSkeleton } from "./engine-lock.mjs";
 import { realRepoToplevel } from "./manifest-leaf-guard.mjs";
 import { inLeafOrAutonomous, projectRunsHoldingWorktrees } from "./prune-nudge.mjs";
 import { blockers, checkoutBase, discoveredLanes, isHeldBack, plan, runForPrune } from "./prune.mjs";
 import { absorbed, defaultBranchName } from "./landed.mjs";
 import { portInProgress } from "./port-complete.mjs";
+import { legacyTouchedPath, sessionDir, withSessionWrite } from "./session-dir.mjs";
 import { appendTaken, readTaken, refreshTaken, takenKey } from "./taken.mjs";
 import { runLiveness } from "./runlog.mjs";
-import { listTreeRecords } from "./worktree.mjs";
+import { listTreeRecords, readRoots } from "./worktree.mjs";
 import { normalizeForCompare } from "./roots.mjs";
 import { readWslRecord } from "./wsl-record.mjs";
 
@@ -54,40 +56,38 @@ export function namedSwarmBranches(command, prefix) {
   return [...out];
 }
 
-export const touchedPath = (home, sessionId) => join(home, `.port-touched-${sessionId}`);
+// One fixed basename inside the session's encoded directory: no artifact name may carry
+// the raw id, or an id containing a separator (or `..`) would split or climb out of the
+// directory the mapping owns.
+export const touchedPath = (home, sessionId) => join(sessionDir(home, sessionId), "port-touched");
 
-// Append-only: parallel Bash calls fire concurrent hooks, and a read-modify-write
-// would drop a name. The reader dedupes.
+// Append-only: parallel Bash calls fire concurrent hooks, and a read-modify-write would
+// drop a name (the reader dedupes). The claim is taken BEFORE the directory is created,
+// because the sweep may have removed it while this write waited: a mkdir outside the lock
+// would prove nothing. The callback is the whole write; there is no `.sessions/` walk —
+// the sweep alone enforces the 14-day TTL, so a qualifying hook pays one claim and write.
 export function recordTouched({ home, sessionId, branches, fs }) {
   if (!branches.length) return;
-  fs.appendFileSync(touchedPath(home, sessionId), `${branches.join("\n")}\n`);
-  reapTouched({ home, fs });
+  withSessionWrite(home, sessionId, () => {
+    const dir = sessionDir(home, sessionId);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const path = touchedPath(home, sessionId);
+    fs.appendFileSync(path, `${branches.join("\n")}\n`);
+    // The log's own stat is the activity read this path pays for; its mtime is the
+    // sweep's newest-mtime input. Never a readdir of the cross-session tree.
+    fs.statSync(path);
+  }, { fs });
 }
 
-const TOUCHED_TTL_MS = 14 * 24 * 60 * 60 * 1000;
-
-// Nothing else ever deletes these logs, so the newest append reaps the rest. Every
-// failure is a lost log, never a lost turn.
-function reapTouched({ home, fs }) {
-  let names;
-  try { names = fs.readdirSync(home); } catch { return; }
-  const cutoff = Date.now() - TOUCHED_TTL_MS;
-  for (const name of names) {
-    if (!name.startsWith(".port-touched-")) continue;
-    const path = join(home, name);
-    try {
-      if (fs.statSync(path).mtimeMs < cutoff) fs.rmSync(path, { force: true });
-    } catch { /* raced with another hook's reap */ }
-  }
-}
-
+// A session alive across the layout cutover still has its pre-upgrade log at the home
+// root: union both forms so a port named before the upgrade keeps its recall. New writes
+// go only to the encoded form, and the sweep keeps the legacy file's 14-day clock.
 export function readTouched({ home, sessionId, fs }) {
-  try {
-    const lines = fs.readFileSync(touchedPath(home, sessionId), "utf8").split(/\r?\n/).filter(Boolean);
-    return [...new Set(lines)];
-  } catch {
-    return [];
+  const names = [];
+  for (const path of [touchedPath(home, sessionId), legacyTouchedPath(home, sessionId)].filter(Boolean)) {
+    try { names.push(...fs.readFileSync(path, "utf8").split(/\r?\n/).filter(Boolean)); } catch { /* absent */ }
   }
+  return [...new Set(names)];
 }
 
 const PORT_MARKER = "port-nudged";
@@ -102,18 +102,22 @@ function alreadyPortNudged(dir, sessionId, fs) {
 }
 
 // Finished runs of this repo that a touched branch says were dispatched elsewhere. The
-// session that launched a run is often gone by the time its leaves are merged.
+// session that launched a run is often gone by the time its leaves are merged. Both
+// results roots are read as one estate: a run written before the cutover still lives
+// under `runs/`, and one dispatched after it under `output/`.
 export function foreignTouchedRuns({ home, toplevel, touched, fs }) {
   if (!toplevel || !touched.length) return [];
-  const root = join(home, "runs", runsKeyFor(toplevel));
-  let names = [];
-  try { names = fs.readdirSync(root); } catch { return []; }
   const out = [];
-  for (const name of names) {
-    const dir = join(root, name);
-    const live = runLiveness(dir);
-    if (live.finishedMs == null && live.stoppedMs == null) continue;
-    if (listTreeRecords(dir).some((rec) => touched.includes(rec.branch))) out.push(dir);
+  for (const root of readRoots(home)) {
+    const projectRoot = join(root, runsKeyFor(toplevel));
+    let names = [];
+    try { names = fs.readdirSync(projectRoot); } catch { continue; }
+    for (const name of names) {
+      const dir = join(projectRoot, name);
+      const live = runLiveness(dir);
+      if (live.finishedMs == null && live.stoppedMs == null) continue;
+      if (listTreeRecords(dir).some((rec) => touched.includes(rec.branch))) out.push(dir);
+    }
   }
   return out;
 }
@@ -128,9 +132,11 @@ function runFinishedAt(dir, fs) {
 
 // This session's finished runs, plus the foreign runs its commands named, newest first.
 // The nudge line and the taken record share this one list, so they never disagree about
-// which runs a command is evidence for.
-export function candidateRuns({ home, toplevel, sessionId, touched = [], cfg, fs }) {
-  const mine = projectRunsHoldingWorktrees({ home, toplevel, sessionId, cfg }).mine.map((r) => r.dir);
+// which runs a command is evidence for. The configured lease and the injected skeleton
+// classifier belong to discovery: a foreign claim ages out against the same interval the
+// engine was configured with, not `stale()`'s 15 s default.
+export function candidateRuns({ home, toplevel, sessionId, touched = [], cfg, fs, heartbeatMs, isSkeleton }) {
+  const mine = projectRunsHoldingWorktrees({ home, toplevel, sessionId, cfg, heartbeatMs, isSkeleton }).mine.map((r) => r.dir);
   return [...new Set([...mine, ...foreignTouchedRuns({ home, toplevel, touched, fs })])]
     .sort((a, b) => runFinishedAt(b, fs) - runFinishedAt(a, fs));
 }
@@ -175,7 +181,7 @@ function recordedWslRows(dir, built, fs, existing) {
 // run is wholly provable, or is a WSL run this session touched whose blockers are only
 // unmeasurable lanes. `dirs`, `taken` and `buildRun` are the caller's seams: the hook
 // reads the log and builds each run once and shares all three with the record pass.
-export function portedRuns({ home, toplevel, sessionId, base, branch, portingTree, touched = [], cfg, git, fs, spawnSync, budgetMs = 20_000, dirs, taken, buildRun }) {
+export function portedRuns({ home, toplevel, sessionId, base, branch, portingTree, touched = [], cfg, git, fs, spawnSync, budgetMs = 20_000, dirs, taken, buildRun, heartbeatMs, isSkeleton }) {
   if (!Array.isArray(dirs)) throw new TypeError("portedRuns requires the candidate run dirs");
   if (!(taken instanceof Map)) throw new TypeError("portedRuns requires a taken map");
   if (typeof buildRun !== "function") throw new TypeError("portedRuns requires a buildRun");
@@ -193,6 +199,7 @@ export function portedRuns({ home, toplevel, sessionId, base, branch, portingTre
     // The nudge uses the requester's HEAD and must still see dirt in local worktrees.
     const planned = plan(built.run, git, fs, {
       cfg, extraBases: [base], measureBytes: false, measureWsl: false, stopAtBlocker: !wslDir, deadline: startedMs + budgetMs, taken,
+      heartbeatMs, isSkeleton,
     });
     // A stopped plan proves nothing; the run is measured again on the next port verb.
     if (planned.stopped) continue;
@@ -251,7 +258,7 @@ const RECORD_MIN_BUDGET_MS = 10_000;
 
 // The proof decays: a lane absorbed by this checkout's HEAD is unprovable once the branch
 // is rewritten, so it is written down while git can still answer.
-function recordPorts({ home, toplevel, tree, into, base, dirs, cfg, git, fs, buildRun, taken, startedMs, budgetMs }) {
+function recordPorts({ home, toplevel, tree, into, base, dirs, cfg, git, fs, buildRun, taken, startedMs, budgetMs, heartbeatMs, isSkeleton }) {
   if (!into || into === defaultBranchName(git, tree)) return;
   if (portInProgress(tree, git)) return;
   const deadline = startedMs + budgetMs - RECORD_MIN_BUDGET_MS;
@@ -264,7 +271,7 @@ function recordPorts({ home, toplevel, tree, into, base, dirs, cfg, git, fs, bui
     const name = basename(dir);
     // The lanes prune's own discovery finds, never the summary alone: a stopped run's own
     // report is not authoritative for what it still holds, and a partial prune empties it.
-    for (const lane of discoveredLanes(built.run, git, fs, { cfg })) {
+    for (const lane of discoveredLanes(built.run, git, fs, { cfg, heartbeatMs, isSkeleton })) {
       if (!lane.branch || !lane.repo) continue;
       const key = takenKey({ run: name, repo: lane.repo, branch: lane.branch });
       if (taken.has(key)) continue;
@@ -296,6 +303,9 @@ export function runPortNudge({ payload, env = {}, config, home, git, spawn, fs, 
   const sessionId = String(payload.session_id);
   const command = String(payload?.tool_input?.command || "");
   const prefix = config?.worktreeBranchPrefix || "swarm/";
+  // The engine's configured lease, not `stale()`'s 15 s default: every discovery and
+  // collision lookup below judges a foreign claim against the interval it was given.
+  const heartbeatMs = Math.max(50, (config?.heartbeatSecs ?? 15) * 1000);
 
   // Recorded before the verb test: a leaf's branch is usually named by a merge or a
   // diff, and the run it belongs to may be another session's.
@@ -316,19 +326,19 @@ export function runPortNudge({ payload, env = {}, config, home, git, spawn, fs, 
 
   const startedMs = Date.now();
   const touched = readTouched({ home, sessionId, fs });
-  const dirs = candidateRuns({ home, toplevel, sessionId, touched, cfg: config, fs });
+  const dirs = candidateRuns({ home, toplevel, sessionId, touched, cfg: config, fs, heartbeatMs, isSkeleton: unstartedRunSkeleton });
   // One read of the taken log, one build per run: the nudge line and the record share both.
   const taken = readTaken({ home, toplevel, fs });
   const built = new Map();
   const buildRun = (dir) => {
-    if (!built.has(dir)) built.set(dir, runForPrune(dir, { fs, spawnSync: spawn }));
+    if (!built.has(dir)) built.set(dir, runForPrune(dir, { fs, spawnSync: spawn, cfg: config }));
     return built.get(dir);
   };
   // Recorded before the measure, and before the silence test: a run already nudged this
   // session still needs its witness refreshed, a partly ported run still holds lanes this
   // HEAD did port, and a measure that spends the budget must not leave recording none of it.
   try {
-    recordPorts({ home, toplevel, tree, into: branch, base, dirs, cfg: config, git, fs, buildRun, taken, startedMs, budgetMs });
+    recordPorts({ home, toplevel, tree, into: branch, base, dirs, cfg: config, git, fs, buildRun, taken, startedMs, budgetMs, heartbeatMs, isSkeleton: unstartedRunSkeleton });
   } catch { /* a lost record costs recall, never the turn */ }
   const runs = portedRuns({
     home,
@@ -346,6 +356,8 @@ export function runPortNudge({ payload, env = {}, config, home, git, spawn, fs, 
     dirs,
     taken,
     buildRun,
+    heartbeatMs,
+    isSkeleton: unstartedRunSkeleton,
   });
   if (!runs.length) return "";
 

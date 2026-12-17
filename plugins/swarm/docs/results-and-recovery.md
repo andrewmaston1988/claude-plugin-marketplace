@@ -6,7 +6,7 @@ hit quota or left worktrees behind.
 ## Results layout
 
 ```
-<resultsDir>/                # RESULTS ONLY — default ~/.swarm/runs/<encoded-repo-toplevel>/<stem>-<n>/,
+<resultsDir>/                # RESULTS ONLY — default ~/.swarm/output/<encoded-repo-toplevel>/<stem>-<n>/,
                              # outside the repo; a run's leaf trees live under `treeRoot` instead
   manifest.json              # the effective plan at dispatch (args substituted) — runs record their own intent
   results/<id>.json          # { id, model, ok, exit, durationMs, tokens?, costUsd?, numTurns?, sessionId?, prompt?, cwd, allowedTools, output?, outputJson?, citations?, worktree? }
@@ -43,14 +43,50 @@ into a branch and later landed on the default branch.
 
 **Trees are scratch space and live outside the run dir.** A writer's tree goes to
 `<treeRoot>/<encoded-repo-toplevel>/<run>/<name>`. `treeRoot` comes from config and
-defaults to `~/.swarm/worktrees`. A run dir therefore holds only results and these records
-(plus `wsl.json` in WSL-mode runs), so deleting the scratch root can never lose history.
-`trees/<name>.json` records where each tree is. Runs from before this change keep their
-trees in the run dir until they are pruned.
+defaults to `~/.swarm/.worktrees`. `output/` is data — the run records below — and
+`.worktrees/` is scratch you can delete at any time; a pre-upgrade run record still under
+`runs/` is read alongside `output/` during cutover. A run dir therefore holds only results
+and these records (plus `wsl.json` in WSL-mode runs), so deleting the scratch root can
+never lose history. `trees/<name>.json` records where each tree is. Runs from before this
+change keep their trees in the run dir until they are pruned.
 
 Leaves are dispatched with `--output-format stream-json`. If a provider emits plain text
 instead, swarm still works: the raw stdout becomes `output`, and the token columns stay
 empty.
+
+## Moving an old home: `migrate-home`
+
+`swarm migrate-home` moves the pre-upgrade stores into the current layout: `runs/` →
+`output/` and `worktrees/` → `.worktrees/`. It is a rename when the destination is absent
+and an entry-by-entry merge when a post-upgrade dispatch already created it. Nothing is
+copied or recursively deleted, each root reports `already migrated` on a re-run, and a run
+after a partial failure finishes the move.
+
+The command holds `.migrate.lock` at the swarm home for the whole move and refreshes it, so
+a mover on another host is not judged dead mid-inventory. While the lease is live, `run`
+and `ask` refuse rather than start inside a root that is being renamed. A crashed mover's
+lease is taken over only after its host is proven gone or its lease has aged out.
+
+It refuses, moving nothing, when:
+
+- **a run dir has a live engine** — `swarm stop <resultsDir>` first. If a reused pid keeps
+  the claim alive, follow [one engine per results dir](#one-engine-per-results-dir) and
+  delete `<resultsDir>/engine.lock` by hand.
+- **a tree is still registered under the old tree root** — `swarm prune <resultsDir>` is
+  the remedy; the refusal prints the exact `git worktree remove` for a registration no run
+  can claim.
+- **both `runs/<project>/<run>` and `output/<project>/<run>` hold a real run** — inspect
+  each with `swarm status`, preserve both histories, pass the intended directory
+  explicitly, and reconcile the duplicate. An unstarted skeleton is treated as the empty
+  side; its `bases.json`, `manifest.json` and startup-only `run.log` are preserved in the
+  surviving run dir.
+
+On a shipped config (`"wsl": null`) the command is local-only and prints `local-only (no
+WSL service configured)`. With a `wsl` block it drives the distro half once: the service
+must be idle (`/health` reports `live: 0`), the service store is re-keyed to the moved
+spellings, and the distro-local `runs/` and `worktrees/` are moved under their own lease.
+`swarm migrate-home --distro --requester-home <winHome>` is the manual form the Windows
+half runs.
 
 ### Which tree a leaf used
 
@@ -309,9 +345,9 @@ written back exactly as it arrived.
 `swarm compact <path> [--dry-run]` applies the same rule, line by line, to transcripts
 already on disk.
 
-- **What it finds.** The path can be a results dir, a run dir or a whole runs root. Files
-  are found by their shape at any depth: `<run>/results/<id>.log`, plain or `.log.gz`, and
-  never `*.ask.log`.
+- **What it finds.** The path can be a results dir, a run dir or a whole output root (the
+  legacy `runs/` root too). Files are found by their shape at any depth:
+  `<run>/results/<id>.log`, plain or `.log.gz`, and never `*.ask.log`.
 - **Safe writes.** Each file is written to a `.tmp` file next to it and then renamed, so an
   interrupted write can never leave half a transcript.
 - **Live runs.** A run the shared liveness rule reports as alive is skipped, and named.

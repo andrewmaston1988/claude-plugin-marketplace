@@ -52,7 +52,8 @@ test("C2: run refuses to start while an ask is live", async () => {
   } finally {
     writeFileSync(releasePath, "");
     await askPromise?.catch(() => {});
-    rmSync(dir, { recursive: true, force: true });
+    // The ask's child has exited, but Windows can still hold its directory handle for seconds.
+    rmSync(dir, { recursive: true, force: true, maxRetries: 40, retryDelay: 250 });
   }
 });
 

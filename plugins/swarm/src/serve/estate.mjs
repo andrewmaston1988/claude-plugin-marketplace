@@ -9,7 +9,7 @@
 // the worker that owns it live in one module, not split across a line count.
 import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { readRun, listRuns } from "../runlog.mjs";
@@ -18,6 +18,14 @@ import { workTokens } from "../stream.mjs";
 import { projectGrouping } from "./grouping.mjs";
 
 const safeStat = (p) => { try { return statSync(p); } catch { return null; } };
+
+// Which results root a listed run came from. The page keys a same-name pair apart
+// by `${rootLabel}/${project}/${name}`, and rows are forwarded to the browser, so
+// the label is the root's NAME — "runs" or "output" — never its absolute path.
+function rootLabelOf(dir) {
+  if (typeof dir !== "string" || !dir) return "output";
+  return basename(dirname(dirname(dir))) === "runs" ? "runs" : "output";
+}
 
 // (run.log mtime, size, summary.json mtime | null, manifest.json mtime | null) —
 // topology() reads the manifest too, so a manifest rewrite (a resumed run's new
@@ -54,7 +62,8 @@ export function buildSnapshot(home, cache, { now = Date.now(), heartbeatMs = 15_
     }
     const cost = runCost(run?.tasks || [], deps);
     return {
-      project: r.project, name: r.name, active: r.active, aborted: r.aborted, stopped: r.stopped, mtimeMs: r.mtimeMs,
+      project: r.project, name: r.name, rootLabel: rootLabelOf(r.dir),
+      active: r.active, aborted: r.aborted, stopped: r.stopped, mtimeMs: r.mtimeMs,
       group, groupLabel: labelOf(group),
       startedMs: run?.startedMs ?? null, finishedMs: run?.finishedMs ?? null,
       byState: run?.totals.byState ?? {}, leaves: run?.tasks.length ?? 0, waves: run?.waves.length ?? 0,

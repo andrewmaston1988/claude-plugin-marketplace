@@ -2,7 +2,8 @@ import { allowedRootsFor } from "./providers.mjs";
 import { isUnderRoot } from "./roots.mjs";
 import { realRepoToplevel, repoLookup } from "./manifest-leaf-guard.mjs";
 import { swarmHome } from "./config.mjs";
-import { treeRootFor } from "./worktree.mjs";
+import { treeRootFor, treeRootsFor } from "./worktree.mjs";
+import { sleepSync } from "./lock-file.mjs";
 // From the leaf, not manifest.mjs: importing it from the loader made governance
 // and the loader mutually dependent, and the loader's split pulled
 // manifest-normalize.mjs into that cycle too.
@@ -21,10 +22,19 @@ function unconfigured(provider, rootLabel) {
 // sits outside every root: judge it by the repo it was cut from, so each provider's roots
 // still bind. That covers the tree wherever it lives — a `treeRoot` outside the swarm home
 // is still swarm's own tree, so the repo test still applies there rather than a bare refusal.
+// Every tree root the resolver reports counts, not only the configured one: the legacy
+// `worktrees/` root and any distro-local legacy root (`SWARM_LEGACY_TREE_ROOTS`) can hold a
+// tree a resumed run is still working in, and the gate must not deny it the moment the
+// default root moves. `treeRoot` stays readable for an io built before the array existed.
+function treeRootsOf(io) {
+  const array = Array.isArray(io.treeRoots) ? io.treeRoots : [];
+  const single = io.treeRoot ? [io.treeRoot] : [];
+  return [...new Set([...array, ...single].filter(Boolean))];
+}
 export function cwdAllowed(cwd, roots, io) {
   const inRoots = (p) => roots.some((root) => isUnderRoot(p, root));
   if (inRoots(cwd)) return { reason: "allowed" };
-  const mine = isUnderRoot(cwd, io.home) || (io.treeRoot && isUnderRoot(cwd, io.treeRoot));
+  const mine = isUnderRoot(cwd, io.home) || treeRootsOf(io).some((root) => isUnderRoot(cwd, root));
   if (!mine) return { reason: "outside-roots" };
   const lookup = io.repoLookup(cwd);
   if (lookup.failed) return { reason: "lookup-failed", error: lookup.failed };
@@ -33,16 +43,19 @@ export function cwdAllowed(cwd, roots, io) {
     : { reason: "outside-roots" };
 }
 
-// `treeRoot` rides with the home: both are places swarm itself put a directory, so the
-// repo-judgement path above has to recognise a tree under either. Omitted, the gate
+// `treeRoots` rides with the home: both are places swarm itself put a directory, so the
+// repo-judgement path above has to recognise a tree under any of them. Omitted, the gate
 // refuses every cwd in a tree the operator moved outside the home — which is the whole
-// point of allowing `treeRoot` to point elsewhere.
+// point of allowing `treeRoot` to point elsewhere — and in the pre-upgrade `worktrees/`
+// root, which the reader union keeps visible until the mover runs. `treeRoot` is the
+// configured root alone, kept for callers that still read the old io shape.
 export const defaultGovernanceIo = (cfg, { env = process.env } = {}) => ({
-  home: swarmHome(env), treeRoot: treeRootFor(cfg, { env }), repoToplevel: realRepoToplevel, repoLookup,
+  home: swarmHome(env), treeRoot: treeRootFor(cfg, { env }), treeRoots: treeRootsFor(cfg, { env }),
+  repoToplevel: realRepoToplevel, repoLookup,
 });
 
 function waitForLookupRetry() {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+  sleepSync(1000);
 }
 
 function lookupError(label, provider, model, cwd, error) {

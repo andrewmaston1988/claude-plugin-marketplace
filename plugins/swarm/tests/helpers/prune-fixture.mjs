@@ -47,14 +47,14 @@ export function pruneFixture() {
   // uncommitted work, so the wrong-repo count has to be visible in every row.
   writeFileSync(join(dir, "parent-dirty-a.txt"), "parent\n");
   writeFileSync(join(dir, "parent-dirty-b.txt"), "parent\n");
-  return { repo, dir, resultsDir, sha, tree: treeDirFor(resultsDir, "impl", { treeRoot: join(dir, "home", "worktrees") }) };
+  return { repo, dir, resultsDir, sha, tree: treeDirFor(resultsDir, "impl", { treeRoot: join(dir, "home", ".worktrees") }) };
 }
 
 // The half-failed prune's leftover: git unregistered the tree, removed its contents and
 // deleted the branch, but the directory itself survived with no `.git` link. The record
 // prepareIsolation wrote is the run's own memory of which repo the tree belonged to.
 export function unlinkedTree(f, { name = "impl", branch = "swarm/impl", contents = [] } = {}) {
-  const tree = treeDirFor(f.resultsDir, name, { treeRoot: join(f.dir, "home", "worktrees") });
+  const tree = treeDirFor(f.resultsDir, name, { treeRoot: join(f.dir, "home", ".worktrees") });
   mkdirSync(join(f.resultsDir, "trees"), { recursive: true });
   writeFileSync(join(f.resultsDir, "trees", `${name}.json`),
     JSON.stringify({ name, path: tree, branch, repo: f.repo, state: "ready" }));
@@ -66,7 +66,7 @@ export function unlinkedTree(f, { name = "impl", branch = "swarm/impl", contents
 // The same leftover while git still has it registered: a real worktree whose `.git` file
 // and contents are gone. `git worktree prune` is the only thing that can drop the entry.
 export function unlinkedRegisteredTree(f, { name = "impl", contents = [] } = {}) {
-  const tree = treeDirFor(f.resultsDir, name, { treeRoot: join(f.dir, "home", "worktrees") });
+  const tree = treeDirFor(f.resultsDir, name, { treeRoot: join(f.dir, "home", ".worktrees") });
   spawnSync("git", ["worktree", "add", "-q", "-b", `swarm/${name}`, tree, f.sha], { cwd: f.repo, windowsHide: true });
   rmSync(join(tree, ".git"), { force: true });
   for (const entry of readdirSync(tree)) rmSync(join(tree, entry), { recursive: true, force: true });

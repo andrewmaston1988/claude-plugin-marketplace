@@ -1,8 +1,9 @@
 // One validation + preview path: `run` prints it, then re-runs it quietly on
 // `--confirm`. Kept out of the verb so preview and confirm cannot drift.
-import { join } from "node:path";
 import { getConfig, swarmHome } from "./config.mjs";
 import { loadManifest, effectivePlanDoc } from "./manifest.mjs";
+import { unstartedRunSkeleton } from "./engine-lock.mjs";
+import { readRoots } from "./worktree.mjs";
 import { modelRoster } from "./roster.mjs";
 import { defaultProviderRegistry } from "./default-providers.mjs";
 import { refuseUnplaceableProviders } from "./provider-host-check.mjs";
@@ -26,7 +27,9 @@ export async function validatePlan(rest, { parseArgsFlag, resolveManifestRef, us
   const fromRegistry = ref.source !== "path";
   const roster = modelRoster({ config: cfg, env: process.env, registry: defaultProviderRegistry() });
   writeRosterErrors(roster.errors, err);
-  const plan = loadManifest(ref.path, cfg, process.cwd(), { args, fromRegistry, headroom: await usageHeadroom(cfg), cache: roster.models, previewResume: true, ...(fromRegistry && { ref: rest[0] }) });
+  // The skeleton classifier is injected from above the loader: engine-lock owns the
+  // liveness rule, and manifest.mjs must not import that stack (it would close a cycle).
+  const plan = loadManifest(ref.path, cfg, process.cwd(), { args, fromRegistry, headroom: await usageHeadroom(cfg), cache: roster.models, previewResume: true, isSkeleton: unstartedRunSkeleton, ...(fromRegistry && { ref: rest[0] }) });
   if (await refuseUnplaceableProviders(plan, cfg, err, args)) return { code: 1, plan, args };
   // The seats are read before the first line: `manifest OK` is the approval, and
   // a refused seat is not approved — so it is never printed above the refusal.
@@ -57,7 +60,7 @@ export async function validatePlan(rest, { parseArgsFlag, resolveManifestRef, us
     // The contract the approval is buying: shape, citations, reading and output check.
     for (const line of contractSummaryLines(plan.tasks)) out(line);
     // The consent line: worst-case leaves × historical per-model medians.
-    out(formatEstimate(estimateRun(plan.tasks, plan.digest, loadCorpus(join(swarmHome(), "runs")))));
+    out(formatEstimate(estimateRun(plan.tasks, plan.digest, loadCorpus(readRoots(swarmHome())))));
     if (plan.host) out(`host: ${plan.host} (manifest)`);
     if (plan.tasks.some((t) => t.provider === "cursor" || t.childPlan?.tasks?.some((c) => c.provider === "cursor"))) out(cursorShellAllowLine());
     for (const line of codexWriteLines(plan.tasks, cfg)) out(line);

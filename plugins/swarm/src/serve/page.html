@@ -267,6 +267,12 @@
   .json .jv { color:var(--ink); white-space:pre-wrap; }
   .json dd > .jo, .json dd > .ja { padding-left:8px; margin-top:4px; }
   .empty { padding:24px 16px; color:var(--faint); font-size:13px; }
+  /* A run name held by both results roots: the two directories and the way out. */
+  .conflict { margin:12px 16px; padding:14px 16px; border:1px solid var(--rule); border-radius:14px; background:var(--surface); font-size:13px; color:var(--ink); }
+  .conflict .chead { font-weight:600; margin-bottom:8px; }
+  .conflict .cdirs { list-style:none; margin:0 0 8px; padding:0; display:flex; flex-direction:column; gap:4px; }
+  .conflict .cdirs code { color:var(--accent); word-break:break-all; }
+  .conflict .cremedy { color:var(--muted); }
   .skeleton .sk { margin:10px 16px 0; height:64px; border-radius:14px; background:var(--surface); animation:pulse 1.6s ease-in-out infinite; }
   .skeleton .sk.hero { margin-top:14px; height:150px; border-radius:16px; }
   .skeleton .sk.label { width:30%; height:11px; margin-top:18px; border-radius:6px; }
@@ -413,7 +419,16 @@
     const timer = setTimeout(() => ac.abort(), FETCH_TIMEOUT_MS);
     try {
       const r = await fetch(q(p), { cache: "no-store", signal: ac.signal });
-      if (!r.ok) throw new Error(`${r.status} ${p}`);
+      if (!r.ok) {
+        // Read the body before throwing: a 409 from the run detail route carries the
+        // two conflicting directories and the remedy, and the row must draw them.
+        let body = null;
+        try { body = await r.json(); } catch {}
+        const err = new Error(`${r.status} ${p}`);
+        err.status = r.status;
+        err.body = body;
+        throw err;
+      }
       return await r.json();
     } catch (e) {
       if (e && e.name === "AbortError") throw new Error(`timed out after ${FETCH_TIMEOUT_MS / 1000}s: ${p}`);
@@ -546,17 +561,29 @@
   let hubRun = null;
   const drawn = (h) => ({ ...h, ...h.render() });
   const runIsLive = (run) => run.finishedMs == null && run.abortedMs == null && run.stoppedMs == null;
+  // The detail route answers 409 when one run name is non-empty under both results
+  // roots; it is never a pick. Draw both directories and the way out where the run
+  // would sit, and leave the row open (hubRun/hubLeaf stay set) so the next refresh
+  // can retry once the duplicate is reconciled.
+  const conflictPanel = (body) => {
+    const dirs = (Array.isArray(body.conflict) ? body.conflict : [])
+      .map((d) => `<li><code>${esc(String(d))}</code></li>`).join("");
+    return `<div class="conflict"><div class="chead">same run name under both results roots</div><ul class="cdirs">${dirs}</ul><div class="cremedy">${esc(body.remedy || "")}</div></div>`;
+  };
   async function expandedRun() {
     const key = ui.hubRun, leafId = ui.hubLeaf;
     const held = hubRun && hubRun.key === key && hubRun.leaf === leafId ? hubRun : null;
     if (held && !held.live) return drawn(held);
     hubRun = null;
     if (!key) return null;
-    // The row's own key is `project/name`; either part may itself contain a slash, so the
-    // split is on the FIRST one — the same rule the row built it with.
-    const i = key.indexOf("/");
+    // The row's identity is root-labelled; the detail route takes the project/name tail,
+    // split on the FIRST slash because a run name may itself contain one.
+    const cut = key.indexOf("/");
+    const path = cut < 0 ? key : ROOT_LABELS.has(key.slice(0, cut)) ? key.slice(cut + 1) : key;
+    const i = path.indexOf("/");
+    if (i < 0) return null;
     try {
-      const base = `/api/runs/${enc(key.slice(0, i))}/${enc(key.slice(i + 1))}`;
+      const base = `/api/runs/${enc(path.slice(0, i))}/${enc(path.slice(i + 1))}`;
       // A leaf opened from the run takes the run's place under the row — the leaf
       // screen's own markup, so the hub never navigates away from its sidebar.
       if (leafId) {
@@ -572,6 +599,12 @@
       return drawn(hubRun);
     } catch (e) {
       if (held) { hubRun = held; return drawn(held); }
+      // The two-root conflict is not a read failure: it is the run screen's answer,
+      // and the row stays open with the directories and the next steps on show.
+      if (e && e.status === 409 && e.body && Array.isArray(e.body.conflict)) {
+        hubRun = { key, leaf: leafId, live: true, render: () => ({ html: conflictPanel(e.body) }) };
+        return drawn(hubRun);
+      }
       // A run that cannot be read closes the row rather than leaving an empty shelf.
       console.error("overview: opened run not read", e);
       ui.hubRun = null;
@@ -580,7 +613,7 @@
     }
   }
   // Runs and the hub say the same thing when there is nothing to show.
-  const NO_RUNS = `<div class="empty">no runs under ~/.swarm/runs yet — dispatch a swarm and it appears here.</div>`;
+  const NO_RUNS = `<div class="empty">no runs under output/ yet — dispatch a swarm and it appears here.</div>`;
   // Overview is a desktop-only hub: the run feed the Runs screen reads, plus the two
   // cached payloads its tabs already fetch (D5) — no new endpoint and no new figure.
   async function buildOverview() {
@@ -599,7 +632,7 @@
     await perfJs;
     const expanded = await expandedRun();
     const h = {
-      esc, enc, seg: segSwitcher, runRow,
+      esc, enc, seg: segSwitcher, runRow, rowKey,
       labels: runLabels(data.runs), expanded, flyout: ui.flyout, noRuns: NO_RUNS,
     };
     return {
@@ -683,6 +716,11 @@
   // Each table's columns, named once here and used for its own header row. The cells come out
   // of the row renderers below: the same fields, in the same order, the phone joins or stacks.
   const RUN_COLS = ["project", "when", "state", "tokens"]; const TASK_COLS = ["leaf", "model", "state", "time", "tokens", "latest tool"];
+  // A row's identity carries the results root it was read from, so a same-name pair under
+  // runs/ and output/ is two rows, two toggles, and one open panel each. Only the two
+  // labels estate.mjs emits can prefix it; the fetch path is the project/name tail.
+  const rowKey = (r) => (r.rootLabel ? `${r.rootLabel}/${r.project}/${r.name}` : `${r.project}/${r.name}`);
+  const ROOT_LABELS = new Set(["runs", "output"]);
   // `hub`: the row opens its run beneath itself instead of navigating — the same row, one
   // different attribute, so the hub cannot drift into a second row renderer.
   function runRow(r, done, labels = groupLabels, columns = false, hub = false) {
@@ -691,7 +729,9 @@
     // Navigation is a data-href picked up by one delegated listener — never an inline
     // onclick, whose quoted string a run or leaf name could break out of.
     const href = `#/run/${enc(r.project)}/${enc(r.name)}`;
-    const key = esc(`${r.project}/${r.name}`);
+    // The morph key is root-labelled, which is also the hub's open-row identity: the
+    // navigation key for the detail route is its project/name tail.
+    const key = esc(rowKey(r));
     const elapsed = runElapsed(r);
     const st = runState(r);
     if (done) {
@@ -1544,6 +1584,12 @@
       built = true;
     } catch (e) {
       if (!guardOk(seq, routeSeq)) return;
+      // A deep link to a name held by both roots gets the same actionable panel as
+      // the hub row, never a bare status line.
+      if (e && e.status === 409 && e.body && Array.isArray(e.body.conflict)) {
+        pendingView = null;
+        return commitView({ view: v, html: conflictPanel(e.body) });
+      }
       if (!moved && built) { pendingView = null; return; }
       // No header in the description: an error panel overlays the current screen,
       // and the header already describes it.

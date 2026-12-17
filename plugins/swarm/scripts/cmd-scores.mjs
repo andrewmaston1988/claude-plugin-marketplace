@@ -7,14 +7,17 @@ import { out, err } from "../src/ui.mjs";
 // (`opus`, `sonnet`, `haiku`) by reading the concrete model each leaf's OWN
 // transcript reports. Those rows predate the rule that stopped them being
 // written; until they are rewritten, overall()/frontier() rank the alias as a
-// rival model. A row whose transcript names no model is dropped, never guessed.
-// --dry-run prints the mapping and touches nothing at all.
+// rival model. A row whose transcript names no model cannot be repaired, but it
+// is never silently deleted: any row that would be dropped makes the command
+// refuse to write at all, leaving the store byte-identical, unless the operator
+// passes --allow-drops. --dry-run prints the mapping and touches nothing at all.
 export async function cmdScoresRealmodel(rest) {
   const dryRun = rest.includes("--dry-run");
+  const allowDrops = rest.includes("--allow-drops");
   const { readFileSync, writeFileSync, copyFileSync, existsSync } = await import("node:fs");
   const { scoresPath } = await import("../src/scores.mjs");
   const { backfillRealmodel } = await import("../src/scores-backfill.mjs");
-  const { transcriptPath } = await import("../src/results.mjs");
+  const { transcriptPath, resolveStoredRunDir } = await import("../src/results.mjs");
 
   const path = scoresPath();
   if (!existsSync(path)) {
@@ -26,14 +29,33 @@ export async function cmdScoresRealmodel(rest) {
     // Unreadable is null, not "": a row that cannot be read must never look like
     // a row that was read and named nothing.
     readTranscript: (resultsDir, leaf) => {
-      try { return readFileSync(transcriptPath(resultsDir, leaf), "utf8"); } catch { return null; }
+      // The row names the run dir it was graded under; that spelling may be the
+      // pre-move `runs/` one while the run now lives under `output/`, or the
+      // reverse. Resolve the spelling that exists on this host — and never a
+      // repository-local twin, which is a different run with the same tail.
+      const dir = resolveStoredRunDir(resultsDir);
+      if (!dir) return null;
+      try { return readFileSync(transcriptPath(dir, leaf), "utf8"); } catch { return null; }
     },
   });
 
   for (const { alias, model, n } of plan.mapping) out(`${alias} -> ${model} (${n})`);
   for (const d of plan.dropped) out(`dropped: ${d.alias} ${d.leaf} @ ${d.resultsDir} — ${d.reason}`);
   out(`${plan.changed} row(s) resolved, ${plan.dropped.length} dropped${dryRun ? " — dry run, nothing written" : ""}`);
+
+  // A preview reports every proposed drop and stops: nothing is written, and the
+  // drop opt-in below belongs to the write path.
   if (dryRun) return 0;
+
+  // A row that would be dropped is history the backfill cannot preserve, so it
+  // refuses the whole write — exit non-zero, store untouched, no backup. The
+  // report above already names each row and its reason; only an explicit
+  // --allow-drops writes the reduced store.
+  if (plan.dropped.length && !allowDrops) {
+    err(`swarm: refusing to write — ${plan.dropped.length} row(s) would be dropped; the store is unchanged.`);
+    err("re-run with --allow-drops to write the reduced store (a backup is taken first).");
+    return 1;
+  }
 
   // Nothing resolved and nothing to drop is a no-op: re-running must not mint a
   // backup of an unchanged store.

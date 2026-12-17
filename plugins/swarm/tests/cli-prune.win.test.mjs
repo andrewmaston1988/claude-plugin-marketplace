@@ -12,7 +12,7 @@ import { gitOut } from "./helpers/cli-fixture.mjs";
 import { prepareIsolation, WORKTREE_ADD_TIMEOUT_MS } from "../src/worktree.mjs";
 import { pruneFixture, writeKilledRun, dropSnapPrune } from "./helpers/prune-fixture.mjs";
 
-const cliCfg = (dir) => ({ worktreeBranchPrefix: "swarm/", treeRoot: join(dir, "home", "worktrees") });
+const cliCfg = (dir) => ({ worktreeBranchPrefix: "swarm/", treeRoot: join(dir, "home", ".worktrees") });
 const skip = process.platform === "win32" ? false : "Windows-only: path case and separator spelling";
 
 test("A7: a recorded path with backslashes and a different case is still a worktree root", { skip }, async () => {

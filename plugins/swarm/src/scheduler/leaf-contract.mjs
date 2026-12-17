@@ -1,9 +1,8 @@
 // The leaf contract: parse a leaf's output, validate it, verify its citations and
 // coverage, and re-ask a leaf that missed. runTask is injected so this holds no cycle.
-import { readFileSync, createWriteStream, existsSync, writeFileSync } from "node:fs";
+import { readFileSync, createWriteStream, existsSync } from "node:fs";
 import { join } from "node:path";
-import { transcriptPath, appendRunLog } from "../results.mjs";
-import { validateValue } from "../schema.mjs";
+import { transcriptPath, appendRunLog } from "../results.mjs";import { validateValue } from "../schema.mjs";
 import { dropNullOptionals, strictSchema } from "../native-schema.mjs";
 import { toSpawnable, windowsCommandLineLength } from "../dispatch.mjs";
 import { WIN_CMDLINE_MAX } from "../manifest-dispatch-budget.mjs";
@@ -13,7 +12,7 @@ import { addTokens, emptyTokens } from "../stream.mjs";
 import { substituteTemplates } from "./run-task.mjs";
 import { runCheck, CHECK_PASS, CHECK_BROKEN, CHECK_CANCELLED, CHECK_DEADLINE_MS } from "./check-run.mjs";
 import {
-  parseJsonDetailed, reaskFilePath, reaskFileInTree, writeReaskFile, readReaskFile, removeReaskFile,
+  parseJsonDetailed, reaskFilePath, reaskFileInTree, writeReaskFile, readReaskFile, removeReaskFile, writeSchemaFile,
   fileReaskText, readReaskText, FILE_REASK_CLOSING, submissionReceivedText, submissionEditText,
 } from "./reask-file.mjs";
 
@@ -72,7 +71,7 @@ const nativeSchemaBound = (args) => args.includes("--json-schema") || args.inclu
 
 // `file` is the re-ask file for a runner with no native schema flag: its output is saved
 // there for an in-place fix, and `file.state.used` tells the caller to re-read it.
-function schemaReaskIo(io, { prompt, schemaErrors, closing, returns, schemaPath, file }) {
+function schemaReaskIo(io, { prompt, schemaErrors, closing, returns, schemaPath, file, resultsDir }) {
   return {
     ...io,
     // Inspect the actual invocation so runner flags, resume ids and settings all count.
@@ -84,7 +83,7 @@ function schemaReaskIo(io, { prompt, schemaErrors, closing, returns, schemaPath,
       // Every leaf is told where its answer is saved; only one that can write its own
       // tree and has no native schema flag is told to fix the file in place.
       if (file) {
-        writeReaskFile(file.path, file.raw);
+        writeReaskFile(file.path, file.raw, { resultsDir });
         const edit = !bound && file.inTree;
         if (edit) file.state.used = true;
         rest = "\n" + (edit ? fileReaskText(file.path) : readReaskText(file.path))
@@ -116,7 +115,7 @@ function schemaReaskIo(io, { prompt, schemaErrors, closing, returns, schemaPath,
         }
         // Schemas that cannot be bound by Codex have no strict file.
         if (!existsSync(schemaPath) || !strictSchema(returns)) {
-          writeFileSync(schemaPath, JSON.stringify(returns));
+          writeSchemaFile(resultsDir, schemaPath, returns);
         }
       }
       args[promptIndex] = correction;
@@ -128,13 +127,13 @@ function schemaReaskIo(io, { prompt, schemaErrors, closing, returns, schemaPath,
 // A re-ask after a valid submission (check, coverage, citations). The submission is saved
 // for every leaf; one that can write its own tree and has no native schema flag is told to
 // fix the file, and `file.state.used` tells the caller to judge the file, not the reply.
-function receivedReaskIo(io, { prompt, note, editNote, closing, file }) {
+function receivedReaskIo(io, { prompt, note, editNote, closing, file, resultsDir }) {
   return {
     ...io,
     spawn(cmd, args, opts) {
       const promptIndex = args.indexOf(prompt);
       if (promptIndex < 0) throw new Error("re-ask prompt is missing from runner argv");
-      writeReaskFile(file.path, file.raw);
+      writeReaskFile(file.path, file.raw, { resultsDir });
       if (!nativeSchemaBound(args) && file.inTree) {
         file.state.used = true;
         args[promptIndex] = prompt.replace(note, editNote).replace(closing, FILE_REASK_CLOSING);
@@ -324,7 +323,7 @@ async function contractLoop(task, r, taskCwd, resultsDir, cfg, io, hooks, runtim
       file: { path: reaskPath, inTree: reaskFileInTree(task, taskCwd), raw: lastValid, state: { used: false } },
     };
   };
-  const receivedIo = (got, prompt) => (got ? receivedReaskIo(io, { prompt, closing, ...got }) : io);
+  const receivedIo = (got, prompt) => (got ? receivedReaskIo(io, { prompt, closing, ...got, resultsDir }) : io);
   // A file re-ask is answered by the file, but only once the leaf has changed it: an
   // untouched seed is the very answer being corrected, and must not beat a valid reply.
   const answerOf = (reply, file) => {
@@ -428,7 +427,7 @@ async function contractLoop(task, r, taskCwd, resultsDir, cfg, io, hooks, runtim
       : got?.file;
     const retryIo = schemaErrors ? schemaReaskIo(io, {
       prompt: retryPrompt, schemaErrors, closing, returns: task.returns,
-      schemaPath: join(resultsDir, `${task.id}.schema.json`), file,
+      schemaPath: join(resultsDir, `${task.id}.schema.json`), file, resultsDir,
     }) : receivedIo(got, retryPrompt);
     const { next, combined } = await reaskLeaf(task, cur, retryPrompt, {
       taskCwd, resultsDir, cfg, io: retryIo, hooks, runtime, runTask,

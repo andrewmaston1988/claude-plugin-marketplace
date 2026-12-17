@@ -14,6 +14,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { markerPath, groupingMarkerPath, shapeMarkerPath, isCodexPayload } from "./dispatch-gate.mjs";
+import { swarmHome } from "../src/config.mjs";
+import { withSessionWrite } from "../src/session-dir.mjs";
 
 // A plugin skill may arrive namespaced ("swarm:swarm") or bare ("swarm"), so accept
 // both rather than betting on one and silently never arming the gate. Codex has no
@@ -63,10 +65,15 @@ async function main() {
   try { payload = JSON.parse(stdin); } catch { return; }
 
   const targets = ackTargets(payload);
+  const sessionId = String(payload.session_id || "");
+  // The same per-session lock the SessionStart sweep takes: an arming marker is never
+  // written into a directory the sweep has judged expired and is removing.
   for (const marker of targets) {
     try {
-      fs.mkdirSync(path.dirname(marker), { recursive: true });
-      fs.writeFileSync(marker, String(Date.now()), "utf8");
+      withSessionWrite(swarmHome(), sessionId, () => {
+        fs.mkdirSync(path.dirname(marker), { recursive: true });
+        fs.writeFileSync(marker, String(Date.now()), "utf8");
+      });
     } catch { /* a marker we cannot write is a dispatch that gets blocked — never a crash */ }
   }
 }

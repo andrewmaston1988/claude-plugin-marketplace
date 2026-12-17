@@ -5,15 +5,19 @@
 // block as every other bad invocation.
 import { resolve } from "node:path";
 import { getConfig, swarmHome } from "../src/config.mjs";
+import { claimEngine, lockRefusal, migrationLockLive, migrationRefusal, releaseEngine, startLeaseRefresher, unstartedRunSkeleton, verifyEngineClaim } from "../src/engine-lock.mjs";
+import { bindEngineClaim, unbindEngineClaim } from "../src/engine-claim-guard.mjs";
+import { rollbackClaimDirs } from "../src/empty-chain.mjs";
 import { readTaken } from "../src/taken.mjs";
 import { writeSummary } from "../src/results.mjs";
 import { plan as planPrune, execute as executePrune, formatPrune, workCounts, blockers as pruneBlockers, isHeldBack, makeGit, runForPrune, checkoutBase, pruneRefusal } from "../src/prune.mjs";
 import { wslDeps } from "../src/prune-wsl.mjs";
+import { branchState } from "../src/prune-execute.mjs";
 import { reclaimTree } from "../src/reclaim.mjs";
 import { lockPath, classifyLock, gitRunning } from "../src/stale-lock.mjs";
 import { out, err } from "../src/ui.mjs";
 
-export async function cmdPrune(rest, { usage, _reclaimTree = reclaimTree, _platform = process.platform, _spawnSync } = {}) {
+export async function cmdPrune(rest, { usage, _reclaimTree = reclaimTree, _platform = process.platform, _spawnSync, _startLeaseRefresher = startLeaseRefresher, _claimEngine = claimEngine } = {}) {
   // The dir is the first non-flag arg, so `prune --dry-run <dir>` and
   // `prune <dir> --dry-run` mean the same thing.
   const target = rest.find((a) => !a.startsWith("--"));
@@ -22,12 +26,18 @@ export async function cmdPrune(rest, { usage, _reclaimTree = reclaimTree, _platf
   const dryRun = rest.includes("--dry-run");
   const fs = await import("node:fs");
   const cfg = getConfig();
+  // One lease for every liveness question this prune asks: discovery classifies a
+  // same-name sibling as a dead skeleton (or a live claim) against the CONFIGURED
+  // heartbeat, not stale()'s 15 s default, so a slow run is never merged as empty.
+  const heartbeatMs = Math.max(50, (cfg.heartbeatSecs ?? 15) * 1000);
   const refusal = pruneRefusal(dir, cfg);
   if (refusal) { err(refusal); return 1; }
 
   const { spawnSync } = _spawnSync ? { spawnSync: _spawnSync } : await import("node:child_process");
   // A killed run wrote no summary.json; prune must tolerate that and never invent one.
-  const built = runForPrune(dir, { fs, spawnSync });
+  // `cfg` reaches the tree scan: a custom `treeRoot` is where this run's trees are, so
+  // without it the both-root `reposOfTrees` scan cannot name a recordless tree's repo.
+  const built = runForPrune(dir, { fs, spawnSync, cfg });
   if (built.error) { err(`swarm: ${built.error}`); return 1; }
   const { run, summary, hadSummary } = built;
   const kept = Array.isArray(summary?.worktreesKept) ? summary.worktreesKept : [];
@@ -54,6 +64,7 @@ export async function cmdPrune(rest, { usage, _reclaimTree = reclaimTree, _platf
   // The report describes every row, so it never stops at a blocker or a clock.
   const { rows } = planPrune(run, deps.git, deps.fs, {
     cfg, extraBases, measureBytes: true, measureWsl: false, stopAtBlocker: false, deadline: Infinity, taken,
+    heartbeatMs, isSkeleton: unstartedRunSkeleton,
   });
   if (!rows.length) {
     out(`swarm: ${dir} has no kept worktrees or branches — nothing to prune.`);
@@ -69,15 +80,16 @@ export async function cmdPrune(rest, { usage, _reclaimTree = reclaimTree, _platf
   const blocked = pruneBlockers(prunable);
   const go = discard ? prunable : prunable.filter((row) => !blocked.includes(row));
   const stay = [...(discard ? [] : blocked), ...heldBack];
-  // The rows prune is keeping because they hold work: their trees are exactly where build
-  // dirs pile up. A held-back leftover is not a worktree git can speak for, and a branch-only
-  // row has no tree. `--discard-unlanded` puts those rows in `go`, so nothing left here is
-  // also being removed whole.
+  // Held-back and branch-only rows land here; `--discard-unlanded` puts those in `go`.
+  // Reclaim is destructive too, so it takes the same positive ownership gate as removal:
+  // only a row this run owns (`row.owner === resultsDir`) may have its ignored dirs
+  // stripped. A shared tail (`owner: null`) or a lost field is refused, so a non-owner
+  // prune never strips a sibling run's target/ or node_modules/.
   // Existence is asked through `deps`, not the host: a kept WSL tree lives only in the
   // distro, and a host probe reads that populated path as absent.
   const reclaimNames = Array.isArray(cfg.reclaimDirs) ? cfg.reclaimDirs : [];
   const reclaimable = reclaimNames.length
-    ? stay.filter((row) => row.path && !heldBack.includes(row) && deps.fs.existsSync(row.path))
+    ? stay.filter((row) => row.owner === dir && row.path && !heldBack.includes(row) && deps.fs.existsSync(row.path))
     : [];
 
   if (dryRun) {
@@ -108,72 +120,109 @@ export async function cmdPrune(rest, { usage, _reclaimTree = reclaimTree, _platf
     return 0;
   }
 
-  const { failed } = executePrune(go, deps.git, deps.fs, { resultsDir: dir, cfg });
-  const failure = new Map(failed.map(({ row, reason }) => [row, reason]));
-  const removed = [];
-  const refused = [];
-  for (const row of go) {
-    if (!failure.has(row) && gone(row, deps.git, deps.fs)) removed.push(row);
-    else refused.push({ row, reason: failure.get(row) ?? null });
+  // Every write below runs under one maintenance authority — the run's engine claim,
+  // taken only on the live path after discovery. The liveness read and this claim are not
+  // one step, so an engine that appeared refuses it; the mover claims its lease before
+  // scanning engine claims, so refuse while it is live: before the claim and again after.
+  const refuseMigrating = () => err(`swarm: ${migrationRefusal(swarmHome(), "no run dir may be pruned")}`);
+  if (migrationLockLive(swarmHome(), { heartbeatMs })) {
+    refuseMigrating();
+    return 1;
   }
-  // survivors: whatever wasn't just removed and wasn't already gone before we started
-  if (hadSummary) writeSummary(dir, { ...summary, worktreesKept: kept.filter((wt) => deps.fs.existsSync(wt.path)) });
-  // The rows that stay keep their branch and their work; their build dirs are not that work.
-  // Discovery and removal both run through `deps`, so they act where the tree actually is.
-  for (const row of reclaimable) {
-    try {
-      const done = _reclaimTree(row.path, reclaimNames, { _git: deps.git, _fs: deps.fs });
-      if (done.removed.length) out(`reclaimed ${sizeText(done.bytes)} from ${rowLabel(row)}`);
-    } catch (e) {
-      // A reclaim failure never makes a row prunable or changes the exit code.
-      err(`could not reclaim ${rowLabel(row)}: ${reasonText(e)}`);
+  const claimed = _claimEngine(dir, { heartbeatMs });
+  if (!claimed.ok) {
+    err(`swarm: ${lockRefusal(dir, claimed.pid, "pruning", { orphanPath: claimed.orphanPath })}`);
+    return 1;
+  }
+  // The mover may have taken its lease between the read above and this claim: give the
+  // claim back rather than write in a directory the mover is about to rename. If it
+  // already renamed the dir away, claimEngine's mkdir recreated it — remove that empty chain.
+  if (migrationLockLive(swarmHome(), { heartbeatMs })) {
+    releaseEngine(dir, claimed.claim);
+    rollbackClaimDirs(dir, { home: swarmHome(), created: claimed.created });
+    refuseMigrating();
+    return 1;
+  }
+  // Bound for the whole write window, so the claim-guarded writers pass their in-mutex
+  // re-verification; unbind before release, so no later write checks a claim that is going
+  // away. `releaseEngine` is ownership-checked: a takeover's lock is not ours to unlink.
+  bindEngineClaim(dir, claimed.claim, verifyEngineClaim);
+  let refresher;
+  try {
+    // The window runs git worktree removes and recursive reclaims: a foreign host would judge
+    // the claim dead after three heartbeats without this refresher and take it over mid-write.
+    refresher = _startLeaseRefresher(claimed.claim, { heartbeatMs });
+    const { failed } = executePrune(go, deps.git, deps.fs, { resultsDir: dir, cfg, home: swarmHome(), heartbeatMs, isSkeleton: unstartedRunSkeleton });
+    const failure = new Map(failed.map(({ row, reason }) => [row, reason]));
+    const removed = [];
+    const refused = [];
+    for (const row of go) {
+      if (!failure.has(row) && gone(row, deps.git, deps.fs)) removed.push(row);
+      else refused.push({ row, reason: failure.get(row) ?? null });
     }
-  }
-  // The report follows execute: a removal git refused is kept, never printed as freed.
-  if (removed.length) out(formatPrune(removed));
-  for (const row of stay) err(`  ${rowLabel(row)}: ${keptDetail(row)}`);
-  // One probe per prune: every refused row asks the same question, and a second spawnSync
-  // cannot change the answer inside one run.
-  let probed;
-  const anyGitRunning = () => {
-    if (probed === undefined) probed = gitRunning(spawnSync, process.platform);
-    return probed;
-  };
-  const lockOf = [];
-  for (const { row, reason } of refused) {
-    err(`  ${rowLabel(row)}: ${workCounts(row).join(", ") || firstLine(reason) || "still present"}`);
-    // git's refusal can carry a second line naming the remedy; stderr is where the
-    // operator reads it, so every line is printed, not just the first.
-    for (const extra of restLines(reason)) err(`    ${extra}`);
-    const path = lockPath(reason);
-    const info = path ? classifyLock(path, { fs, gitRunning: anyGitRunning }) : null;
-    lockOf.push(info);
-    if (info) err(`  ${lockLine(info)}`);
-  }
-  // Two unrelated causes, two remedies: `stay` rows hold work the operator must land or
-  // take, and `--discard-unlanded` is the word that overrides that. A `refused` row is one
-  // git itself would not remove (a locked worktree, say) — retrying with the flag re-runs
-  // the same removal, so it is never offered there.
-  const discardable = stay.filter((row) => !heldBack.includes(row));
-  if (discardable.length) {
-    err(`swarm: kept ${rowCount(discardable.length)} that still ${discardable.length === 1 ? "holds" : "hold"} work — land or take it and prune again, or pass --discard-unlanded to destroy it`);
-  }
-  // Nothing a flag can do about these: prune will not delete bytes it cannot account for.
-  if (heldBack.length) {
-    err(`swarm: ${rowCount(heldBack.length)} kept with a leftover directory prune will not clear — inspect and remove by hand: ${heldBack.map((row) => row.path).join(", ")}`);
-  }
-  if (refused.length) {
-    // Every refused row blocked by the same diagnosable cause is one instruction, not a
-    // riddle: name the lock instead of the generic "clear what git names above".
-    const allStale = lockOf.every((info) => info?.state === "stale");
-    if (allStale) {
-      const locks = [...new Set(lockOf.map((info) => info.path))].join(", ");
-      err(`swarm: kept ${rowCount(refused.length)} that git refused to remove — the stale lock ${locks} is blocking ${refused.length === 1 ? "it" : "them"}; confirm every writer has stopped, then remove the lock and prune again`);
-    } else {
-      err(`swarm: kept ${rowCount(refused.length)} that git refused to remove — clear what git names above and prune again`);
+    // survivors: whatever wasn't just removed and wasn't already gone before we started
+    if (hadSummary) writeSummary(dir, { ...summary, worktreesKept: kept.filter((wt) => deps.fs.existsSync(wt.path)) });
+    // The rows that stay keep their branch and their work; their build dirs are not that work.
+    // Discovery and removal both run through `deps`, so they act where the tree actually is.
+    for (const row of reclaimable) {
+      try {
+        const done = _reclaimTree(row.path, reclaimNames, { _git: deps.git, _fs: deps.fs });
+        if (done.removed.length) out(`reclaimed ${sizeText(done.bytes)} from ${rowLabel(row)}`);
+      } catch (e) {
+        // A reclaim failure never makes a row prunable or changes the exit code.
+        err(`could not reclaim ${rowLabel(row)}: ${reasonText(e)}`);
+      }
     }
+    // The report follows execute: a removal git refused is kept, never printed as freed.
+    if (removed.length) out(formatPrune(removed));
+    for (const row of stay) err(`  ${rowLabel(row)}: ${keptDetail(row)}`);
+    // One probe per prune: every refused row asks the same question, and a second spawnSync
+    // cannot change the answer inside one run.
+    let probed;
+    const anyGitRunning = () => {
+      if (probed === undefined) probed = gitRunning(spawnSync, process.platform);
+      return probed;
+    };
+    const lockOf = [];
+    for (const { row, reason } of refused) {
+      err(`  ${rowLabel(row)}: ${workCounts(row).join(", ") || firstLine(reason) || "still present"}`);
+      // git's refusal can carry a second line naming the remedy; stderr is where the
+      // operator reads it, so every line is printed, not just the first.
+      for (const extra of restLines(reason)) err(`    ${extra}`);
+      const path = lockPath(reason);
+      const info = path ? classifyLock(path, { fs, gitRunning: anyGitRunning }) : null;
+      lockOf.push(info);
+      if (info) err(`  ${lockLine(info)}`);
+    }
+    // Two unrelated causes, two remedies: `stay` rows hold work the operator must land or
+    // take, and `--discard-unlanded` is the word that overrides that. A `refused` row is one
+    // git itself would not remove (a locked worktree, say) — retrying with the flag re-runs
+    // the same removal, so it is never offered there.
+    const discardable = stay.filter((row) => !heldBack.includes(row));
+    if (discardable.length) {
+      err(`swarm: kept ${rowCount(discardable.length)} that still ${discardable.length === 1 ? "holds" : "hold"} work — land or take it and prune again, or pass --discard-unlanded to destroy it`);
+    }
+    // Nothing a flag can do about these: prune will not delete bytes it cannot account for.
+    if (heldBack.length) {
+      err(`swarm: ${rowCount(heldBack.length)} kept with a leftover directory prune will not clear — inspect and remove by hand: ${heldBack.map((row) => row.path).join(", ")}`);
+    }
+    if (refused.length) {
+      // Every refused row blocked by the same diagnosable cause is one instruction, not a
+      // riddle: name the lock instead of the generic "clear what git names above".
+      const allStale = lockOf.every((info) => info?.state === "stale");
+      if (allStale) {
+        const locks = [...new Set(lockOf.map((info) => info.path))].join(", ");
+        err(`swarm: kept ${rowCount(refused.length)} that git refused to remove — the stale lock ${locks} is blocking ${refused.length === 1 ? "it" : "them"}; confirm every writer has stopped, then remove the lock and prune again`);
+      } else {
+        err(`swarm: kept ${rowCount(refused.length)} that git refused to remove — clear what git names above and prune again`);
+      }
+    }
+    return stay.length || refused.length ? 1 : 0;
+  } finally {
+    refresher?.stop?.();
+    unbindEngineClaim(dir);
+    releaseEngine(dir, claimed.claim);
   }
-  return stay.length || refused.length ? 1 : 0;
 }
 
 // Extra landing bases handed to this engine by the WSL service. Only commit ids survive: the
@@ -226,9 +275,10 @@ function lockLine(info) {
   return `${what} and it is too new to tell — wait a minute, then prune again`;
 }
 
-// A row is gone when its tree left the disk, or a branch-only row's ref no longer resolves.
-function gone(row, git, fs) {
+// A row is gone when its tree left the disk, or a branch-only row's ref is positively
+// absent. An inspection that failed proves nothing, so the row is not reported as freed.
+export function gone(row, git, fs) {
   if (row.path != null) return !fs.existsSync(row.path);
   if (!fs.existsSync(row.repo)) return false;
-  return git(["rev-parse", "--verify", `refs/heads/${row.branch}`], row.repo).status !== 0;
+  return branchState(git, row.repo, row.branch) === "absent";
 }

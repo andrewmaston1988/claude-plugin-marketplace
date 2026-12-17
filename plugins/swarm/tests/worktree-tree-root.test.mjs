@@ -6,19 +6,21 @@
 import "./helpers/isolate-home.mjs";
 import { after, test } from "node:test";
 import { equal, ok, deepEqual } from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, readdirSync } from "node:fs";
-import { join, resolve, basename, dirname } from "node:path";
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readdirSync } from "node:fs";
+import { join, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import {
-  prepareIsolation, collect, treeDirFor, runOfTree, treeRootFor,
-  readTreeRecord, listTreeRecords, legacyTreeDirs, WORKTREE_ADD_TIMEOUT_MS,
+  prepareIsolation, treeDirFor, runOfTree, treeRootFor, outputRoot, legacyRunsRoot, readRoots, runRootsFor,
+  readTreeRecord, listTreeRecords, WORKTREE_ADD_TIMEOUT_MS,
 } from "../src/worktree.mjs";
 import { swarmHome } from "../src/config.mjs";
-import { git, initRepo, cleanup, commitAll, dropWorktree, CFG, ADD } from "./helpers/worktree-fixtures.mjs";
+import { unstartedRunSkeleton } from "../src/engine-lock.mjs";
+import { git, initRepo, cleanup, dropWorktree, CFG, ADD } from "./helpers/worktree-fixtures.mjs";
 
-// A run dir in the REAL shape — under <swarmHome>/runs/<encoded>/<run> — because
-// runOfTree can only invert the formula against the runs root it was built from.
+// A run dir in the legacy shape — under <swarmHome>/runs/<encoded>/<run> — the shape
+// runOfTree still has to invert while pre-upgrade history lives under runs/. Callers
+// that hold the run's own results root pass it explicitly, as the migration readers do.
 const previousHome = process.env.SWARM_HOME;
 const ownedHome = mkdtempSync(join(tmpdir(), "swarm-tree-root-home-"));
 process.env.SWARM_HOME = ownedHome;
@@ -34,8 +36,45 @@ const recordPath = (resultsDir, name) => join(resultsDir, "trees", `${name}.json
 const cfgWith = (treeRoot) => ({ ...CFG, treeRoot });
 const treesDir = () => mkdtempSync(join(tmpdir(), "swarm-trees-"));
 
-test("treeRootFor defaults to <swarmHome>/worktrees and honours cfg.treeRoot", () => {
-  equal(treeRootFor({}), resolve(join(swarmHome(), "worktrees")), "the shipped default follows SWARM_HOME");
+test("outputRoot is <swarmHome>/output — the data root for engine-chosen runs, never the scratch root", () => {
+  equal(outputRoot(), resolve(join(swarmHome(), "output")), "the shipped default follows SWARM_HOME");
+  equal(outputRoot(join(swarmHome(), "custom")), join(swarmHome(), "custom", "output"),
+    "a supplied home roots it, so tests need not touch the env");
+  equal(legacyRunsRoot(), resolve(join(swarmHome(), "runs")), "the legacy root is read-only, never a writer target");
+});
+
+test("readRoots unions only the roots that exist, output/ first; runRootsFor resolves a same-name pair", () => {
+  const home = mkdtempSync(join(tmpdir(), "swarm-roots-"));
+  try {
+    equal(readRoots(home).length, 0, "no results root yet");
+    mkdirSync(join(home, "runs", "C--code-x", "sweep-1"), { recursive: true });
+    deepEqual(readRoots(home), [join(home, "runs")], "the legacy root alone, with output/ absent");
+    mkdirSync(join(home, "output"), { recursive: true });
+    deepEqual(readRoots(home), [join(home, "output"), join(home, "runs")], "output/ first after the flip");
+
+    equal(runRootsFor(home, "C--code-x", "absent"), null, "neither root holds the run");
+    equal(runRootsFor(home, "C--code-x", "sweep-1"), join(home, "runs", "C--code-x", "sweep-1"),
+      "only one root holds it: that root wins, even though the run dir is empty");
+    const outRun = join(home, "output", "C--code-x", "sweep-1");
+    mkdirSync(outRun, { recursive: true });
+    equal(runRootsFor(home, "C--code-x", "sweep-1"), outRun,
+      "both empty: the output/ spelling the writer mints");
+    writeFileSync(join(outRun, "run.log"), "{}\n");
+    equal(runRootsFor(home, "C--code-x", "sweep-1"), outRun,
+      "an empty legacy side never outvotes the side holding history");
+    writeFileSync(join(home, "runs", "C--code-x", "sweep-1", "run.log"), "{}\n");
+    const conflict = runRootsFor(home, "C--code-x", "sweep-1");
+    deepEqual(conflict.conflict, [outRun, join(home, "runs", "C--code-x", "sweep-1")],
+      "both sides hold history: a conflict naming both paths, output/ first");
+    equal(runRootsFor(home, "C--code-x", "sweep-1", { isSkeleton: (d) => d === outRun }), join(home, "runs", "C--code-x", "sweep-1"),
+      "the injected classifier decides the empty side");
+  } finally { cleanup(home); }
+});
+
+test("treeRootFor defaults to <swarmHome>/.worktrees and honours cfg.treeRoot", () => {
+  equal(treeRootFor({}), resolve(join(swarmHome(), ".worktrees")), "the shipped default follows SWARM_HOME");
+  equal(treeRootFor({ treeRoot: null }), resolve(join(swarmHome(), ".worktrees")),
+    "the shipped Windows config's treeRoot: null falls back to the scratch dot-dir");
   equal(treeRootFor({ treeRoot: join(tmpdir(), "elsewhere") }), resolve(join(tmpdir(), "elsewhere")),
     "an operator-set treeRoot wins");
 });
@@ -55,8 +94,8 @@ test("runOfTree is treeDirFor's inverse for a new-layout tree, and the run dir f
   const results = runDir("run-1");
   const root = treesDir();
   try {
-    equal(runOfTree(treeDirFor(results, "impl", cfgWith(root)), cfgWith(root)), resolve(results),
-      "a tree under treeRoot resolves back to its run");
+    equal(runOfTree(treeDirFor(results, "impl", cfgWith(root)), cfgWith(root), { runsRoot: join(swarmHome(), "runs") }),
+      resolve(results), "a tree under treeRoot resolves back to its run in the results root it came from");
     equal(runOfTree(join(results, "wt-impl"), cfgWith(root)), resolve(results),
       "a legacy <run>/wt-<name> tree still resolves to its run dir");
   } finally { cleanup(root); }
@@ -237,67 +276,40 @@ test("two writer leaves in one run each get their own record file", async () => 
   }
 });
 
-test("listTreeRecords tolerates a half-written or malformed record instead of throwing", () => {
-  const results = runDir("run-junk");
-  try {
-    mkdirSync(join(results, "trees"), { recursive: true });
-    writeFileSync(recordPath(results, "good"), JSON.stringify({ name: "good", path: "/x", state: "ready" }));
-    writeFileSync(recordPath(results, "junk"), "{not json");
-    const recs = listTreeRecords(results);
-    equal(recs.length, 1, "a malformed record is skipped, not fatal — discovery must not die on one bad file");
-    equal(recs[0].name, "good");
-    equal(readTreeRecord(results, "junk"), null);
-  } finally { cleanup(results); }
-});
 
-test("legacyTreeDirs finds the wt-* trees a pre-upgrade run left in its run dir", () => {
-  const results = runDir("run-legacyscan");
-  try {
-    mkdirSync(join(results, "wt-feat"), { recursive: true });
-    mkdirSync(join(results, "wt-other"), { recursive: true });
-    mkdirSync(join(results, "results"), { recursive: true });
-    deepEqual(legacyTreeDirs(results).map((t) => t.name).sort(), ["feat", "other"]);
-    deepEqual(legacyTreeDirs(results).map((t) => resolve(t.path)).sort(),
-      [join(results, "wt-feat"), join(results, "wt-other")].map((p) => resolve(p)).sort());
-  } finally { cleanup(results); }
-});
-
-test("collect drops the record of a swept tree, and keeps the record of a kept one", async () => {
-  const repo = initRepo();
-  const results = runDir("run-collect");
+test("a failed git listing is never cached as the pass's answer", () => {
+  const results = runDir("run-memo");
   const root = treesDir();
+  const notRepo = treesDir();
   try {
-    const task = { id: "noop", originalCwd: repo, cwd: repo };
-    const wt = await prepareIsolation(task, cfgWith(root), results, ADD(repo));
-    collect(task, cfgWith(root), wt);
-    equal(readTreeRecord(results, "noop"), null,
-      "a swept tree's record must go too — a stale 'ready' path is a tree prune would try to delete twice");
-
-    const keep = { id: "edit", originalCwd: repo, cwd: repo };
-    const wt2 = await prepareIsolation(keep, cfgWith(root), results, ADD(repo));
-    writeFileSync(join(wt2.path, "new.txt"), "work\n");
-    equal(collect(keep, cfgWith(root), wt2).kept, true);
-    equal(readTreeRecord(results, "edit").state, "ready", "a kept tree stays recorded");
-  } finally {
-    dropWorktree(repo, resolve(join(root, "C--code-repo", "run-collect", "edit")));
-    cleanup(root, results, repo);
-  }
+    const memo = new Map();
+    treeDirFor(results, "impl", cfgWith(root), { repo: notRepo, listMemo: memo });
+    equal(memo.size, 0, "a listing git could not answer must be retried by the next caller");
+  } finally { cleanup(root, results, notRepo); }
 });
 
-test("a record naming a tree that is gone is still honoured, and the tree is re-created there", async () => {
+test("a branch holder whose tail also has a startup-residue side is not ambiguous", async () => {
   const repo = initRepo();
-  const results = runDir("run-stale");
+  const runA = join(swarmHome(), "output", "C--code-repo", "run-holder-a");
+  const residue = join(swarmHome(), "runs", "C--code-repo", "run-holder-a");
+  const runB = join(swarmHome(), "output", "C--code-repo", "run-holder-b");
   const root = treesDir();
-  const stale = join(root, "C--code-repo", "run-stale", "relocated", "impl");
+  let first;
   try {
-    mkdirSync(join(results, "trees"), { recursive: true });
-    writeFileSync(recordPath(results, "impl"),
-      JSON.stringify({ name: "impl", path: stale, branch: "swarm/impl", repo, state: "ready" }));
-    const wt = await prepareIsolation({ id: "impl", originalCwd: repo, cwd: repo }, cfgWith(root), results, ADD(repo));
-    equal(wt.path, resolve(stale), "the record wins even when nothing is on disk yet — recomputing would strand the tree");
-    ok(existsSync(join(wt.path, "a.txt")), "the tree is re-created where the record says");
+    mkdirSync(runA, { recursive: true });
+    writeFileSync(join(runA, "run.log"), "{}\n");
+    mkdirSync(join(residue, "results"), { recursive: true });
+    first = await prepareIsolation({ id: "x", originalCwd: repo, cwd: repo }, cfgWith(root), runA, ADD(repo));
+    let error = null;
+    try {
+      await prepareIsolation({ id: "x", originalCwd: repo, cwd: repo }, cfgWith(root), runB,
+        { ...ADD(repo), isSkeleton: unstartedRunSkeleton });
+    } catch (e) { error = e; }
+    ok(error, "a branch already checked out elsewhere must throw");
+    ok(!/ambiguous/.test(error.message), `startup residue is not a competing run: ${error.message}`);
+    ok(error.message.includes(resolve(runA).replaceAll("\\", "/")), `the holder's live run dir is named: ${error.message}`);
   } finally {
-    dropWorktree(repo, stale);
-    cleanup(root, results, repo);
+    if (first) dropWorktree(repo, first.path);
+    cleanup(root, runA, residue, runB, repo);
   }
 });

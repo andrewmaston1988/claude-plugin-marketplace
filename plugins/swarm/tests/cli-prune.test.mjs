@@ -12,8 +12,20 @@ import { commitAll, gitOut, tmp } from "./helpers/cli-fixture.mjs";
 import { prepareIsolation, treeDirFor, WORKTREE_ADD_TIMEOUT_MS } from "../src/worktree.mjs";
 import { initPruneRepo, writeFinishedRun, pruneFixture, addDetachedTree, writeKilledRun, dropSnapPrune } from "./helpers/prune-fixture.mjs";
 
-const cliCfg = (dir) => ({ worktreeBranchPrefix: "swarm/", treeRoot: join(dir, "home", "worktrees") });
+const cliCfg = (dir) => ({ worktreeBranchPrefix: "swarm/", treeRoot: join(dir, "home", ".worktrees") });
 const cliTree = (dir, resultsDir, name) => treeDirFor(resultsDir, name, cliCfg(dir));
+
+// The final report asks the same tri-state question the executor does: a ref lookup that
+// could not run proves nothing, so its row is not printed as freed.
+test("prune report: only a positively absent branch reads as gone", async () => {
+  const { gone } = await import("../scripts/cmd-prune.mjs");
+  const fs = { existsSync: () => true };
+  const row = { path: null, repo: "/repo", branch: "b" };
+  const failed = () => ({ status: 128, stdout: "", stderr: "fatal: not a git repository" });
+  equal(gone(row, failed, fs), false, "a failed inspection is not a deletion");
+  const absent = (args) => ({ status: args[0] === "show-ref" ? 1 : 0, stdout: "", stderr: "" });
+  equal(gone(row, absent, fs), true, "a positively absent ref is gone");
+});
 
 test("prune --dry-run: a finished run with a kept worktree prints the table and removes nothing", async () => {
   const repo = initPruneRepo();

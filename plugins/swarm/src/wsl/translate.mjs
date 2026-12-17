@@ -1,10 +1,15 @@
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, posix, win32 } from "node:path";
-import { swarmHome, runsKeyFor } from "../config.mjs";
-import { argsFingerprint, latestRunDir, readManifestJson } from "../manifest.mjs";
+import { runsKeyFor } from "../config.mjs";
+import { argsFingerprint, latestRunDir, latestRunDirOrNull, readManifestJson } from "../manifest.mjs";
+import { unstartedRunSkeleton } from "../engine-lock.mjs";
+import { legacyRunsRoot, outputRoot, runDirEmpty } from "../worktree.mjs";
 import { isUnderRoot } from "../roots.mjs";
 import { isWindowsPath, rewritePathText, winToWsl, wslToWin } from "./paths.mjs";
-import { serviceRunDir, serviceRunsBase, serviceRunsRoot } from "./run-dirs.mjs";
+import { conflictRefusal } from "./run-dir-lookup.mjs";
+import { resolveServiceRun, serviceRunDir, serviceRunsBase, serviceRunsRoot } from "./run-dirs.mjs";
+import { swapAnchor } from "../results.mjs";
+import { readWslRecord } from "../wsl-record.mjs";
 
 const slash = (path) => path.replace(/\\/g, "/");
 const UNC = /^[/\\]{2}/;
@@ -119,24 +124,79 @@ export function resolveRequester(base, path) {
 }
 
 function manifestSource(requesterPath, paths) {
+  // A path already readable here needs no translation: the local side of the map is this
+  // filesystem, so translating a host-spelled path (a Windows path on a Windows host) only
+  // names a mount spelling that cannot exist.
+  if (existsSync(requesterPath)) return requesterPath;
   const snapshot = paths.inboundPath(requesterPath);
   return existsSync(snapshot) ? snapshot : paths.sourcePath(requesterPath);
 }
 
-// The run dir in the requester's spelling: the manifest's own, else the newest default run of this
-// manifest, numbered from the service's dirs, since those are the ones that hold the runs. A run from a
-// worktree is filed under the repo's main checkout (`home`), as a Windows-local run is.
-function runDirOf(raw, { file, requesterCwd, entries, args }) {
-  if (typeof raw.resultsDir === "string" && raw.resultsDir) return resolveRequester(requesterCwd, raw.resultsDir);
+// One pair per run: the service dir that actually holds it and the requester spelling it answers
+// to. A spelling whose own key is empty during the cutover is paired with the other anchor's key.
+function pairAt(root, serviceDir, fallbackSpelling) {
+  let record = null;
+  try { record = readWslRecord(serviceDir); } catch { /* no record yet */ }
+  try {
+    return resolveServiceRun(root, { key: basename(dirname(serviceDir)), name: basename(serviceDir), record, requesterDir: fallbackSpelling });
+  } catch {
+    return { serviceDir, requesterDir: fallbackSpelling };
+  }
+}
+
+function pairForSpelling(requesterDir, root) {
+  const spellings = [requesterDir, swapAnchor(requesterDir)].filter((value, index, all) => all.indexOf(value) === index);
+  for (const spelling of spellings) {
+    const dir = serviceRunDir(spelling, root);
+    if (existsSync(dir)) return pairAt(root, dir, spelling);
+  }
+  return { serviceDir: serviceRunDir(requesterDir, root), requesterDir };
+}
+
+// A run's requester spelling: the manifest's own, else the newest default run, numbered from
+// the service's dirs (a worktree run is filed under the repo's main checkout). During the
+// cutover both the pre-move and output/ keys are searched miss-aware; a same-name pair applies
+// the empty-side rule, and two populated sides (or two names) refuse rather than prefer one.
+function serviceRunDirOf(raw, { file, requesterCwd, entries, args, heartbeatMs = 15_000 }) {
+  if (typeof raw.resultsDir === "string" && raw.resultsDir) {
+    return pairForSpelling(resolveRequester(requesterCwd, raw.resultsDir), serviceRunsRoot());
+  }
   if (raw.resultsDir !== undefined) return null;
   const repo = entries.find(({ logical }) => isUnderRoot(wslToWin(requesterCwd) ?? requesterCwd, logical));
   if (!repo) return null;
-  const base = join(swarmHome(), "runs", runsKeyFor(repo.home ?? repo.logical));
-  return join(base, basename(latestRunDir(serviceRunsBase(base, serviceRunsRoot()), file, argsFingerprint(args))));
+  const project = runsKeyFor(repo.home ?? repo.logical);
+  const root = serviceRunsRoot();
+  const fingerprint = argsFingerprint(args);
+  const outputBase = join(outputRoot(), project);
+  const legacyBase = join(legacyRunsRoot(), project);
+  const pairOf = (base, serviceDir) => pairAt(root, serviceDir, join(base, basename(serviceDir)));
+  const found = [
+    { base: outputBase, serviceDir: latestRunDirOrNull(serviceRunsBase(outputBase, root), file, fingerprint) },
+    { base: legacyBase, serviceDir: latestRunDirOrNull(serviceRunsBase(legacyBase, root), file, fingerprint) },
+  ].filter((side) => side.serviceDir);
+  if (found.length === 0) {
+    // Neither key holds a run of this name: mint <stem>-1 under the new key.
+    return pairForSpelling(join(outputBase, basename(latestRunDir(serviceRunsBase(outputBase, root), file, fingerprint))), root);
+  }
+  if (found.length === 1) return pairOf(found[0].base, found[0].serviceDir);
+  const [first, second] = found;
+  // The same empty/skeleton-side rule resume applies — one implementation, in worktree.mjs.
+  const emptySide = (dir) => runDirEmpty(dir, { heartbeatMs, isSkeleton: unstartedRunSkeleton });
+  const firstEmpty = emptySide(first.serviceDir);
+  const secondEmpty = emptySide(second.serviceDir);
+  if (basename(first.serviceDir) === basename(second.serviceDir)) {
+    if (firstEmpty !== secondEmpty) {
+      const kept = firstEmpty ? second : first;
+      return pairOf(kept.base, kept.serviceDir);
+    }
+    if (firstEmpty && secondEmpty) return pairOf(outputBase, join(serviceRunsBase(outputBase, root), basename(first.serviceDir)));
+  }
+  const dirs = found.map((side) => side.serviceDir);
+  throw new Error(conflictRefusal(dirs, { what: "WSL service keys" }));
 }
 
 // The dispatch gate keys on authored bytes; keep their paths alongside the staged files.
-export function stageManifest({ manifestPath, cwd, fromRegistry, entries, args, paths, dir }) {
+export function stageManifest({ manifestPath, cwd, fromRegistry, entries, args, paths, dir, heartbeatMs }) {
   const file = manifestSource(manifestPath, paths);
   const authored = join(dir, "authored");
   mkdirSync(authored, { mode: 0o700 });
@@ -148,10 +208,12 @@ export function stageManifest({ manifestPath, cwd, fromRegistry, entries, args, 
   const staged = { manifestFiles: [destination] };
   const manifest = paths.inbound(raw);
   const requesterCwd = typeof raw?.cwd === "string" && raw.cwd ? resolveRequester(cwd, raw.cwd) : cwd;
-  const requesterDir = runDirOf(raw, { file, requesterCwd, entries, args });
-  if (requesterDir) {
-    manifest.resultsDir = serviceRunDir(requesterDir, serviceRunsRoot());
-    paths.rememberPath(paths.outboundPath(requesterDir), manifest.resultsDir);
+  // The configured lease, not the 15 s shipped default: a slower heartbeat must not make
+  // startup residue look stale and change which side of a same-run pair wins.
+  const located = serviceRunDirOf(raw, { file, requesterCwd, entries, args, heartbeatMs });
+  if (located) {
+    manifest.resultsDir = located.serviceDir;
+    paths.rememberPath(paths.outboundPath(located.requesterDir), located.serviceDir);
   }
   const childBase = fromRegistry ? dirname(manifestPath) : requesterCwd;
   for (const [index, task] of (Array.isArray(raw.tasks) ? raw.tasks : []).entries()) {

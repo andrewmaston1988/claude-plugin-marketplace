@@ -23,15 +23,17 @@
   // ranking: leadersList belonged to a column this redesign dropped.
   function overviewScreen(runs, usage, cost, h) {
     const V = window.perfViews;
-    const { esc, runRow, labels, expanded, flyout } = h;
+    const { esc, runRow, labels, expanded, flyout, rowKey } = h;
     // Live first, most recently dispatched on top; then the newest finished. `filter`
     // copies, so neither sort touches the payload the commit is holding.
     const live = runs.filter((r) => r.active).sort((a, b) => b.startedMs - a.startedMs);
     const done = runs.filter((r) => !r.active).sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, HUB_FINISHED);
     const sec = (label) => `<div class="section"><span>${esc(label)}</span><span class="line"></span></div>`;
-    const keyOf = (r) => esc(`${r.project}/${r.name}`);
+    const keyOf = (r) => esc(rowKey(r));
     // The open run, drawn straight after its own row or card in whichever list holds it.
-    const openBeneath = (r, tag) => (expanded && expanded.key === `${r.project}/${r.name}`
+    // The identity is the row's own (root-labelled) key, so a same-name pair opens only
+    // the row that was tapped.
+    const openBeneath = (r, tag) => (expanded && expanded.key === rowKey(r)
       ? `<${tag} class="${expanded.leaf ? "ovleaf" : "ovrun"}" data-key="ov:${keyOf(r)}">${expanded.html}</${tag}>` : "");
     // Every widget in the panel is perf.js's, so a /perf.js that never arrived
     // (loadPerfJs swallows its onerror) leaves the run feed as the whole hub — which is

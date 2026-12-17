@@ -9,6 +9,7 @@ import { cleanMcpConfig, namesEqual, parseMcpList } from "../src/leaf-mcp.mjs";
 import { overlapMessage, pluginServerOverlaps } from "../src/leaf-plugins.mjs";
 import { toSpawnable } from "../src/dispatch.mjs";
 import { winToWsl } from "../src/wsl/paths.mjs";
+import { readRoots } from "../src/worktree.mjs";
 import { out as stdout, err as stderr } from "../src/ui.mjs";
 
 const MAX_REPOS = 16;
@@ -55,7 +56,19 @@ function lastRunNamed(runsRoot, name) {
 // Off Windows a drive-path root (the WSL service reads the Windows config) is read through its mount.
 export function repoCandidates(cfg, home, { platform = process.platform } = {}) {
   const local = (p) => (platform === "win32" ? p : winToWsl(p));
-  const runsRoot = join(home, "runs");
+  // Run history can sit under output/ after the flip or under runs/ before the move;
+  // the latest activity across both roots decides the ordering.
+  const runsRoots = readRoots(home);
+  const newestAcross = (key) => {
+    let newest = 0;
+    for (const root of runsRoots) newest = Math.max(newest, newestRun(root, key) ?? 0);
+    return newest || null;
+  };
+  const lastNamedAcross = (name) => {
+    let newest = 0;
+    for (const root of runsRoots) newest = Math.max(newest, lastRunNamed(root, name) ?? 0);
+    return newest || null;
+  };
   const projects = projectsOf(cfg);
   const byName = new Map();
   for (const root of Array.isArray(cfg?.allowedRoots) ? cfg.allowedRoots : []) {
@@ -65,7 +78,7 @@ export function repoCandidates(cfg, home, { platform = process.platform } = {}) 
       if (!entry.isDirectory()) continue;
       const dir = join(root, entry.name);
       if (!existsSync(join(local(dir), ".git"))) continue;
-      const lastRun = newestRun(runsRoot, runsKeyFor(dir));
+      const lastRun = newestAcross(runsKeyFor(dir));
       if (lastRun == null) continue;
       byName.set(entry.name, { name: entry.name, lastRun });
     }
@@ -75,7 +88,7 @@ export function repoCandidates(cfg, home, { platform = process.platform } = {}) 
   for (const project of projects) {
     if (picked.some((repo) => namesEqual(repo.name, project.name))) continue;
     const ran = runRepos.find((repo) => namesEqual(repo.name, project.name));
-    picked.push({ name: project.name, lastRun: ran ? ran.lastRun : lastRunNamed(runsRoot, project.name) });
+    picked.push({ name: project.name, lastRun: ran ? ran.lastRun : lastNamedAcross(project.name) });
   }
   return picked;
 }

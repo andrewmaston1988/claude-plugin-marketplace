@@ -9,6 +9,7 @@ import { cloneId, childId, parseCloneId } from "./leaf-ids.mjs";
 export { cloneId, childId, parseCloneId };
 import { readHeartbeat, inferStoredIdentity } from "./results.mjs";
 import { waveDepths } from "./waves.mjs";
+import { readRoots } from "./worktree.mjs";
 
 // Non-terminal, non-doomed: a leaf waiting out a backoff or model fallback. Lives here
 // rather than in the scheduler because it is state vocabulary, and two modules read it.
@@ -321,19 +322,30 @@ export function readRun(dir, { now = Date.now(), quietWarnMs = 60_000, heartbeat
 // for its common-prefix derivation, but only the names  listRuns would stat and
 // liveness-check every run in the estate to hand back the same strings.
 export function projectKeys(home, { _readdir = readdirSync } = {}) {
-  try { return _readdir(join(home, "runs")); } catch { return []; }
+  // Both results roots: `output/` after the layout flip, the legacy `runs/` for the
+  // pre-upgrade estate. One union, so no reader spells either root.
+  const keys = new Set();
+  for (const root of readRoots(home)) {
+    try { for (const key of _readdir(root)) keys.add(key); } catch { /* unreadable root: skip */ }
+  }
+  return [...keys];
 }
 
 // Every run dir under <home>/runs/<project>/<run>/, newest run.log first.
 // `active` = runLiveness reports neither a terminal summary nor a stale heartbeat.
 // `aborted` = the engine went quiet (or never wrote a heartbeat at all) with no
 // summary. `stopped` = a deliberate `swarm stop`, distinct from a plain finish.
+function readDirSafe(dir) {
+  try { return readdirSync(dir); } catch { return []; }
+}
+
 export function listRuns(home, { now = Date.now(), heartbeatMs = 15_000, _readFile = readFileSync } = {}) {
-  const runsRoot = join(home, "runs");
+  // Read across both results roots — a pre-upgrade run under `runs/` is as visible as
+  // a post-upgrade one under `output/`. Root order does not matter: a name present in
+  // both roots yields two rows, which is what the estate holds until the mover runs.
+  const roots = readRoots(home);
   const out = [];
-  let projects = [];
-  try { projects = readdirSync(runsRoot); } catch { return out; }
-  for (const project of projects) {
+  for (const runsRoot of roots) for (const project of readDirSafe(runsRoot)) {
     let runs = [];
     try { runs = readdirSync(join(runsRoot, project)); } catch { continue; }
     for (const name of runs) {
