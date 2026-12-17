@@ -209,7 +209,7 @@ fn is_root(text: &str) -> bool {
 }
 
 #[cfg(unix)]
-fn home() -> io::Result<PathBuf> {
+pub fn home() -> io::Result<PathBuf> {
     use std::ffi::{CStr, OsStr, c_char, c_int, c_uint};
     use std::os::unix::ffi::OsStrExt;
     use std::ptr;
@@ -282,7 +282,7 @@ fn home() -> io::Result<PathBuf> {
 }
 
 #[cfg(windows)]
-fn home() -> io::Result<PathBuf> {
+pub fn home() -> io::Result<PathBuf> {
     if let Some(home) = env::var_os("USERPROFILE").filter(|value| !value.is_empty()) {
         return Ok(home.into());
     }
