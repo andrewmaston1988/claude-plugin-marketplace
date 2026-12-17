@@ -1,6 +1,18 @@
 import os from "node:os";
 import { posix } from "node:path";
 
+// The service's identity and the three files that name a copy: the installer writes them and
+// the pruner reads them, so both spell them from here.
+export const SERVICE_UNIT = "swarm-service";
+export const SERVICE_UNIT_REL = `.config/systemd/user/${SERVICE_UNIT}.service`;
+export const SERVICE_ENTRY_REL = "scripts/swarm.mjs";
+export const SERVICE_SHIM_ENTRY_REL = "bin/swarm.mjs";
+
+// The entry points a running copy names. The unit/shim readers and both process readers match
+// a copy on this one suffix set, so a rename through the constants keeps pruning correct.
+export const SERVICE_ENTRY_RELS = [SERVICE_ENTRY_REL, SERVICE_SHIM_ENTRY_REL];
+export const isServiceEntry = (path) => SERVICE_ENTRY_RELS.some((rel) => path.endsWith(`/${rel}`));
+
 // The service's own entry point in the distro, home-relative. It is not `swarm`, so a swarm
 // plugin installed in the distro's own Claude keeps `~/.local/bin/swarm` for itself.
 export const SERVICE_SHIM = ".local/bin/swarm-service";
@@ -16,6 +28,14 @@ export const NODE22_SH = `{ [ -s ~/.nvm/nvm.sh ] && . ~/.nvm/nvm.sh >/dev/null 2
 export const expandHome = (path) => (path.startsWith("~/") ? posix.join(os.homedir(), path.slice(2)) : path);
 
 export const isWindowsPath = (p) => /^[A-Za-z]:[\\/]/.test(p);
+
+// A path without its trailing separators, keeping a bare root (`/`, `X:/`) intact.
+export const trimSep = (p) => {
+  if (p.length <= 1) return p;
+  const trimmed = p.replace(/\/+$/, "");
+  if (trimmed === "") return "/";
+  return /^[A-Za-z]:$/.test(trimmed) ? `${trimmed}/` : trimmed;
+};
 
 export function winToWsl(p, mountRoot = "/mnt") {
   if (!isWindowsPath(p)) return p;

@@ -2,17 +2,26 @@ import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { deepEqual, equal, ok, throws } from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PROTOCOL, activeRunCount, execInChild, readBody, startService } from "../src/wsl/service.mjs";
 import { handleExec } from "../src/wsl/exec.mjs";
 import { MARKER, pluginIdentity } from "../src/wsl/plugin-copy.mjs";
-import { fixture, toLocal } from "./helpers/wsl-exec-fixture.mjs";
+import { decliningStartFetch, fixture, PENDING, stubStartFetch, toLocal } from "./helpers/wsl-exec-fixture.mjs";
 
 const TOKEN = "service-test-token";
+
+const isExecutable = (path) => {
+  try {
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 function call(server, { method = "GET", path = "/v1/health", headers = {}, auth = `Bearer ${TOKEN}`, body } = {}) {
   const { port } = server.address();
@@ -329,12 +338,20 @@ test("a forward with a new plugin hash re-syncs the copy before the engine spawn
   const spawned = [];
   const spawnEngine = async ({ args }) => {
     const copy = dirname(dirname(args[0]));
-    spawned.push({ copy: basename(copy), complete: existsSync(join(copy, MARKER)), engine: readFileSync(args[0], "utf8") });
+    const launcher = join(copy, "bin", "swarm");
+    spawned.push({
+      copy: basename(copy),
+      complete: existsSync(join(copy, MARKER)),
+      pending: existsSync(join(copy, PENDING)),
+      launcher: existsSync(launcher),
+      executable: isExecutable(launcher),
+      engine: readFileSync(args[0], "utf8"),
+    });
     return 0;
   };
   const server = await startService({
     port: 0, readToken: () => TOKEN, version: "9.9.9",
-    execImpl: (req, io) => handleExec(req, { ...io, toLocal, inPlace: () => false, spawnEngine }),
+    execImpl: (req, io) => handleExec(req, { ...io, toLocal, inPlace: () => false, spawnEngine, _startFetch: stubStartFetch }),
   });
   const forward = async (version) => {
     const body = JSON.stringify({ cmd: "models", argv: [], cwd: f.logical, version, pluginRoot: f.pluginRoot, configPath: f.configPath, sessionId: null, repos: [] });
@@ -350,11 +367,57 @@ test("a forward with a new plugin hash re-syncs the copy before the engine spawn
     const second = pluginIdentity(f.pluginRoot);
     await forward(second);
     deepEqual(spawned, [
-      { copy: first, complete: true, engine: "// first" },
-      { copy: first, complete: true, engine: "// first" },
-      { copy: second, complete: true, engine: "// second, edited" },
+      { copy: first, complete: true, pending: false, launcher: true, executable: true, engine: "// first" },
+      { copy: first, complete: true, pending: false, launcher: true, executable: true, engine: "// first" },
+      { copy: second, complete: true, pending: false, launcher: true, executable: true, engine: "// second, edited" },
     ]);
   } finally {
     await close(server);
   }
+});
+
+test("a declining in-distro fetch leaves the copy pending, recorded, and still serves the forward", async () => {
+  const f = fixture();
+  const engine = join(f.pluginRoot, "scripts", "swarm.mjs");
+  writeFileSync(engine, "// pending engine");
+  const spawned = [];
+  const spawnEngine = async ({ args }) => {
+    const copy = dirname(dirname(args[0]));
+    spawned.push({
+      copy,
+      complete: existsSync(join(copy, MARKER)),
+      pending: existsSync(join(copy, PENDING)),
+      launcher: existsSync(join(copy, "bin", "swarm")),
+      engine: readFileSync(args[0], "utf8"),
+    });
+    return 0;
+  };
+  const server = await startService({
+    port: 0, readToken: () => TOKEN, version: "9.9.9",
+    execImpl: (req, io) => handleExec(req, { ...io, toLocal, inPlace: () => false, spawnEngine, _startFetch: decliningStartFetch }),
+  });
+  try {
+    const body = JSON.stringify({ cmd: "models", argv: [], cwd: f.logical, version: pluginIdentity(f.pluginRoot), pluginRoot: f.pluginRoot, configPath: f.configPath, sessionId: null, repos: [] });
+    const res = await call(server, { method: "POST", path: "/v1/exec", body, headers: { "content-type": "application/json" } });
+    equal(res.status, 200);
+    deepEqual(parseLines(res.body).pop(), { exit: 0 }, res.body);
+  } finally {
+    await close(server);
+  }
+
+  equal(spawned.length, 1);
+  const [served] = spawned;
+  equal(served.engine, "// pending engine", "a pending copy still serves forwarded work from its engine");
+  equal(served.complete, false, "a copy without an executable launcher is never marked complete");
+  equal(served.launcher, false);
+  equal(served.pending, true, "a fetch that has not landed leaves the copy pending");
+
+  const record = JSON.parse(readFileSync(join(served.copy, PENDING), "utf8"));
+  deepEqual(Object.keys(record).sort(), ["attempt", "fetchDir", "key", "stateRoot"]);
+  equal(typeof record.attempt, "number");
+  equal(/^[0-9a-f]{12}$/.test(record.key), true, record.key);
+  ok(isAbsolute(record.stateRoot), record.stateRoot);
+  // The state-root contract spells both paths with "/" whatever the host, so compare them that way.
+  const slashed = (p) => p.replace(/\\/g, "/").replace(/\/+$/, "");
+  equal(slashed(record.fetchDir), `${slashed(record.stateRoot)}/fetch/${record.key}`);
 });

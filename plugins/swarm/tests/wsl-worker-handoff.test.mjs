@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { PLUGIN_COPY_ROOT, pluginIdentity, syncPluginCopy } from "../src/wsl/plugin-copy.mjs";
-import { fixture } from "./helpers/wsl-exec-fixture.mjs";
+import { fixture, stubStartFetch } from "./helpers/wsl-exec-fixture.mjs";
 
 const EXEC = new URL("../src/wsl/exec.mjs", import.meta.url);
 const workerArgs = (entry) => [
@@ -61,7 +61,7 @@ test("row 2 the worker serves in-process when the synced copy is its own root", 
   cpSync(new URL("../", import.meta.url), f.pluginRoot, { recursive: true });
   writeFileSync(join(f.pluginRoot, "package.json"), '{"type":"module","version":"fixture"}');
   writeFileSync(join(f.pluginRoot, "scripts", "swarm.mjs"), 'console.log(process.env.SWARM_WORKER_HANDOFF ?? "same root");');
-  const synced = syncPluginCopy(f.pluginRoot, req.version, PLUGIN_COPY_ROOT);
+  const synced = syncPluginCopy(f.pluginRoot, req.version, PLUGIN_COPY_ROOT, { _startFetch: stubStartFetch });
   const entry = pathToFileURL(join(synced, "src", "wsl", "exec.mjs"));
   equal(runWorker({ raw: JSON.stringify(req), env, entry }),
     '{"s":"out","line":"same root"}\n{"exit":0}\n');

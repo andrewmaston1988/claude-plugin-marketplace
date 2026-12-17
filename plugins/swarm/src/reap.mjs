@@ -4,14 +4,16 @@
 // A leaf's window is always bounded: its settle, else its epoch's end, else the last beat plus two.
 import { spawnSync as nodeSpawnSync } from "node:child_process";
 import { appendRunLog } from "./runlog-append.mjs";
-import { SHELLS, LISTING_TIMEOUT_MS, listProcesses, readLeafEnvs } from "./process-listing.mjs";
+import { LISTING_TIMEOUT_MS, listProcesses, readLeafEnvs } from "./process-listing.mjs";
 
 const KILL_TIMEOUT_MS = 5000;
 const TASKKILL_NOT_FOUND = 128; // the process is already gone
 const REAPS_PER_STOP = 2; // requestStop reaps, then the scheduler's finally does
-// What a live stop waits out: each shell may burn its whole timeout, each reap may need a
-// slow taskkill, and a stop reaps twice. Derived, not measured; no listing time was probed.
-export const REAP_BUDGET_MS = (SHELLS.length * LISTING_TIMEOUT_MS + KILL_TIMEOUT_MS) * REAPS_PER_STOP;
+// One reap takes at most a process listing and an environment read, each with the listing budget
+// shared across its shells, plus one kill; the deadline below enforces that, so extra records
+// draw on it rather than lengthening the wait. A stop reaps twice.
+const REAP_DEADLINE_MS = 2 * LISTING_TIMEOUT_MS + KILL_TIMEOUT_MS;
+export const REAP_BUDGET_MS = REAP_DEADLINE_MS * REAPS_PER_STOP;
 const ROOT_BIRTH_SLACK_MS = 1000;
 const POSIX_LSTART_SLACK_MS = 5000; // whole seconds, and boot-time arithmetic drifts a second or two under WSL
 
@@ -95,7 +97,7 @@ function markedByEnvironment(records, procs, protect, win, spawnSync) {
   });
 }
 
-function reapWindows(records, { spawnSync, protect, ...win }) {
+function reapWindows(records, { spawnSync, protect, remaining, ...win }) {
   const listing = listProcesses(spawnSync);
   if (listing.error) return { failure: listing.error };
   const doomed = new Map(); // pid -> { id, depth }
@@ -108,25 +110,43 @@ function reapWindows(records, { spawnSync, protect, ...win }) {
   const killed = [];
   const survivors = new Map(); // id -> first taskkill refusal
   for (const [pid, { id }] of [...doomed].sort((a, b) => b[1].depth - a[1].depth)) {
+    const budget = remaining();
+    if (budget <= 0) {
+      // The wait is bounded: a kill the deadline no longer covers is left to the live child.
+      if (!survivors.has(id)) survivors.set(id, `taskkill pid ${pid}: sweep deadline reached`);
+      continue;
+    }
     let r;
-    try { r = spawnSync("taskkill", ["/PID", String(pid), "/F"], { stdio: "ignore", windowsHide: true, timeout: KILL_TIMEOUT_MS }); } catch (error) { r = { error }; }
+    try { r = spawnSync("taskkill", ["/PID", String(pid), "/F"], { stdio: "ignore", windowsHide: true, timeout: Math.min(KILL_TIMEOUT_MS, budget) }); } catch (error) { r = { error }; }
     if (r?.status === 0 || r?.status === TASKKILL_NOT_FOUND) killed.push({ id, pid });
     else if (!survivors.has(id)) survivors.set(id, `taskkill pid ${pid}: ${r?.error?.code ?? r?.error?.message ?? `exit ${r?.status}`}`);
   }
   return { killed, survivors };
 }
 
-// ps prints lstart as "Sat Nov 29 12:34:56 2026" in local time; V8 parses that form.
-function reapGroups(records, { spawnSync, kill, protect, ...win }) {
+// One ps lists every group a reap covers, so the listing budget is spent once however many
+// leaves there are. ps prints lstart as "Sat Nov 29 12:34:56 2026" in local time; V8 parses it.
+function reapGroups(records, { spawnSync, kill, protect, remaining, ...win }) {
   const killed = [];
-  for (const record of records) {
-    if (protect.includes(record.pid)) continue;
-    const r = spawnSync("ps", ["-o", "pid=,lstart=", "-g", String(record.pid)], { encoding: "utf8", timeout: LISTING_TIMEOUT_MS });
-    if (r?.error || r?.status === null) return { failure: `ps: ${r?.error?.code ?? r?.error?.message ?? "timed out"}` };
+  const pending = records.filter((record) => !protect.includes(record.pid));
+  if (!pending.length) return { killed };
+  const budget = remaining();
+  if (budget <= 0) return { failure: "ps: sweep deadline reached" };
+  const groups = [...new Set(pending.map((record) => record.pid))];
+  const r = spawnSync("ps", ["-o", "pid=,pgid=,lstart=", "-g", groups.join(",")], { encoding: "utf8", timeout: Math.min(LISTING_TIMEOUT_MS, budget) });
+  if (r?.error || r?.status === null) return { failure: `ps: ${r?.error?.code ?? r?.error?.message ?? "timed out"}` };
+  const starts = new Map(); // pgid -> the lstart spellings ps printed for its members
+  for (const line of String(r.stdout ?? "").split("\n")) {
+    const m = /^\s*\d+\s+(\d+)\s+(.+?)\s*$/.exec(line);
+    if (!m) continue;
+    const group = starts.get(Number(m[1])) ?? [];
+    group.push(m[2]);
+    starts.set(Number(m[1]), group);
+  }
+  for (const record of pending) {
     const end = windowEnd(record, win);
-    const insideWindow = String(r.stdout ?? "").split("\n").some((line) => {
-      const m = /^\s*\d+\s+(.+?)\s*$/.exec(line);
-      const startedMs = m ? Date.parse(m[1]) : NaN;
+    const insideWindow = (starts.get(record.pid) ?? []).some((stamp) => {
+      const startedMs = Date.parse(stamp);
       return startedMs >= record.startedMs - POSIX_LSTART_SLACK_MS && startedMs <= end;
     });
     if (!insideWindow) continue;
@@ -142,7 +162,7 @@ function reapGroups(records, { spawnSync, kill, protect, ...win }) {
 // live children before any listing, for a kill that is relieving memory. Returns { killed: [{ id, pid }], failure: null | { reason, ids } }.
 export function reapLeaves(records, {
   platform = process.platform, spawnSync = nodeSpawnSync, kill = process.kill.bind(process),
-  now = Date.now(), engineAlive = true, lastBeatMs = null, heartbeatMs = 15_000,
+  now = Date.now(), clock = Date.now, engineAlive = true, lastBeatMs = null, heartbeatMs = 15_000,
   children = new Map(), protect = [process.pid, process.ppid], killFirst = false,
 } = {}) {
   records = records.filter((r) => !r.reaped);
@@ -155,8 +175,10 @@ export function reapLeaves(records, {
   for (const id of children.keys()) if (!recorded.has(id)) killLive(id);
   if (killFirst) for (const id of children.keys()) killLive(id);
   if (records.length === 0) return { killed: [], failure: null };
+  const deadline = clock() + REAP_DEADLINE_MS;
+  const remaining = () => deadline - clock();
   const run = platform === "win32" ? reapWindows : reapGroups;
-  const result = run(records, { spawnSync, kill, protect, ...win });
+  const result = run(records, { spawnSync, kill, protect, remaining, ...win });
   if (result.survivors?.size) {
     // A leaf whose descendant survived is not swept: its live child still ends, and the leaf is named.
     for (const id of result.survivors.keys()) killLive(id);

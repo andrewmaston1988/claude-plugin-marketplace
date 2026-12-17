@@ -405,8 +405,24 @@ test("deepMerge: arrays replace, nested objects merge", () => {
   deepEqual(merged, { a: { x: 1, y: 9 }, list: [4] });
 });
 
-test("swarmHome honours SWARM_HOME env", () => {
-  equal(swarmHome({ SWARM_HOME: "X:/sw" }), "X:/sw");
+// Absoluteness is decided on the RAW value with the platform's fully-qualified rule:
+// `X:/sw` is absolute on Windows, and on POSIX it is an ordinary relative name resolved
+// against the plugin root — never left for the OS to resolve against the caller's cwd.
+// The rest of the state-root contract is pinned in config-state-root.test.mjs.
+test("swarmHome resolves a drive-form SWARM_HOME with platform-native rules", () => {
+  const pluginRoot = fileURLToPath(new URL("../", import.meta.url)).replace(/[\\/]+$/, "").replaceAll("\\", "/");
+  const expected = process.platform === "win32" ? "X:/sw" : `${pluginRoot}/X:/sw`;
+  equal(swarmHome({ SWARM_HOME: "X:/sw" }), expected);
+  // Byte-identical from a different working directory: the root may not follow the cwd.
+  const dir = tmp();
+  const before = process.cwd();
+  try {
+    process.chdir(dir);
+    equal(swarmHome({ SWARM_HOME: "X:/sw" }), expected);
+  } finally {
+    process.chdir(before);
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 // --- timeout headroom: one constant, pinned to the shipped default ---

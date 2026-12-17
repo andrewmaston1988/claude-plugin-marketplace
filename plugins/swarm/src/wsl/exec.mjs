@@ -2,10 +2,12 @@
 // the engine inside the distro against them, and streams its output and branch locations.
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { loadConfig, swarmHome, wslSettings } from "../config.mjs";
+import { defaultProviderRegistry } from "../default-providers.mjs";
+import { enabledProviderIds } from "../providers.mjs";
 import { getFlag } from "../flags.mjs";
 import { consumeToken, confirmLine, issueToken, validationKey } from "../validated.mjs";
 import { isPathRef, resolveRef } from "../registry.mjs";
@@ -26,12 +28,12 @@ import { runGit } from "./repos.mjs";
 import { emitTransfers, recordAndEmitTransfers, recordRunStart } from "./run-record.mjs";
 import * as runDirs from "./run-dirs.mjs";
 import { distroLegacyTreeRoots, locateServiceRun } from "./service-lookup.mjs";
+import { RESULTS_DIR_LINE, stopRunOnSigterm } from "./stop-sigterm.mjs";
 import { NoRunRecordError, SERVICE_DIR, allowedRoots, checkRecordedPaths, dropSnapshots, isExt4Path, preparePathMap, recordedPathMap, retireSnapshots } from "./request-repos.mjs";
 
-const RESULTS_DIR_LINE = /^resultsDir: (.+)$/;
-const WATCH_LINE = /^(watch:\s+node )(.+?) status (.+) --watch$/;
+export { stopRunOnSigterm };
 
-const STOP_REWRITE_MS = 2000;
+const WATCH_LINE = /^(watch:\s+node )(.+?) status (.+) --watch$/;
 
 // A detached engine re-reads its config at any point in its run, so only a config untouched for longer
 // than any run lasts is swept. Each write renames over the file, which renews a reused config's age.
@@ -168,8 +170,9 @@ export { distroLegacyTreeRoots, locateServiceRun } from "./service-lookup.mjs";
 /**
  * Serves one exec request and returns the engine's exit code; `emit({ s, line })` streams each output line.
  * A worker can delegate to the synced copy; `stopped()` true before the engine spawns drops the run.
+ * `_startFetch` is the one-object seam the copy uses to start the distro fetch; it is forwarded, not called here.
  */
-export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine, git = runGit, toLocal = winToWsl, inPlace = isExt4Path, stopped = () => false, onEngineLine = () => {}, delegate, resolveServiceRun = runDirs.resolveServiceRun, swapAnchor = resultsModule.swapAnchor } = {}) {
+export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine, git = runGit, toLocal = winToWsl, inPlace = isExt4Path, stopped = () => false, onEngineLine = () => {}, delegate, resolveServiceRun = runDirs.resolveServiceRun, swapAnchor = resultsModule.swapAnchor, _startFetch } = {}) {
   let paths;
   const say = (s, line) => {
     const result = RESULTS_DIR_LINE.exec(line);
@@ -190,6 +193,9 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
     const home = swarmHome();
     const configPath = join(home, "config.json");
     const cfg = loadConfig(configPath);
+    // The provider gate that decides whether a created copy carries `.swarm-agy-pending`; it is
+    // computed once here, from the config this handler already loads, and travels with the request.
+    const agy = enabledProviderIds(cfg, defaultProviderRegistry()).includes("antigravity");
     const settings = wslSettings(cfg);
     if (!settings) {
       say("err", `swarm: ${configPath} has no wsl block — add "wsl": {"distro": "<name>"} to ~/.swarm/config.json`);
@@ -206,7 +212,9 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
       say("err", `swarm: plugin root ${req.pluginRoot} is not under ${pluginsDir} or any allowedRoots entry — the service runs plugin code only from those places`);
       return 1;
     }
-    const copy = syncPluginCopy(pluginSrc, req.version, PLUGIN_COPY_ROOT);
+    // `nodePath` is this unit's Node 22, which the fetch passes to its completion step; a forwarded
+    // request runs under the service unit, so its own executable is the one to hand on.
+    const copy = syncPluginCopy(pluginSrc, req.version, PLUGIN_COPY_ROOT, { _startFetch, agy, nodePath: process.execPath });
     if (delegate && process.env.SWARM_WORKER_HANDOFF !== "1" && resolve(copy) !== PLUGIN_DIR) {
       return await delegate(copy);
     }
@@ -433,51 +441,6 @@ export async function handleExec(req, { emit, spawnEngine: engine = spawnEngine,
       }
     }
   }
-}
-
-/**
- * On SIGTERM, writes the stop file for the engine's `resultsDir:` and rewrites it every `STOP_REWRITE_MS`, since
- * the engine clears it once at start; the engine is never killed. Returns the stdout-line handler; its `end()`
- * stops all later writes, so a resume into the same directory is not stopped by this one.
- */
-export function stopRunOnSigterm(proc = process, onError = () => {}, timer = setInterval) {
-  let resultsDir = null;
-  let terminated = false;
-  let rewriting = null;
-  let ended = false;
-  const failed = new Set();
-  const write = () => {
-    if (ended) return;
-    try {
-      writeFileSync(resultsModule.stopPath(resultsDir), "");
-    } catch (e) {
-      if (failed.has(e.code)) return;
-      failed.add(e.code);
-      onError(e);
-    }
-  };
-  const stop = () => {
-    if (!terminated || resultsDir === null || ended) return;
-    write();
-    if (rewriting) return;
-    rewriting = timer(write, STOP_REWRITE_MS);
-    rewriting.unref();
-  };
-  proc.once("SIGTERM", () => {
-    terminated = true;
-    stop();
-  });
-  const onLine = (line) => {
-    const dir = resultsDir === null ? RESULTS_DIR_LINE.exec(line)?.[1] : undefined;
-    if (!dir) return;
-    resultsDir = dir;
-    stop();
-  };
-  onLine.end = () => {
-    ended = true;
-    if (rewriting) clearInterval(rewriting);
-  };
-  return onLine;
 }
 
 // The service and other plugin versions use this entry point.

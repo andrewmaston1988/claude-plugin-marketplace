@@ -4,14 +4,15 @@
 // Silent otherwise. Never throws — always exits 0; skips if CORRELATION_ID set.
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { notableLines } from '../src/usage.mjs';
 import { allowedRootsFor, enabledProviderIds, providerConfig } from '../src/providers.mjs';
 import { swarmHome } from '../src/config.mjs';
 import { LEGACY_TOUCHED_PREFIX, releaseSessionLock, sweepAbandonedLocks, trySessionLock } from '../src/session-dir.mjs';
 
-const CONFIG = path.join(os.homedir(), '.swarm', 'config.json');
+// The same normalized state root every other reader uses: a relative or drive-form SWARM_HOME
+// resolves against the plugin root, never this hook's cwd.
+const CONFIG = path.join(swarmHome(), 'config.json');
 
 // Per-session markers live under `.sessions/<encoded-id>/`. This is the only cross-session
 // walk: it runs on SessionStart, takes the same per-session lock the writers use, and

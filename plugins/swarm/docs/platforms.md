@@ -29,6 +29,22 @@ An existing install keeps working after a plugin update without re-running `swar
 the resolver copy already on disk forwards to the launcher by its existing route. Re-running
 `swarm install` refreshes that copy and drops one Node start from each command.
 
+### The native binary
+
+The launcher is downloaded, not committed. The first session start or hook call after an
+install or upgrade fetches the platform asset named by the installed `bin/release.json` tag
+from GitHub Releases, checks its SHA-256 against that release's `SHA256SUMS`, and publishes it
+to `bin/`. It never uses `latest` and never takes the tag from the host's cached version
+folder. A platform the release does not build for is recorded once and not retried. When the
+plugin folder is read-only the binary is published under `$SWARM_HOME/bin/<key>/` instead, and
+every attempt appends a line to `$SWARM_HOME/fetch/<key>/fetch.log`, which `swarm doctor`
+reports.
+
+In WSL service mode the distro fetches its own Linux artifact into the service copy; the
+Windows `.exe` is never copied into that tree. A forwarded request carries the plugin identity
+and re-syncs a changed copy before dispatch, so a plugin update applies on the next request,
+while `swarm service install` is still what restarts the service and rewrites its unit.
+
 ## Windows
 
 Swarm runs natively on Windows, and every feature is available there: the dashboard and its

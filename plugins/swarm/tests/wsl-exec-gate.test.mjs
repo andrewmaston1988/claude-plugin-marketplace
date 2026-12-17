@@ -5,9 +5,17 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { swarmHome } from "../src/config.mjs";
 import { handleExec } from "../src/wsl/exec.mjs";
 import { pluginIdentity } from "../src/wsl/plugin-copy.mjs";
 import { call, fixture, text, toLocal } from "./helpers/wsl-exec-fixture.mjs";
+
+// The one-object fetch seam. Direct handleExec callers inject it so a fresh plugin identity reaches
+// copy sync without attempting the production detached spawn; it records each call it receives.
+function fetchSeam() {
+  const calls = [];
+  return { calls, _startFetch: async (spec) => { calls.push(spec); } };
+}
 
 test("a repo outside allowedRoots is refused before any clone", async () => {
   const f = fixture();
@@ -32,7 +40,8 @@ test("a request's configPath is ignored: the service's own config gates the repo
   const { code, lines } = await call(f, { cmd: "run", stub, configPath: requested });
 
   equal(code, 0, JSON.stringify(lines));
-  equal(text(lines, "out").find((l) => l.startsWith("home: ")), `home: ${dirname(f.configPath)}`);
+  // The engine gets the one normalized home spelling, not the config path's native one.
+  equal(text(lines, "out").find((l) => l.startsWith("home: ")), `home: ${swarmHome({ SWARM_HOME: dirname(f.configPath) })}`);
 });
 
 test("a plugin root outside the plugin cache and allowedRoots is refused before it is copied", async () => {
@@ -147,16 +156,18 @@ test("a request sweeps derived configs untouched for over a week and keeps newer
 
 test("a command the service does not forward is refused without spawning an engine", async () => {
   const f = fixture();
+  const fetch = fetchSeam();
   let spawned = 0;
 
   const lines = [];
   const code = await handleExec(
     { cmd: "serve", argv: [], cwd: f.logical, version: randomUUID(), pluginRoot: f.pluginRoot, configPath: f.configPath, sessionId: null, repos: f.repos },
-    { emit: (l) => lines.push(l), toLocal, spawnEngine: async () => { spawned++; return 0; } }
+    { emit: (l) => lines.push(l), toLocal, spawnEngine: async () => { spawned++; return 0; }, _startFetch: fetch._startFetch }
   );
 
   equal(code, 1);
   equal(spawned, 0);
+  equal(fetch.calls.length, 0, "a refused command never reaches copy sync, so it starts no fetch");
   deepEqual(text(lines, "err"), ["swarm: the service does not run 'serve'"]);
 });
 
@@ -164,15 +175,20 @@ test("a repo head that is not a commit id is refused before any clone", async ()
   const f = fixture();
   f.repos = [{ ...f.repos[0], head: "--upload-pack=x" }];
   const gitCalls = [];
+  const fetch = fetchSeam();
 
   const lines = [];
   const code = await handleExec(
     { cmd: "run", argv: ["m.json"], cwd: f.logical, version: randomUUID(), pluginRoot: f.pluginRoot, configPath: f.configPath, sessionId: null, repos: f.repos },
-    { emit: (l) => lines.push(l), toLocal, git: (...a) => { gitCalls.push(a); return { status: 1, stdout: "", stderr: "" }; }, spawnEngine: async () => 0 }
+    { emit: (l) => lines.push(l), toLocal, git: (...a) => { gitCalls.push(a); return { status: 1, stdout: "", stderr: "" }; }, spawnEngine: async () => 0, _startFetch: fetch._startFetch }
   );
 
   equal(code, 1);
   equal(gitCalls.length, 0);
+  equal(fetch.calls.length, 1, "copy sync runs before repo validation, so its fresh identity starts one fetch");
+  deepEqual(Object.keys(fetch.calls[0]).sort(),
+    ["copy", "fetchDir", "identity", "manifest", "nodePath", "publishFallback", "publishPrimary", "stateRoot"]);
+  equal(fetch.calls[0].nodePath, process.execPath, "the fetch takes the Node this unit runs under");
   match(text(lines, "err").join("\n"), new RegExp(f.logical.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   ok(!existsSync(f.clonePath));
 });
@@ -195,14 +211,16 @@ test("a repo logical path with a dot segment is refused before any clone", async
   const f = fixture({ allowedRoots: ["C:/code"] });
   f.repos = [{ ...f.repos[0], logical: "C:/code/x/.." }];
   const gitCalls = [];
+  const fetch = fetchSeam();
 
   const lines = [];
   const code = await handleExec(
     { cmd: "run", argv: ["m.json"], cwd: f.logical, version: randomUUID(), pluginRoot: f.pluginRoot, configPath: f.configPath, sessionId: null, repos: f.repos },
-    { emit: (l) => lines.push(l), toLocal, git: (...a) => { gitCalls.push(a); return { status: 0, stdout: "", stderr: "" }; }, spawnEngine: async () => 0 }
+    { emit: (l) => lines.push(l), toLocal, git: (...a) => { gitCalls.push(a); return { status: 0, stdout: "", stderr: "" }; }, spawnEngine: async () => 0, _startFetch: fetch._startFetch }
   );
 
   equal(code, 1);
   equal(gitCalls.length, 0);
+  equal(fetch.calls.length, 1, "copy sync runs before the path refusal, so its fresh identity starts one fetch");
   deepEqual(text(lines, "err"), ["swarm: refusing C:/code/x/..: its path has a . or .. segment"]);
 });

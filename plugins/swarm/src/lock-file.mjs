@@ -55,10 +55,8 @@ export const sameLockIdentity = (a, b) => a !== null && b !== null
   && b.ino != null && a.ino === b.ino && a.line === b.line;
 
 // A permission failure is not death: only ESRCH — or no pid — reads as gone.
-export function pidAlive(pid, _kill = (p, sig) => process.kill(p, sig)) {
-  if (pid === null || pid === undefined) return false;
-  try { _kill(pid, 0); return true; } catch (e) { return e?.code !== "ESRCH"; }
-}
+import { pidAlive } from "./pid-alive.mjs";
+export { pidAlive };
 
 // The writers are synchronous by contract, so a contended lock is a bounded synchronous
 // spin. One cell, never signalled, is enough for every waiter.

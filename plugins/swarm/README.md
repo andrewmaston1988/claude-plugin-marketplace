@@ -91,6 +91,34 @@ An existing install keeps working after a plugin update without re-running `swar
 the resolver copy already on disk forwards to the launcher by its existing route. Re-running
 `swarm install` refreshes that copy and drops one Node start from each command.
 
+### The native binary
+
+The launcher is a small native binary, and it is not committed to this repository. The first
+session start or hook call after an install or upgrade downloads the asset for the platform —
+`swarm-windows-x64.exe`, `swarm-linux-x64`, `swarm-darwin-arm64` and so on — from the plugin's
+GitHub Releases, checks its SHA-256 against the release's `SHA256SUMS`, and puts it in the
+plugin's `bin/`. A platform the release does not build for is recorded once in the fetch log
+and never retried. The tag comes from the installed `bin/release.json`: it is never `latest`
+and never the version folder the host cached the install under, so an upgrade keeps taking
+the release it shipped with.
+
+The download runs in the background. The hook answers at once and a later call uses the
+binary; one fetch starts per minute at most, so an outage costs one attempt a minute however
+many hook calls arrive.
+
+If the plugin folder is read-only — a shared or admin-managed install — the binary is
+published under `~/.swarm/bin/<key>/swarm[.exe]` instead (`<key>` is a short hash of the install
+path), and the wrapper looks there after the plugin's `bin/`. Each attempt appends a line to
+`~/.swarm/fetch/<key>/fetch.log`, which names a failed download or a malformed
+`bin/release.json`. `SWARM_HOME` moves both directories off `~/.swarm`.
+
+In WSL service mode the distro fetches its own Linux artifact into the service's plugin copy;
+the Windows `.exe` is never copied into that tree. A forwarded request carries the plugin's
+identity hash and re-syncs a changed copy before it dispatches, so a plugin update takes effect
+on the next request, while `swarm service install` is still what restarts the service and
+rewrites its unit. A request that arrives before that copy's fetch finishes is served by the
+copy's engine; it does not wait for the download.
+
 ### Claude Code
 
 ```bash

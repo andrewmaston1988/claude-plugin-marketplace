@@ -9,6 +9,9 @@ import { handleExec } from "../../src/wsl/exec.mjs";
 import { captureRepo } from "../../src/wsl/capture.mjs";
 import { ensureClone } from "../../src/wsl/repos.mjs";
 import { hostId } from "../../src/wsl/paths.mjs";
+import { AGY_VERSION_FILE as AGY_VERSION } from "../../src/wsl/lifecycle.mjs";
+import { AGY_PENDING, PENDING_MARKER as PENDING } from "../../src/wsl/plugin-copy.mjs";
+import { writeLauncher } from "./plugin-copy-fixture.mjs";
 import { writeWslRecord } from "../../src/wsl-record.mjs";
 import { serviceRunDir, serviceRunsRoot } from "../../src/wsl/run-dirs.mjs";
 import { runScopeKey } from "../../src/worktree.mjs";
@@ -28,6 +31,24 @@ export const same = (a, b) => realpathSync.native(a) === realpathSync.native(b);
 
 // A Windows-spelled path needs no mapping in these tests: the temp dirs are already readable here.
 export const toLocal = (p) => p;
+
+// The distro copy's state files all come from the implementation, so a renamed one fails
+// these fixtures instead of silently stopping to exercise it.
+export { AGY_PENDING, AGY_VERSION, PENDING };
+
+/** Deterministic stand-in for the detached in-distro fetch, injected through `handleExec`.
+ * It publishes an executable launcher into the *destination* copy (never the fixture's
+ * source tree, which the artifact exclusion strips) so the copy can be marked complete,
+ * and records completion when the copy left an Antigravity request. */
+export function stubStartFetch({ copy, identity }) {
+  writeLauncher(join(copy, "bin", "swarm"));
+  if (existsSync(join(copy, AGY_PENDING))) {
+    writeFileSync(join(copy, AGY_VERSION), JSON.stringify({ identity, complete: true }));
+  }
+}
+
+// A fetch that never lands: the copy stays pending and the service still serves forwarded work.
+export function decliningStartFetch() {}
 
 export function fixture({ allowedRoots } = {}) {
   const base = mkdtempSync(join(tmpdir(), "swarm-wsl-exec-"));
@@ -90,7 +111,7 @@ export async function call(f, { cmd, argv = [], cwd = f.logical, sessionId = nul
   const lines = [];
   const code = await handleExec(
     { cmd, argv, cwd, version, pluginRoot: f.pluginRoot, configPath, sessionId, repos: f.repos, ...(bases !== undefined && { bases }) },
-    { emit: (l) => lines.push(l), toLocal, inPlace: () => false, ...seams }
+    { emit: (l) => lines.push(l), toLocal, inPlace: () => false, _startFetch: stubStartFetch, ...seams }
   );
   return { code, lines };
 }
