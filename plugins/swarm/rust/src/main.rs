@@ -4,8 +4,16 @@ mod config;
 #[allow(dead_code)]
 mod config_leaf_checks;
 #[allow(dead_code)]
+mod discover;
+#[allow(dead_code)]
 mod fsx;
+#[allow(dead_code)]
+mod git;
+#[allow(dead_code)]
+mod grade_nudge;
 mod hook;
+#[allow(dead_code)]
+mod leaf_ids;
 #[allow(dead_code)]
 mod markers;
 mod node;
@@ -14,8 +22,20 @@ mod paths;
 mod process;
 #[allow(dead_code)]
 mod providers;
+#[allow(dead_code)]
+mod prune_nudge;
+#[allow(dead_code)]
+mod results;
 mod roots;
+#[allow(dead_code)]
+mod runlog;
+#[allow(dead_code)]
+mod scores;
 mod sha256;
+#[allow(dead_code)]
+mod tree_records;
+#[allow(dead_code)]
+mod wsl_record;
 
 use std::env;
 use std::ffi::OsString;

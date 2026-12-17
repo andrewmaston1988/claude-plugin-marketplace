@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 use crate::hook::ctx::Ctx;
 use crate::hook::input;
 use crate::hook::output::{Outcome, claude_deny};
+use crate::paths;
 use crate::roots::is_under_root;
 
 pub fn real_resolve(p: &Path) -> PathBuf {
@@ -16,38 +17,23 @@ pub fn real_resolve(p: &Path) -> PathBuf {
     let mut tail: Vec<OsString> = Vec::new();
     loop {
         if let Ok(real) = fs::canonicalize(&current) {
-            let mut out = strip_win_prefix(real);
+            let mut out = paths::clean(real);
             for part in tail.into_iter().rev() {
                 out.push(part);
             }
             return out;
         }
         let Some(parent) = current.parent() else {
-            return strip_win_prefix(abs);
+            return paths::clean(abs);
         };
         if parent == current {
-            return strip_win_prefix(abs);
+            return paths::clean(abs);
         }
         if let Some(name) = current.file_name() {
             tail.push(name.to_os_string());
         }
         current = parent.to_path_buf();
     }
-}
-
-fn strip_win_prefix(path: PathBuf) -> PathBuf {
-    #[cfg(windows)]
-    {
-        if let Some(s) = path.to_str() {
-            if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
-                return PathBuf::from(format!(r"\\{unc}"));
-            }
-            if let Some(rest) = s.strip_prefix(r"\\?\") {
-                return PathBuf::from(rest);
-            }
-        }
-    }
-    path
 }
 
 fn attempted_paths(payload: &Value) -> Vec<String> {

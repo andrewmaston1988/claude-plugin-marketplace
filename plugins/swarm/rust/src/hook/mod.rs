@@ -4,12 +4,15 @@ pub mod ctx;
 pub mod cursor;
 pub mod dispatch_gate;
 pub mod foreground_guard;
+pub mod grade_nudge;
 pub mod input;
 pub mod leaf_guard;
 pub mod leaf_write_guard;
 pub mod native;
+pub mod nudge;
 pub mod output;
 pub mod output_guard;
+pub mod prune_nudge;
 pub mod skill_ack;
 pub mod workflow_nudge;
 

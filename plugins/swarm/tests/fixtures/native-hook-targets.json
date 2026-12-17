@@ -8,5 +8,7 @@
   "agent-nudge.mjs",
   "workflow-nudge.mjs",
   "agy-hook.mjs",
-  "cursor-hook.mjs"
+  "cursor-hook.mjs",
+  "prune-nudge.mjs",
+  "grade-nudge.mjs"
 ]

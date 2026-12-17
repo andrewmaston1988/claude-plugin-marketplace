@@ -1,0 +1,61 @@
+use std::path::Path;
+use std::time::Duration;
+
+use crate::process::{self, ShellOutput};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepoLookup {
+    Repo(String),
+    None(&'static str),
+    Failed(String),
+}
+
+pub fn git(args: &[&str], cwd: &Path) -> ShellOutput {
+    process::run("git", args, Some(cwd), Some(Duration::from_secs(60)))
+}
+
+/// Port of `repoLookup` from `src/manifest-leaf-guard.mjs:15-35`.
+pub fn repo_lookup(cwd: &Path) -> RepoLookup {
+    if !cwd.exists() {
+        return RepoLookup::None("missing-cwd");
+    }
+    let result = git(&["worktree", "list", "--porcelain"], cwd);
+    let stderr = result.stderr.trim();
+    if let Some(err) = result.error {
+        return RepoLookup::Failed(err);
+    }
+    let Some(status) = result.status else {
+        return RepoLookup::Failed("git returned no exit status".to_string());
+    };
+    if status != 0 {
+        if status == 128 && stderr.to_ascii_lowercase().contains("not a git repository") {
+            return RepoLookup::None("not-a-repo");
+        }
+        let suffix = if stderr.is_empty() {
+            String::new()
+        } else {
+            format!(": {stderr}")
+        };
+        return RepoLookup::Failed(format!("git exited with status {status}{suffix}"));
+    }
+    if result.stdout.is_empty() {
+        return RepoLookup::Failed("git returned empty worktree output".to_string());
+    }
+    let lines: Vec<&str> = result.stdout.trim().lines().collect();
+    let end = lines.iter().position(|l| l.is_empty()).unwrap_or(lines.len());
+    let main = &lines[..end];
+    if main.contains(&"bare") {
+        return RepoLookup::None("bare");
+    }
+    match main.first().and_then(|l| l.strip_prefix("worktree ")) {
+        Some(path) => RepoLookup::Repo(path.trim().to_string()),
+        None => RepoLookup::Failed("git returned no main worktree path".to_string()),
+    }
+}
+
+pub fn real_repo_toplevel(cwd: &Path) -> Option<String> {
+    match repo_lookup(cwd) {
+        RepoLookup::Repo(r) => Some(r),
+        _ => None,
+    }
+}

@@ -91,7 +91,7 @@ fn lexical_absolute(path: &Path) -> io::Result<PathBuf> {
     Ok(clean(normalized))
 }
 
-fn clean(path: PathBuf) -> PathBuf {
+pub fn clean(path: PathBuf) -> PathBuf {
     #[cfg(windows)]
     {
         if let Some(text) = path.to_str() {
@@ -106,6 +106,14 @@ fn clean(path: PathBuf) -> PathBuf {
         }
     }
     path
+}
+
+/// Normalize any path string to forward slashes with trailing slashes trimmed.
+pub fn slash_trim(path: &str) -> String {
+    path.trim()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_string()
 }
 
 pub fn is_plugin_relative(path: &Path) -> bool {

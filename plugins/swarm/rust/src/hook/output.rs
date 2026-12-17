@@ -47,6 +47,7 @@ pub fn claude_deny(reason: &str) -> Value {
     })
 }
 
+#[allow(dead_code)]
 pub fn claude_context(event: &str, text: &str) -> Value {
     json!({
         "hookSpecificOutput": {

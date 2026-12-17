@@ -4,8 +4,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use crate::hook::ctx::Ctx;
 use crate::hook::output::Outcome;
 use crate::hook::{
-    agent_nudge, agy, cursor, dispatch_gate, foreground_guard, leaf_guard, leaf_write_guard,
-    output_guard, skill_ack, workflow_nudge,
+    agent_nudge, agy, cursor, dispatch_gate, foreground_guard, grade_nudge, leaf_guard,
+    leaf_write_guard, output_guard, prune_nudge, skill_ack, workflow_nudge,
 };
 
 #[derive(Clone, Copy)]
@@ -73,6 +73,16 @@ pub const TABLE: &[NativeEntry] = &[
         name: "cursor-hook.mjs",
         fail_mode: FailMode::Cursor,
         run: |ctx, _args, stdin| cursor::run_with_stdin(ctx, stdin),
+    },
+    NativeEntry {
+        name: "prune-nudge.mjs",
+        fail_mode: FailMode::Silent,
+        run: |ctx, _args, stdin| prune_nudge::run_with_stdin(ctx, stdin),
+    },
+    NativeEntry {
+        name: "grade-nudge.mjs",
+        fail_mode: FailMode::Silent,
+        run: |ctx, _args, stdin| grade_nudge::run_with_stdin(ctx, stdin),
     },
 ];
 
