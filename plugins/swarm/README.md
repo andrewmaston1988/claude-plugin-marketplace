@@ -75,6 +75,22 @@ where the reviewers disagreed.
 
 ## Install
 
+Swarm needs **Node.js 22 or later** on `PATH` once the native launcher is installed, because
+unported hooks are still handed to Node. A host with an older Node is treated as having none:
+a launched hook answers from its entry's declared posture until the host has Node 22 or later
+or the hook is ported to the launcher. Where the posture denies a call, the reason names Node
+22 or later; other hooks let the session continue and print one line naming Node 22 or later
+on stderr.
+
+With no native binary installed, the hook wrapper never falls back to Node: it reports the
+missing binary path and the fix (reinstall the plugin, or rerun its fetch). A `SessionStart`
+hook emits that line as a `systemMessage`, a `deny`-posture entry denies with it as the reason,
+and an `allow`-posture entry lets the call continue and writes the line to stderr.
+
+An existing install keeps working after a plugin update without re-running `swarm install`:
+the resolver copy already on disk forwards to the launcher by its existing route. Re-running
+`swarm install` refreshes that copy and drops one Node start from each command.
+
 ### Claude Code
 
 ```bash
@@ -96,7 +112,9 @@ codex plugin add swarm@andrewmaston1988-claude-plugins
 ```
 
 Open one interactive Codex session first and trust swarm's hooks. Headless Codex jobs skip
-hooks you haven't trusted. See [Codex as a host](docs/platforms.md#codex-as-a-host).
+hooks you haven't trusted. After upgrading to a release that changes the hook command, trust
+swarm's hooks again in one interactive session before dispatching Codex leaves. See
+[Codex as a host](docs/platforms.md#codex-as-a-host).
 
 ### Cursor and Antigravity
 

@@ -21,7 +21,7 @@ import { pathToFileURL } from "node:url";
 import { workTokens } from "../src/stream.mjs";
 import { formatTokens } from "../src/results.mjs";
 import { readRun, runLiveness } from "../src/runlog.mjs";
-import { runsKeyFor } from "../src/config.mjs";
+import { runsKeyFor, swarmHome } from "../src/config.mjs";
 import { readRoots } from "../src/worktree.mjs";
 
 const QUIET_FLAG_MS = 5 * 60 * 1000; // flag leaves silent longer than this
@@ -143,6 +143,6 @@ export function render(opts = {}) {
 // four-slash URL never matched, so the bar printed nothing on Linux/macOS.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let line = "";
-  try { line = render({ home: process.env.SWARM_HOME || join(homedir(), ".swarm") }); } catch { /* statusline must never error */ }
+  try { line = render({ home: swarmHome() }); } catch { /* statusline must never error */ }
   process.stdout.write(line + "\n");
 }
