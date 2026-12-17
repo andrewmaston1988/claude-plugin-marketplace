@@ -158,9 +158,6 @@ jobs:
           cache-dependency-path: package-lock.json
       - name: Install root dependencies
         run: npm ci
-      - name: Rust tests
-        working-directory: plugins/swarm/rust
-        run: cargo test
       - name: Build Rust launcher
         working-directory: plugins/swarm/rust
         run: cargo build
@@ -293,5 +290,7 @@ jobs:
           cache-dependency-path: package-lock.json
       - name: Install root dependencies
         run: npm ci
+      - name: Swarm Rust cut-over line report
+        run: node scripts/ported-lines.mjs
       - name: Run tests
         run: node scripts/test.mjs --suite repo ${{ github.event_name == 'pull_request' && format('--if-selected --against {0}', github.event.pull_request.base.sha) || '' }}

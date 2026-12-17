@@ -294,8 +294,8 @@ test("relative SWARM_HOME from inside and outside the plugin tree resolves one a
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("the four SWARM_HOME readers call the shared swarmHome() from src/config.mjs", () => {
-  const files = ["../hooks/dispatch-gate.mjs", "../hooks/agent-nudge.mjs", "../hooks/workflow-nudge.mjs", "../statusline/swarm-statusline.mjs"];
+test("the remaining JS SWARM_HOME reader calls the shared swarmHome() from src/config.mjs", () => {
+  const files = ["../statusline/swarm-statusline.mjs"];
   for (const rel of files) {
     const src = readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
     assert.match(src, /import\s*\{[^}]*\bswarmHome\b[^}]*\}\s*from\s*["']\.\.\/src\/config\.mjs["']/, `${rel} must import swarmHome from src/config.mjs`);

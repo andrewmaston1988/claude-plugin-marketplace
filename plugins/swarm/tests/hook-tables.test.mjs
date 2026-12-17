@@ -24,12 +24,15 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { deepEqual, equal, ok, throws } from "node:assert/strict";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { parseHookCommand } from "./helpers/hook-commands.mjs";
 
 const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
+const NATIVE_TARGETS = new Set(
+  JSON.parse(readFileSync(new URL("./fixtures/native-hook-targets.json", import.meta.url), "utf8")),
+);
 const WRAPPER_FILE = "bin/swarm-hook.cmd";
 const AGY_ADAPTER = "./hooks/agy-hook.mjs";
 const LEAF_GUARD = "hooks/leaf-guard.mjs";
@@ -114,10 +117,9 @@ export function commandEntries(doc, table) {
   return rows;
 }
 
-function assertTargetFile(relativePath, label) {
-  const path = resolve(PLUGIN_ROOT, relativePath);
-  ok(existsSync(path), `${label}: target ${relativePath} exists under the plugin root`);
-  ok(statSync(path).isFile(), `${label}: target ${relativePath} is a file`);
+function assertNativeTarget(relativePath, label) {
+  const name = basename(relativePath);
+  ok(NATIVE_TARGETS.has(name), `${label}: target ${relativePath} is a registered native hook`);
 }
 
 /** The one table contract. Throws, labelled with the offending entry, when an
@@ -146,8 +148,8 @@ export function assertTableContract(table, doc) {
     for (const target of table.adapter === null ? [guard] : [parsed.target, guard]) {
       ok(HOOK_TARGET_RE.test(target), `${label}: target ${target} is a plugin-root-relative hooks script (no embedded leaf path)`);
     }
-    assertTargetFile(parsed.target, label);
-    if (table.adapter !== null) assertTargetFile(guard, label);
+    assertNativeTarget(parsed.target, label);
+    if (table.adapter !== null) assertNativeTarget(guard, label);
     // Pinned last, once the entry's own path facts hold: a retargeted entry
     // fails on its target first, and an unregistered target has no pin to
     // hide its error behind.
@@ -162,6 +164,15 @@ for (const table of TABLES) {
     assertTableContract(table, tableDoc(table));
   });
 }
+
+test("hook tables: the no-matcher PreToolUse entry runs leaf-guard.mjs before the Bash-matched entries", () => {
+  const doc = tableDoc(TABLES[0]);
+  const entries = doc.hooks.PreToolUse || [];
+  const guardIndex = entries.findIndex((e) => !e.matcher && e.hooks.some((h) => h.command.includes("leaf-guard.mjs")));
+  ok(guardIndex !== -1, "leaf-guard.mjs must be wired on a no-matcher PreToolUse entry");
+  const bashIndex = entries.findIndex((e) => e.matcher === "Bash");
+  ok(bashIndex === -1 || guardIndex < bashIndex, "leaf-guard entry must come before the Bash-matched entries");
+});
 
 /** A deep copy of the table's real doc with exactly one command rewritten. */
 export function withOneCommandRewritten(table, find, replace) {
@@ -291,11 +302,11 @@ export const MUTATIONS = [
   },
   {
     kind: "command",
-    name: "name a target file that does not exist",
+    name: "name a target that is not in the native list",
     table: 0,
     find: (c) => / UserPromptSubmit allow claude hooks\/ultraswarm\.mjs$/.test(c),
     replace: (c) => c.replace("hooks/ultraswarm.mjs", "hooks/not-registered.mjs"),
-    rejected: /exists under the plugin root/,
+    rejected: /is a registered native hook/,
   },
   {
     kind: "command",
@@ -331,11 +342,11 @@ export const MUTATIONS = [
   },
   {
     kind: "command",
-    name: "point the Antigravity inner target at a missing file",
+    name: "point the Antigravity inner target at a target not in the native list",
     table: 1,
     find: (c) => / antigravity \.\/hooks\/agy-hook\.mjs \.\/hooks\/skill-ack\.mjs$/.test(c),
     replace: (c) => c.replace("./hooks/skill-ack.mjs", "./hooks/not-registered.mjs"),
-    rejected: /exists under the plugin root/,
+    rejected: /is a registered native hook/,
   },
 ];
 

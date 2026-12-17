@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -29,10 +29,14 @@ impl Install {
             .env("PATH", self.0.join("path"))
             .env("SWARM_HOME", "local/../state")
             .env_remove("SWARM_LEAF")
-            .env_remove("SWARM_LEAF_GUARD");
+            .env_remove("SWARM_LEAF_GUARD")
+            .env_remove("SWARM_WRITE_GUARD_ROOTS")
+            .env_remove("CORRELATION_ID")
+            .env_remove("CLAUDE_CODE_ENTRYPOINT");
         command
     }
 
+    #[allow(dead_code)]
     pub fn hook(&self, event: &str, host: &str, posture: &str) -> Command {
         let mut command = self.launcher();
         command
@@ -51,6 +55,59 @@ impl Install {
         command
     }
 
+    #[allow(dead_code)]
+    pub fn write_file(dir: &Path, rel: &str, content: &str) {
+        let full = dir.join(rel);
+        if let Some(parent) = full.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(full, content).unwrap();
+    }
+
+    #[allow(dead_code)]
+    pub fn real_path(p: &Path) -> PathBuf {
+        let canon = fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let s = canon.to_string_lossy();
+        if let Some(stripped) = s.strip_prefix(r"\\?\") {
+            PathBuf::from(stripped)
+        } else {
+            canon
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn native_hook(
+        &self,
+        event: &str,
+        host: &str,
+        posture: &str,
+        state_dir: &Path,
+        target: &str,
+        args: &[&str],
+    ) -> Command {
+        let plugin_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut command = self.launcher();
+        command
+            .env("SWARM_HOME", state_dir)
+            .args([
+                "hook",
+                "--event",
+                event,
+                "--host",
+                host,
+                "--on-missing-node",
+                posture,
+            ])
+            .arg("--plugin-root")
+            .arg(plugin_root)
+            .arg("--state-dir")
+            .arg(state_dir)
+            .arg(target)
+            .args(args);
+        command
+    }
+
+    #[allow(dead_code)]
     #[cfg(not(windows))]
     pub fn node(&self, version: &str) {
         use std::os::unix::fs::PermissionsExt;
@@ -66,6 +123,7 @@ impl Install {
         fs::create_dir_all(self.0.join("state")).unwrap();
     }
 
+    #[allow(dead_code)]
     #[cfg(windows)]
     pub fn node(&self, version: &str) {
         let source = self.0.join("node-stub.rs");

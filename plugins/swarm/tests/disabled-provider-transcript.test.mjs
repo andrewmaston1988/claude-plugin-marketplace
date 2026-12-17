@@ -9,11 +9,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
 import { runCli } from "./helpers/cli.mjs";
 
 const RECORD = new URL("./helpers/record-fetch.mjs", import.meta.url).href;
-const ULTRASWARM = fileURLToPath(new URL("../hooks/ultraswarm.mjs", import.meta.url));
 
 // What each provider must never be called: its id, vendor and every seeded model name.
 const PROVIDERS = {
@@ -109,13 +107,6 @@ function scan(enabled) {
       const r = runCli(args, { cwd: base, env });
       outputs[`swarm ${args.map((a) => a.replaceAll("\\", "/").split("/").pop()).join(" ")}`] = `${r.stdout}${r.stderr}`;
     }
-    for (const [event, extra] of [["SessionStart", {}], ["UserPromptSubmit", { prompt: "ultraswarm this" }]]) {
-      const r = spawnSync(process.execPath, [ULTRASWARM], {
-        input: JSON.stringify({ hook_event_name: event, cwd: base, ...extra }), encoding: "utf8", windowsHide: true,
-        env: { ...process.env, ...env, SWARM_TEST_HOME: "1" },
-      });
-      outputs[`hook ${event}`] = `${r.stdout}${r.stderr}`;
-    }
     return { outputs, urls: readFileSync(log, "utf8").split("\n").filter(Boolean) };
   } finally {
     rmSync(base, { recursive: true, force: true });
@@ -136,7 +127,7 @@ function leaks(outputs, provider) {
 test("control: with every provider enabled the seeds ARE read — each provider shows up on some surface", () => {
   const { outputs } = scan(IDS);
   for (const id of IDS) ok(leaks(outputs, id).length > 0, `${id} seeded and enabled, but nothing printed names it — the scan below would be vacuous`);
-  for (const key of ["hook SessionStart", "hook UserPromptSubmit", "swarm run plan.json"]) {
+  for (const key of ["swarm run plan.json"]) {
     ok(outputs[key].trim().length > 0, `${key} printed nothing — a silent surface proves nothing`);
   }
   ok(outputs["swarm run plan.json"].includes("seats:"), "no seats block — the validate leg of the scan would be vacuous");
