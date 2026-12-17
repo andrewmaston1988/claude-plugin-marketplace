@@ -1,8 +1,12 @@
 import { readFileSync, existsSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
 import { join, dirname, isAbsolute } from "node:path";
-import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { WINDOWS_DRIVE, swarmHome } from "./config-home.mjs";
 import { PLUGINS_OFF_EXAMPLE, isPlainObject, validateMcp, validatePluginNames, validateProjects } from "./config-leaf-checks.mjs";
+
+// The state-root and install-key contract lives in its own module so the wrapper, the
+// launcher and every Node consumer share one rule; this module re-exports it.
+export { swarmHome, fetchStateDir } from "./config-home.mjs";
 
 const DEFAULTS_PATH = fileURLToPath(new URL("../config.default.json", import.meta.url));
 
@@ -11,11 +15,6 @@ export const enginePath = () => fileURLToPath(new URL("../scripts/swarm.mjs", im
 
 // The runs-dir key for a repo toplevel: every path separator and the drive colon become "-".
 export const runsKeyFor = (toplevel) => String(toplevel).replace(/[\\/:]/g, "-");
-
-// ~/.swarm — overridable via SWARM_HOME so tests never touch the real home dir.
-export function swarmHome(env = process.env) {
-  return env.SWARM_HOME || join(homedir(), ".swarm");
-}
 
 // Shipped leaf timeout: one hour of headroom. The single code-facing source;
 // config.default.json mirrors it and config.test.mjs pins them together so the
@@ -82,10 +81,6 @@ function legacyKeys(input) {
 function legacyConfigWarnings(input) {
   return legacyKeys(input).map((k) => `swarm config key '${k}' is deprecated; move it to '${LEGACY_KEY_TO_CANONICAL[k]}'`);
 }
-
-// A windows drive spelling is absolute even off win32 — configs move between hosts, and
-// path.isAbsolute reads "C:/code" as relative on POSIX.
-const WINDOWS_DRIVE = /^[A-Za-z]:[\\/]/;
 
 // Both levels take the same shape. An empty array is valid and means "deny everything"
 // — a deliberate denial, not the absence of configuration, so `undefined` is left alone.

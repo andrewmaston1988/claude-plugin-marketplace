@@ -5,26 +5,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig } from "../src/config.mjs";
 import { hold, install, shimText, unitText } from "../src/wsl/lifecycle.mjs";
 import { winToWsl } from "../src/wsl/paths.mjs";
 import { setSink } from "../src/ui.mjs";
 import { cmdService } from "../scripts/cmd-service.mjs";
 import { USAGE } from "../scripts/usage.mjs";
+import { CFG, fakeDistro, installWith } from "./helpers/wsl-lifecycle-fixture.mjs";
 
-const CFG = { wsl: { distro: "my-distro" } };
-
-function fakeDistro(scripts) {
-  return (distro, script) => {
-    scripts.push(script);
-    const stdout = script.includes("nvm which 22") ? "/home/ubuntu/.nvm/versions/node/v22.14.0/bin/node\n"
-      : script.includes("--input-type=module") ? "/home/ubuntu/.swarm/plugin/0.1.0\n"
-      : script.includes("enable-linger") ? "linger-ok\n"
-      : script.includes('"$PATH"') ? "/home/ubuntu/.local/bin:/usr/bin:/bin\n"
-      : "";
-    return { status: 0, stdout, stderr: "" };
-  };
-}
+const POSIX_ONLY = { skip: process.platform === "win32" && "the distro script needs a POSIX sh" };
 
 test("unitText runs the absolute node with SWARM_HOME, the login PATH and restart", () => {
   const u = unitText({ nodePath: "/n/v22/bin/node", entry: "/p/scripts/swarm.mjs", swarmHome: "/mnt/c/Users/a/.swarm", distro: "my-distro", loginPath: "/home/u/.local/bin:/usr/bin" });
@@ -362,32 +350,6 @@ test("swarm service with no subcommand prints usage and exits 1", async () => {
   equal(stderr.join(""), `${USAGE}\n`);
 });
 
-// The agy step runs for real under a POSIX shell, against a fake agy that vendors the copy the
-// way the real one does, so the version check is exercised, not just its text.
-function agyDistro({ copy, home, calls, agyOnPath = true }) {
-  const bin = join(home, "fake-bin");
-  mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, "agy"), [
-    "#!/bin/sh",
-    `echo "$*" >> ${JSON.stringify(calls)}`,
-    'mkdir -p "$HOME/.gemini/config/plugins/swarm" && cp "$3/.swarm-copy-complete" "$HOME/.gemini/config/plugins/swarm/"',
-    "",
-  ].join("\n"), { mode: 0o755 });
-  const inner = fakeDistro([]);
-  return (distro, script) => {
-    if (script.includes("--input-type=module")) return { status: 0, stdout: `${copy}\n`, stderr: "" };
-    if (!script.includes("command -v agy")) return inner(distro, script);
-    const path = agyOnPath ? `${bin}:/usr/bin:/bin` : "/usr/bin:/bin";
-    return spawnSync("sh", ["-c", script], { encoding: "utf8", env: { HOME: home, PATH: path } });
-  };
-}
-
-const ANTIGRAVITY_ON = (() => {
-  const base = loadConfig();
-  return { ...base, wsl: { distro: "my-distro" }, providers: { ...base.providers, antigravity: { ...base.providers?.antigravity, enabled: true } } };
-})();
-const POSIX_ONLY = { skip: process.platform === "win32" && "the distro script needs a POSIX sh" };
-
 test("the distro shim exports the distro-local legacy tree root computed by the distro's node", POSIX_ONLY, () => {
   const home = mkdtempSync(join(tmpdir(), "swarm-shim-"));
   const entry = join(home, "print-env.mjs");
@@ -396,51 +358,6 @@ test("the distro shim exports the distro-local legacy tree root computed by the 
   const r = spawnSync("sh", ["-c", text], { encoding: "utf8", env: { HOME: home, PATH: "/usr/bin:/bin" } });
   equal(r.status, 0, r.stderr);
   deepEqual(JSON.parse(r.stdout), [join(home, ".swarm", "worktrees")]);
-});
-
-async function installWith({ cfg = ANTIGRAVITY_ON, version, wsl, logs = [] }) {
-  const home = mkdtempSync(join(tmpdir(), "swarm-lifecycle-"));
-  writeFileSync(join(home, "wsl-token"), "agy-test-token");
-  await install({ cfg, home, platform: "linux", version, wsl, health: async () => { throw new Error("not running"); }, clipboard: () => {}, log: (l) => logs.push(l) });
-  return logs;
-}
-
-function agyFixture(version) {
-  const root = mkdtempSync(join(tmpdir(), "swarm-agy-"));
-  const copy = join(root, "copy");
-  mkdirSync(copy);
-  writeFileSync(join(copy, ".swarm-copy-complete"), `${version}\n`);
-  return { root, copy, calls: join(root, "agy-calls") };
-}
-
-const agyCalls = (calls) => (existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : []);
-
-test("install vendors the plugin into the distro agy once per version", POSIX_ONLY, async () => {
-  const { root, copy, calls } = agyFixture("0.2.0");
-  const wsl = agyDistro({ copy, home: root, calls });
-  const logs = await installWith({ version: "0.2.0", wsl });
-  deepEqual(agyCalls(calls), [`plugin install ${copy}`]);
-  ok(logs.some((l) => l.includes("swarm plugin 0.2.0 installed into the my-distro agy")), logs.join("\n"));
-
-  await installWith({ version: "0.2.0", wsl });
-  equal(agyCalls(calls).length, 1, "a current vendored copy must not be reinstalled");
-
-  writeFileSync(join(copy, ".swarm-copy-complete"), "0.3.0\n");
-  await installWith({ version: "0.3.0", wsl });
-  equal(agyCalls(calls).length, 2, "a new version must replace the stale vendored copy");
-});
-
-test("install names a missing agy when antigravity is enabled", POSIX_ONLY, async () => {
-  const { root, copy, calls } = agyFixture("0.2.0");
-  const logs = await installWith({ version: "0.2.0", wsl: agyDistro({ copy, home: root, calls, agyOnPath: false }) });
-  deepEqual(agyCalls(calls), []);
-  ok(logs.some((l) => l.includes("agy is not on the my-distro login PATH")), logs.join("\n"));
-});
-
-test("install leaves agy alone when antigravity is not enabled", async () => {
-  const scripts = [];
-  await installWith({ cfg: CFG, version: "0.2.0", wsl: fakeDistro(scripts) });
-  ok(!scripts.some((s) => s.includes("agy")), "no agy step without the antigravity provider");
 });
 
 function oldShimDistro(home) {

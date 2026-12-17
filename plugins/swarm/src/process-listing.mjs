@@ -4,10 +4,35 @@ import { spawnSync as nodeSpawnSync, execFile as nodeExecFile } from "node:child
 import { tmpdir } from "node:os";
 
 export const SHELLS = ["powershell", "pwsh"];
-export const LISTING_TIMEOUT_MS = 10_000;
+// ONE listing's budget, not one shell's: the two shells run the same query against the same WMI
+// provider, so a second attempt cannot outrun the contention that timed out the first. Win32_Process
+// reads every process's command line out of its PEB, which on a busy host (500+ processes, several
+// listings in flight) was measured at 4-17s, so 10s cut good listings short and doubled the loss.
+export const LISTING_TIMEOUT_MS = 20_000;
 const LISTING_SCRIPT = "Get-CimInstance Win32_Process | ForEach-Object { if ($_.CreationDate) { '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } }";
-const shellArgs = ["-NoProfile", "-NonInteractive", "-Command", LISTING_SCRIPT];
+const CMDLINE_SCRIPT = "Get-CimInstance Win32_Process | ForEach-Object { if ($_.CommandLine) { '{0}{1}{2}' -f $_.ProcessId, [char]9, $_.CommandLine } }";
 const MAX_BUFFER = 64 * 1024 * 1024;
+const scriptArgs = (script) => ["-NoProfile", "-NonInteractive", "-Command", script];
+
+// The one shell resolution every listing shares: powershell first, pwsh when it is absent. Each
+// shell draws on what is left of the listing's budget, so a slow query ends the listing instead of
+// paying for the same query twice.
+function runListing(script, spawnSync) {
+  const deadline = Date.now() + LISTING_TIMEOUT_MS;
+  let budget = LISTING_TIMEOUT_MS;
+  let lastError = "no PowerShell found";
+  for (const shell of SHELLS) {
+    if (budget <= 0) break;
+    let r;
+    try {
+      r = spawnSync(shell, scriptArgs(script), { encoding: "utf8", windowsHide: true, timeout: budget, maxBuffer: MAX_BUFFER });
+    } catch (e) { lastError = `${shell}: ${e.message}`; budget = deadline - Date.now(); continue; }
+    if (r?.error) { lastError = `${shell}: ${r.error.code ?? r.error.message}`; budget = deadline - Date.now(); continue; }
+    if (r?.status !== 0) { lastError = `${shell} exited ${r?.status}`; budget = deadline - Date.now(); continue; }
+    return { stdout: r.stdout };
+  }
+  return { error: lastError };
+}
 
 // pid -> { pid, ppid, created }, created in epoch ms.
 export function parseListing(text) {
@@ -20,23 +45,33 @@ export function parseListing(text) {
 }
 
 export function listProcesses(spawnSync = nodeSpawnSync) {
-  let lastError = "no PowerShell found";
-  for (const shell of SHELLS) {
-    let r;
-    try {
-      r = spawnSync(shell, shellArgs, { encoding: "utf8", windowsHide: true, timeout: LISTING_TIMEOUT_MS, maxBuffer: MAX_BUFFER });
-    } catch (e) { lastError = `${shell}: ${e.message}`; continue; }
-    if (r?.error) { lastError = `${shell}: ${r.error.code ?? r.error.message}`; continue; }
-    if (r?.status !== 0) { lastError = `${shell} exited ${r?.status}`; continue; }
-    return { procs: parseListing(r.stdout) };
-  }
-  return { error: lastError };
+  const { stdout, error } = runListing(LISTING_SCRIPT, spawnSync);
+  return error ? { error } : { procs: parseListing(stdout) };
 }
 
-// Never blocks the caller: resolves { procs } or { error }, and never rejects.
+// pid -> the process's command line, one line per process, tab separated.
+export function parseCommandLines(text) {
+  const lines = new Map();
+  for (const line of String(text ?? "").split("\n")) {
+    const m = /^\s*(\d+)\t(.*?)\r?$/.exec(line);
+    if (m) lines.set(Number(m[1]), m[2]);
+  }
+  return lines;
+}
+
+export function listCommandLines(spawnSync = nodeSpawnSync) {
+  const { stdout, error } = runListing(CMDLINE_SCRIPT, spawnSync);
+  return error ? { error } : { lines: parseCommandLines(stdout) };
+}
+
+// Never blocks the caller: resolves { procs } or { error }, and never rejects. The budget is the
+// listing's, shared by the shells, exactly as runListing shares it.
 export async function listProcessesAsync(execFile = nodeExecFile) {
+  const deadline = Date.now() + LISTING_TIMEOUT_MS;
+  let budget = LISTING_TIMEOUT_MS;
   let lastError = "no PowerShell found";
   for (const shell of SHELLS) {
+    if (budget <= 0) break;
     const r = await new Promise((resolve) => {
       // A directory of the listing's own, never the caller's. The process outlives the
       // caller — the engine exits on a stop with a sample still in flight — and on Windows
@@ -44,10 +79,11 @@ export async function listProcessesAsync(execFile = nodeExecFile) {
       // ends, so an inherited cwd pins the caller's run dir or worktree for up to the
       // listing timeout.
       try {
-        execFile(shell, shellArgs, { encoding: "utf8", windowsHide: true, timeout: LISTING_TIMEOUT_MS, maxBuffer: MAX_BUFFER, cwd: tmpdir() },
+        execFile(shell, scriptArgs(LISTING_SCRIPT), { encoding: "utf8", windowsHide: true, timeout: budget, maxBuffer: MAX_BUFFER, cwd: tmpdir() },
           (error, stdout) => resolve({ error, stdout }));
       } catch (error) { resolve({ error }); }
     });
+    budget = deadline - Date.now();
     if (r.error) { lastError = `${shell}: ${r.error.code ?? r.error.message}`; continue; }
     return { procs: parseListing(r.stdout) };
   }
@@ -139,14 +175,17 @@ export function parseEnvReads(text) {
 // Reads only the pids asked about. The pids travel in the environment, not the command line,
 // so the length of the list cannot overflow it. Returns { envs } or { error }.
 export function readLeafEnvs(pids, spawnSync = nodeSpawnSync) {
+  const deadline = Date.now() + LISTING_TIMEOUT_MS;
+  let budget = LISTING_TIMEOUT_MS;
   let lastError = "no PowerShell found";
   for (const shell of SHELLS) {
+    if (budget <= 0) break;
     let r;
     try {
-      r = spawnSync(shell, ENV_ARGS, { encoding: "utf8", windowsHide: true, timeout: LISTING_TIMEOUT_MS, maxBuffer: MAX_BUFFER, env: { ...process.env, SWARM_REAP_PIDS: pids.join(",") } });
-    } catch (e) { lastError = `${shell}: ${e.message}`; continue; }
-    if (r?.error) { lastError = `${shell}: ${r.error.code ?? r.error.message}`; continue; }
-    if (r?.status !== 0) { lastError = `${shell} exited ${r?.status}`; continue; }
+      r = spawnSync(shell, ENV_ARGS, { encoding: "utf8", windowsHide: true, timeout: budget, maxBuffer: MAX_BUFFER, env: { ...process.env, SWARM_REAP_PIDS: pids.join(",") } });
+    } catch (e) { lastError = `${shell}: ${e.message}`; budget = deadline - Date.now(); continue; }
+    if (r?.error) { lastError = `${shell}: ${r.error.code ?? r.error.message}`; budget = deadline - Date.now(); continue; }
+    if (r?.status !== 0) { lastError = `${shell} exited ${r?.status}`; budget = deadline - Date.now(); continue; }
     return { envs: parseEnvReads(r.stdout) };
   }
   return { error: lastError };

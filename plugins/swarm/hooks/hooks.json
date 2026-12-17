@@ -1,31 +1,31 @@
 {
   "hooks": {
     "SessionStart": [
-      { "matcher": "startup|clear|compact", "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/ultraswarm.mjs\"" } ] }
+      { "matcher": "startup|clear|compact", "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/swarm-hook.cmd\" SessionStart allow claude hooks/ultraswarm.mjs" } ] }
     ],
     "UserPromptSubmit": [
-      { "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/ultraswarm.mjs\"" } ] },
-      { "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/grade-nudge.mjs\"" } ] },
-      { "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/prune-nudge.mjs\"" } ] }
+      { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/swarm-hook.cmd\" UserPromptSubmit allow claude hooks/ultraswarm.mjs" } ] },
+      { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/swarm-hook.cmd\" UserPromptSubmit allow claude hooks/grade-nudge.mjs" } ] },
+      { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/swarm-hook.cmd\" UserPromptSubmit allow claude hooks/prune-nudge.mjs" } ] }
     ],
     "PreToolUse": [
-      { "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/leaf-guard.mjs\"" } ] },
-      { "matcher": "Workflow", "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/workflow-nudge.mjs\"" } ] },
-      { "matcher": "apply_patch", "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/leaf-write-guard.mjs\"" } ] },
-      { "matcher": "Agent", "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/agent-nudge.mjs\"" } ] },
-      { "matcher": "Bash", "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/dispatch-gate.mjs\"" }, { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/foreground-guard.mjs\"" } ] },
-      { "matcher": "Bash|PowerShell", "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/output-guard.mjs\"" } ] }
+      { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/swarm-hook.cmd\" PreToolUse deny claude hooks/leaf-guard.mjs" } ] },
+      { "matcher": "Workflow", "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/swarm-hook.cmd\" PreToolUse allow claude hooks/workflow-nudge.mjs" } ] },
+      { "matcher": "apply_patch", "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/swarm-hook.cmd\" PreToolUse allow claude hooks/leaf-write-guard.mjs" } ] },
+      { "matcher": "Agent", "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/swarm-hook.cmd\" PreToolUse allow claude hooks/agent-nudge.mjs" } ] },
+      { "matcher": "Bash", "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/swarm-hook.cmd\" PreToolUse allow claude hooks/dispatch-gate.mjs" }, { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/swarm-hook.cmd\" PreToolUse allow claude hooks/foreground-guard.mjs" } ] },
+      { "matcher": "Bash|PowerShell", "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/swarm-hook.cmd\" PreToolUse allow claude hooks/output-guard.mjs" } ] }
     ],
     "PostToolUse": [
-      { "matcher": "Skill|Bash", "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/skill-ack.mjs\"" } ] },
-      { "matcher": "Bash|PowerShell", "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/port-nudge.mjs\"", "timeout": 30 } ] }
+      { "matcher": "Skill|Bash", "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/swarm-hook.cmd\" PostToolUse allow claude hooks/skill-ack.mjs" } ] },
+      { "matcher": "Bash|PowerShell", "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/swarm-hook.cmd\" PostToolUse allow claude hooks/port-nudge.mjs", "timeout": 30 } ] }
     ],
     "PostToolUseFailure": [
-      { "matcher": "Bash|PowerShell", "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/port-nudge.mjs\"", "timeout": 30 } ] }
+      { "matcher": "Bash|PowerShell", "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/swarm-hook.cmd\" PostToolUseFailure allow claude hooks/port-nudge.mjs", "timeout": 30 } ] }
     ],
     "Stop": [
-      { "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/grade-nudge.mjs\"" } ] },
-      { "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/prune-nudge.mjs\"" } ] }
+      { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/swarm-hook.cmd\" Stop allow claude hooks/grade-nudge.mjs" } ] },
+      { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/swarm-hook.cmd\" Stop allow claude hooks/prune-nudge.mjs" } ] }
     ]
   }
 }

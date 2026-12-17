@@ -1,20 +1,59 @@
 // The checks `swarm service doctor` runs against the WSL service. Each check is an injected probe
 // resolving to { ok, detail }; defaultProbes(cfg) builds the real ones over wsl.exe and HTTP.
 import { existsSync, statSync } from "node:fs";
-import { swarmHome, wslSettings } from "../config.mjs";
+import { join } from "node:path";
+import { fetchStateDir, swarmHome, wslSettings } from "../config.mjs";
 import { enabledProviderIds } from "../providers.mjs";
 import { defaultProviderRegistry } from "../default-providers.mjs";
 import { lastLine, readToken, runInDistro, shq, tokenPath as tokenPathOf } from "./distro.mjs";
-import { UNIT } from "./lifecycle.mjs";
-import { NODE22_SH, winToWsl } from "./paths.mjs";
-import { AGY_PLUGIN_DIR, MARKER as COPY_MARKER, PLUGIN_COPY_ROOT, PLUGIN_DIR, pluginIdentity } from "./plugin-copy.mjs";
+import { AGY_VERSION_FILE, UNIT } from "./lifecycle.mjs";
+import { NODE22_SH, SERVICE_UNIT_REL, trimSep, winToWsl } from "./paths.mjs";
+import { AGY_PLUGIN_DIR, MARKER, PENDING_MARKER, PLUGIN_COPY_ROOT, PLUGIN_DIR, SPAWN_ERROR, completeCopyTest, pluginIdentity } from "./plugin-copy.mjs";
+import { FETCH_LIMITS_ERROR } from "./plugin-copy-lock.mjs";
 import { PROTOCOL } from "./service.mjs";
 
 const NODE22 = `$(${NODE22_SH})`;
 const PROBE_TIMEOUT_MS = 60_000;
+const MANIFEST_ERROR = "manifest-error.json";
+
+// Both path operands enter the distro namespace before they are compared, so a Windows-host
+// `C:\…` record and a `/mnt/c/…` record for one directory are equal.
+const distroPath = (p) => winToWsl(String(p));
+const pathKey = (p) => trimSep(distroPath(p));
+const samePath = (a, b) => pathKey(a) === pathKey(b);
+
+// The fetcher records the pair it used on one line. Both producers write compact JSON
+// (`{"attemptedAt":…,"stateRoot":"…","fetchDir":"…"}`), so parse the object first; the
+// legacy `state-root=… fetch-dir=…` text form is still accepted for older logs.
+export function fetchLogPair(text) {
+  const fromJson = (line) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("{")) return null;
+    try {
+      const record = JSON.parse(trimmed);
+      if (record && typeof record.stateRoot === "string" && typeof record.fetchDir === "string") {
+        return { stateRoot: record.stateRoot, fetchDir: record.fetchDir };
+      }
+    } catch { /* a non-JSON line falls through to the text parser */ }
+    return null;
+  };
+  const field = (name) => new RegExp(`(?:^|\\s)${name}\\s*[=:]?\\s*(?:"([^"]*)"|'([^']*)'|(\\S+))`, "i");
+  const rootRe = field("state[ _-]?root");
+  const dirRe = field("fetch[ _-]?dir");
+  const value = (m) => m[1] ?? m[2] ?? m[3];
+  let pair = null;
+  for (const line of String(text).split(/\r?\n/)) {
+    const json = fromJson(line);
+    if (json) { pair = json; continue; }
+    const root = rootRe.exec(line);
+    const dir = dirRe.exec(line);
+    if (root && dir) pair = { stateRoot: value(root), fetchDir: value(dir) };
+  }
+  return pair;
+}
 
 const inHome = (p) => (p.startsWith("~/") ? `$HOME/${shq(p.slice(2))}` : shq(p));
-const UNIT_FILE = `~/.config/systemd/user/${UNIT}.service`;
+const UNIT_FILE = `~/${SERVICE_UNIT_REL}`;
 const UNIT_PATH_MISSING = `the ${UNIT} unit has no PATH — run swarm service install`;
 
 // The PATH the unit was written with, with unitWord's escapes undone.
@@ -55,6 +94,7 @@ export async function runDoctor(probes) {
     ...probes.providers.map((id) => [`provider-${id}`, () => probes.provider(id)]),
     ["plugin-copy-version", probes.pluginCopyVersion],
     ["agy-plugin-in-distro", probes.agyPluginInDistro],
+    ["fetch-state", probes.fetchState],
     ["clone-root-ext4", probes.cloneRootExt4],
     ["tree-root-ext4", probes.treeRootExt4],
     ["mount-root", probes.mountRoot],
@@ -82,16 +122,17 @@ const providerJs = [
   "process.stdout.write(JSON.stringify(problems));",
 ].join("\n");
 
-export function defaultProbes(cfg, { wsl = (distro, script) => runInDistro(distro, script, { timeout: PROBE_TIMEOUT_MS }), fetchImpl = globalThis.fetch } = {}) {
+export function defaultProbes(cfg, { wsl = (distro, script) => runInDistro(distro, script, { timeout: PROBE_TIMEOUT_MS }), fetchImpl = globalThis.fetch, pluginRoot = PLUGIN_DIR } = {}) {
   const settings = wslSettings(cfg);
   if (!settings) {
     throw new Error('swarm: service doctor needs a wsl block — add "wsl": {"distro": "<name>"} to ~/.swarm/config.json');
   }
   const sh = (script) => wsl(settings.distro, script);
-  const version = pluginIdentity(PLUGIN_DIR);
+  const version = pluginIdentity(pluginRoot);
   const providers = enabledProviderIds(cfg, defaultProviderRegistry()).filter((id) => id !== "claude");
   const tokenPath = tokenPathOf(swarmHome());
   const copyDir = `${PLUGIN_COPY_ROOT}/${version}`;
+  const installState = fetchStateDir(pluginRoot);
 
   const fsCheck = (key, path) => {
     const r = sh(`p=${inHome(path)}; while [ ! -e $p ] && [ $p != / ]; do p=$(dirname $p); done; stat -f -c %T $p`);
@@ -194,19 +235,130 @@ export function defaultProbes(cfg, { wsl = (distro, script) => runInDistro(distr
     providers,
     provider: providerProbe,
     pluginCopyVersion: () => {
-      const ok = sh(`test -f ${inHome(`${copyDir}/${COPY_MARKER}`)} && echo yes`).stdout.trim() === "yes";
-      return { ok, detail: ok ? `plugin copy ${version} present` : `no plugin copy ${version} in the distro — run swarm service install` };
+      // Complete is tested first, so a copy carrying both markers is complete; but the marker
+      // alone never vouches for a launcher. The readiness test is the one the copy code uses.
+      const p = inHome(copyDir);
+      const state = sh(`p=${p}; if ${completeCopyTest('"$p"')}; then echo complete; elif [ -f "$p/${MARKER}" ]; then echo incomplete; elif [ -f "$p/${PENDING_MARKER}" ]; then echo pending; else echo absent; fi`).stdout.trim();
+      const detail = {
+        complete: `plugin copy ${version} present`,
+        incomplete: `plugin copy ${version} is marked complete but has no executable bin/swarm — run swarm service install`,
+        pending: `plugin copy ${version} is pending — its fetch has not published bin/swarm yet; run swarm service install to retry`,
+        absent: `no plugin copy ${version} in the distro — run swarm service install`,
+      }[state] ?? `cannot read plugin copy ${version} in the distro — run swarm service install`;
+      return { ok: state === "complete", detail };
     },
     agyPluginInDistro: () => {
       if (!providers.includes("antigravity")) return { ok: true, detail: "antigravity is not enabled" };
-      const installed = sh(`cat ${inHome(`${AGY_PLUGIN_DIR}/${COPY_MARKER}`)} 2>/dev/null`).stdout.trim();
-      if (installed === version) return { ok: true, detail: `the distro's agy runs swarm ${version} hooks` };
-      return {
-        ok: false,
-        detail: installed
-          ? `the distro's agy has swarm ${installed}, not ${version} — run swarm service install`
-          : "no swarm plugin in the distro's agy, so its leaves run without leaf-guard — run swarm service install",
+      const vendored = inHome(AGY_PLUGIN_DIR);
+      const src = inHome(copyDir);
+      const out = sh([
+        `s=${src}`,
+        `${completeCopyTest('"$s"')} && echo src-complete || echo src-pending`,
+        `[ -x ${vendored}/bin/swarm ] && echo vendored-launcher || echo no-launcher`,
+        `printf '%s' "$(cat ${vendored}/${AGY_VERSION_FILE} 2>/dev/null)"`,
+      ].join("; ")).stdout;
+      const lines = out.trim().split(/\r?\n/).map((line) => line.trim());
+      let record = null;
+      try {
+        record = JSON.parse(lines.find((line) => line.startsWith("{")) ?? "");
+      } catch {
+        record = null;
+      }
+      if (!record) return { ok: false, detail: "no swarm plugin in the distro's agy, so its leaves run without leaf-guard — run swarm service install" };
+      if (record.identity !== version) {
+        return { ok: false, detail: `the distro's agy has swarm ${record.identity}, not ${version} — run swarm service install` };
+      }
+      if (record.complete !== true) {
+        return {
+          ok: false,
+          detail: lines.includes("src-complete")
+            ? "the distro's agy was registered from a complete copy but is not marked complete — automatic completion did not run; run swarm service install"
+            : "the distro's agy was registered from a pending copy — hooks run on the distro's Node until the fetch completes",
+        };
+      }
+      if (!lines.includes("vendored-launcher")) {
+        return { ok: false, detail: `the distro's agy names swarm ${version} but its vendored ${AGY_PLUGIN_DIR} has no executable bin/swarm — run swarm service install` };
+      }
+      return { ok: true, detail: `the distro's agy runs swarm ${version} hooks` };
+    },
+    fetchState: () => {
+      const names = process.platform === "win32" ? ["swarm.exe", "swarm"] : ["swarm"];
+      const primaryPaths = names.map((name) => distroPath(join(pluginRoot, "bin", name)));
+      const derivedRoot = distroPath(installState.stateRoot);
+      const derivedFetch = distroPath(installState.fetchDir);
+      // One distro call answers the log, the recorded pointer, both launcher checks, the
+      // bounded spawn record and the manifest error; only a pair that points elsewhere costs
+      // a second call at that pair.
+      const read = (dir, root) => {
+        const fallbackPaths = names.map((name) => `${trimSep(root)}/bin/${installState.key}/${name}`);
+        const script = [
+          `printf '\\n@@log@@\\n'; cat ${shq(`${trimSep(dir)}/fetch.log`)} 2>/dev/null || true`,
+          `printf '\\n@@pointer@@\\n'; cat ${shq(`${trimSep(derivedRoot)}/state-root`)} 2>/dev/null || true`,
+          `printf '\\n@@error@@\\n'; cat ${shq(`${trimSep(dir)}/${MANIFEST_ERROR}`)} 2>/dev/null || true`,
+          `printf '\\n@@spawn@@\\n'; cat ${shq(`${trimSep(dir)}/${SPAWN_ERROR}`)} 2>/dev/null || true`,
+          `printf '\\n@@launchers@@\\n'`,
+          ...[...primaryPaths, ...fallbackPaths].map((path) => `test -x ${shq(path)} && printf '@@launcher@@%s\\n' ${shq(path)} || true`),
+        ].join("\n");
+        const found = { log: [], pointer: [], error: [], spawn: [], launchers: new Set() };
+        let section = null;
+        for (const line of sh(script).stdout.split(/\r?\n/)) {
+          if (line === "@@log@@") section = "log";
+          else if (line === "@@pointer@@") section = "pointer";
+          else if (line === "@@error@@") section = "error";
+          else if (line === "@@spawn@@") section = "spawn";
+          else if (line === "@@launchers@@") section = null;
+          else if (line.startsWith("@@launcher@@")) found.launchers.add(line.slice("@@launcher@@".length));
+          else if (section) found[section].push(line);
+        }
+        return {
+          logText: found.log.join("\n"),
+          pointer: lastLine(found.pointer.join("\n")) ?? "",
+          errorText: found.error.join("\n").trim(),
+          spawnText: found.spawn.join("\n").trim(),
+          primary: primaryPaths.find((path) => found.launchers.has(path)),
+          fallback: fallbackPaths.find((path) => found.launchers.has(path)),
+          root,
+          dir,
+        };
       };
+      let state = read(derivedFetch, derivedRoot);
+      let pair = fetchLogPair(state.logText);
+      if (!pair && state.pointer && !samePath(state.pointer, derivedRoot)) {
+        state = read(`${trimSep(distroPath(state.pointer))}/fetch/${installState.key}`, distroPath(state.pointer));
+        pair = fetchLogPair(state.logText);
+      }
+      if (pair) {
+        const pairRoot = distroPath(pair.stateRoot);
+        const pairDir = distroPath(pair.fetchDir);
+        if (!samePath(pairRoot, state.root) || !samePath(pairDir, state.dir)) state = read(pairDir, pairRoot);
+      }
+      const { root, dir, primary, fallback, errorText, spawnText, logText } = state;
+      let manifestError = null;
+      try {
+        manifestError = errorText ? JSON.parse(errorText) : null;
+      } catch {
+        manifestError = { reason: `unreadable ${MANIFEST_ERROR}` };
+      }
+      let spawnError = null;
+      try {
+        spawnError = spawnText ? JSON.parse(spawnText) : null;
+      } catch {
+        spawnError = { error: `unreadable ${SPAWN_ERROR}` };
+      }
+      const logPath = `${trimSep(dir)}/fetch.log`;
+      const parts = [];
+      if (primary) parts.push(`binary ${primary}`);
+      else if (fallback) parts.push(`the plugin tree has no launcher; using the state-root install ${fallback}`);
+      else parts.push(`no launcher at ${distroPath(join(pluginRoot, "bin", names[0]))} or ${trimSep(root)}/bin/${installState.key}/${names[0]}`);
+      parts.push(`state root ${root}`, `fetch dir ${dir}`);
+      if (root !== derivedRoot || dir !== derivedFetch) parts.push(`the fetcher recorded that pair, not the derived ${derivedRoot} and ${derivedFetch}`);
+      if (manifestError) {
+        parts.push(`manifest error ${manifestError.manifestPath ?? `${trimSep(root)}/bin/release.json`} (${trimSep(dir)}/${MANIFEST_ERROR}): ${manifestError.reason}`);
+      }
+      if (spawnError) parts.push(`spawn error (${trimSep(dir)}/${SPAWN_ERROR}): ${spawnError.error ?? "unreadable"}`);
+      if (FETCH_LIMITS_ERROR) parts.push(`fetch timing unusable (${FETCH_LIMITS_ERROR}) — pending copies are preserved until it is fixed`);
+      parts.push(logText.trim() ? `log ${logPath}` : `no fetch log at ${logPath}`);
+      return { ok: Boolean(primary || fallback), detail: parts.join("; ") };
     },
     cloneRootExt4: () => fsCheck("cloneRoot", settings.cloneRoot),
     treeRootExt4: () => fsCheck("treeRoot", settings.treeRoot),

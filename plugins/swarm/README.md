@@ -75,6 +75,50 @@ where the reviewers disagreed.
 
 ## Install
 
+Swarm needs **Node.js 22 or later** on `PATH` once the native launcher is installed, because
+unported hooks are still handed to Node. A host with an older Node is treated as having none:
+a launched hook answers from its entry's declared posture until the host has Node 22 or later
+or the hook is ported to the launcher. Where the posture denies a call, the reason names Node
+22 or later; other hooks let the session continue and print one line naming Node 22 or later
+on stderr.
+
+With no native binary installed, the hook wrapper never falls back to Node: it reports the
+missing binary path and the fix (reinstall the plugin, or rerun its fetch). A `SessionStart`
+hook emits that line as a `systemMessage`, a `deny`-posture entry denies with it as the reason,
+and an `allow`-posture entry lets the call continue and writes the line to stderr.
+
+An existing install keeps working after a plugin update without re-running `swarm install`:
+the resolver copy already on disk forwards to the launcher by its existing route. Re-running
+`swarm install` refreshes that copy and drops one Node start from each command.
+
+### The native binary
+
+The launcher is a small native binary, and it is not committed to this repository. The first
+session start or hook call after an install or upgrade downloads the asset for the platform —
+`swarm-windows-x64.exe`, `swarm-linux-x64`, `swarm-darwin-arm64` and so on — from the plugin's
+GitHub Releases, checks its SHA-256 against the release's `SHA256SUMS`, and puts it in the
+plugin's `bin/`. A platform the release does not build for is recorded once in the fetch log
+and never retried. The tag comes from the installed `bin/release.json`: it is never `latest`
+and never the version folder the host cached the install under, so an upgrade keeps taking
+the release it shipped with.
+
+The download runs in the background. The hook answers at once and a later call uses the
+binary; one fetch starts per minute at most, so an outage costs one attempt a minute however
+many hook calls arrive.
+
+If the plugin folder is read-only — a shared or admin-managed install — the binary is
+published under `~/.swarm/bin/<key>/swarm[.exe]` instead (`<key>` is a short hash of the install
+path), and the wrapper looks there after the plugin's `bin/`. Each attempt appends a line to
+`~/.swarm/fetch/<key>/fetch.log`, which names a failed download or a malformed
+`bin/release.json`. `SWARM_HOME` moves both directories off `~/.swarm`.
+
+In WSL service mode the distro fetches its own Linux artifact into the service's plugin copy;
+the Windows `.exe` is never copied into that tree. A forwarded request carries the plugin's
+identity hash and re-syncs a changed copy before it dispatches, so a plugin update takes effect
+on the next request, while `swarm service install` is still what restarts the service and
+rewrites its unit. A request that arrives before that copy's fetch finishes is served by the
+copy's engine; it does not wait for the download.
+
 ### Claude Code
 
 ```bash
@@ -96,7 +140,9 @@ codex plugin add swarm@andrewmaston1988-claude-plugins
 ```
 
 Open one interactive Codex session first and trust swarm's hooks. Headless Codex jobs skip
-hooks you haven't trusted. See [Codex as a host](docs/platforms.md#codex-as-a-host).
+hooks you haven't trusted. After upgrading to a release that changes the hook command, trust
+swarm's hooks again in one interactive session before dispatching Codex leaves. See
+[Codex as a host](docs/platforms.md#codex-as-a-host).
 
 ### Cursor and Antigravity
 

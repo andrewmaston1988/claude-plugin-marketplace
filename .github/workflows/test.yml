@@ -140,6 +140,30 @@ jobs:
           diff -u "$RUNNER_TEMP/sentinel-hashes" "$RUNNER_TEMP/after-hashes" || rc=1
           exit $rc
 
+  swarm-rust:
+    name: swarm-rust
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install root dependencies
+        run: npm ci
+      - name: Rust tests
+        working-directory: plugins/swarm/rust
+        run: cargo test
+      - name: Run tests
+        run: node scripts/test.mjs --suite swarm-rust-wrapper ${{ github.event_name == 'pull_request' && format('--if-selected --against {0}', github.event.pull_request.base.sha) || '' }}
+
   ui-probe:
     name: ui-probe
     runs-on: ubuntu-latest

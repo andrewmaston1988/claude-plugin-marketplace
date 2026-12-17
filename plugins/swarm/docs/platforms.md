@@ -5,7 +5,16 @@ how to switch it on, and how to check it works.
 
 ## Requirements at a glance
 
-- **Claude leaves:** Node and `claude` on PATH.
+- **Claude leaves:** `claude` on PATH, and Node 22 or later once the native launcher is
+  installed (unported hooks are still handed to Node). A host with an older Node is treated
+  as having none: a launched hook answers from its entry's declared posture until the host
+  has Node 22 or later or the hook is ported to the launcher; a denying reason names Node 22
+  or later, and other hooks let the session continue and print one line naming Node 22 or
+  later on stderr. With no native binary installed, the wrapper never falls back to Node: it
+  reports the missing binary path and the fix (reinstall the plugin, or rerun its fetch) — a
+  `SessionStart` hook emits that line as a `systemMessage`, a `deny`-posture entry denies
+  with it as the reason, and an `allow`-posture entry lets the call continue and writes the
+  line to stderr.
 - **Ollama `:cloud` rows:** a recent Ollama with `/api/experimental/model-recommendations`
   (~v0.23+).
 - **Codex rows:** opt-in. They need the configured `codex` app-server command.
@@ -15,6 +24,26 @@ how to switch it on, and how to check it works.
 
 A provider is used only when `providers.<name>.enabled` is `true`. `/swarm:swarm setup`
 (Stage 1 and Stage 1b) walks each one.
+
+An existing install keeps working after a plugin update without re-running `swarm install`:
+the resolver copy already on disk forwards to the launcher by its existing route. Re-running
+`swarm install` refreshes that copy and drops one Node start from each command.
+
+### The native binary
+
+The launcher is downloaded, not committed. The first session start or hook call after an
+install or upgrade fetches the platform asset named by the installed `bin/release.json` tag
+from GitHub Releases, checks its SHA-256 against that release's `SHA256SUMS`, and publishes it
+to `bin/`. It never uses `latest` and never takes the tag from the host's cached version
+folder. A platform the release does not build for is recorded once and not retried. When the
+plugin folder is read-only the binary is published under `$SWARM_HOME/bin/<key>/` instead, and
+every attempt appends a line to `$SWARM_HOME/fetch/<key>/fetch.log`, which `swarm doctor`
+reports.
+
+In WSL service mode the distro fetches its own Linux artifact into the service copy; the
+Windows `.exe` is never copied into that tree. A forwarded request carries the plugin identity
+and re-syncs a changed copy before dispatch, so a plugin update applies on the next request,
+while `swarm service install` is still what restarts the service and rewrites its unit.
 
 ## Windows
 
@@ -230,7 +259,9 @@ Claude-style registry, and setting it turns off the Codex lookup.
 **Codex runs swarm's hooks only after you trust them.** Codex asks you to trust a plugin's
 hooks once, in an interactive session. Headless `codex exec` (which every Codex leaf is)
 silently skips untrusted hooks. So trust them before you dispatch Codex leaves, and the
-leaves inherit that trust. These hooks then run on both hosts:
+leaves inherit that trust. After upgrading to a release that changes the hook command, trust
+swarm's hooks again in one interactive session; until you do, headless `codex exec` leaves
+skip the changed hooks. These hooks then run on both hosts:
 
 - the session-start notice
 - `dispatch-gate`

@@ -14,6 +14,18 @@ import { askFixture, call, fixture, pushFixture, text } from "./helpers/wsl-exec
 import { hostId } from "../src/wsl/paths.mjs";
 import { readWslRecord, writeWslRecord } from "../src/wsl-record.mjs";
 
+// exec.mjs re-exports the SIGTERM helper rather than owning it; importing a binding it never
+// references is how the moved deadline constant left a dead import behind.
+test("exec.mjs imports only the stop-sigterm bindings it references", () => {
+  const source = readFileSync(new URL("../src/wsl/exec.mjs", import.meta.url), "utf8");
+  const match = /import \{([^}]+)\} from "\.\/stop-sigterm\.mjs";/.exec(source);
+  ok(match, "the stop-sigterm import is present");
+  for (const name of match[1].split(",").map((part) => part.trim()).filter(Boolean)) {
+    const references = source.match(new RegExp(`\\b${name}\\b`, "g")) ?? [];
+    ok(references.length > 1, `${name} is imported but never referenced`);
+  }
+});
+
 test("SIGTERM after the engine names its results directory writes that run's stop file", () => {
   const dir = mkdtempSync(join(tmpdir(), "swarm-wsl-exec-stop-"));
   const other = mkdtempSync(join(tmpdir(), "swarm-wsl-exec-stop-"));

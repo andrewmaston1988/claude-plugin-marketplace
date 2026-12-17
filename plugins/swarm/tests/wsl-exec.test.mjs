@@ -195,7 +195,7 @@ test("each run uses a snapshot parented to the requesting checkout's current hea
 test("an ext4 logical path is used in place: physical is logical and nothing is cloned", async () => {
   const f = fixture({ allowedRoots: ["/home/u/code"] });
   f.repos = [{ logical: "/home/u/code/x", head: f.head, branch: null, snapshot: null }];
-  const gitCalls = [];
+  const gitCalls = [], fetchCalls = [];
   let seen = null;
 
   const lines = [];
@@ -206,6 +206,7 @@ test("an ext4 logical path is used in place: physical is logical and nothing is 
       toLocal,
       git: (...a) => { gitCalls.push(a); return { status: 0, stdout: "", stderr: "" }; },
       spawnEngine: async (spec) => { seen = spec.cwd; return 0; },
+      _startFetch: async (spec) => { fetchCalls.push(spec); },
     }
   );
 
@@ -213,6 +214,7 @@ test("an ext4 logical path is used in place: physical is logical and nothing is 
   equal(gitCalls.length, 0);
   equal(seen, "/home/u/code/x");
   ok(!existsSync(f.clonePath));
+  equal(fetchCalls.length, 1, "a fresh plugin identity must start exactly one fetch, never the production spawn");
 });
 
 test("a repo used in place is never pushed back to or pruned", async () => {

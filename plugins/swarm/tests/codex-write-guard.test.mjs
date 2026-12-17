@@ -1,11 +1,12 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
-import { equal, ok, match } from "node:assert/strict";
+import { deepEqual, equal, ok, match } from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { parseHookCommand } from "./helpers/hook-commands.mjs";
 
 const HOOK = fileURLToPath(new URL("../hooks/leaf-write-guard.mjs", import.meta.url));
 
@@ -127,10 +128,12 @@ test("hooks.json runs leaf-write-guard.mjs on a PreToolUse apply_patch entry, wi
   const entries = (hooks.hooks.PreToolUse || []).filter((e) => e.matcher === "apply_patch");
   equal(entries.length, 1, "one apply_patch PreToolUse entry");
   const commands = entries[0].hooks.map((h) => h.command);
-  // A fixed command: Codex keys hook trust by the command's hash, so per-leaf roots
-  // must arrive by env, never baked into argv.
-  ok(
-    commands.includes('node "${CLAUDE_PLUGIN_ROOT}/hooks/leaf-write-guard.mjs"'),
-    `the apply_patch entry must run leaf-write-guard.mjs with no argv — got ${JSON.stringify(commands)}`,
-  );
+  const matches = commands.map(parseHookCommand).filter((parsed) => parsed && parsed.target === "hooks/leaf-write-guard.mjs");
+  equal(matches.length, 1, `the apply_patch entry must run leaf-write-guard.mjs once — got ${JSON.stringify(commands)}`);
+  const [parsed] = matches;
+  equal(parsed.wrapper, "${CLAUDE_PLUGIN_ROOT}/bin/swarm-hook.cmd", "rooted quoted wrapper");
+  equal(parsed.event, "PreToolUse", "event");
+  equal(parsed.posture, "allow", "posture");
+  equal(parsed.host, "claude", "host");
+  deepEqual(parsed.argv, [], "per-leaf roots must arrive by env, never baked into argv");
 });

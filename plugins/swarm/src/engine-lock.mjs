@@ -35,7 +35,7 @@ export function readEngineLock(dir, _fs = REAL_FS) {
   return readLockFile(engineLockPath(dir), _fs);
 }
 
-// The daemon-lifecycle probe, named for the engine lock that leads every caller.
+// The daemon-lifecycle probe, the same liveness rule the fetch lock owner is judged by.
 export function engineAlive(pid, _kill) {
   return pidAlive(pid, _kill);
 }

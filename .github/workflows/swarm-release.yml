@@ -1,0 +1,161 @@
+# Release the swarm binary. scripts/release-swarm.mjs owns the ordered sequence, so this
+# workflow cannot reorder the checkpoints: `prepare` resolves and pushes the tag commit while
+# the marketplace's branch still serves the previous manifest, the build matrix checks out
+# exactly that commit and records its provenance, and `finish` attaches only artifacts that
+# identify it. A failure before the ref push leaves the branch on the previous manifest.
+
+name: Release swarm binary
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag — the authoritative release identifier
+        required: true
+        type: string
+      ref:
+        description: Consumer-facing branch the marketplace serves
+        required: false
+        default: master
+        type: string
+
+permissions:
+  contents: write
+
+# A release moves tags and shared branches; never let two overlap.
+concurrency:
+  group: swarm-release
+  cancel-in-progress: false
+
+jobs:
+  # Resolve the tag commit before anything is built: the manifest commit is only known after
+  # it is written and committed, and the binaries must come from that commit's tree.
+  prepare:
+    name: prepare
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.tag.outputs.commit }}
+      head: ${{ steps.tag.outputs.head }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Write, commit and push the tag
+        id: tag
+        env:
+          TAG: ${{ inputs.tag }}
+          REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          node scripts/release-swarm.mjs prepare --tag "$TAG" --ref "$REF" > "$RUNNER_TEMP/prepare.json"
+          node -e '
+            const fs = require("node:fs");
+            const r = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            process.stdout.write(`commit=${r.commit}\nhead=${r.head}\n`);
+          ' "$RUNNER_TEMP/prepare.json" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build (${{ matrix.os }})
+    needs: prepare
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: ubuntu-latest
+            targets: x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-pc-windows-gnu
+          - os: macos-latest
+            targets: x86_64-apple-darwin aarch64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out the tag commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          fetch-depth: 0
+      - name: Install the cross linkers
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu gcc-mingw-w64-x86-64
+      - name: Add the Rust targets
+        run: |
+          set -euo pipefail
+          for target in ${{ matrix.targets }}; do rustup target add "$target"; done
+      - name: Build the assets
+        run: |
+          set -euo pipefail
+          for target in ${{ matrix.targets }}; do
+            case "$target" in
+              aarch64-unknown-linux-gnu)
+                export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc ;;
+              x86_64-pc-windows-gnu)
+                export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc ;;
+            esac
+            # The release contract owns the target-to-asset mapping; the matrix never
+            # spells an output name of its own.
+            node scripts/release-swarm.mjs build --target "$target" --output "$RUNNER_TEMP/assets"
+          done
+      # Every artifact must identify the commit it was built from, so the release job can
+      # refuse bytes from a different tree before it uploads or moves the consumer ref.
+      - name: Record the build commit and asset digests
+        env:
+          EXPECTED_COMMIT: ${{ needs.prepare.outputs.commit }}
+        run: |
+          set -euo pipefail
+          head=$(git rev-parse HEAD)
+          [ "$head" = "$EXPECTED_COMMIT" ] || { echo "checked out $head, the tag names $EXPECTED_COMMIT" >&2; exit 1; }
+          node -e '
+            const { createHash } = require("node:crypto");
+            const { readdirSync, readFileSync, writeFileSync } = require("node:fs");
+            const { join } = require("node:path");
+            const [dir, commit, out] = process.argv.slice(1);
+            const assets = {};
+            for (const name of readdirSync(dir)) {
+              if (name.endsWith(".json")) continue;
+              assets[name] = createHash("sha256").update(readFileSync(join(dir, name))).digest("hex");
+            }
+            writeFileSync(out, JSON.stringify({ commit, assets }, null, 2) + "\n");
+          ' "$RUNNER_TEMP/assets" "$EXPECTED_COMMIT" "$RUNNER_TEMP/assets/provenance-${{ matrix.os }}.json"
+      - name: Upload the assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: swarm-assets-${{ matrix.os }}
+          path: ${{ runner.temp }}/assets
+          if-no-files-found: error
+
+  release:
+    name: release
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the prepared head
+        uses: actions/checkout@v4
+        with:
+          # The release script fetches the tag, pushes this checkout's HEAD to the consumer
+          # ref, and then clones origin fresh to prove the result, so it needs full history.
+          ref: ${{ needs.prepare.outputs.head }}
+          fetch-depth: 0
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Collect the built assets
+        uses: actions/download-artifact@v4
+        with:
+          path: swarm-assets
+          merge-multiple: true
+      - name: Attach, verify and advance the ref
+        # The script owns the order; it reads GITHUB_TOKEN from the environment for the
+        # release upload and the origin push.
+        env:
+          TAG: ${{ inputs.tag }}
+          REF: ${{ inputs.ref }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/release-swarm.mjs finish --tag "$TAG" --ref "$REF" --commit "$COMMIT" --assets-dir "$PWD/swarm-assets"

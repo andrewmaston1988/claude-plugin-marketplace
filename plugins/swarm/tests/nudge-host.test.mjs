@@ -4,6 +4,7 @@ import { deepEqual, equal, ok } from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { nudgeEventFor, nudgeOutput } from "../hooks/nudge-host.mjs";
+import { parseHookCommand } from "./helpers/hook-commands.mjs";
 
 const CODEX = { turn_id: "turn-1", model: "gpt-6-luna" };
 const CLAUDE = {};
@@ -27,8 +28,16 @@ test("hooks.json registers both nudges for both events", () => {
   const hooks = JSON.parse(readFileSync(`${ROOT}/hooks/hooks.json`, "utf8")).hooks;
   for (const event of ["UserPromptSubmit", "Stop"]) {
     const commands = hooks[event].flatMap((entry) => entry.hooks.map((hook) => hook.command));
-    equal(commands.includes('node "${CLAUDE_PLUGIN_ROOT}/hooks/grade-nudge.mjs"'), true, `${event} grade nudge`);
-    equal(commands.includes('node "${CLAUDE_PLUGIN_ROOT}/hooks/prune-nudge.mjs"'), true, `${event} prune nudge`);
+    for (const target of ["hooks/grade-nudge.mjs", "hooks/prune-nudge.mjs"]) {
+      const matches = commands.map(parseHookCommand).filter((parsed) => parsed && parsed.target === target);
+      equal(matches.length, 1, `${event} ${target} registered once`);
+      const [parsed] = matches;
+      equal(parsed.wrapper, "${CLAUDE_PLUGIN_ROOT}/bin/swarm-hook.cmd", `${event} ${target} wrapper`);
+      equal(parsed.event, event, `${event} ${target} event`);
+      equal(parsed.posture, "allow", `${event} ${target} posture`);
+      equal(parsed.host, "claude", `${event} ${target} host`);
+      deepEqual(parsed.argv, [], `${event} ${target} argv`);
+    }
   }
 });
 
@@ -36,8 +45,16 @@ test("row 13: hooks.json runs the port nudge after both shell events, with its o
   const hooks = JSON.parse(readFileSync(`${ROOT}/hooks/hooks.json`, "utf8")).hooks;
   for (const event of ["PostToolUse", "PostToolUseFailure"]) {
     const entry = (hooks[event] || []).find((e) => e.matcher === "Bash|PowerShell"
-      && e.hooks.some((hook) => hook.command === 'node "${CLAUDE_PLUGIN_ROOT}/hooks/port-nudge.mjs"'));
+      && e.hooks.some((hook) => parseHookCommand(hook.command)?.target === "hooks/port-nudge.mjs"));
     ok(entry, `${event} must carry a Bash|PowerShell port-nudge entry`);
-    equal(entry.hooks.find((hook) => hook.command.includes("port-nudge.mjs")).timeout, 30, `${event} timeout`);
+    const hits = entry.hooks.filter((hook) => parseHookCommand(hook.command)?.target === "hooks/port-nudge.mjs");
+    equal(hits.length, 1, `${event} port nudge registered once`);
+    const [parsed] = hits.map((hook) => parseHookCommand(hook.command));
+    equal(parsed.wrapper, "${CLAUDE_PLUGIN_ROOT}/bin/swarm-hook.cmd", `${event} wrapper`);
+    equal(parsed.event, event, `${event} event`);
+    equal(parsed.posture, "allow", `${event} posture`);
+    equal(parsed.host, "claude", `${event} host`);
+    deepEqual(parsed.argv, [], `${event} argv`);
+    equal(hits[0].timeout, 30, `${event} timeout`);
   }
 });

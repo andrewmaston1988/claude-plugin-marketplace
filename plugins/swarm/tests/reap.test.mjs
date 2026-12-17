@@ -122,12 +122,12 @@ test("the listing is bounded at 10s and tries pwsh when powershell is absent", (
   equal(ps.args.includes("-Command"), true);
 });
 
-test("the listing call carries a 10 second timeout", () => {
+test("the listing call carries a 20 second timeout", () => {
   let timeout;
   const h = winHarness([], { listing: (cmd, args) => ({ status: 0, stdout: "" }) });
   const spawnSync = (cmd, args, o) => { if (cmd !== "taskkill") timeout = o.timeout; return h.spawnSync(cmd, args, o); };
   reapLeaves([{ id: "a", pid: 100, startedMs: 1000, settledMs: 5000 }], { ...opts(h), spawnSync });
-  equal(timeout, 10_000);
+  equal(timeout, 20_000);
 });
 
 // ── POSIX ────────────────────────────────────────────────────────────────────
@@ -144,11 +144,9 @@ function posixHarness(groups) {
   const signals = [];
   const spawnSync = (cmd, args) => {
     psCalls.push({ cmd, args });
-    const pgid = Number(args[args.indexOf("-g") + 1]);
-    const members = groups[pgid] ?? [];
-    return members.length
-      ? { status: 0, stdout: members.map(([pid, ms]) => `${pid} ${lstart(ms)}`).join("\n") }
-      : { status: 1, stdout: "" };
+    const ids = String(args[args.indexOf("-g") + 1]).split(",").map(Number);
+    const rows = ids.flatMap((pgid) => (groups[pgid] ?? []).map(([pid, ms]) => `${pid} ${pgid} ${lstart(ms)}`));
+    return rows.length ? { status: 0, stdout: rows.join("\n") } : { status: 1, stdout: "" };
   };
   const kill = (pid, sig) => { signals.push([pid, sig]); };
   return { spawnSync, kill, psCalls, signals };
@@ -161,7 +159,17 @@ test("POSIX: the group is killed when a member started inside the leaf's window"
   const r = reapLeaves([{ id: "a", pid: 100, startedMs: T0 + 900, settledMs: T0 + 20_000 }], posixOpts(h));
   deepEqual(h.signals, [[-100, "SIGKILL"]]);
   deepEqual(r.killed.map((k) => k.id), ["a"]);
-  deepEqual(h.psCalls[0].args, ["-o", "pid=,lstart=", "-g", "100"]);
+  deepEqual(h.psCalls[0].args, ["-o", "pid=,pgid=,lstart=", "-g", "100"]);
+});
+
+test("POSIX: a sweep lists every group in one ps call", () => {
+  const h = posixHarness({ 100: [[100, T0 + 1000]], 101: [[101, T0 + 1000]], 102: [[102, T0 + 1000]] });
+  const records = ["a", "b", "c"].map((id, i) => ({ id, pid: 100 + i, startedMs: T0, settledMs: T0 + 20_000 }));
+  const r = reapLeaves(records, posixOpts(h));
+  equal(h.psCalls.length, 1, "one listing for the whole sweep");
+  deepEqual(h.psCalls[0].args, ["-o", "pid=,pgid=,lstart=", "-g", "100,101,102"]);
+  deepEqual(h.signals.map(([pid]) => pid), [-100, -101, -102]);
+  equal(r.killed.length, 3);
 });
 
 test("POSIX: an empty group gets no signal", () => {

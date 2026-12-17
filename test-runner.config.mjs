@@ -16,6 +16,9 @@ export default {
     "**/package-lock.json",
     "**/.env.test",
     "**/hooks/hooks.json",
+    "plugins/swarm/rust/**",
+    "plugins/swarm/bin/**",
+    "plugins/*/hooks.json",
     "**/.claude-plugin/**",
     "**/.codex-plugin/**",
   ],
@@ -61,7 +64,28 @@ export default {
         {
           cwd: "plugins/swarm",
           globs: ["tests/**/*.test.mjs"],
+          exclude: [
+            "tests/swarm-hook-wrapper.test.mjs",
+            "tests/swarm-hook-wrapper.win.test.mjs",
+            "tests/fetch-windows-launch.win.test.mjs",
+            "tests/cli-launcher.test.mjs",
+          ],
           timeoutMs: TWENTY_MIN,
+        },
+      ],
+    },
+    {
+      name: "swarm-rust-wrapper",
+      runs: [
+        {
+          cwd: "plugins/swarm",
+          globs: [
+            "tests/swarm-hook-wrapper.test.mjs",
+            "tests/swarm-hook-wrapper.win.test.mjs",
+            "tests/fetch-windows-launch.win.test.mjs",
+            "tests/cli-launcher.test.mjs",
+          ],
+          timeoutMs: TEN_MIN,
         },
       ],
     },
