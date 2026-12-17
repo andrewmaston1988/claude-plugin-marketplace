@@ -9,11 +9,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
 import { runCli } from "./helpers/cli.mjs";
 
 const RECORD = new URL("./helpers/record-fetch.mjs", import.meta.url).href;
-const ULTRASWARM = fileURLToPath(new URL("../hooks/ultraswarm.mjs", import.meta.url));
 
 // What each provider must never be called: its id, vendor and every seeded model name.
 const PROVIDERS = {
@@ -108,13 +106,6 @@ function scan(enabled) {
     for (const args of [["cost"], ["perf", "--aspects"], ["perf", "--overall"], ["models", "--all"], ["serve", "doctor"], ["usage"], ["quota"], ["list"], ["run", join(base, "plan.json")], ["run", join(base, "bare.json")]]) {
       const r = runCli(args, { cwd: base, env });
       outputs[`swarm ${args.map((a) => a.replaceAll("\\", "/").split("/").pop()).join(" ")}`] = `${r.stdout}${r.stderr}`;
-    }
-    for (const [event, extra] of [["SessionStart", {}], ["UserPromptSubmit", { prompt: "ultraswarm this" }]]) {
-      const r = spawnSync(process.execPath, [ULTRASWARM], {
-        input: JSON.stringify({ hook_event_name: event, cwd: base, ...extra }), encoding: "utf8", windowsHide: true,
-        env: { ...process.env, ...env, SWARM_TEST_HOME: "1" },
-      });
-      outputs[`hook ${event}`] = `${r.stdout}${r.stderr}`;
     }
     return { outputs, urls: readFileSync(log, "utf8").split("\n").filter(Boolean) };
   } finally {

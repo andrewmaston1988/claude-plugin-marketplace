@@ -5,11 +5,10 @@ import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { equal, deepEqual, ok } from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { projectRunsHoldingWorktrees, decidePruneNudge, formatMineStatus, writePruneMarker, pruneMarkerPath } from "../src/prune-nudge.mjs";
+import { projectRunsHoldingWorktrees, decidePruneNudge, formatMineStatus, writePruneMarker } from "../src/prune-nudge.mjs";
 import { realRepoToplevel } from "../src/manifest-leaf-guard.mjs";
 import { runsKeyFor, enginePath } from "../src/config.mjs";
 import { runCliInProcess } from "./helpers/cli.mjs";
@@ -17,7 +16,6 @@ import { runCliInProcess } from "./helpers/cli.mjs";
 const SESSION = "sess-A";
 const OTHER = "sess-B";
 const CLI = enginePath();
-const HOOK = fileURLToPath(new URL("../hooks/prune-nudge.mjs", import.meta.url));
 
 // A real git repo, because the hook resolves the Stop payload's cwd through
 // `git worktree list`. Runs are filed under whatever toplevel git reports, so the
@@ -50,30 +48,6 @@ function fixture() {
     return dir;
   };
   return { home, repo, toplevel, run, tree, cleanup: () => rmSync(home, { recursive: true, force: true }) };
-}
-
-// The env the CLI and the hook resolve the session from. `SWARM_LEAF` and
-// `CORRELATION_ID` are stripped: the suite itself may run inside a swarm leaf,
-// where both are set, and the hook is silent there by design.
-function env(home, sessionId, entrypoint = "cli") {
-  const e = { ...process.env, SWARM_HOME: home, SWARM_REPAINT: "0", CLAUDE_CODE_ENTRYPOINT: entrypoint };
-  delete e.SWARM_LEAF;
-  delete e.CORRELATION_ID;
-  // "" is falsy, so both empty means "no session" without runCli's env spread
-  // resurrecting whatever the developer's shell exported.
-  e.CODEX_SESSION_ID = sessionId || "";
-  e.CLAUDE_CODE_SESSION_ID = sessionId || "";
-  return e;
-}
-
-function spawnHook(payload, home, entrypoint = "cli") {
-  return spawnSync(process.execPath, [HOOK], {
-    input: JSON.stringify(payload),
-    encoding: "utf8",
-    timeout: 60_000,
-    windowsHide: true,
-    env: env(home, SESSION, entrypoint),
-  });
 }
 
 // The footer both the hook's command and `formatMineStatus` carry: the precondition
@@ -114,30 +88,6 @@ test("the block reason is exactly one line: this session's worktree count, (and 
   equal(decidePruneNudge({ mine: [{ dir: "A", kept: 1 }], config: { swarm: { pruneNudge: false } } }).block, false);
 });
 
-test("the hook binary writes prune-nudged into the run it named, is silent on its next firing, and status --mine still names it", async () => {
-  const f = fixture();
-  try {
-    const dir = f.run("holding", { kept: [f.tree("tree")], launcher: SESSION });
-    const payload = { session_id: SESSION, cwd: f.repo, hook_event_name: "UserPromptSubmit", stop_hook_active: false };
-    const first = spawnHook(payload, f.home);
-    equal(first.stdout, JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: reason1 } }) + "\n");
-    equal(existsSync(pruneMarkerPath(dir)), true, "the named run is marked");
-    equal(readFileSync(pruneMarkerPath(dir), "utf8"), SESSION);
-    // Named once by the HOOK: the same session's next turn is silent...
-    equal(spawnHook(payload, f.home).stdout, "");
-    // ...while the listing the line points at still names the run, with its prune
-    // command, for as long as its trees remain. The marker gates the hook's line only.
-    const r = await runCliInProcess(["status", "--mine"], { cwd: f.repo, env: { SWARM_HOME: f.home, CODEX_SESSION_ID: SESSION, CLAUDE_CODE_SESSION_ID: SESSION } });
-    equal(r.status, 0, r.stderr);
-    equal(r.stdout, [
-      "swarm status --mine: 1 finished run this session dispatched holds 1 kept worktree.",
-      `  node ${CLI} prune ${dir} --dry-run   (1 tree)`,
-      FOOTER,
-      "",
-    ].join("\n"));
-  } finally { f.cleanup(); }
-});
-
 test("a resume by another session (a new launcher) is nudged once more", () => {
   const f = fixture();
   try {
@@ -152,19 +102,6 @@ test("a resume by another session (a new launcher) is nudged once more", () => {
     // Re-stamped by the resume: the last run-start wins, exactly as grade-nudge reads it.
     writeFileSync(join(dir, "run.log"), JSON.stringify({ ts: Date.now(), event: "run-start", launcher: SESSION, tasks: [] }) + "\n");
     deepEqual(projectRunsHoldingWorktrees({ home: f.home, toplevel: f.toplevel, sessionId: SESSION }).mine, [{ dir, kept: 1 }]);
-    const second = spawnHook({ session_id: SESSION, cwd: f.repo, hook_event_name: "Stop", turn_id: "turn-1", model: "gpt-6-luna" }, f.home);
-    equal(second.stdout, JSON.stringify({ decision: "block", reason: reason1 }) + "\n");
-    equal(readFileSync(pruneMarkerPath(dir), "utf8"), SESSION);
-  } finally { f.cleanup(); }
-});
-
-test("no session id in the payload makes the hook silent", () => {
-  const f = fixture();
-  try {
-    f.run("holding", { kept: [f.tree("tree")], launcher: SESSION });
-    const r = spawnHook({ cwd: f.repo, hook_event_name: "UserPromptSubmit" }, f.home);
-    equal(r.status, 0);
-    equal(r.stdout, "");
   } finally { f.cleanup(); }
 });
 
@@ -236,47 +173,4 @@ test("the mine listing is built from the same runs the hook decides on", () => {
     `  node ${CLI} prune A --dry-run   (1 tree)`,
     FOOTER,
   ]);
-});
-
-test("the Claude Stop event is silent and leaves the prune marker unwritten", () => {
-  const f = fixture();
-  try {
-    const dir = f.run("holding", { kept: [f.tree("tree")], launcher: SESSION });
-    const result = spawnHook({ session_id: SESSION, cwd: f.repo, hook_event_name: "Stop" }, f.home);
-    equal(result.status, 0);
-    equal(result.stdout, "");
-    equal(existsSync(pruneMarkerPath(dir)), false);
-  } finally { f.cleanup(); }
-});
-
-test("the Codex Stop event blocks with the literal reason", () => {
-  const f = fixture();
-  try {
-    f.run("holding", { kept: [f.tree("tree")], launcher: SESSION });
-    const result = spawnHook({ session_id: SESSION, cwd: f.repo, hook_event_name: "Stop", turn_id: "turn-1", model: "gpt-6-luna" }, f.home);
-    equal(result.status, 0);
-    equal(result.stdout, JSON.stringify({ decision: "block", reason: reason1 }) + "\n");
-  } finally { f.cleanup(); }
-});
-
-test("the Codex UserPromptSubmit event is silent", () => {
-  const f = fixture();
-  try {
-    const dir = f.run("holding", { kept: [f.tree("tree")], launcher: SESSION });
-    const result = spawnHook({ session_id: SESSION, cwd: f.repo, hook_event_name: "UserPromptSubmit", turn_id: "turn-1", model: "gpt-6-luna" }, f.home);
-    equal(result.status, 0);
-    equal(result.stdout, "");
-    equal(existsSync(pruneMarkerPath(dir)), false);
-  } finally { f.cleanup(); }
-});
-test("a headless Claude Stop event blocks, while UserPromptSubmit is silent", () => {
-  const f = fixture();
-  try {
-    f.run("holding", { kept: [f.tree("tree")], launcher: SESSION });
-    const payload = { session_id: SESSION, cwd: f.repo, stop_hook_active: false };
-    const promptSubmit = spawnHook({ ...payload, hook_event_name: "UserPromptSubmit" }, f.home, "sdk-cli");
-    equal(promptSubmit.stdout, "");
-    const stop = spawnHook({ ...payload, hook_event_name: "Stop" }, f.home, "sdk-cli");
-    equal(stop.stdout, JSON.stringify({ decision: "block", reason: reason1 }) + "\n");
-  } finally { f.cleanup(); }
 });

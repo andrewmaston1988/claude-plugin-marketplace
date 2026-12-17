@@ -75,12 +75,9 @@ where the reviewers disagreed.
 
 ## Install
 
-Swarm needs **Node.js 22 or later** on `PATH` once the native launcher is installed, because
-unported hooks are still handed to Node. A host with an older Node is treated as having none:
-a launched hook answers from its entry's declared posture until the host has Node 22 or later
-or the hook is ported to the launcher. Where the posture denies a call, the reason names Node
-22 or later; other hooks let the session continue and print one line naming Node 22 or later
-on stderr.
+All registered hooks run natively in the Rust launcher with **no Node.js required** (hook command
+strings are unchanged, so Codex does not re-trust on upgrade). **Node.js 22 or later** is still
+required on `PATH` for the `swarm` CLI and engine until Stages 2–4 complete the cut-over.
 
 With no native binary installed, the hook wrapper never falls back to Node: it reports the
 missing binary path and the fix (reinstall the plugin, or rerun its fetch). A `SessionStart`
