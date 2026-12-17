@@ -8,7 +8,7 @@ import { ok } from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { standingBlock, MODE_ARMED, MODE_UNARMED } from "../hooks/ultraswarm.mjs";
+import { standingBlock, MODE_ARMED, MODE_UNARMED } from "../src/standing.mjs";
 
 const SKILLS = join(dirname(fileURLToPath(import.meta.url)), "..", "skills");
 const CARVE_OUTS = [

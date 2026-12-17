@@ -14,6 +14,32 @@ pub fn git(args: &[&str], cwd: &Path) -> ShellOutput {
     process::run("git", args, Some(cwd), Some(Duration::from_secs(60)))
 }
 
+pub fn git_input(args: &[&str], cwd: &Path, input: &str) -> ShellOutput {
+    process::run_with_input("git", args, Some(cwd), Some(input), Some(Duration::from_secs(60)))
+}
+
+pub fn rev_parse_commit(repo: &Path, spec: &str) -> Option<String> {
+    let full = format!("{spec}^{{commit}}");
+    let r = git(&["rev-parse", "--verify", &full], repo);
+    let sha = r.stdout.trim();
+    (r.status == Some(0) && !sha.is_empty()).then(|| sha.to_string())
+}
+
+pub fn is_ancestor(repo: &Path, ancestor: &str, descendant: &str) -> Option<bool> {
+    let r = git(&["merge-base", "--is-ancestor", ancestor, descendant], repo);
+    match r.status {
+        Some(0) => Some(true),
+        Some(1) => Some(false),
+        _ => None,
+    }
+}
+
+pub fn symbolic_head(repo: &Path) -> Option<String> {
+    let r = git(&["symbolic-ref", "-q", "HEAD"], repo);
+    let head = r.stdout.trim();
+    (r.status == Some(0) && !head.is_empty()).then(|| head.to_string())
+}
+
 /// Port of `repoLookup` from `src/manifest-leaf-guard.mjs:15-35`.
 pub fn repo_lookup(cwd: &Path) -> RepoLookup {
     if !cwd.exists() {

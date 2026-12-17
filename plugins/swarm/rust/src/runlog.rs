@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::fsx;
-use crate::markers::now_ms;
+use crate::markers::{now_ms, parse_iso_ms};
 use crate::results::log::read_heartbeat;
 use crate::results::store::read_summary;
 
@@ -47,37 +47,6 @@ pub fn last_run_start_event(text: &str) -> Option<Value> {
         }
     }
     last
-}
-
-/// Parse an ISO-8601 UTC timestamp `YYYY-MM-DDTHH:MM:SS(.sss)?Z` into epoch ms.
-pub fn parse_iso_ms(iso: &str) -> Option<i64> {
-    let s = iso.trim().strip_suffix('Z')?;
-    let (date, time) = s.split_once('T')?;
-    let mut dp = date.split('-');
-    let year: i64 = dp.next()?.parse().ok()?;
-    let month: i64 = dp.next()?.parse().ok()?;
-    let day: i64 = dp.next()?.parse().ok()?;
-    let (hms, frac) = match time.split_once('.') {
-        Some((a, b)) => (a, b),
-        None => (time, "0"),
-    };
-    let mut tp = hms.split(':');
-    let hour: i64 = tp.next()?.parse().ok()?;
-    let min: i64 = tp.next()?.parse().ok()?;
-    let sec: i64 = tp.next()?.parse().ok()?;
-    let ms: i64 = format!("{frac:0<3}")[..3].parse().ok()?;
-    let days = days_from_civil(year, month, day);
-    Some((((days * 24 + hour) * 60 + min) * 60 + sec) * 1000 + ms)
-}
-
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = y - if m <= 2 { 1 } else { 0 };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = m + if m > 2 { -3 } else { 9 };
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146097 + doe - 719468
 }
 
 pub fn last_run_start_timing(log_path: &Path) -> Option<i64> {

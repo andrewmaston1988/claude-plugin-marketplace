@@ -1,4 +1,3 @@
-use serde_json::Value;
 use std::path::Path;
 
 use crate::config;
@@ -27,12 +26,7 @@ pub fn run_with_stdin(ctx: &Ctx, stdin_opt: Option<&str>) -> Outcome {
     let Ok(cfg) = config::load(&ctx.plugin_root, ctx.state_dir(), None) else {
         return Outcome::silent();
     };
-    if cfg
-        .get("swarm")
-        .and_then(|s| s.get("pruneNudge"))
-        .and_then(Value::as_bool)
-        == Some(false)
-    {
+    if !config::prune_nudge_enabled(Some(&cfg)) {
         return Outcome::silent();
     }
     let runs = project_runs_holding_worktrees(

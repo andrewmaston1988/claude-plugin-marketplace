@@ -2,7 +2,7 @@
 // native Rust launcher (`swarm hook --event ... --host ... --on-missing-node ...`).
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,6 +30,26 @@ export function rustBinary() {
 
 export function nodeFreePath() {
   const dir = mkdtempSync(join(tmpdir(), "swarm-no-node-"));
+  return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+export function makeGitOnlyPath() {
+  const dir = realTempDir("swarm-git-only-");
+  const lookup = spawnSync(process.platform === "win32" ? "where" : "which", ["git"], {
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  const gitBin = (lookup.stdout || "").trim().split(/\r?\n/)[0]?.trim();
+  if (gitBin && existsSync(gitBin)) {
+    if (process.platform === "win32") {
+      const gitDir = dirname(gitBin);
+      if (!existsSync(join(gitDir, "node.exe"))) {
+        return { dir: gitDir, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+      }
+    } else {
+      symlinkSync(gitBin, join(dir, "git"));
+    }
+  }
   return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 

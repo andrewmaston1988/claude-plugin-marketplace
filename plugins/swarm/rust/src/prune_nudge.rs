@@ -3,8 +3,10 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::config::{prune_nudge_enabled, runs_key_for};
 use crate::discover::held_trees;
 use crate::hook::ctx::Ctx;
+use crate::markers::{has_run_marker, write_run_marker};
 use crate::results::kept_worktrees_on_disk;
 use crate::roots::{compare_key, normalize_for_compare};
 use crate::runlog::{read_roots, run_launcher, run_liveness};
@@ -21,26 +23,17 @@ pub struct ProjectRuns {
     pub others: usize,
 }
 
-pub fn runs_key_for(toplevel: &str) -> String {
-    toplevel
-        .chars()
-        .map(|c| if matches!(c, '\\' | '/' | ':') { '-' } else { c })
-        .collect()
-}
-
 pub fn in_leaf_or_autonomous(ctx: &Ctx) -> bool {
     ctx.env_var("SWARM_LEAF") == Some("1")
         || ctx.env_var("CORRELATION_ID").is_some_and(|s| !s.is_empty())
 }
 
 pub fn write_prune_marker(dir: &Path, session_id: &str) {
-    let _ = fs::write(dir.join(PRUNE_MARKER), session_id);
+    write_run_marker(dir, PRUNE_MARKER, session_id);
 }
 
 fn already_nudged(dir: &Path, session_id: &str) -> bool {
-    fs::read_to_string(dir.join(PRUNE_MARKER))
-        .ok()
-        .is_some_and(|s| s == session_id)
+    has_run_marker(dir, PRUNE_MARKER, session_id)
 }
 
 fn held_tree_count(
@@ -130,13 +123,7 @@ pub fn decide_prune_nudge(
     ctx: &Ctx,
     config: Option<&Value>,
 ) -> Option<String> {
-    if in_leaf_or_autonomous(ctx)
-        || config
-            .and_then(|c| c.get("swarm"))
-            .and_then(|s| s.get("pruneNudge"))
-            .and_then(Value::as_bool)
-            == Some(false)
-    {
+    if in_leaf_or_autonomous(ctx) || !prune_nudge_enabled(config) {
         return None;
     }
     if runs.mine.is_empty() {

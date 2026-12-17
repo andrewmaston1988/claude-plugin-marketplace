@@ -12,8 +12,10 @@ pub mod native;
 pub mod nudge;
 pub mod output;
 pub mod output_guard;
+pub mod port_nudge;
 pub mod prune_nudge;
 pub mod skill_ack;
+pub mod ultraswarm;
 pub mod workflow_nudge;
 
 use serde_json::{Value, json};
