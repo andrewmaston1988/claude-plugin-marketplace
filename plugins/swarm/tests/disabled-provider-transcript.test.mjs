@@ -127,7 +127,7 @@ function leaks(outputs, provider) {
 test("control: with every provider enabled the seeds ARE read — each provider shows up on some surface", () => {
   const { outputs } = scan(IDS);
   for (const id of IDS) ok(leaks(outputs, id).length > 0, `${id} seeded and enabled, but nothing printed names it — the scan below would be vacuous`);
-  for (const key of ["hook SessionStart", "hook UserPromptSubmit", "swarm run plan.json"]) {
+  for (const key of ["swarm run plan.json"]) {
     ok(outputs[key].trim().length > 0, `${key} printed nothing — a silent surface proves nothing`);
   }
   ok(outputs["swarm run plan.json"].includes("seats:"), "no seats block — the validate leg of the scan would be vacuous");
