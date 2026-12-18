@@ -4,6 +4,14 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[lib]
+name = "swarm"
+path = "src/lib.rs"
+
+[[bin]]
+name = "swarm"
+path = "src/main.rs"
+
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 hostname = "0.4"
@@ -11,12 +19,14 @@ if-addrs = "0.13"
 notify = "8"
 rcgen = { version = "0.13", default-features = false, features = ["crypto", "ring", "pem", "x509-parser"] }
 regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "stream", "gzip", "json"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pemfile = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha1 = "0.10"
 time = "0.3"
+tokio = { version = "1", features = ["rt-multi-thread", "process", "time", "io-util", "sync", "macros"] }
 x509-parser = { version = "0.16", features = ["verify"] }
 
 [target.'cfg(unix)'.dependencies]

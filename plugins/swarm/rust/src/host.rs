@@ -136,3 +136,34 @@ pub fn host_from_install_path(path: &Path) -> &'static str {
         "unknown"
     }
 }
+
+/// Canonical Node-compatible platform tag (`"win32"`, `"darwin"`, `"linux"`).
+pub fn current_platform() -> &'static str {
+    if cfg!(windows) {
+        "win32"
+    } else if cfg!(target_os = "macos") {
+        "darwin"
+    } else {
+        "linux"
+    }
+}
+
+/// Canonical host identity matching JS `hostId` (`src/wsl/paths.mjs:70-72`):
+/// `wsl:<distro>` when `WSL_DISTRO_NAME` is set, else `<platform>:<hostname>`.
+pub fn host_id(env: &std::collections::HashMap<String, String>) -> String {
+    if let Some(distro) = env.get("WSL_DISTRO_NAME").map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        return format!("wsl:{distro}");
+    }
+    let hname = env
+        .get("COMPUTERNAME")
+        .or_else(|| env.get("HOSTNAME"))
+        .map(String::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("localhost");
+    format!("{}:{hname}", current_platform())
+}
+
+pub fn current_host_id() -> String {
+    let env: std::collections::HashMap<String, String> = std::env::vars().collect();
+    host_id(&env)
+}

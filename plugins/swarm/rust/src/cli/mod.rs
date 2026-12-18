@@ -1,6 +1,7 @@
 pub mod install;
 pub mod list;
 pub mod resolve;
+pub mod run;
 pub mod statusline;
 pub mod usage;
 
@@ -18,6 +19,7 @@ enum Route {
     NativeInstall,
     NativeStatusline,
     NativeServe,
+    NativeRun,
     Forward,
 }
 
@@ -27,9 +29,9 @@ fn route_for(cmd: &str) -> Option<Route> {
         "install" => Some(Route::NativeInstall),
         "statusline" => Some(Route::NativeStatusline),
         "serve" => Some(Route::NativeServe),
+        "run" => Some(Route::NativeRun),
         "models"
         | "validate"
-        | "run"
         | "status"
         | "wait"
         | "stop"
@@ -169,11 +171,50 @@ pub fn run(argv: Vec<OsString>, plugin_root: PathBuf, state_dir: PathBuf) -> i32
         return 1;
     };
     let result = match route {
-        Route::NativeList => list::run(&state_dir),
-        Route::NativeInstall => install::run(),
-        Route::NativeStatusline => statusline::run(&argv, &state_dir),
-        Route::NativeServe => crate::serve::run(&argv, &plugin_root, &state_dir),
-        Route::Forward => forward(&plugin_root, &state_dir, &argv),
+        Route::NativeList => {
+            crate::trace_impl("rust", "list");
+            list::run(&state_dir)
+        }
+        Route::NativeInstall => {
+            crate::trace_impl("rust", "install");
+            install::run()
+        }
+        Route::NativeStatusline => {
+            crate::trace_impl("rust", "statusline");
+            statusline::run(&argv, &state_dir)
+        }
+        Route::NativeServe => {
+            crate::trace_impl("rust", "serve");
+            crate::serve::run(&argv, &plugin_root, &state_dir)
+        }
+        Route::NativeRun => {
+            let has_confirm = argv.iter().any(|a| a == "--confirm");
+            let cfg_override = std::env::var_os("SWARM_CONFIG").map(PathBuf::from);
+            let wsl_routed = cfg!(windows)
+                && crate::config::load(&plugin_root, &state_dir, cfg_override.as_deref())
+                    .ok()
+                    .and_then(|c| {
+                        c.get("wsl")
+                            .and_then(|w| w.get("distro"))
+                            .and_then(serde_json::Value::as_str)
+                            .map(|s| !s.is_empty())
+                    })
+                    .unwrap_or(false);
+            if has_confirm {
+                crate::trace_impl("node", "run:dispatch");
+                forward(&plugin_root, &state_dir, &argv)
+            } else if wsl_routed {
+                crate::trace_impl("node", "run:preview");
+                forward(&plugin_root, &state_dir, &argv)
+            } else {
+                crate::trace_impl("rust", "run:preview");
+                run::run_preview(&argv, &plugin_root, &state_dir)
+            }
+        }
+        Route::Forward => {
+            crate::trace_impl("node", cmd);
+            forward(&plugin_root, &state_dir, &argv)
+        }
     };
     match result {
         Ok(code) => code,

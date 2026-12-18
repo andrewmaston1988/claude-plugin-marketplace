@@ -163,9 +163,39 @@ jobs:
         run: npm ci
       - name: Build Rust launcher
         working-directory: plugins/swarm/rust
-        run: cargo build
+        run: cargo build --locked
       - name: Run tests
         run: node scripts/test.mjs --suite swarm-rust-wrapper ${{ github.event_name == 'pull_request' && format('--if-selected --against {0}', github.event.pull_request.base.sha) || '' }}
+
+  swarm-rust-parity:
+    name: swarm-rust-parity
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install root dependencies
+        run: npm ci
+      - name: Build Rust launcher
+        working-directory: plugins/swarm/rust
+        run: cargo build --locked
+      - name: Run parity suite (Rust binary)
+        env:
+          SWARM_CLI_BIN: auto
+        run: node scripts/test.mjs --suite swarm-rust-parity ${{ github.event_name == 'pull_request' && format('--if-selected --against {0}', github.event.pull_request.base.sha) || '' }}
+      - name: Run parity suite (Node baseline)
+        env:
+          SWARM_CLI_BIN: node
+        run: node scripts/test.mjs --suite swarm-rust-parity ${{ github.event_name == 'pull_request' && format('--if-selected --against {0}', github.event.pull_request.base.sha) || '' }}
 
   ui-probe:
     name: ui-probe

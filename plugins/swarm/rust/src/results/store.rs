@@ -15,8 +15,31 @@ pub fn waiver_path(dir: &Path) -> PathBuf {
     dir.join("grade-waiver.json")
 }
 
+pub fn result_path(dir: &Path, id: &str) -> PathBuf {
+    dir.join("results").join(format!("{id}.json"))
+}
+
 pub fn read_summary(dir: &Path) -> Option<Value> {
     fsx::read_json(&dir.join("summary.json"))
+}
+
+/// Port of `readResult` (`src/results.mjs:234-242`): returns `None` when absent or corrupt;
+/// restores `output` from `outputJson` when `output` was elided on write.
+pub fn read_result(dir: &Path, id: &str) -> Option<Value> {
+    let p = result_path(dir, id);
+    let mut val = fsx::read_json(&p)?;
+    if let Some(obj) = val.as_object_mut() {
+        if !obj.contains_key("output") {
+            if let Some(out_json) = obj.get("outputJson").cloned() {
+                obj.insert("output".to_string(), Value::String(crate::json::to_string_js(&out_json)));
+            }
+        }
+    }
+    Some(val)
+}
+
+pub fn read_manifest(dir: &Path) -> Option<Value> {
+    fsx::read_json(&dir.join("manifest.json"))
 }
 
 fn wsl_run_host(dir: &Path) -> Option<String> {

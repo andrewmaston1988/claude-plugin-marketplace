@@ -8,6 +8,11 @@ pub fn is_windows_path(path: &str) -> bool {
         && (bytes[2] == b'\\' || bytes[2] == b'/')
 }
 
+/// Cross-platform absoluteness check (POSIX `/`, Windows drive `X:\` or `X:/`, or native `Path::is_absolute`).
+pub fn is_abs_or_win_drive(path: &str) -> bool {
+    is_windows_path(path) || path.starts_with('/') || Path::new(path).is_absolute()
+}
+
 /// Normalize a path for containment/equality comparison, matching `src/roots.mjs:11-19`.
 pub fn normalize_for_compare(path: &str) -> String {
     let win = is_windows_path(path);

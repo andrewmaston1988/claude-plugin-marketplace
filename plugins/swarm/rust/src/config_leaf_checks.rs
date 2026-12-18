@@ -6,12 +6,15 @@ const PROJECTS_EXAMPLE: &str = r#""projects": [{"name": "myrepo", "hooks": {"pre
 const PROJECT_MCP_EXAMPLE: &str = r#"{"name": "rts-mobile", "mcp": {"on": ["blender"]}}"#;
 const PROJECT_PLUGINS_EXAMPLE: &str = r#"{"name": "rts-mobile", "plugins": {"on": ["superpowers@claude-plugins-official"]}}"#;
 
-pub fn is_swarm_plugin(id: &str) -> bool {
-    let name = match id.rfind('@') {
+pub fn plugin_name(id: &str) -> &str {
+    match id.rfind('@') {
         Some(at) if at > 0 => &id[..at],
         _ => id,
-    };
-    name == "swarm"
+    }
+}
+
+pub fn is_swarm_plugin(id: &str) -> bool {
+    plugin_name(id) == "swarm"
 }
 
 pub fn validate_projects(projects: &Value) -> Result<(), String> {

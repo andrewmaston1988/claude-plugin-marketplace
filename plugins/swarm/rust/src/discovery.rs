@@ -168,6 +168,86 @@ pub fn visible_models(
         .collect()
 }
 
+/// Port of `providerQualifiedModels` (`src/discovery.mjs`).
+pub fn provider_qualified_models(provider: &str, rows: &[serde_json::Value]) -> Vec<serde_json::Value> {
+    let mut out = Vec::new();
+    for r in rows {
+        let Some(mut obj) = r.as_object().cloned() else {
+            continue;
+        };
+        if obj
+            .get("model")
+            .and_then(serde_json::Value::as_str)
+            .is_none_or(|s| s.is_empty())
+        {
+            continue;
+        }
+        obj.entry("provider".to_string())
+            .or_insert_with(|| serde_json::Value::String(provider.to_string()));
+        out.push(serde_json::Value::Object(obj));
+    }
+    out
+}
+
+/// Port of `mergeProviderModelCaches` (`src/discovery.mjs`): dedupes by `identity_key`.
+pub fn merge_provider_model_caches(lists: &[Vec<serde_json::Value>]) -> Vec<serde_json::Value> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for list in lists {
+        for row in list {
+            let key = crate::contracts::identity_key(row);
+            if seen.insert(key) {
+                out.push(row.clone());
+            }
+        }
+    }
+    out
+}
+
+/// Port of `collapseRoster` (`src/discovery.mjs`): stamps `supersededBy` per provider.
+pub fn collapse_roster(rows: &[serde_json::Value], cloud_suffix: &str) -> Vec<serde_json::Value> {
+    let mut by_provider: HashMap<String, Vec<String>> = HashMap::new();
+    for r in rows {
+        let Some(m) = r.get("model").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        let p = r
+            .get("provider")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("ollama")
+            .to_string();
+        let entry = by_provider.entry(p).or_default();
+        if !entry.iter().any(|x| x == m) {
+            entry.push(m.to_string());
+        }
+    }
+    let mut sup_map: HashMap<(String, String), Option<String>> = HashMap::new();
+    for (p, names) in by_provider {
+        let suf = if p == "ollama" { cloud_suffix } else { "" };
+        for fm in collapse_families(&names, suf) {
+            sup_map.insert((p.clone(), fm.model), fm.superseded_by);
+        }
+    }
+    rows.iter()
+        .map(|r| {
+            let mut copy = r.clone();
+            if let (Some(obj), Some(m)) = (copy.as_object_mut(), r.get("model").and_then(serde_json::Value::as_str)) {
+                let p = r
+                    .get("provider")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("ollama")
+                    .to_string();
+                if let Some(Some(by)) = sup_map.get(&(p, m.to_string())) {
+                    obj.insert("supersededBy".to_string(), serde_json::Value::String(by.clone()));
+                } else {
+                    obj.remove("supersededBy");
+                }
+            }
+            copy
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

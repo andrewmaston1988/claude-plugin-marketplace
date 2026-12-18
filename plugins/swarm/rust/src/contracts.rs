@@ -1,6 +1,9 @@
 use serde_json::{Value, json};
 
 pub const RETIRED_SHORTHANDS: &[&str] = &["haiku", "sonnet", "opus", "fable"];
+pub const CONTRACT_CHECK_REASKS: usize = 3;
+pub const CLAUDE_1M_CONTEXT: u64 = 1_000_000;
+pub const DEFAULT_CONTEXT_WINDOW: u64 = 200_000;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct InferredIdentity {
@@ -81,6 +84,18 @@ pub fn identity_of(value: &Value) -> StoredIdentity {
 pub fn identity_key(value: &Value) -> String {
     let id = identity_of(value);
     json!([id.provider, id.model]).to_string()
+}
+
+/// Canonical display string (`provider/model` when explicit, else `model`).
+pub fn display_identity(value: &Value) -> String {
+    let id = identity_of(value);
+    let model = id.model.unwrap_or_default();
+    if id.explicit {
+        if let Some(p) = id.provider.filter(|s| !s.is_empty()) {
+            return format!("{p}/{model}");
+        }
+    }
+    model
 }
 
 #[cfg(test)]

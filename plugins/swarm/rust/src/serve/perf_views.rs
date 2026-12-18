@@ -2,15 +2,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde_json::{Map, Value, json};
 
-use crate::aspects::{INFRA_OUTCOMES, OUTCOMES};
+use crate::aspects::{INFRA_OUTCOMES, blank_outcomes};
 use crate::cost_view::{compare_identity, providers_of, sole_provider, verdicts_in};
 use crate::supersession::{
     is_ready, ranked_hiding, ready_map, successor_pitch, supersession_key, supersession_reading,
 };
-
-fn blank_outcomes() -> Map<String, Value> {
-    OUTCOMES.iter().map(|&o| (o.to_string(), json!(0))).collect()
-}
 
 /// Port of `rankCells` (`src/serve/perf-views.mjs:16-37`).
 pub fn rank_cells(cells: &[Value], cloud_suffix: &str, view: Option<&Value>) -> Vec<Value> {

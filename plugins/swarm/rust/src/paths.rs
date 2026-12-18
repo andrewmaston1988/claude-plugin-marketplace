@@ -121,6 +121,67 @@ pub fn clean_absolute(path: &Path) -> PathBuf {
     clean(std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()))
 }
 
+/// Resolve `target` relative to `base` (equivalent to Node's `path.resolve(base, target)`).
+pub fn resolve_from(base: &Path, target: &str) -> PathBuf {
+    let t = Path::new(target);
+    let joined = if t.is_absolute() {
+        t.to_path_buf()
+    } else {
+        base.join(t)
+    };
+    lexical_absolute(&joined).unwrap_or_else(|_| clean_absolute(&joined))
+}
+
+/// Port of `sanitiseRef` (`src/worktree.mjs:35-41`): maps every git ref-illegal
+/// sequence (`~^:?*[\` whitespace, `..+`, `@{`, trailing `.lock`/`.`) to `-`.
+pub fn sanitise_ref(name: &str) -> String {
+    let mut s = String::with_capacity(name.len());
+    for ch in name.chars() {
+        if matches!(ch, '~' | '^' | ':' | '?' | '*' | '[' | '\\') || ch.is_whitespace() {
+            s.push('-');
+        } else {
+            s.push(ch);
+        }
+    }
+    // Collapse runs of two or more dots to a single '-'.
+    let mut out = String::with_capacity(s.len());
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '.' && i + 1 < chars.len() && chars[i + 1] == '.' {
+            out.push('-');
+            while i < chars.len() && chars[i] == '.' {
+                i += 1;
+            }
+        } else if chars[i] == '@' && i + 1 < chars.len() && chars[i + 1] == '{' {
+            out.push('-');
+            i += 2;
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    if let Some(stem) = out.strip_suffix(".lock") {
+        format!("{stem}-")
+    } else if let Some(stem) = out.strip_suffix('.') {
+        format!("{stem}-")
+    } else {
+        out
+    }
+}
+
+/// Port of `runScopeKey` (`src/worktree.mjs:410-413`): 12 hex of sha1 over resolved path.
+pub fn run_scope_key(dir: &Path) -> String {
+    let resolved = lexical_absolute(dir).unwrap_or_else(|_| clean_absolute(dir));
+    let text = resolved.to_string_lossy();
+    #[cfg(windows)]
+    let input = text.to_ascii_lowercase();
+    #[cfg(not(windows))]
+    let input = text.into_owned();
+    let hex = crate::sha1::hex(input.as_bytes());
+    hex[..12].to_string()
+}
+
 pub fn is_plugin_relative(path: &Path) -> bool {
     let mut depth = 0;
     for component in path.components() {

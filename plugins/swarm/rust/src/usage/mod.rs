@@ -8,8 +8,9 @@ use std::path::Path;
 use crate::markers::now_ms;
 use crate::providers::enabled_provider_ids;
 use cache::{USAGE_TTL_MS, cached_reading, quota_ttl_ms};
+pub use normalize::UsageSnapshot;
 use normalize::{
-    UsageSnapshot, antigravity_exhausted, none_snapshot, normalize_antigravity, normalize_claude,
+    antigravity_exhausted, none_snapshot, normalize_antigravity, normalize_claude,
     normalize_codex, normalize_ollama,
 };
 
@@ -42,7 +43,7 @@ fn read_claude_cached(cfg: &Value, home: &Path, now: i64) -> UsageSnapshot {
     normalize_claude(&reading, "cache", as_of, fetched, None, None)
 }
 
-fn read_ollama_cached(cfg: &Value, home: &Path, now: i64) -> Option<UsageSnapshot> {
+pub fn read_ollama_cached(cfg: &Value, home: &Path, now: i64) -> Option<UsageSnapshot> {
     let cloud = ollama_cloud_config(cfg);
     if cloud.and_then(|c| c.get("enabled")).and_then(Value::as_bool) != Some(true) {
         return Some(none_snapshot("ollama", "ollama-settings"));

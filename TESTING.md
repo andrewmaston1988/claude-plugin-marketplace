@@ -18,7 +18,7 @@ For flags, output, agent mode, orphan checks, diff selection and the WSL mirror,
 
 [test-runner.config.mjs](test-runner.config.mjs) defines suite membership, working directories, environment, installs and timeouts.
 
-The suites are `checkpoint`, `slack-bridge`, `claude-peers`, `swarm`, `swarm-rust-wrapper`, `ui-probe`, `pipeline`, `agent-investigation`, `discipline` and `repo`. Swarm has a 20-minute test-process timeout. Other runs have 10 minutes.
+The suites are `checkpoint`, `slack-bridge`, `claude-peers`, `swarm`, `swarm-rust-wrapper`, `swarm-rust-parity`, `ui-probe`, `pipeline`, `agent-investigation`, `discipline` and `repo`. Swarm has a 20-minute test-process timeout. Other runs have 10 minutes.
 
 Pipeline has core, parity and script runs. Core and parity load `.env.test`. Pipeline runs `npm ci` in `plugins/pipeline` when its lockfile hash changes or the install record is missing. It skips installation if the lockfile is absent.
 

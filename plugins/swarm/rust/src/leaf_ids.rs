@@ -1,6 +1,6 @@
 pub const DIGEST_ID: &str = "__digest";
 
-pub const SENTINEL_MODELS: &[&str] = &["compute", "aggregate", "manifest", "forEach"];
+pub const SENTINEL_MODELS: &[&str] = &["compute", "aggregate", "integrate", "manifest", "forEach"];
 
 pub fn clone_id(parent: &str, index: usize) -> String {
     format!("{parent}[{index}]")
