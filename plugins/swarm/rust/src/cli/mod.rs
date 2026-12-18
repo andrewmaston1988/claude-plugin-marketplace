@@ -169,11 +169,32 @@ pub fn run(argv: Vec<OsString>, plugin_root: PathBuf, state_dir: PathBuf) -> i32
         return 1;
     };
     let result = match route {
-        Route::NativeList => list::run(&state_dir),
-        Route::NativeInstall => install::run(),
-        Route::NativeStatusline => statusline::run(&argv, &state_dir),
-        Route::NativeServe => crate::serve::run(&argv, &plugin_root, &state_dir),
-        Route::Forward => forward(&plugin_root, &state_dir, &argv),
+        Route::NativeList => {
+            crate::trace_impl("rust", "list");
+            list::run(&state_dir)
+        }
+        Route::NativeInstall => {
+            crate::trace_impl("rust", "install");
+            install::run()
+        }
+        Route::NativeStatusline => {
+            crate::trace_impl("rust", "statusline");
+            statusline::run(&argv, &state_dir)
+        }
+        Route::NativeServe => {
+            crate::trace_impl("rust", "serve");
+            crate::serve::run(&argv, &plugin_root, &state_dir)
+        }
+        Route::Forward => {
+            let trace_cmd = if cmd == "run" {
+                let has_confirm = argv.iter().any(|a| a == "--confirm");
+                if has_confirm { "run:dispatch" } else { "run:preview" }
+            } else {
+                cmd
+            };
+            crate::trace_impl("node", trace_cmd);
+            forward(&plugin_root, &state_dir, &argv)
+        }
     };
     match result {
         Ok(code) => code,
