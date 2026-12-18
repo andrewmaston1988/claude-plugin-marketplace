@@ -210,3 +210,37 @@ pub fn validate_cursor_task(task: &Value, home: Option<&Path>) -> Vec<String> {
     let _ = json!(null);
     problems
 }
+
+const NO_SHELL_ALLOW: &str = "cursor shell: no Shell(…) allow in ~/.cursor/cli-config.json — swarm grants Shell(*) to each leaf; the global deny list still applies";
+
+/// Port of `cursorShellAllowLine` (`src/cursor.mjs:177-188`).
+pub fn cursor_shell_allow_line(home: Option<&Path>) -> String {
+    let Some(h) = home.map(Path::to_path_buf).or_else(|| paths::home().ok()) else {
+        return NO_SHELL_ALLOW.to_string();
+    };
+    let file = h.join(".cursor").join("cli-config.json");
+    let Ok(text) = fs::read_to_string(&file) else {
+        return NO_SHELL_ALLOW.to_string();
+    };
+    let Ok(parsed) = serde_json::from_str::<Value>(&text) else {
+        return NO_SHELL_ALLOW.to_string();
+    };
+    let shells: Vec<&str> = parsed
+        .get("permissions")
+        .and_then(|p| p.get("allow"))
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .filter(|s| s.starts_with("Shell("))
+                .collect()
+        })
+        .unwrap_or_default();
+    if shells.is_empty() {
+        return NO_SHELL_ALLOW.to_string();
+    }
+    format!(
+        "cursor shell: allows {} — swarm grants Shell(*) to each leaf in its tree's .cursor/cli.json; the ~/.cursor/cli-config.json deny list still applies",
+        shells.join(", ")
+    )
+}

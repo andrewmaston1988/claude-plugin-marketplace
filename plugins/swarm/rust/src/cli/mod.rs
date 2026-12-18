@@ -1,6 +1,7 @@
 pub mod install;
 pub mod list;
 pub mod resolve;
+pub mod run;
 pub mod statusline;
 pub mod usage;
 
@@ -18,6 +19,7 @@ enum Route {
     NativeInstall,
     NativeStatusline,
     NativeServe,
+    NativeRun,
     Forward,
 }
 
@@ -27,9 +29,9 @@ fn route_for(cmd: &str) -> Option<Route> {
         "install" => Some(Route::NativeInstall),
         "statusline" => Some(Route::NativeStatusline),
         "serve" => Some(Route::NativeServe),
+        "run" => Some(Route::NativeRun),
         "models"
         | "validate"
-        | "run"
         | "status"
         | "wait"
         | "stop"
@@ -185,14 +187,32 @@ pub fn run(argv: Vec<OsString>, plugin_root: PathBuf, state_dir: PathBuf) -> i32
             crate::trace_impl("rust", "serve");
             crate::serve::run(&argv, &plugin_root, &state_dir)
         }
-        Route::Forward => {
-            let trace_cmd = if cmd == "run" {
-                let has_confirm = argv.iter().any(|a| a == "--confirm");
-                if has_confirm { "run:dispatch" } else { "run:preview" }
+        Route::NativeRun => {
+            let has_confirm = argv.iter().any(|a| a == "--confirm");
+            let cfg_override = std::env::var_os("SWARM_CONFIG").map(PathBuf::from);
+            let wsl_routed = cfg!(windows)
+                && crate::config::load(&plugin_root, &state_dir, cfg_override.as_deref())
+                    .ok()
+                    .and_then(|c| {
+                        c.get("wsl")
+                            .and_then(|w| w.get("distro"))
+                            .and_then(serde_json::Value::as_str)
+                            .map(|s| !s.is_empty())
+                    })
+                    .unwrap_or(false);
+            if has_confirm {
+                crate::trace_impl("node", "run:dispatch");
+                forward(&plugin_root, &state_dir, &argv)
+            } else if wsl_routed {
+                crate::trace_impl("node", "run:preview");
+                forward(&plugin_root, &state_dir, &argv)
             } else {
-                cmd
-            };
-            crate::trace_impl("node", trace_cmd);
+                crate::trace_impl("rust", "run:preview");
+                run::run_preview(&argv, &plugin_root, &state_dir)
+            }
+        }
+        Route::Forward => {
+            crate::trace_impl("node", cmd);
             forward(&plugin_root, &state_dir, &argv)
         }
     };

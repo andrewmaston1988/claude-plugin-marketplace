@@ -136,6 +136,8 @@ pub mod usage;
 #[allow(dead_code)]
 pub mod validated;
 #[allow(dead_code)]
+pub mod validate_plan;
+#[allow(dead_code)]
 pub mod validate_summary;
 #[allow(dead_code)]
 pub mod waves;
