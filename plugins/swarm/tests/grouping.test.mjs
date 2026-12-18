@@ -1,7 +1,7 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { projectGrouping } from "../src/serve/grouping.mjs";
+import { projectGrouping } from "./helpers/serve-rust-bridge.mjs";
 
 // The rule moved byte-identically out of page.html. These pin the real key shapes
 // taken from ~/.swarm/runs — with the plain repo keys present, as they are on disk —

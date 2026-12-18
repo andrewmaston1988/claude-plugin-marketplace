@@ -68,6 +68,7 @@ pub fn js_asset(path: &str) -> Option<&'static str> {
 
 fn inline_body(name: &str) -> Option<&'static str> {
     match name {
+        "page.html" => Some(PAGE_HTML),
         "desktop.css" => Some(DESKTOP_CSS),
         "components.js" => Some(COMPONENTS_JS),
         "provider-names.js" => Some(PROVIDER_NAMES_JS),
@@ -79,7 +80,10 @@ fn inline_body(name: &str) -> Option<&'static str> {
     }
 }
 
-pub fn page_html_from(page: &str) -> Result<String, String> {
+pub fn inline_page_html(
+    page: &str,
+    overrides: &std::collections::HashMap<String, String>,
+) -> Result<String, String> {
     static MARKER: OnceLock<Regex> = OnceLock::new();
     static CLOSING: OnceLock<Regex> = OnceLock::new();
     let marker = MARKER.get_or_init(|| Regex::new(r"/\*@inline ([\w.-]+)\*/").unwrap());
@@ -91,7 +95,10 @@ pub fn page_html_from(page: &str) -> Result<String, String> {
         let m = cap.get(0).unwrap();
         let name = cap.get(1).unwrap().as_str();
         out.push_str(&page[last..m.start()]);
-        let body = inline_body(name)
+        let body: &str = overrides
+            .get(name)
+            .map(String::as_str)
+            .or_else(|| inline_body(name))
             .ok_or_else(|| format!("unknown inline asset: {name}"))?;
         if closing.is_match(body) {
             return Err(format!(
@@ -103,6 +110,10 @@ pub fn page_html_from(page: &str) -> Result<String, String> {
     }
     out.push_str(&page[last..]);
     Ok(out)
+}
+
+pub fn page_html_from(page: &str) -> Result<String, String> {
+    inline_page_html(page, &std::collections::HashMap::new())
 }
 
 pub fn page_html() -> Result<String, String> {

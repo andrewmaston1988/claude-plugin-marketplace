@@ -5,7 +5,6 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { detectHost, hostProviders, registryPath, resolveInstalled, PLUGIN_KEY } from "../src/host.mjs";
-import * as daemon from "../src/serve/daemon.mjs";
 
 // The host is whatever agent swarm is running inside. Setup uses it for one
 // decision — which provider to turn on for a fresh install — so the failure that
@@ -80,13 +79,4 @@ test("hostProviders: a known host names the provider it can dispatch, unknown na
 test("registryPath: honours the escape hatch and otherwise sits under the home directory", () => {
   equal(registryPath({ SWARM_PLUGIN_REGISTRY: "/tmp/reg.json" }), "/tmp/reg.json");
   equal(registryPath({}), join(homedir(), ".claude", "plugins", "installed_plugins.json"));
-});
-
-// The whole point of the move: daemon.mjs used to mirror these, and a mirror drifts.
-// Identity, not equality of behaviour — a re-copied body passes every behavioural row
-// in daemon.test.mjs and still leaves two definitions to keep in step.
-test("daemon re-exports the registry constants rather than keeping its own copy", () => {
-  equal(daemon.PLUGIN_KEY, PLUGIN_KEY);
-  equal(daemon.registryPath, registryPath, "same function, not a same-looking one");
-  equal(daemon.resolveInstalled, resolveInstalled, "same function, not a same-looking one");
 });

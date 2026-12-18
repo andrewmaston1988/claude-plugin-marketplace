@@ -27,8 +27,120 @@ pub struct ReadRun {
     pub stopped_ms: Option<i64>,
     pub aborted_ms: Option<i64>,
     pub engine_pid: Option<i64>,
+    pub quiet_warn_ms: i64,
     pub digest_path: Option<PathBuf>,
+    pub report_path: Option<PathBuf>,
+    pub report_html_path: Option<PathBuf>,
     pub summary_path: Option<PathBuf>,
+}
+
+impl ReadRun {
+    pub fn by_state(&self) -> serde_json::Map<String, Value> {
+        let mut by_state = serde_json::Map::new();
+        for t in &self.tasks {
+            if !(t.kind == "container" && t.expanded) {
+                let cur = by_state.get(&t.state).and_then(Value::as_u64).unwrap_or(0);
+                by_state.insert(t.state.clone(), Value::from(cur + 1));
+            }
+        }
+        by_state
+    }
+
+    pub fn tasks_json(&self) -> Vec<Value> {
+        self.tasks.iter().map(task_row_to_json).collect()
+    }
+
+    pub fn to_json(&self) -> Value {
+        let opt_path = |p: &Option<PathBuf>| {
+            p.as_ref()
+                .map(|x| Value::String(x.to_string_lossy().into_owned()))
+                .unwrap_or(Value::Null)
+        };
+        serde_json::json!({
+            "dir": self.dir.to_string_lossy().into_owned(),
+            "name": self.name,
+            "project": self.project,
+            "startedMs": self.started_ms,
+            "finishedMs": self.finished_ms,
+            "stoppedMs": self.stopped_ms,
+            "abortedMs": self.aborted_ms,
+            "enginePid": self.engine_pid,
+            "quietWarnMs": self.quiet_warn_ms,
+            "tasks": self.tasks_json(),
+            "waves": self.waves,
+            "totals": { "byState": Value::Object(self.by_state()) },
+            "digestPath": opt_path(&self.digest_path),
+            "reportPath": opt_path(&self.report_path),
+            "reportHtmlPath": opt_path(&self.report_html_path),
+            "summaryPath": opt_path(&self.summary_path),
+        })
+    }
+}
+
+pub fn task_row_to_json(t: &TaskRow) -> Value {
+    let mut obj = serde_json::Map::new();
+    obj.insert("id".into(), Value::String(t.id.clone()));
+    obj.insert("model".into(), Value::String(t.model.clone()));
+    if let Some(ref p) = t.provider {
+        obj.insert("provider".into(), Value::String(p.clone()));
+    }
+    if let Some(ref r) = t.runner {
+        obj.insert("runner".into(), Value::String(r.clone()));
+    }
+    if t.provider_inferred {
+        obj.insert("providerInferred".into(), Value::Bool(true));
+    }
+    if t.runner_inferred {
+        obj.insert("runnerInferred".into(), Value::Bool(true));
+    }
+    obj.insert("state".into(), Value::String(t.state.clone()));
+    if let Some(d) = t.duration_ms {
+        obj.insert("durationMs".into(), Value::from(d));
+    }
+    if let Some(s) = t.started_ms {
+        obj.insert("startedMs".into(), Value::from(s));
+    }
+    if let Some(tok) = t.tokens {
+        obj.insert(
+            "tokens".into(),
+            serde_json::json!({
+                "input": tok.input,
+                "output": tok.output,
+                "cacheRead": tok.cache_read,
+                "cacheCreation": tok.cache_creation,
+            }),
+        );
+    }
+    if let Some(n) = t.num_turns {
+        obj.insert("numTurns".into(), Value::from(n));
+    }
+    if let Some(ref a) = t.activity {
+        obj.insert("activity".into(), a.clone());
+    }
+    if let Some(ref c) = t.coverage {
+        obj.insert("coverage".into(), c.clone());
+    }
+    if let Some(l) = t.last_event_ms {
+        obj.insert("lastEventMs".into(), Value::from(l));
+    }
+    obj.insert(
+        "quietMs".into(),
+        t.quiet_ms.map(Value::from).unwrap_or(Value::Null),
+    );
+    obj.insert("kind".into(), Value::String(t.kind.clone()));
+    obj.insert(
+        "parent".into(),
+        t.parent
+            .as_ref()
+            .map(|p| Value::String(p.clone()))
+            .unwrap_or(Value::Null),
+    );
+    obj.insert("after".into(), serde_json::json!(t.after));
+    if t.expanded {
+        obj.insert("expanded".into(), Value::Bool(true));
+    }
+    obj.insert("depth".into(), Value::from(t.depth as u64));
+    Value::Object(obj)
 }
 
 pub fn rollup_state(states: &[&str]) -> String {
@@ -156,11 +268,15 @@ pub fn topology(tasks: Vec<TaskRow>, manifest: Option<&Value>) -> Topology {
                 model: d.get("model").and_then(Value::as_str).unwrap_or("").to_string(),
                 provider: d.get("provider").and_then(Value::as_str).map(str::to_string),
                 runner: d.get("runner").and_then(Value::as_str).map(str::to_string),
+                provider_inferred: false,
+                runner_inferred: false,
                 state: "pending".to_string(),
                 duration_ms: None,
                 started_ms: None,
                 tokens: None,
                 num_turns: None,
+                activity: None,
+                coverage: None,
                 last_event_ms: None,
                 quiet_ms: None,
                 kind: "leaf".to_string(),
@@ -307,8 +423,13 @@ pub fn topology(tasks: Vec<TaskRow>, manifest: Option<&Value>) -> Topology {
     Topology { tasks: rows, waves }
 }
 
-/// Port of `readRun(dir, { now, heartbeatMs })` (`src/runlog.mjs:287-319`).
-pub fn read_run(dir: &Path, now: i64, heartbeat_ms: i64) -> Option<ReadRun> {
+/// Port of `readRun(dir, { now, quietWarnMs, heartbeatMs })` (`src/runlog.mjs:287-319`).
+pub fn read_run_with_quiet(
+    dir: &Path,
+    now: i64,
+    quiet_warn_ms: i64,
+    heartbeat_ms: i64,
+) -> Option<ReadRun> {
     let log_path = dir.join("run.log");
     let content = fs::read_to_string(&log_path).ok()?;
     let snap = read_run_log(&content, now);
@@ -341,9 +462,16 @@ pub fn read_run(dir: &Path, now: i64, heartbeat_ms: i64) -> Option<ReadRun> {
         stopped_ms: liveness.stopped_ms,
         aborted_ms: liveness.aborted_ms,
         engine_pid: snap.engine_pid,
+        quiet_warn_ms,
         tasks: topo.tasks,
         waves: topo.waves,
         digest_path: optional("digest.md"),
+        report_path: optional("report.md"),
+        report_html_path: optional("report.html"),
         summary_path: optional("summary.json"),
     })
+}
+
+pub fn read_run(dir: &Path, now: i64, heartbeat_ms: i64) -> Option<ReadRun> {
+    read_run_with_quiet(dir, now, 60_000, heartbeat_ms)
 }

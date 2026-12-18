@@ -8,7 +8,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createServer } from "../src/serve/server.mjs";
+import { createServer } from "../tests/helpers/serve-rust-bridge.mjs";
 import { connect, devtoolsPort, evaluate, findBrowser, getJson, pageTarget, sleep, waitFor } from "./lib/cdp.mjs";
 import { swarmTempDir } from "../src/temp-dir.mjs";
 

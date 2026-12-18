@@ -5,7 +5,7 @@ import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { aggregate } from "../src/scores.mjs";
-import { coverage } from "../src/serve/perf-views.mjs";
+import { coverage } from "./helpers/serve-rust-bridge.mjs";
 import { loadPerfViews, H } from "./helpers/perf-views-harness.mjs";
 
 const row = (model, aspect) => ({ leaf: `${model}-${aspect}-${Math.random()}`, model, provider: "ollama", domain: "node", outcome: "completed", grades: { [aspect]: 8 } });

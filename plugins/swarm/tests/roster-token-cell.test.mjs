@@ -6,7 +6,7 @@ import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { equal, ok, match } from "node:assert/strict";
 import { renderRoster, formatClosing } from "../src/results.mjs";
-import { buildSnapshot } from "../src/serve/estate.mjs";
+import { buildSnapshot } from "./helpers/serve-rust-bridge.mjs";
 
 const NOW = Date.parse("2026-07-11T12:04:12Z");
 const tok = (o) => ({ input: 0, output: 0, cacheCreation: 0, cacheRead: 0, ...o });

@@ -1,0 +1,1149 @@
+{
+  "GET /": {
+    "status": 401,
+    "contentType": "application/json; charset=utf-8",
+    "body": {
+      "error": "token"
+    }
+  },
+  "GET /manifest.webmanifest?t=golden-tok": {
+    "status": 200,
+    "contentType": "application/manifest+json",
+    "body": {
+      "name": "swarm",
+      "short_name": "swarm",
+      "start_url": "/?t=golden-tok",
+      "display": "standalone",
+      "launch_handler": {
+        "client_mode": "navigate-existing"
+      },
+      "background_color": "#101219",
+      "theme_color": "#101219",
+      "icons": [
+        {
+          "src": "/icon-192.png?v=e1493c0f&t=golden-tok",
+          "sizes": "192x192",
+          "type": "image/png",
+          "purpose": "any"
+        },
+        {
+          "src": "/icon-512.png?v=e1493c0f&t=golden-tok",
+          "sizes": "512x512",
+          "type": "image/png",
+          "purpose": "any"
+        },
+        {
+          "src": "/icon-maskable-512.png?v=e1493c0f&t=golden-tok",
+          "sizes": "512x512",
+          "type": "image/png",
+          "purpose": "maskable"
+        }
+      ]
+    }
+  },
+  "GET /api/runs?t=golden-tok": {
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "body": {
+      "runs": [
+        {
+          "project": "C--code-demo",
+          "name": "sweep-1",
+          "rootLabel": "output",
+          "active": true,
+          "aborted": false,
+          "stopped": false,
+          "mtimeMs": 1750000000000,
+          "group": "C--code-demo",
+          "groupLabel": "C--code-demo",
+          "startedMs": 1749999940000,
+          "finishedMs": null,
+          "byState": {
+            "ok": 1,
+            "running": 1
+          },
+          "leaves": 2,
+          "waves": 1,
+          "tokens": 1600,
+          "providers": [
+            "ollama"
+          ],
+          "providerTokens": {
+            "ollama": 1600
+          },
+          "providersRunning": [
+            "ollama"
+          ],
+          "hasDigest": true
+        }
+      ],
+      "finishedTotals": {},
+      "clockMs": 1000,
+      "uiPollMs": 5000,
+      "usagePollMs": 60000,
+      "statsPollMs": 300000,
+      "grading": true
+    }
+  },
+  "GET /api/runs/C--code-demo/sweep-1?t=golden-tok": {
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "body": {
+      "dir": "<HOME>/output/C--code-demo/sweep-1",
+      "name": "sweep-1",
+      "project": "C--code-demo",
+      "startedMs": 1749999940000,
+      "finishedMs": null,
+      "stoppedMs": null,
+      "abortedMs": null,
+      "enginePid": 1,
+      "quietWarnMs": 60000,
+      "tasks": [
+        {
+          "id": "a",
+          "model": "glm-5.2:cloud",
+          "provider": "ollama",
+          "runner": "claude",
+          "runnerInferred": true,
+          "state": "ok",
+          "durationMs": 1200,
+          "tokens": {
+            "input": 900,
+            "output": 100,
+            "cacheCreation": 0,
+            "cacheRead": 0
+          },
+          "lastEventMs": 1749999970000,
+          "quietMs": null,
+          "kind": "leaf",
+          "parent": null,
+          "after": [],
+          "depth": 0
+        },
+        {
+          "id": "b",
+          "model": "minimax-m3:cloud",
+          "provider": "ollama",
+          "runner": "claude",
+          "runnerInferred": true,
+          "state": "running",
+          "startedMs": 1750000000000,
+          "tokens": {
+            "input": 500,
+            "output": 100,
+            "cacheCreation": 0,
+            "cacheRead": 0
+          },
+          "lastEventMs": 1750000000000,
+          "quietMs": 0,
+          "kind": "leaf",
+          "parent": null,
+          "after": [],
+          "depth": 0
+        }
+      ],
+      "waves": [
+        [
+          "a",
+          "b"
+        ]
+      ],
+      "totals": {
+        "byState": {
+          "ok": 1,
+          "running": 1
+        }
+      },
+      "digestPath": "<HOME>/output/C--code-demo/sweep-1/digest.md",
+      "reportPath": "<HOME>/output/C--code-demo/sweep-1/report.md",
+      "reportHtmlPath": null,
+      "summaryPath": null,
+      "groupLabel": "C--code-demo",
+      "costText": ""
+    }
+  },
+  "GET /api/runs/C--code-demo/sweep-1/report?t=golden-tok": {
+    "status": 200,
+    "contentType": "text/html; charset=utf-8",
+    "body": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>sweep-1 · report</title>\n<style>\n  :root {\n    --ground:   #e9ebf2;\n    --surface:  #f7f8fb;\n    --surface-2:#eef0f6;\n    --ink:      #191b22;\n    --muted:    #565b6b;\n    --faint:    #8a8fa0;\n    --rule:     #d3d7e2;\n    --accent:   #5b4bd6;\n    --accent-soft:#e7e4fb;\n\n    --proven:   #1c7a4a;  --proven-bg:#dff1e6;\n    --open:     #9d6a12;  --open-bg:#f7ecd2;\n    --refuted:  #b5362a;  --refuted-bg:#f6dcd8;\n    --overclaim:#b85e16;  --overclaim-bg:#f7e4d1;\n    --unverif:  #5f6576;  --unverif-bg:#e5e7ee;\n\n    --serif: \"Iowan Old Style\",\"Palatino Linotype\",Palatino,Georgia,\"Times New Roman\",serif;\n    --sans:  system-ui,-apple-system,\"Segoe UI\",Roboto,sans-serif;\n    --mono:  \"SF Mono\",\"Cascadia Code\",\"JetBrains Mono\",\"Consolas\",ui-monospace,monospace;\n\n    --measure: 68ch;\n  }\n  @media (prefers-color-scheme: dark) {\n    :root {\n      --ground:#101219; --surface:#181b24; --surface-2:#1e222d;\n      --ink:#e7e9f1; --muted:#9aa0b1; --faint:#6b7181; --rule:#2b3040;\n      --accent:#8e7ff2; --accent-soft:#241f3d;\n      --proven:#4fc98a; --proven-bg:#123324;\n      --open:#e0aa4e; --open-bg:#33280f;\n      --refuted:#e8776a; --refuted-bg:#341916;\n      --overclaim:#e39457; --overclaim-bg:#33210f;\n      --unverif:#a8aebf; --unverif-bg:#232733;\n    }\n  }\n  :root[data-theme=\"light\"]{\n    --ground:#e9ebf2;--surface:#f7f8fb;--surface-2:#eef0f6;--ink:#191b22;--muted:#565b6b;--faint:#8a8fa0;--rule:#d3d7e2;--accent:#5b4bd6;--accent-soft:#e7e4fb;\n    --proven:#1c7a4a;--proven-bg:#dff1e6;--open:#9d6a12;--open-bg:#f7ecd2;--refuted:#b5362a;--refuted-bg:#f6dcd8;--overclaim:#b85e16;--overclaim-bg:#f7e4d1;--unverif:#5f6576;--unverif-bg:#e5e7ee;\n  }\n  :root[data-theme=\"dark\"]{\n    --ground:#101219;--surface:#181b24;--surface-2:#1e222d;--ink:#e7e9f1;--muted:#9aa0b1;--faint:#6b7181;--rule:#2b3040;--accent:#8e7ff2;--accent-soft:#241f3d;\n    --proven:#4fc98a;--proven-bg:#123324;--open:#e0aa4e;--open-bg:#33280f;--refuted:#e8776a;--refuted-bg:#341916;--overclaim:#e39457;--overclaim-bg:#33210f;--unverif:#a8aebf;--unverif-bg:#232733;\n  }\n\n  * { box-sizing: border-box; }\n  body { margin:0; }\n  html, body { background: var(--ground); color: var(--ink); }\n  .doc {\n    background: var(--ground);\n    color: var(--ink);\n    overflow-wrap: anywhere;\n    font-family: var(--serif);\n    font-size: 18px;\n    line-height: 1.62;\n    min-height: 100vh;\n    padding: clamp(1.2rem, 4vw, 4rem) 1.2rem 5rem;\n  }\n  .wrap { max-width: 52rem; margin: 0 auto; }\n\n  .eyebrow {\n    font-family: var(--mono);\n    font-size: .72rem; letter-spacing:.18em; text-transform:uppercase;\n    color: var(--accent); font-weight:600;\n    display:flex; align-items:center; gap:.6rem; margin-bottom:1.1rem;\n  }\n  .eyebrow::before{ content:\"\"; width:1.6rem; height:2px; background:var(--accent); display:inline-block; }\n  h1.title {\n    font-family: var(--serif); font-weight:700;\n    font-size: clamp(2rem, 5.5vw, 3.1rem); line-height:1.08;\n    letter-spacing:-.015em; text-wrap:balance; margin:0 0 .5rem;\n  }\n  .dek { color:var(--muted); font-size:1.05rem; margin:0 0 2rem; }\n\n  .tally { margin: 0 0 2.6rem; }\n  .tally-bar {\n    display:flex; height:14px; border-radius:7px; overflow:hidden;\n    box-shadow: inset 0 0 0 1px var(--rule);\n  }\n  .tally-bar span { display:block; }\n  .tally-legend {\n    display:flex; flex-wrap:wrap; gap:1.1rem 1.5rem; margin-top:.85rem;\n    font-family:var(--mono); font-size:.78rem; letter-spacing:.02em;\n  }\n  .tally-legend b { font-weight:600; }\n  .tally-legend .k { display:inline-flex; align-items:center; gap:.45rem; color:var(--muted); }\n  .dot { width:.62rem; height:.62rem; border-radius:2px; display:inline-block; }\n\n  section { margin: 2.6rem 0; }\n  /* prose spans the full column so its right margin aligns with the data widgets\n     (tables, ledger, tally, provenance) — operator-directed, 2026-07-15. */\n  h2 {\n    font-family:var(--sans); font-weight:700; font-size:1.34rem;\n    letter-spacing:-.01em; margin:0 0 .9rem; padding-top:.4rem;\n    display:flex; align-items:baseline; gap:.7rem;\n  }\n  h2 .n {\n    font-family:var(--mono); font-size:.82rem; color:var(--accent);\n    font-weight:600; letter-spacing:0;\n  }\n  h3 { font-family:var(--sans); font-weight:650; font-size:1.02rem; margin:1.7rem 0 .5rem; }\n  h4 { margin:0 0 .8rem; }\n  p { margin: .8rem 0; }\n  ul { padding-left:1.3rem; }\n  li { margin:.3rem 0; }\n  strong { font-weight:700; }\n  em { color: var(--muted); }\n  hr { border:none; border-top:1px solid var(--rule); margin:2.4rem 0; }\n  blockquote { border-left:3px solid var(--rule); margin:1.2rem 0; padding:.2rem 0 .2rem 1.1rem; color:var(--muted); }\n  pre { background:var(--surface); border:1px solid var(--rule); border-radius:8px; padding:.9rem 1.1rem; overflow-x:auto; font-family:var(--mono); font-size:.82rem; }\n  pre code { background:none; border:none; padding:0; }\n  code { font-family:var(--mono); font-size:.85em; background:var(--surface); border:1px solid var(--rule); border-radius:4px; padding:.05em .35em; }\n\n  cite, .cite {\n    font-family:var(--mono); font-style:normal; font-size:.82em;\n    background:var(--surface); color:var(--accent);\n    border:1px solid var(--rule); border-radius:5px;\n    padding:.05em .42em;\n    box-decoration-break: clone;\n  }\n  .cite.strike { color:var(--refuted); text-decoration:line-through; text-decoration-color:var(--refuted); opacity:.85; }\n\n  .badge {\n    font-family:var(--mono); font-size:.68rem; font-weight:700;\n    letter-spacing:.09em; text-transform:uppercase;\n    padding:.16em .5em; border-radius:4px; white-space:nowrap;\n    vertical-align:.08em;\n  }\n  .b-proven   { color:var(--proven);   background:var(--proven-bg); }\n  .b-open     { color:var(--open);     background:var(--open-bg); }\n  .b-refuted  { color:var(--refuted);  background:var(--refuted-bg); }\n  .b-overclaim{ color:var(--overclaim);background:var(--overclaim-bg); }\n  .b-unverif  { color:var(--unverif);  background:var(--unverif-bg); }\n  .b-confirmed{ color:var(--proven);   background:var(--proven-bg); }\n\n  .feel {\n    font-family:var(--mono); font-size:.72rem; font-weight:600;\n    color:var(--open); background:var(--open-bg);\n    border-radius:20px; padding:.12em .62em .12em .5em;\n    letter-spacing:.02em; white-space:nowrap; display:inline-flex; align-items:center; gap:.35rem;\n  }\n  .feel::before{ content:\"◆\"; font-size:.6em; opacity:.7; }\n\n  .callout {\n    border-left:3px solid var(--open);\n    background:var(--open-bg);\n    padding:.85rem 1.1rem; border-radius:0 8px 8px 0;\n    margin:1.4rem 0; font-size:.94rem; color:var(--ink); max-width:none;\n  }\n  .callout b { color:var(--open); }\n\n  .tbl-wrap { overflow-x:auto; margin:1.2rem 0; }\n  table { border-collapse:collapse; width:100%; font-family:var(--sans); font-size:.9rem; }\n  th, td { text-align:left; padding:.55rem .8rem; border-bottom:1px solid var(--rule); vertical-align:top; }\n  th { font-size:.72rem; text-transform:uppercase; letter-spacing:.06em; color:var(--faint); font-weight:600; }\n  td { font-variant-numeric: tabular-nums; }\n  tr:last-child td { border-bottom:none; }\n\n  .ledger { display:grid; grid-template-columns:1fr 1fr; gap:1.4rem; margin:1.4rem 0; max-width:none; }\n  @media (max-width:640px){ .ledger { grid-template-columns:1fr; } }\n  .track { border-radius:12px; padding:1.15rem 1.2rem; }\n  .track.settled   { background:var(--surface); border:1px solid var(--rule); }\n  .track.unsettled { background:transparent; border:1px dashed var(--rule); }\n  .track h4 {\n    font-family:var(--mono); font-size:.74rem; letter-spacing:.1em; text-transform:uppercase;\n    margin:0 0 .8rem; display:flex; align-items:center; gap:.5rem;\n  }\n  .track.settled h4   { color:var(--proven); }\n  .track.unsettled h4 { color:var(--open); }\n  .track ul { list-style:none; margin:0; padding:0; font-family:var(--sans); font-size:.86rem; line-height:1.5; }\n  .track li { padding:.5rem 0; border-bottom:1px solid var(--rule); color:var(--muted); }\n  .track.settled li { border-left:2px solid var(--proven); padding-left:.7rem; margin-bottom:.1rem; }\n  .track.unsettled li { border-left:2px dashed var(--open); padding-left:.7rem; }\n  .track li:last-child { border-bottom:none; }\n  .track li b { color:var(--ink); font-weight:650; }\n\n  .prov { margin-top:3.5rem; padding-top:1.4rem; border-top:1px solid var(--rule); }\n  .prov .plbl {\n    font-family:var(--mono); font-size:.66rem; letter-spacing:.16em; text-transform:uppercase;\n    color:var(--faint); margin-bottom:.9rem; display:flex; align-items:center; gap:.5rem;\n  }\n  .prov .plbl::before{ content:\"\"; width:1rem; height:2px; background:var(--faint); }\n  .prov .leaves { display:flex; flex-wrap:wrap; gap:.6rem; align-items:stretch; }\n  .prov .leaf {\n    background:var(--surface); border:1px solid var(--rule); border-radius:9px;\n    padding:.5rem .75rem; display:flex; flex-direction:column; gap:.12rem;\n    flex:1 1 9.5rem;  /* grow to fill the full column width (operator-directed) */\n  }\n  .prov .leaf .lname { font-family:var(--mono); font-weight:700; font-size:.8rem; color:var(--ink); display:flex; align-items:center; gap:.4rem; }\n  .prov .leaf .lname .sd { width:.5rem; height:.5rem; border-radius:50%; background:var(--proven); }\n  .prov .leaf .lmodel { font-family:var(--mono); font-size:.66rem; color:var(--faint); }\n  .prov .arrow { align-self:center; color:var(--faint); font-family:var(--mono); }\n\n  @media (prefers-reduced-motion:no-preference){\n    .tally-bar span { animation: grow .7s cubic-bezier(.2,.7,.3,1) both; transform-origin:left; }\n    @keyframes grow { from{ transform:scaleX(0); } to{ transform:scaleX(1); } }\n  }\n</style>\n</head>\n<body>\n<div class=\"doc\"><div class=\"wrap\">\n<div class=\"eyebrow\">Swarm source review · cross-examined</div><h1 class=\"title\">Report</h1>\n\n<p>All clear.</p>\n\n</div></div>\n</body>\n</html>"
+  },
+  "GET /api/runs/C--code-demo/sweep-1/digest?t=golden-tok": {
+    "status": 200,
+    "contentType": "text/html; charset=utf-8",
+    "body": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>sweep-1 · digest</title>\n<style>\n  :root {\n    --ground:   #e9ebf2;\n    --surface:  #f7f8fb;\n    --surface-2:#eef0f6;\n    --ink:      #191b22;\n    --muted:    #565b6b;\n    --faint:    #8a8fa0;\n    --rule:     #d3d7e2;\n    --accent:   #5b4bd6;\n    --accent-soft:#e7e4fb;\n\n    --proven:   #1c7a4a;  --proven-bg:#dff1e6;\n    --open:     #9d6a12;  --open-bg:#f7ecd2;\n    --refuted:  #b5362a;  --refuted-bg:#f6dcd8;\n    --overclaim:#b85e16;  --overclaim-bg:#f7e4d1;\n    --unverif:  #5f6576;  --unverif-bg:#e5e7ee;\n\n    --serif: \"Iowan Old Style\",\"Palatino Linotype\",Palatino,Georgia,\"Times New Roman\",serif;\n    --sans:  system-ui,-apple-system,\"Segoe UI\",Roboto,sans-serif;\n    --mono:  \"SF Mono\",\"Cascadia Code\",\"JetBrains Mono\",\"Consolas\",ui-monospace,monospace;\n\n    --measure: 68ch;\n  }\n  @media (prefers-color-scheme: dark) {\n    :root {\n      --ground:#101219; --surface:#181b24; --surface-2:#1e222d;\n      --ink:#e7e9f1; --muted:#9aa0b1; --faint:#6b7181; --rule:#2b3040;\n      --accent:#8e7ff2; --accent-soft:#241f3d;\n      --proven:#4fc98a; --proven-bg:#123324;\n      --open:#e0aa4e; --open-bg:#33280f;\n      --refuted:#e8776a; --refuted-bg:#341916;\n      --overclaim:#e39457; --overclaim-bg:#33210f;\n      --unverif:#a8aebf; --unverif-bg:#232733;\n    }\n  }\n  :root[data-theme=\"light\"]{\n    --ground:#e9ebf2;--surface:#f7f8fb;--surface-2:#eef0f6;--ink:#191b22;--muted:#565b6b;--faint:#8a8fa0;--rule:#d3d7e2;--accent:#5b4bd6;--accent-soft:#e7e4fb;\n    --proven:#1c7a4a;--proven-bg:#dff1e6;--open:#9d6a12;--open-bg:#f7ecd2;--refuted:#b5362a;--refuted-bg:#f6dcd8;--overclaim:#b85e16;--overclaim-bg:#f7e4d1;--unverif:#5f6576;--unverif-bg:#e5e7ee;\n  }\n  :root[data-theme=\"dark\"]{\n    --ground:#101219;--surface:#181b24;--surface-2:#1e222d;--ink:#e7e9f1;--muted:#9aa0b1;--faint:#6b7181;--rule:#2b3040;--accent:#8e7ff2;--accent-soft:#241f3d;\n    --proven:#4fc98a;--proven-bg:#123324;--open:#e0aa4e;--open-bg:#33280f;--refuted:#e8776a;--refuted-bg:#341916;--overclaim:#e39457;--overclaim-bg:#33210f;--unverif:#a8aebf;--unverif-bg:#232733;\n  }\n\n  * { box-sizing: border-box; }\n  body { margin:0; }\n  html, body { background: var(--ground); color: var(--ink); }\n  .doc {\n    background: var(--ground);\n    color: var(--ink);\n    overflow-wrap: anywhere;\n    font-family: var(--serif);\n    font-size: 18px;\n    line-height: 1.62;\n    min-height: 100vh;\n    padding: clamp(1.2rem, 4vw, 4rem) 1.2rem 5rem;\n  }\n  .wrap { max-width: 52rem; margin: 0 auto; }\n\n  .eyebrow {\n    font-family: var(--mono);\n    font-size: .72rem; letter-spacing:.18em; text-transform:uppercase;\n    color: var(--accent); font-weight:600;\n    display:flex; align-items:center; gap:.6rem; margin-bottom:1.1rem;\n  }\n  .eyebrow::before{ content:\"\"; width:1.6rem; height:2px; background:var(--accent); display:inline-block; }\n  h1.title {\n    font-family: var(--serif); font-weight:700;\n    font-size: clamp(2rem, 5.5vw, 3.1rem); line-height:1.08;\n    letter-spacing:-.015em; text-wrap:balance; margin:0 0 .5rem;\n  }\n  .dek { color:var(--muted); font-size:1.05rem; margin:0 0 2rem; }\n\n  .tally { margin: 0 0 2.6rem; }\n  .tally-bar {\n    display:flex; height:14px; border-radius:7px; overflow:hidden;\n    box-shadow: inset 0 0 0 1px var(--rule);\n  }\n  .tally-bar span { display:block; }\n  .tally-legend {\n    display:flex; flex-wrap:wrap; gap:1.1rem 1.5rem; margin-top:.85rem;\n    font-family:var(--mono); font-size:.78rem; letter-spacing:.02em;\n  }\n  .tally-legend b { font-weight:600; }\n  .tally-legend .k { display:inline-flex; align-items:center; gap:.45rem; color:var(--muted); }\n  .dot { width:.62rem; height:.62rem; border-radius:2px; display:inline-block; }\n\n  section { margin: 2.6rem 0; }\n  /* prose spans the full column so its right margin aligns with the data widgets\n     (tables, ledger, tally, provenance) — operator-directed, 2026-07-15. */\n  h2 {\n    font-family:var(--sans); font-weight:700; font-size:1.34rem;\n    letter-spacing:-.01em; margin:0 0 .9rem; padding-top:.4rem;\n    display:flex; align-items:baseline; gap:.7rem;\n  }\n  h2 .n {\n    font-family:var(--mono); font-size:.82rem; color:var(--accent);\n    font-weight:600; letter-spacing:0;\n  }\n  h3 { font-family:var(--sans); font-weight:650; font-size:1.02rem; margin:1.7rem 0 .5rem; }\n  h4 { margin:0 0 .8rem; }\n  p { margin: .8rem 0; }\n  ul { padding-left:1.3rem; }\n  li { margin:.3rem 0; }\n  strong { font-weight:700; }\n  em { color: var(--muted); }\n  hr { border:none; border-top:1px solid var(--rule); margin:2.4rem 0; }\n  blockquote { border-left:3px solid var(--rule); margin:1.2rem 0; padding:.2rem 0 .2rem 1.1rem; color:var(--muted); }\n  pre { background:var(--surface); border:1px solid var(--rule); border-radius:8px; padding:.9rem 1.1rem; overflow-x:auto; font-family:var(--mono); font-size:.82rem; }\n  pre code { background:none; border:none; padding:0; }\n  code { font-family:var(--mono); font-size:.85em; background:var(--surface); border:1px solid var(--rule); border-radius:4px; padding:.05em .35em; }\n\n  cite, .cite {\n    font-family:var(--mono); font-style:normal; font-size:.82em;\n    background:var(--surface); color:var(--accent);\n    border:1px solid var(--rule); border-radius:5px;\n    padding:.05em .42em;\n    box-decoration-break: clone;\n  }\n  .cite.strike { color:var(--refuted); text-decoration:line-through; text-decoration-color:var(--refuted); opacity:.85; }\n\n  .badge {\n    font-family:var(--mono); font-size:.68rem; font-weight:700;\n    letter-spacing:.09em; text-transform:uppercase;\n    padding:.16em .5em; border-radius:4px; white-space:nowrap;\n    vertical-align:.08em;\n  }\n  .b-proven   { color:var(--proven);   background:var(--proven-bg); }\n  .b-open     { color:var(--open);     background:var(--open-bg); }\n  .b-refuted  { color:var(--refuted);  background:var(--refuted-bg); }\n  .b-overclaim{ color:var(--overclaim);background:var(--overclaim-bg); }\n  .b-unverif  { color:var(--unverif);  background:var(--unverif-bg); }\n  .b-confirmed{ color:var(--proven);   background:var(--proven-bg); }\n\n  .feel {\n    font-family:var(--mono); font-size:.72rem; font-weight:600;\n    color:var(--open); background:var(--open-bg);\n    border-radius:20px; padding:.12em .62em .12em .5em;\n    letter-spacing:.02em; white-space:nowrap; display:inline-flex; align-items:center; gap:.35rem;\n  }\n  .feel::before{ content:\"◆\"; font-size:.6em; opacity:.7; }\n\n  .callout {\n    border-left:3px solid var(--open);\n    background:var(--open-bg);\n    padding:.85rem 1.1rem; border-radius:0 8px 8px 0;\n    margin:1.4rem 0; font-size:.94rem; color:var(--ink); max-width:none;\n  }\n  .callout b { color:var(--open); }\n\n  .tbl-wrap { overflow-x:auto; margin:1.2rem 0; }\n  table { border-collapse:collapse; width:100%; font-family:var(--sans); font-size:.9rem; }\n  th, td { text-align:left; padding:.55rem .8rem; border-bottom:1px solid var(--rule); vertical-align:top; }\n  th { font-size:.72rem; text-transform:uppercase; letter-spacing:.06em; color:var(--faint); font-weight:600; }\n  td { font-variant-numeric: tabular-nums; }\n  tr:last-child td { border-bottom:none; }\n\n  .ledger { display:grid; grid-template-columns:1fr 1fr; gap:1.4rem; margin:1.4rem 0; max-width:none; }\n  @media (max-width:640px){ .ledger { grid-template-columns:1fr; } }\n  .track { border-radius:12px; padding:1.15rem 1.2rem; }\n  .track.settled   { background:var(--surface); border:1px solid var(--rule); }\n  .track.unsettled { background:transparent; border:1px dashed var(--rule); }\n  .track h4 {\n    font-family:var(--mono); font-size:.74rem; letter-spacing:.1em; text-transform:uppercase;\n    margin:0 0 .8rem; display:flex; align-items:center; gap:.5rem;\n  }\n  .track.settled h4   { color:var(--proven); }\n  .track.unsettled h4 { color:var(--open); }\n  .track ul { list-style:none; margin:0; padding:0; font-family:var(--sans); font-size:.86rem; line-height:1.5; }\n  .track li { padding:.5rem 0; border-bottom:1px solid var(--rule); color:var(--muted); }\n  .track.settled li { border-left:2px solid var(--proven); padding-left:.7rem; margin-bottom:.1rem; }\n  .track.unsettled li { border-left:2px dashed var(--open); padding-left:.7rem; }\n  .track li:last-child { border-bottom:none; }\n  .track li b { color:var(--ink); font-weight:650; }\n\n  .prov { margin-top:3.5rem; padding-top:1.4rem; border-top:1px solid var(--rule); }\n  .prov .plbl {\n    font-family:var(--mono); font-size:.66rem; letter-spacing:.16em; text-transform:uppercase;\n    color:var(--faint); margin-bottom:.9rem; display:flex; align-items:center; gap:.5rem;\n  }\n  .prov .plbl::before{ content:\"\"; width:1rem; height:2px; background:var(--faint); }\n  .prov .leaves { display:flex; flex-wrap:wrap; gap:.6rem; align-items:stretch; }\n  .prov .leaf {\n    background:var(--surface); border:1px solid var(--rule); border-radius:9px;\n    padding:.5rem .75rem; display:flex; flex-direction:column; gap:.12rem;\n    flex:1 1 9.5rem;  /* grow to fill the full column width (operator-directed) */\n  }\n  .prov .leaf .lname { font-family:var(--mono); font-weight:700; font-size:.8rem; color:var(--ink); display:flex; align-items:center; gap:.4rem; }\n  .prov .leaf .lname .sd { width:.5rem; height:.5rem; border-radius:50%; background:var(--proven); }\n  .prov .leaf .lmodel { font-family:var(--mono); font-size:.66rem; color:var(--faint); }\n  .prov .arrow { align-self:center; color:var(--faint); font-family:var(--mono); }\n\n  @media (prefers-reduced-motion:no-preference){\n    .tally-bar span { animation: grow .7s cubic-bezier(.2,.7,.3,1) both; transform-origin:left; }\n    @keyframes grow { from{ transform:scaleX(0); } to{ transform:scaleX(1); } }\n  }\n</style>\n</head>\n<body>\n<div class=\"doc\"><div class=\"wrap\">\n<div class=\"eyebrow\">Swarm digest · compressed handoff</div><h1 class=\"title\">Digest</h1>\n\n<p>Summary.</p>\n\n</div></div>\n</body>\n</html>"
+  },
+  "GET /api/runs/C--code-demo/sweep-1/leaves/a?t=golden-tok": {
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "body": {
+      "id": "a",
+      "provider": "ollama",
+      "runner": "ollama",
+      "model": "glm-5.2:cloud",
+      "ok": true,
+      "exit": 0,
+      "durationMs": 1200,
+      "prompt": "check a",
+      "output": "looks good",
+      "costText": ""
+    }
+  },
+  "GET /api/runs/C--code-demo/sweep-1/leaves/b?t=golden-tok": {
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "body": {
+      "id": "b",
+      "prompt": "check b",
+      "authored": true
+    }
+  },
+  "GET /api/perf?t=golden-tok": {
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "body": {
+      "grading": true,
+      "path": "<HOME>/model-scores.jsonl",
+      "lines": 0,
+      "rows": 0,
+      "priorWeight": 5,
+      "aspects": [
+        "adherence",
+        "handoff",
+        "truthfulness",
+        "depth",
+        "discrimination",
+        "code",
+        "impl",
+        "search",
+        "web",
+        "vision",
+        "geometry"
+      ],
+      "universals": [
+        "adherence",
+        "handoff",
+        "truthfulness",
+        "depth"
+      ],
+      "domains": [],
+      "filters": {
+        "aspect": null,
+        "model": null,
+        "domain": null
+      },
+      "overall": [],
+      "report": [
+        {
+          "aspect": "adherence",
+          "universal": true,
+          "cells": [],
+          "prior": null
+        },
+        {
+          "aspect": "handoff",
+          "universal": true,
+          "cells": [],
+          "prior": null
+        },
+        {
+          "aspect": "truthfulness",
+          "universal": true,
+          "cells": [],
+          "prior": null
+        },
+        {
+          "aspect": "depth",
+          "universal": true,
+          "cells": [],
+          "prior": null
+        },
+        {
+          "aspect": "discrimination",
+          "universal": false,
+          "cells": [],
+          "prior": null
+        },
+        {
+          "aspect": "code",
+          "universal": false,
+          "cells": [],
+          "prior": null
+        },
+        {
+          "aspect": "impl",
+          "universal": false,
+          "cells": [],
+          "prior": null
+        },
+        {
+          "aspect": "search",
+          "universal": false,
+          "cells": [],
+          "prior": null
+        },
+        {
+          "aspect": "web",
+          "universal": false,
+          "cells": [],
+          "prior": null
+        },
+        {
+          "aspect": "vision",
+          "universal": false,
+          "cells": [],
+          "prior": null
+        },
+        {
+          "aspect": "geometry",
+          "universal": false,
+          "cells": [],
+          "prior": null
+        }
+      ],
+      "views": {
+        "coverage": {
+          "aspects": [
+            "adherence",
+            "handoff",
+            "truthfulness",
+            "depth",
+            "discrimination",
+            "code",
+            "impl",
+            "search",
+            "web",
+            "vision",
+            "geometry"
+          ],
+          "models": [],
+          "identities": [],
+          "cells": []
+        },
+        "reliability": [],
+        "leaders": [
+          {
+            "aspect": "adherence",
+            "top": []
+          },
+          {
+            "aspect": "handoff",
+            "top": []
+          },
+          {
+            "aspect": "truthfulness",
+            "top": []
+          },
+          {
+            "aspect": "depth",
+            "top": []
+          },
+          {
+            "aspect": "discrimination",
+            "top": []
+          },
+          {
+            "aspect": "code",
+            "top": []
+          },
+          {
+            "aspect": "impl",
+            "top": []
+          },
+          {
+            "aspect": "search",
+            "top": []
+          },
+          {
+            "aspect": "web",
+            "top": []
+          },
+          {
+            "aspect": "vision",
+            "top": []
+          },
+          {
+            "aspect": "geometry",
+            "top": []
+          }
+        ],
+        "cost": {
+          "points": [],
+          "spread": [
+            {
+              "provider": "claude",
+              "model": "claude-haiku-4-5-20251001",
+              "label": "claude/claude-haiku-4-5-20251001",
+              "mult": 0.5,
+              "band": 1,
+              "coins": 1,
+              "thin": false,
+              "costDomain": "claude:published-price-relative",
+              "unit": "published-price-relative",
+              "source": "claude-rate-card",
+              "classification": "api-equivalent estimate",
+              "asOf": "2026-09-23T00:00:00.000Z",
+              "value": 1,
+              "baseModel": "claude-sonnet-5"
+            },
+            {
+              "provider": "claude",
+              "model": "claude-sonnet-5",
+              "label": "claude/claude-sonnet-5",
+              "mult": 1,
+              "band": 1,
+              "coins": 2,
+              "thin": false,
+              "costDomain": "claude:published-price-relative",
+              "unit": "published-price-relative",
+              "source": "claude-rate-card",
+              "classification": "api-equivalent estimate",
+              "asOf": "2026-09-23T00:00:00.000Z",
+              "value": 2,
+              "baseModel": "claude-sonnet-5",
+              "pitch": "needs grades — newer generation of claude-sonnet-4-6"
+            },
+            {
+              "provider": "claude",
+              "model": "claude-sonnet-4-6",
+              "label": "claude/claude-sonnet-4-6",
+              "mult": 1.5,
+              "band": 1,
+              "coins": 3,
+              "thin": false,
+              "costDomain": "claude:published-price-relative",
+              "unit": "published-price-relative",
+              "source": "claude-rate-card",
+              "classification": "api-equivalent estimate",
+              "asOf": "2026-09-23T00:00:00.000Z",
+              "value": 3,
+              "baseModel": "claude-sonnet-5",
+              "pendingSuccessor": "claude-sonnet-5"
+            },
+            {
+              "provider": "claude",
+              "model": "claude-opus-5-5",
+              "label": "claude/claude-opus-5-5",
+              "mult": 2,
+              "band": 2,
+              "coins": 3,
+              "thin": false,
+              "costDomain": "claude:published-price-relative",
+              "unit": "published-price-relative",
+              "source": "claude-rate-card",
+              "classification": "api-equivalent estimate",
+              "asOf": "2026-09-23T00:00:00.000Z",
+              "value": 4,
+              "baseModel": "claude-sonnet-5",
+              "pitch": "needs grades — newer generation of claude-opus-5"
+            },
+            {
+              "provider": "claude",
+              "model": "claude-opus-4-6",
+              "label": "claude/claude-opus-4-6",
+              "mult": 2.5,
+              "band": 2,
+              "coins": 4,
+              "thin": false,
+              "costDomain": "claude:published-price-relative",
+              "unit": "published-price-relative",
+              "source": "claude-rate-card",
+              "classification": "api-equivalent estimate",
+              "asOf": "2026-09-23T00:00:00.000Z",
+              "value": 5,
+              "baseModel": "claude-sonnet-5",
+              "pendingSuccessor": "claude-opus-4-7"
+            },
+            {
+              "provider": "claude",
+              "model": "claude-opus-4-7",
+              "label": "claude/claude-opus-4-7",
+              "mult": 2.5,
+              "band": 2,
+              "coins": 4,
+              "thin": false,
+              "costDomain": "claude:published-price-relative",
+              "unit": "published-price-relative",
+              "source": "claude-rate-card",
+              "classification": "api-equivalent estimate",
+              "asOf": "2026-09-23T00:00:00.000Z",
+              "value": 5,
+              "baseModel": "claude-sonnet-5",
+              "pendingSuccessor": "claude-opus-4-8",
+              "pitch": "needs grades — newer generation of claude-opus-4-6"
+            },
+            {
+              "provider": "claude",
+              "model": "claude-opus-4-8",
+              "label": "claude/claude-opus-4-8",
+              "mult": 2.5,
+              "band": 2,
+              "coins": 4,
+              "thin": false,
+              "costDomain": "claude:published-price-relative",
+              "unit": "published-price-relative",
+              "source": "claude-rate-card",
+              "classification": "api-equivalent estimate",
+              "asOf": "2026-09-23T00:00:00.000Z",
+              "value": 5,
+              "baseModel": "claude-sonnet-5",
+              "pendingSuccessor": "claude-opus-5",
+              "pitch": "needs grades — newer generation of claude-opus-4-7"
+            },
+            {
+              "provider": "claude",
+              "model": "claude-opus-5",
+              "label": "claude/claude-opus-5",
+              "mult": 2.5,
+              "band": 2,
+              "coins": 4,
+              "thin": false,
+              "costDomain": "claude:published-price-relative",
+              "unit": "published-price-relative",
+              "source": "claude-rate-card",
+              "classification": "api-equivalent estimate",
+              "asOf": "2026-09-23T00:00:00.000Z",
+              "value": 5,
+              "baseModel": "claude-sonnet-5",
+              "pendingSuccessor": "claude-opus-5-5",
+              "pitch": "needs grades — newer generation of claude-opus-4-8"
+            },
+            {
+              "provider": "claude",
+              "model": "claude-fable-5",
+              "label": "claude/claude-fable-5",
+              "mult": 5,
+              "band": 2,
+              "coins": 5,
+              "thin": false,
+              "costDomain": "claude:published-price-relative",
+              "unit": "published-price-relative",
+              "source": "claude-rate-card",
+              "classification": "api-equivalent estimate",
+              "asOf": "2026-09-23T00:00:00.000Z",
+              "value": 10,
+              "baseModel": "claude-sonnet-5",
+              "pendingSuccessor": "claude-fable-5-1"
+            },
+            {
+              "provider": "claude",
+              "model": "claude-fable-5-1",
+              "label": "claude/claude-fable-5-1",
+              "mult": 5,
+              "band": 2,
+              "coins": 5,
+              "thin": false,
+              "costDomain": "claude:published-price-relative",
+              "unit": "published-price-relative",
+              "source": "claude-rate-card",
+              "classification": "api-equivalent estimate",
+              "asOf": "2026-09-23T00:00:00.000Z",
+              "value": 10,
+              "baseModel": "claude-sonnet-5",
+              "pitch": "needs grades — newer generation of claude-fable-5"
+            }
+          ],
+          "sections": [
+            {
+              "provider": "claude",
+              "points": [],
+              "spread": [
+                {
+                  "provider": "claude",
+                  "model": "claude-haiku-4-5-20251001",
+                  "label": "claude/claude-haiku-4-5-20251001",
+                  "mult": 0.5,
+                  "band": 1,
+                  "coins": 1,
+                  "thin": false,
+                  "costDomain": "claude:published-price-relative",
+                  "unit": "published-price-relative",
+                  "source": "claude-rate-card",
+                  "classification": "api-equivalent estimate",
+                  "asOf": "2026-09-23T00:00:00.000Z",
+                  "value": 1,
+                  "baseModel": "claude-sonnet-5"
+                },
+                {
+                  "provider": "claude",
+                  "model": "claude-sonnet-5",
+                  "label": "claude/claude-sonnet-5",
+                  "mult": 1,
+                  "band": 1,
+                  "coins": 2,
+                  "thin": false,
+                  "costDomain": "claude:published-price-relative",
+                  "unit": "published-price-relative",
+                  "source": "claude-rate-card",
+                  "classification": "api-equivalent estimate",
+                  "asOf": "2026-09-23T00:00:00.000Z",
+                  "value": 2,
+                  "baseModel": "claude-sonnet-5",
+                  "pitch": "needs grades — newer generation of claude-sonnet-4-6"
+                },
+                {
+                  "provider": "claude",
+                  "model": "claude-sonnet-4-6",
+                  "label": "claude/claude-sonnet-4-6",
+                  "mult": 1.5,
+                  "band": 1,
+                  "coins": 3,
+                  "thin": false,
+                  "costDomain": "claude:published-price-relative",
+                  "unit": "published-price-relative",
+                  "source": "claude-rate-card",
+                  "classification": "api-equivalent estimate",
+                  "asOf": "2026-09-23T00:00:00.000Z",
+                  "value": 3,
+                  "baseModel": "claude-sonnet-5",
+                  "pendingSuccessor": "claude-sonnet-5"
+                },
+                {
+                  "provider": "claude",
+                  "model": "claude-opus-5-5",
+                  "label": "claude/claude-opus-5-5",
+                  "mult": 2,
+                  "band": 2,
+                  "coins": 3,
+                  "thin": false,
+                  "costDomain": "claude:published-price-relative",
+                  "unit": "published-price-relative",
+                  "source": "claude-rate-card",
+                  "classification": "api-equivalent estimate",
+                  "asOf": "2026-09-23T00:00:00.000Z",
+                  "value": 4,
+                  "baseModel": "claude-sonnet-5",
+                  "pitch": "needs grades — newer generation of claude-opus-5"
+                },
+                {
+                  "provider": "claude",
+                  "model": "claude-opus-4-6",
+                  "label": "claude/claude-opus-4-6",
+                  "mult": 2.5,
+                  "band": 2,
+                  "coins": 4,
+                  "thin": false,
+                  "costDomain": "claude:published-price-relative",
+                  "unit": "published-price-relative",
+                  "source": "claude-rate-card",
+                  "classification": "api-equivalent estimate",
+                  "asOf": "2026-09-23T00:00:00.000Z",
+                  "value": 5,
+                  "baseModel": "claude-sonnet-5",
+                  "pendingSuccessor": "claude-opus-4-7"
+                },
+                {
+                  "provider": "claude",
+                  "model": "claude-opus-4-7",
+                  "label": "claude/claude-opus-4-7",
+                  "mult": 2.5,
+                  "band": 2,
+                  "coins": 4,
+                  "thin": false,
+                  "costDomain": "claude:published-price-relative",
+                  "unit": "published-price-relative",
+                  "source": "claude-rate-card",
+                  "classification": "api-equivalent estimate",
+                  "asOf": "2026-09-23T00:00:00.000Z",
+                  "value": 5,
+                  "baseModel": "claude-sonnet-5",
+                  "pendingSuccessor": "claude-opus-4-8",
+                  "pitch": "needs grades — newer generation of claude-opus-4-6"
+                },
+                {
+                  "provider": "claude",
+                  "model": "claude-opus-4-8",
+                  "label": "claude/claude-opus-4-8",
+                  "mult": 2.5,
+                  "band": 2,
+                  "coins": 4,
+                  "thin": false,
+                  "costDomain": "claude:published-price-relative",
+                  "unit": "published-price-relative",
+                  "source": "claude-rate-card",
+                  "classification": "api-equivalent estimate",
+                  "asOf": "2026-09-23T00:00:00.000Z",
+                  "value": 5,
+                  "baseModel": "claude-sonnet-5",
+                  "pendingSuccessor": "claude-opus-5",
+                  "pitch": "needs grades — newer generation of claude-opus-4-7"
+                },
+                {
+                  "provider": "claude",
+                  "model": "claude-opus-5",
+                  "label": "claude/claude-opus-5",
+                  "mult": 2.5,
+                  "band": 2,
+                  "coins": 4,
+                  "thin": false,
+                  "costDomain": "claude:published-price-relative",
+                  "unit": "published-price-relative",
+                  "source": "claude-rate-card",
+                  "classification": "api-equivalent estimate",
+                  "asOf": "2026-09-23T00:00:00.000Z",
+                  "value": 5,
+                  "baseModel": "claude-sonnet-5",
+                  "pendingSuccessor": "claude-opus-5-5",
+                  "pitch": "needs grades — newer generation of claude-opus-4-8"
+                },
+                {
+                  "provider": "claude",
+                  "model": "claude-fable-5",
+                  "label": "claude/claude-fable-5",
+                  "mult": 5,
+                  "band": 2,
+                  "coins": 5,
+                  "thin": false,
+                  "costDomain": "claude:published-price-relative",
+                  "unit": "published-price-relative",
+                  "source": "claude-rate-card",
+                  "classification": "api-equivalent estimate",
+                  "asOf": "2026-09-23T00:00:00.000Z",
+                  "value": 10,
+                  "baseModel": "claude-sonnet-5",
+                  "pendingSuccessor": "claude-fable-5-1"
+                },
+                {
+                  "provider": "claude",
+                  "model": "claude-fable-5-1",
+                  "label": "claude/claude-fable-5-1",
+                  "mult": 5,
+                  "band": 2,
+                  "coins": 5,
+                  "thin": false,
+                  "costDomain": "claude:published-price-relative",
+                  "unit": "published-price-relative",
+                  "source": "claude-rate-card",
+                  "classification": "api-equivalent estimate",
+                  "asOf": "2026-09-23T00:00:00.000Z",
+                  "value": 10,
+                  "baseModel": "claude-sonnet-5",
+                  "pitch": "needs grades — newer generation of claude-fable-5"
+                }
+              ],
+              "costDomains": [
+                "claude:published-price-relative"
+              ],
+              "best": null,
+              "worst": null
+            }
+          ],
+          "bands": [
+            2,
+            5
+          ],
+          "valueMargin": 0.5,
+          "best": null,
+          "worst": null
+        }
+      }
+    }
+  },
+  "GET /api/perf?t=golden-tok&aspect=bogus": {
+    "status": 400,
+    "contentType": "application/json; charset=utf-8",
+    "body": {
+      "error": "unknown aspect bogus",
+      "aspects": [
+        "adherence",
+        "handoff",
+        "truthfulness",
+        "depth",
+        "discrimination",
+        "code",
+        "impl",
+        "search",
+        "web",
+        "vision",
+        "geometry"
+      ]
+    }
+  },
+  "GET /api/cost?t=golden-tok": {
+    "status": 200,
+    "contentType": "application/json; charset=utf-8",
+    "body": {
+      "points": [],
+      "spread": [
+        {
+          "provider": "claude",
+          "model": "claude-haiku-4-5-20251001",
+          "label": "claude/claude-haiku-4-5-20251001",
+          "mult": 0.5,
+          "band": 1,
+          "coins": 1,
+          "thin": false,
+          "costDomain": "claude:published-price-relative",
+          "unit": "published-price-relative",
+          "source": "claude-rate-card",
+          "classification": "api-equivalent estimate",
+          "asOf": "2026-09-23T00:00:00.000Z",
+          "value": 1,
+          "baseModel": "claude-sonnet-5"
+        },
+        {
+          "provider": "claude",
+          "model": "claude-sonnet-5",
+          "label": "claude/claude-sonnet-5",
+          "mult": 1,
+          "band": 1,
+          "coins": 2,
+          "thin": false,
+          "costDomain": "claude:published-price-relative",
+          "unit": "published-price-relative",
+          "source": "claude-rate-card",
+          "classification": "api-equivalent estimate",
+          "asOf": "2026-09-23T00:00:00.000Z",
+          "value": 2,
+          "baseModel": "claude-sonnet-5",
+          "pitch": "needs grades — newer generation of claude-sonnet-4-6"
+        },
+        {
+          "provider": "claude",
+          "model": "claude-sonnet-4-6",
+          "label": "claude/claude-sonnet-4-6",
+          "mult": 1.5,
+          "band": 1,
+          "coins": 3,
+          "thin": false,
+          "costDomain": "claude:published-price-relative",
+          "unit": "published-price-relative",
+          "source": "claude-rate-card",
+          "classification": "api-equivalent estimate",
+          "asOf": "2026-09-23T00:00:00.000Z",
+          "value": 3,
+          "baseModel": "claude-sonnet-5",
+          "pendingSuccessor": "claude-sonnet-5"
+        },
+        {
+          "provider": "claude",
+          "model": "claude-opus-5-5",
+          "label": "claude/claude-opus-5-5",
+          "mult": 2,
+          "band": 2,
+          "coins": 3,
+          "thin": false,
+          "costDomain": "claude:published-price-relative",
+          "unit": "published-price-relative",
+          "source": "claude-rate-card",
+          "classification": "api-equivalent estimate",
+          "asOf": "2026-09-23T00:00:00.000Z",
+          "value": 4,
+          "baseModel": "claude-sonnet-5",
+          "pitch": "needs grades — newer generation of claude-opus-5"
+        },
+        {
+          "provider": "claude",
+          "model": "claude-opus-4-6",
+          "label": "claude/claude-opus-4-6",
+          "mult": 2.5,
+          "band": 2,
+          "coins": 4,
+          "thin": false,
+          "costDomain": "claude:published-price-relative",
+          "unit": "published-price-relative",
+          "source": "claude-rate-card",
+          "classification": "api-equivalent estimate",
+          "asOf": "2026-09-23T00:00:00.000Z",
+          "value": 5,
+          "baseModel": "claude-sonnet-5",
+          "pendingSuccessor": "claude-opus-4-7"
+        },
+        {
+          "provider": "claude",
+          "model": "claude-opus-4-7",
+          "label": "claude/claude-opus-4-7",
+          "mult": 2.5,
+          "band": 2,
+          "coins": 4,
+          "thin": false,
+          "costDomain": "claude:published-price-relative",
+          "unit": "published-price-relative",
+          "source": "claude-rate-card",
+          "classification": "api-equivalent estimate",
+          "asOf": "2026-09-23T00:00:00.000Z",
+          "value": 5,
+          "baseModel": "claude-sonnet-5",
+          "pendingSuccessor": "claude-opus-4-8",
+          "pitch": "needs grades — newer generation of claude-opus-4-6"
+        },
+        {
+          "provider": "claude",
+          "model": "claude-opus-4-8",
+          "label": "claude/claude-opus-4-8",
+          "mult": 2.5,
+          "band": 2,
+          "coins": 4,
+          "thin": false,
+          "costDomain": "claude:published-price-relative",
+          "unit": "published-price-relative",
+          "source": "claude-rate-card",
+          "classification": "api-equivalent estimate",
+          "asOf": "2026-09-23T00:00:00.000Z",
+          "value": 5,
+          "baseModel": "claude-sonnet-5",
+          "pendingSuccessor": "claude-opus-5",
+          "pitch": "needs grades — newer generation of claude-opus-4-7"
+        },
+        {
+          "provider": "claude",
+          "model": "claude-opus-5",
+          "label": "claude/claude-opus-5",
+          "mult": 2.5,
+          "band": 2,
+          "coins": 4,
+          "thin": false,
+          "costDomain": "claude:published-price-relative",
+          "unit": "published-price-relative",
+          "source": "claude-rate-card",
+          "classification": "api-equivalent estimate",
+          "asOf": "2026-09-23T00:00:00.000Z",
+          "value": 5,
+          "baseModel": "claude-sonnet-5",
+          "pendingSuccessor": "claude-opus-5-5",
+          "pitch": "needs grades — newer generation of claude-opus-4-8"
+        },
+        {
+          "provider": "claude",
+          "model": "claude-fable-5",
+          "label": "claude/claude-fable-5",
+          "mult": 5,
+          "band": 2,
+          "coins": 5,
+          "thin": false,
+          "costDomain": "claude:published-price-relative",
+          "unit": "published-price-relative",
+          "source": "claude-rate-card",
+          "classification": "api-equivalent estimate",
+          "asOf": "2026-09-23T00:00:00.000Z",
+          "value": 10,
+          "baseModel": "claude-sonnet-5",
+          "pendingSuccessor": "claude-fable-5-1"
+        },
+        {
+          "provider": "claude",
+          "model": "claude-fable-5-1",
+          "label": "claude/claude-fable-5-1",
+          "mult": 5,
+          "band": 2,
+          "coins": 5,
+          "thin": false,
+          "costDomain": "claude:published-price-relative",
+          "unit": "published-price-relative",
+          "source": "claude-rate-card",
+          "classification": "api-equivalent estimate",
+          "asOf": "2026-09-23T00:00:00.000Z",
+          "value": 10,
+          "baseModel": "claude-sonnet-5",
+          "pitch": "needs grades — newer generation of claude-fable-5"
+        }
+      ],
+      "sections": [
+        {
+          "provider": "claude",
+          "points": [],
+          "spread": [
+            {
+              "provider": "claude",
+              "model": "claude-haiku-4-5-20251001",
+              "label": "claude/claude-haiku-4-5-20251001",
+              "mult": 0.5,
+              "band": 1,
+              "coins": 1,
+              "thin": false,
+              "costDomain": "claude:published-price-relative",
+              "unit": "published-price-relative",
+              "source": "claude-rate-card",
+              "classification": "api-equivalent estimate",
+              "asOf": "2026-09-23T00:00:00.000Z",
+              "value": 1,
+              "baseModel": "claude-sonnet-5"
+            },
+            {
+              "provider": "claude",
+              "model": "claude-sonnet-5",
+              "label": "claude/claude-sonnet-5",
+              "mult": 1,
+              "band": 1,
+              "coins": 2,
+              "thin": false,
+              "costDomain": "claude:published-price-relative",
+              "unit": "published-price-relative",
+              "source": "claude-rate-card",
+              "classification": "api-equivalent estimate",
+              "asOf": "2026-09-23T00:00:00.000Z",
+              "value": 2,
+              "baseModel": "claude-sonnet-5",
+              "pitch": "needs grades — newer generation of claude-sonnet-4-6"
+            },
+            {
+              "provider": "claude",
+              "model": "claude-sonnet-4-6",
+              "label": "claude/claude-sonnet-4-6",
+              "mult": 1.5,
+              "band": 1,
+              "coins": 3,
+              "thin": false,
+              "costDomain": "claude:published-price-relative",
+              "unit": "published-price-relative",
+              "source": "claude-rate-card",
+              "classification": "api-equivalent estimate",
+              "asOf": "2026-09-23T00:00:00.000Z",
+              "value": 3,
+              "baseModel": "claude-sonnet-5",
+              "pendingSuccessor": "claude-sonnet-5"
+            },
+            {
+              "provider": "claude",
+              "model": "claude-opus-5-5",
+              "label": "claude/claude-opus-5-5",
+              "mult": 2,
+              "band": 2,
+              "coins": 3,
+              "thin": false,
+              "costDomain": "claude:published-price-relative",
+              "unit": "published-price-relative",
+              "source": "claude-rate-card",
+              "classification": "api-equivalent estimate",
+              "asOf": "2026-09-23T00:00:00.000Z",
+              "value": 4,
+              "baseModel": "claude-sonnet-5",
+              "pitch": "needs grades — newer generation of claude-opus-5"
+            },
+            {
+              "provider": "claude",
+              "model": "claude-opus-4-6",
+              "label": "claude/claude-opus-4-6",
+              "mult": 2.5,
+              "band": 2,
+              "coins": 4,
+              "thin": false,
+              "costDomain": "claude:published-price-relative",
+              "unit": "published-price-relative",
+              "source": "claude-rate-card",
+              "classification": "api-equivalent estimate",
+              "asOf": "2026-09-23T00:00:00.000Z",
+              "value": 5,
+              "baseModel": "claude-sonnet-5",
+              "pendingSuccessor": "claude-opus-4-7"
+            },
+            {
+              "provider": "claude",
+              "model": "claude-opus-4-7",
+              "label": "claude/claude-opus-4-7",
+              "mult": 2.5,
+              "band": 2,
+              "coins": 4,
+              "thin": false,
+              "costDomain": "claude:published-price-relative",
+              "unit": "published-price-relative",
+              "source": "claude-rate-card",
+              "classification": "api-equivalent estimate",
+              "asOf": "2026-09-23T00:00:00.000Z",
+              "value": 5,
+              "baseModel": "claude-sonnet-5",
+              "pendingSuccessor": "claude-opus-4-8",
+              "pitch": "needs grades — newer generation of claude-opus-4-6"
+            },
+            {
+              "provider": "claude",
+              "model": "claude-opus-4-8",
+              "label": "claude/claude-opus-4-8",
+              "mult": 2.5,
+              "band": 2,
+              "coins": 4,
+              "thin": false,
+              "costDomain": "claude:published-price-relative",
+              "unit": "published-price-relative",
+              "source": "claude-rate-card",
+              "classification": "api-equivalent estimate",
+              "asOf": "2026-09-23T00:00:00.000Z",
+              "value": 5,
+              "baseModel": "claude-sonnet-5",
+              "pendingSuccessor": "claude-opus-5",
+              "pitch": "needs grades — newer generation of claude-opus-4-7"
+            },
+            {
+              "provider": "claude",
+              "model": "claude-opus-5",
+              "label": "claude/claude-opus-5",
+              "mult": 2.5,
+              "band": 2,
+              "coins": 4,
+              "thin": false,
+              "costDomain": "claude:published-price-relative",
+              "unit": "published-price-relative",
+              "source": "claude-rate-card",
+              "classification": "api-equivalent estimate",
+              "asOf": "2026-09-23T00:00:00.000Z",
+              "value": 5,
+              "baseModel": "claude-sonnet-5",
+              "pendingSuccessor": "claude-opus-5-5",
+              "pitch": "needs grades — newer generation of claude-opus-4-8"
+            },
+            {
+              "provider": "claude",
+              "model": "claude-fable-5",
+              "label": "claude/claude-fable-5",
+              "mult": 5,
+              "band": 2,
+              "coins": 5,
+              "thin": false,
+              "costDomain": "claude:published-price-relative",
+              "unit": "published-price-relative",
+              "source": "claude-rate-card",
+              "classification": "api-equivalent estimate",
+              "asOf": "2026-09-23T00:00:00.000Z",
+              "value": 10,
+              "baseModel": "claude-sonnet-5",
+              "pendingSuccessor": "claude-fable-5-1"
+            },
+            {
+              "provider": "claude",
+              "model": "claude-fable-5-1",
+              "label": "claude/claude-fable-5-1",
+              "mult": 5,
+              "band": 2,
+              "coins": 5,
+              "thin": false,
+              "costDomain": "claude:published-price-relative",
+              "unit": "published-price-relative",
+              "source": "claude-rate-card",
+              "classification": "api-equivalent estimate",
+              "asOf": "2026-09-23T00:00:00.000Z",
+              "value": 10,
+              "baseModel": "claude-sonnet-5",
+              "pitch": "needs grades — newer generation of claude-fable-5"
+            }
+          ],
+          "costDomains": [
+            "claude:published-price-relative"
+          ],
+          "best": null,
+          "worst": null
+        }
+      ],
+      "bands": [
+        2,
+        5
+      ],
+      "valueMargin": 0.5,
+      "best": null,
+      "worst": null,
+      "grading": true
+    }
+  },
+  "GET /api/runs/..%2Fetc/passwd?t=golden-tok": {
+    "status": 404,
+    "contentType": "application/json; charset=utf-8",
+    "body": {
+      "error": "not found"
+    }
+  },
+  "POST /api/runs?t=golden-tok": {
+    "status": 405,
+    "contentType": "application/json; charset=utf-8",
+    "body": {
+      "error": "GET only"
+    }
+  }
+}

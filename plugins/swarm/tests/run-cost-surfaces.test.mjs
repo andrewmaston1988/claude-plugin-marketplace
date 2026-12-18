@@ -11,7 +11,7 @@ import { runCliInProcess, runValidated } from "./helpers/cli.mjs";
 import { tmp, gateHome } from "./helpers/cli-fixture.mjs";
 import { mixedCostHome, PROJECT, NAME, DEFAULT_TEXT, MONEY_TEXT } from "./helpers/mixed-cost-run.mjs";
 import { withServer, cfg as dashCfg } from "./helpers/serve-fixture.mjs";
-import { buildSnapshot } from "../src/serve/estate.mjs";
+import { buildSnapshot } from "./helpers/serve-rust-bridge.mjs";
 import { formatClosing } from "../src/results-render.mjs";
 import { loadPage, listData, listRow, targetRun, RUN_URL } from "./helpers/page-harness.mjs";
 import { NOW } from "./fixtures/run-fixture.mjs";

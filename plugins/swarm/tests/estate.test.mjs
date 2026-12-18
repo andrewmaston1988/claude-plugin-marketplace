@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync, utimesSync
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { buildSnapshot, filterRuns } from "../src/serve/estate.mjs";
+import { buildSnapshot, filterRuns } from "./helpers/serve-rust-bridge.mjs";
 import { readRun } from "../src/runlog.mjs";
 import { NOW, buildFixture } from "./fixtures/run-fixture.mjs";
 import { touchHeartbeat, heartbeatPath } from "../src/results.mjs";

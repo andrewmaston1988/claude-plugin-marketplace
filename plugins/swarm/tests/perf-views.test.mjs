@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { equal, deepEqual, ok } from "node:assert/strict";
 import { aggregate, dedupe, overall } from "../src/scores.mjs";
 import { OUTCOMES } from "../src/aspects.mjs";
-import { coverage, reliability, leaders, rankCells } from "../src/serve/perf-views.mjs";
+import { coverage, reliability, leaders, rankCells } from "./helpers/serve-rust-bridge.mjs";
 import { costView } from "../src/cost-view.mjs";
 import { loadPerfViews, H } from "./helpers/perf-views-harness.mjs";
 import { row, graded, costRow } from "./helpers/perf-rows.mjs";

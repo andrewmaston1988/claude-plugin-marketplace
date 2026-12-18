@@ -6,7 +6,9 @@ pub use crate::leaf_ids::{child_id, clone_id, parse_clone_id};
 #[allow(unused_imports)]
 pub use reader::{RunLogSnapshot, TaskRow, read_run_log};
 #[allow(unused_imports)]
-pub use topology::{ReadRun, Topology, read_run, rollup_state, topology};
+pub use topology::{
+    ReadRun, Topology, read_run, read_run_with_quiet, rollup_state, task_row_to_json, topology,
+};
 
 use serde_json::Value;
 use std::fs;
@@ -154,6 +156,103 @@ pub fn read_roots(home: &Path) -> Vec<PathBuf> {
         .into_iter()
         .filter(|p| p.exists())
         .collect()
+}
+
+/// Union of raw project directory keys across `read_roots(home)` (`src/runlog.mjs:324-332`).
+pub fn project_keys(home: &Path) -> Vec<String> {
+    let mut keys = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for root in read_roots(home) {
+        let Ok(entries) = fs::read_dir(&root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if let Some(name) = entry.file_name().to_str() {
+                if seen.insert(name.to_string()) {
+                    keys.push(name.to_string());
+                }
+            }
+        }
+    }
+    keys
+}
+
+#[derive(Debug, Clone)]
+pub struct ListedRun {
+    pub dir: PathBuf,
+    pub project: String,
+    pub name: String,
+    pub mtime_ms: i64,
+    pub started_ms: Option<i64>,
+    pub active: bool,
+    pub aborted: bool,
+    pub stopped: bool,
+}
+
+/// Port of `listRuns(home, { now, heartbeatMs })` (`src/runlog.mjs:342-375`).
+pub fn list_runs(home: &Path, now: i64, heartbeat_ms: i64) -> Vec<ListedRun> {
+    let mut out = Vec::new();
+    for root in read_roots(home) {
+        let Ok(projects) = fs::read_dir(&root) else {
+            continue;
+        };
+        for proj_entry in projects.flatten() {
+            let Some(project) = proj_entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            let proj_path = proj_entry.path();
+            let Ok(runs) = fs::read_dir(&proj_path) else {
+                continue;
+            };
+            for run_entry in runs.flatten() {
+                let Some(name) = run_entry.file_name().to_str().map(str::to_string) else {
+                    continue;
+                };
+                let dir = run_entry.path();
+                let log_path = dir.join("run.log");
+                let Some(mtime_ms) = fsx::mtime_ms(&log_path) else {
+                    continue;
+                };
+                let liveness = run_liveness_at(&dir, now, heartbeat_ms);
+                let finished = liveness.is_ended();
+                let aborted = liveness.aborted_ms.is_some();
+                let active = !finished && !aborted;
+                let started_ms = if active {
+                    Some(last_run_start_timing(&log_path).unwrap_or(mtime_ms))
+                } else {
+                    None
+                };
+                out.push(ListedRun {
+                    dir,
+                    project: project.clone(),
+                    name,
+                    mtime_ms,
+                    started_ms,
+                    active,
+                    aborted,
+                    stopped: liveness.stopped_ms.is_some(),
+                });
+            }
+        }
+    }
+    out.sort_by(|a, b| {
+        if a.active != b.active {
+            return if a.active {
+                std::cmp::Ordering::Less
+            } else {
+                std::cmp::Ordering::Greater
+            };
+        }
+        let primary = if a.active {
+            b.started_ms.unwrap_or(0).cmp(&a.started_ms.unwrap_or(0))
+        } else {
+            b.mtime_ms.cmp(&a.mtime_ms)
+        };
+        primary
+            .then_with(|| a.project.cmp(&b.project))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    out
 }
 
 /// Every run dir `<root>/<enc>/<name>` across `read_roots(home)`.

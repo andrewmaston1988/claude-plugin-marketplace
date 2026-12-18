@@ -7,8 +7,7 @@ import { readFileSync, mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import http from "node:http";
-import { createServer } from "../src/serve/server.mjs";
-import { pageHtml } from "../src/serve/page-assets.mjs";
+import { createServer, pageHtml } from "./helpers/serve-rust-bridge.mjs";
 
 test("pageHtml: an inline marker is replaced by the named asset's contents", () => {
   const live = readFileSync(new URL("../src/serve/live.js", import.meta.url), "utf8");

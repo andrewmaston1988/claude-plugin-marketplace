@@ -1,6 +1,241 @@
 use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
+
+use crate::fsx;
+use crate::run_cost::{CostDeps, run_cost};
+use crate::runlog::{self, ReadRun};
+use crate::serve::grouping::project_grouping;
+use crate::sha1;
+use crate::tokens::work_tokens;
+
+pub type EstateCache = HashMap<PathBuf, (String, Option<ReadRun>)>;
+
+/// Port of `rootLabelOf(dir)` (`src/serve/estate.mjs:25-28`).
+pub fn root_label_of(dir: &Path) -> &'static str {
+    let grandparent = dir
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::file_name)
+        .and_then(|s| s.to_str());
+    if grandparent == Some("runs") {
+        "runs"
+    } else {
+        "output"
+    }
+}
+
+/// Port of `keyOf(dir)` (`src/serve/estate.mjs:33-38`).
+pub fn key_of(dir: &Path) -> String {
+    let log_path = dir.join("run.log");
+    let log_mtime = fsx::mtime_ms(&log_path)
+        .map(|m| m.to_string())
+        .unwrap_or_else(|| "undefined".to_string());
+    let log_size = fs::metadata(&log_path)
+        .map(|m| m.len().to_string())
+        .unwrap_or_else(|_| "undefined".to_string());
+    let summary_mtime = fsx::mtime_ms(&dir.join("summary.json"))
+        .map(|m| m.to_string())
+        .unwrap_or_else(|| "-".to_string());
+    let manifest_mtime = fsx::mtime_ms(&dir.join("manifest.json"))
+        .map(|m| m.to_string())
+        .unwrap_or_else(|| "-".to_string());
+    format!("{log_mtime}:{log_size}:{summary_mtime}:{manifest_mtime}")
+}
+
+fn grouping_for(all: &[runlog::ListedRun]) -> crate::serve::grouping::ProjectGrouping {
+    let mut raw_projects: Vec<String> = Vec::new();
+    let mut seen_proj: HashSet<&str> = HashSet::new();
+    for r in all {
+        if seen_proj.insert(r.project.as_str()) {
+            raw_projects.push(r.project.clone());
+        }
+    }
+    project_grouping(&raw_projects)
+}
+
+fn hash_rows(rows: &[Value]) -> String {
+    let serialized = serde_json::to_string(rows).unwrap_or_else(|_| "[]".to_string());
+    sha1::hex(serialized.as_bytes())
+}
+
+/// Port of `buildSnapshot(home, cache, opts)` (`src/serve/estate.mjs:42-81`).
+pub fn build_snapshot(
+    home: &Path,
+    cache: &mut EstateCache,
+    now: i64,
+    heartbeat_ms: i64,
+    quiet_warn_ms: i64,
+    deps: &CostDeps,
+) -> (Vec<Value>, String) {
+    let all = runlog::list_runs(home, now, heartbeat_ms);
+    let grouping = grouping_for(&all);
+    let mut seen_dirs: HashSet<PathBuf> = HashSet::new();
+    let mut rows: Vec<Value> = Vec::with_capacity(all.len());
+
+    for r in &all {
+        seen_dirs.insert(r.dir.clone());
+        let key = key_of(&r.dir);
+        let needs_read = match cache.get(&r.dir) {
+            Some((k, _)) if k == &key => false,
+            _ => true,
+        };
+        if needs_read {
+            let run = runlog::read_run_with_quiet(&r.dir, now, quiet_warn_ms, heartbeat_ms);
+            cache.insert(r.dir.clone(), (key, run));
+        }
+        let run = cache.get(&r.dir).and_then(|(_, r)| r.as_ref());
+        let group = grouping.group_of(&r.project);
+        let group_label = grouping.label_of(&group);
+        let run_json = run.map(ReadRun::to_json);
+        rows.push(project_row_from_json(r, run_json.as_ref(), &group, &group_label, deps));
+    }
+
+    cache.retain(|dir, _| seen_dirs.contains(dir));
+    let version = hash_rows(&rows);
+    (rows, version)
+}
+
+/// Test-bridge variant of `build_snapshot` that accepts a serialized `{ dir: { key, row } }`
+/// cache map and returns `(rows, version, next_cache, read_dirs)` so `serve-eval` callers
+/// preserve cross-call cache hits and can observe which dirs were actually re-read.
+pub fn build_snapshot_with_cache(
+    home: &Path,
+    cached: Option<&Map<String, Value>>,
+    injected_list: Option<&[Value]>,
+    injected_runs: Option<&Map<String, Value>>,
+    now: i64,
+    heartbeat_ms: i64,
+    quiet_warn_ms: i64,
+    deps: &CostDeps,
+) -> (Vec<Value>, String, Map<String, Value>, Vec<String>) {
+    let all: Vec<runlog::ListedRun> = match injected_list {
+        Some(arr) => arr
+            .iter()
+            .map(|v| runlog::ListedRun {
+                dir: PathBuf::from(v.get("dir").and_then(Value::as_str).unwrap_or("")),
+                project: v.get("project").and_then(Value::as_str).unwrap_or("").to_string(),
+                name: v.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
+                mtime_ms: v.get("mtimeMs").and_then(Value::as_i64).unwrap_or(0),
+                started_ms: v.get("startedMs").and_then(Value::as_i64),
+                active: v.get("active").and_then(Value::as_bool).unwrap_or(false),
+                aborted: v.get("aborted").and_then(Value::as_bool).unwrap_or(false),
+                stopped: v.get("stopped").and_then(Value::as_bool).unwrap_or(false),
+            })
+            .collect(),
+        None => runlog::list_runs(home, now, heartbeat_ms),
+    };
+    let grouping = grouping_for(&all);
+    let mut rows: Vec<Value> = Vec::with_capacity(all.len());
+    let mut next_cache: Map<String, Value> = Map::new();
+    let mut read_dirs: Vec<String> = Vec::new();
+
+    for r in &all {
+        let dir_str = r.dir.to_string_lossy().into_owned();
+        let key = key_of(&r.dir);
+        let group = grouping.group_of(&r.project);
+        let group_label = grouping.label_of(&group);
+        let hit_row = cached
+            .and_then(|m| m.get(&dir_str))
+            .filter(|e| e.get("key").and_then(Value::as_str) == Some(key.as_str()))
+            .and_then(|e| e.get("row"))
+            .cloned();
+        let row = if let Some(mut cached_row) = hit_row {
+            if let Some(obj) = cached_row.as_object_mut() {
+                obj.insert("active".into(), json!(r.active));
+                obj.insert("aborted".into(), json!(r.aborted));
+                obj.insert("stopped".into(), json!(r.stopped));
+                obj.insert("mtimeMs".into(), json!(r.mtime_ms));
+                obj.insert("group".into(), json!(group));
+                obj.insert("groupLabel".into(), json!(group_label));
+            }
+            cached_row
+        } else {
+            read_dirs.push(dir_str.clone());
+            if let Some(inj_val) = injected_runs.and_then(|m| m.get(&dir_str)) {
+                project_row_from_json(r, (!inj_val.is_null()).then_some(inj_val), &group, &group_label, deps)
+            } else {
+                let run_json = runlog::read_run_with_quiet(&r.dir, now, quiet_warn_ms, heartbeat_ms)
+                    .map(|run| run.to_json());
+                project_row_from_json(r, run_json.as_ref(), &group, &group_label, deps)
+            }
+        };
+        next_cache.insert(dir_str, json!({ "key": key, "row": row }));
+        rows.push(row);
+    }
+
+    let version = hash_rows(&rows);
+    (rows, version, next_cache, read_dirs)
+}
+
+fn project_row_from_json(
+    r: &runlog::ListedRun,
+    run: Option<&Value>,
+    group: &str,
+    group_label: &str,
+    deps: &CostDeps,
+) -> Value {
+    let tasks = run
+        .and_then(|x| x.get("tasks"))
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let mut provider_tokens: Map<String, Value> = Map::new();
+    let mut providers: Vec<String> = Vec::new();
+    let mut providers_seen: HashSet<String> = HashSet::new();
+    let mut providers_running: Vec<String> = Vec::new();
+    let mut running_seen: HashSet<String> = HashSet::new();
+    let mut total_tokens: u64 = 0;
+
+    for task in tasks {
+        let tok = task.get("tokens").and_then(crate::tokens::Tokens::from_value);
+        let wt = work_tokens(tok);
+        total_tokens += wt;
+        let p_opt = task.get("provider").and_then(Value::as_str).filter(|s| !s.is_empty());
+        let p_key = p_opt.unwrap_or("unknown").to_string();
+        let cur = provider_tokens.get(&p_key).and_then(Value::as_u64).unwrap_or(0);
+        provider_tokens.insert(p_key.clone(), Value::from(cur + wt));
+        if task.get("state").and_then(Value::as_str) == Some("running") && running_seen.insert(p_key.clone()) {
+            providers_running.push(p_key);
+        }
+        if let Some(p) = p_opt {
+            if providers_seen.insert(p.to_string()) {
+                providers.push(p.to_string());
+            }
+        }
+    }
+
+    let cost = run_cost(tasks, deps);
+    let has_cost = cost.usd.is_some() || cost.week_pct.is_some();
+    let mut obj = Map::new();
+    obj.insert("project".into(), json!(r.project));
+    obj.insert("name".into(), json!(r.name));
+    obj.insert("rootLabel".into(), json!(root_label_of(&r.dir)));
+    obj.insert("active".into(), json!(r.active));
+    obj.insert("aborted".into(), json!(r.aborted));
+    obj.insert("stopped".into(), json!(r.stopped));
+    obj.insert("mtimeMs".into(), json!(r.mtime_ms));
+    obj.insert("group".into(), json!(group));
+    obj.insert("groupLabel".into(), json!(group_label));
+    obj.insert("startedMs".into(), run.and_then(|x| x.get("startedMs")).cloned().unwrap_or(Value::Null));
+    obj.insert("finishedMs".into(), run.and_then(|x| x.get("finishedMs")).cloned().unwrap_or(Value::Null));
+    obj.insert("byState".into(), run.and_then(|x| x.get("totals")).and_then(|t| t.get("byState")).cloned().unwrap_or_else(|| json!({})));
+    obj.insert("leaves".into(), json!(tasks.len()));
+    obj.insert("waves".into(), json!(run.and_then(|x| x.get("waves")).and_then(Value::as_array).map(Vec::len).unwrap_or(0)));
+    obj.insert("tokens".into(), json!(total_tokens));
+    obj.insert("providers".into(), json!(providers));
+    obj.insert("providerTokens".into(), Value::Object(provider_tokens));
+    obj.insert("providersRunning".into(), json!(providers_running));
+    obj.insert("hasDigest".into(), json!(run.is_some_and(|x| x.get("digestPath").is_some_and(|v| !v.is_null()) || x.get("reportPath").is_some_and(|v| !v.is_null()))));
+    if has_cost {
+        if let Ok(cv) = serde_json::to_value(&cost) {
+            obj.insert("cost".into(), cv);
+        }
+    }
+    Value::Object(obj)
+}
 
 /// Port of `filterRuns(rows, { finishedPerProject, expanded })` (`src/serve/estate.mjs:85-97`).
 pub fn filter_runs(
@@ -51,7 +286,6 @@ pub fn filter_runs(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn filter_runs_caps_finished_per_group_and_respects_expanded() {

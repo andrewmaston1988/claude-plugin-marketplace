@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -10,12 +10,11 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::node;
+use crate::run_cost::CostDeps;
 use crate::serve::log::DaemonLog;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(5);
 const CALL_TIMEOUT: Duration = Duration::from_secs(15);
-
-pub type SnapshotCallback = Arc<dyn Fn(String, Vec<Value>) + Send + Sync>;
 
 struct Pending {
     done: Mutex<Option<Result<Value, String>>>,
@@ -28,7 +27,6 @@ struct Inner {
     ready: bool,
     closed: bool,
     backoff_ms: u64,
-    next_spawn_at: Option<Instant>,
     pending: HashMap<u64, Arc<Pending>>,
 }
 
@@ -37,7 +35,6 @@ pub struct ModelHost {
     plugin_root: PathBuf,
     state_dir: PathBuf,
     dlog: DaemonLog,
-    on_snapshot: Arc<Mutex<Option<SnapshotCallback>>>,
     next_id: Arc<AtomicU64>,
     call_lock: Arc<Mutex<()>>,
     inner: Arc<Mutex<Inner>>,
@@ -50,7 +47,6 @@ impl ModelHost {
             plugin_root,
             state_dir,
             dlog,
-            on_snapshot: Arc::new(Mutex::new(None)),
             next_id: Arc::new(AtomicU64::new(1)),
             call_lock: Arc::new(Mutex::new(())),
             inner: Arc::new(Mutex::new(Inner {
@@ -59,7 +55,6 @@ impl ModelHost {
                 ready: false,
                 closed: false,
                 backoff_ms: 1_000,
-                next_spawn_at: None,
                 pending: HashMap::new(),
             })),
             ready_cv: Arc::new(Condvar::new()),
@@ -67,12 +62,6 @@ impl ModelHost {
         host.spawn_process();
         host.wait_ready(READY_TIMEOUT);
         host
-    }
-
-    pub fn set_on_snapshot(&self, cb: SnapshotCallback) {
-        if let Ok(mut slot) = self.on_snapshot.lock() {
-            *slot = Some(cb);
-        }
     }
 
     fn wait_ready(&self, timeout: Duration) -> bool {
@@ -107,6 +96,7 @@ impl ModelHost {
         };
         let mut cmd = Command::new(node_bin);
         cmd.arg(&script)
+            .current_dir(&self.plugin_root)
             .env("SWARM_HOME", &self.state_dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -162,32 +152,12 @@ impl ModelHost {
                 continue;
             };
             if let Some(ev) = msg.get("event").and_then(Value::as_str) {
-                match ev {
-                    "ready" => {
-                        if let Ok(mut guard) = self.inner.lock() {
-                            guard.ready = true;
-                            guard.backoff_ms = 1_000;
-                        }
-                        self.ready_cv.notify_all();
+                if ev == "ready" {
+                    if let Ok(mut guard) = self.inner.lock() {
+                        guard.ready = true;
+                        guard.backoff_ms = 1_000;
                     }
-                    "snapshot" => {
-                        let version = msg
-                            .get("version")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_string();
-                        let rows = msg
-                            .get("rows")
-                            .and_then(Value::as_array)
-                            .cloned()
-                            .unwrap_or_default();
-                        if let Ok(slot) = self.on_snapshot.lock() {
-                            if let Some(cb) = slot.as_ref() {
-                                cb(version, rows);
-                            }
-                        }
-                    }
-                    _ => {}
+                    self.ready_cv.notify_all();
                 }
                 continue;
             }
@@ -235,7 +205,6 @@ impl ModelHost {
             }
             let b = guard.backoff_ms;
             guard.backoff_ms = (guard.backoff_ms * 2).min(30_000);
-            guard.next_spawn_at = Some(Instant::now() + Duration::from_millis(b));
             (guard.closed, b)
         };
         if !closed {
@@ -323,7 +292,10 @@ impl ModelHost {
         self.ready_cv.notify_all();
     }
 
-    pub fn state_dir(&self) -> &Path {
-        &self.state_dir
+    pub fn cost_deps(&self, cloud_suffix: &str) -> CostDeps {
+        self.call("cost_deps", json!({ "cloudSuffix": cloud_suffix }))
+            .ok()
+            .and_then(|v| serde_json::from_value::<CostDeps>(v).ok())
+            .unwrap_or_default()
     }
 }

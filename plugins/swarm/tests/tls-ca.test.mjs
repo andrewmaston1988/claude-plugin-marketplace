@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { X509Certificate, createPrivateKey } from "node:crypto";
 import https from "node:https";
-import { ensureTls, leafCovers, certStatus } from "../src/serve/tls-ca.mjs";
+import { ensureTls, leafCovers, certStatus } from "./helpers/serve-rust-bridge.mjs";
 
 const NOW = Date.UTC(2026, 0, 15, 12, 0, 0);
 const LAN = ["192.168.1.20", "10.0.0.5"];

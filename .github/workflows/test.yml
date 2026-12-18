@@ -111,6 +111,9 @@ jobs:
           cache-dependency-path: package-lock.json
       - name: Install root dependencies
         run: npm ci
+      - name: Build Rust launcher
+        working-directory: plugins/swarm/rust
+        run: cargo build --locked
       # Read-only, not just hashed: a test that overwrites a real file and writes
       # it back leaves a snapshot unchanged, but it cannot restore a file it was
       # denied permission to write. The config is valid so a leak fails here

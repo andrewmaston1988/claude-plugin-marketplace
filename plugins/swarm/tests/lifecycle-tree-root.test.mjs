@@ -12,7 +12,7 @@ import { projectRunsHoldingWorktrees } from "../src/prune-nudge.mjs";
 import { prepareIsolation, treeDirFor, WORKTREE_ADD_TIMEOUT_MS } from "../src/worktree.mjs";
 import { swarmHome, runsKeyFor } from "../src/config.mjs";
 import { listRuns, readRun } from "../src/runlog.mjs";
-import { buildSnapshot } from "../src/serve/estate.mjs";
+import { buildSnapshot } from "./helpers/serve-rust-bridge.mjs";
 import { runCliInProcess } from "./helpers/cli.mjs";
 import { gitOut } from "./helpers/cli-fixture.mjs";
 import { initRepo, cleanup, commitAll, dropWorktree, CFG, ADD } from "./helpers/worktree-fixtures.mjs";

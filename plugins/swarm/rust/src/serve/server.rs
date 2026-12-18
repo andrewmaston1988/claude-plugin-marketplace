@@ -1,8 +1,8 @@
 use std::io::{self, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -12,9 +12,11 @@ use serde_json::{Value, json};
 
 use crate::http::{self, Response};
 use crate::runlog;
+use crate::serve::estate::{self, EstateCache};
 use crate::serve::log::DaemonLog;
 use crate::serve::model::ModelHost;
 use crate::serve::routes::{RouteConfig, check_token, handle_request};
+use crate::serve::serve_now_ms;
 
 const MAX_CONNECTIONS: usize = 64;
 const SSE_HEARTBEAT: Duration = Duration::from_secs(5);
@@ -88,6 +90,7 @@ pub struct ServerOptions {
     pub bind: String,
     pub port: u16,
     pub state_dir: PathBuf,
+    pub poll_ms: u64,
     pub route_cfg: RouteConfig,
     pub tls: Option<Arc<ServerConfig>>,
     pub dlog: DaemonLog,
@@ -111,41 +114,71 @@ pub fn start_server(opts: ServerOptions, model: ModelHost) -> io::Result<Running
     let bound_port = listener.local_addr()?.port();
     listener.set_nonblocking(false)?;
 
-    let stop = Arc::new(AtomicBool::new(false));
     let active_conns = Arc::new(AtomicUsize::new(0));
     let hub = Arc::new(SseHub::new());
-    let latest_rows: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let latest_rows: Arc<Mutex<Option<Vec<Value>>>> = Arc::new(Mutex::new(None));
+    let wake = Arc::new((Mutex::new(true), Condvar::new()));
 
+    // Native Rust estate scan thread (replaces estate-worker.mjs).
     {
-        let hub_cb = Arc::clone(&hub);
-        let rows_cb = Arc::clone(&latest_rows);
-        model.set_on_snapshot(Arc::new(move |_ver, rows| {
-            if let Ok(mut slot) = rows_cb.lock() {
-                *slot = rows;
-            }
-            hub_cb.broadcast_event("runs", &json!({}));
-        }));
-    }
-
-    // Heartbeat thread for SSE clients.
-    {
-        let stop_hb = Arc::clone(&stop);
-        let hub_hb = Arc::clone(&hub);
+        let hub_es = Arc::clone(&hub);
+        let rows_es = Arc::clone(&latest_rows);
+        let wake_es = Arc::clone(&wake);
+        let state_dir = opts.state_dir.clone();
+        let heartbeat_ms = opts.route_cfg.heartbeat_ms;
+        let quiet_warn_ms = opts.route_cfg.quiet_warn_ms;
+        let cloud_suffix = opts.route_cfg.cloud_suffix.clone();
+        let poll_dur = Duration::from_millis(opts.poll_ms.max(50));
+        let model_es = model.clone();
         thread::spawn(move || {
-            while !stop_hb.load(Ordering::SeqCst) {
-                thread::sleep(SSE_HEARTBEAT);
-                if stop_hb.load(Ordering::SeqCst) {
-                    break;
+            let mut cache = EstateCache::new();
+            let mut last_version = String::new();
+            loop {
+                let deps = model_es.cost_deps(&cloud_suffix);
+                let (rows, version) = estate::build_snapshot(
+                    &state_dir,
+                    &mut cache,
+                    serve_now_ms(),
+                    heartbeat_ms,
+                    quiet_warn_ms,
+                    &deps,
+                );
+                if version != last_version {
+                    let changed = !last_version.is_empty();
+                    last_version = version;
+                    if let Ok(mut slot) = rows_es.lock() {
+                        *slot = Some(rows);
+                    }
+                    if changed {
+                        hub_es.broadcast_event("runs", &json!({}));
+                    }
                 }
-                hub_hb.broadcast_raw(b": ping\n\n");
+                let (lock, cv) = &*wake_es;
+                if let Ok(mut dirty) = lock.lock() {
+                    if !*dirty {
+                        let _ = cv.wait_timeout(dirty, poll_dur).map(|(mut g, _)| {
+                            *g = false;
+                        });
+                    } else {
+                        *dirty = false;
+                    }
+                }
             }
         });
     }
 
-    // Filesystem watcher on output/ and legacy runs/ triggering model refresh.
-    let _watcher = start_watchers(&opts.state_dir, model.clone(), opts.dlog.clone());
+    // Heartbeat thread for SSE clients.
+    {
+        let hub_hb = Arc::clone(&hub);
+        thread::spawn(move || loop {
+            thread::sleep(SSE_HEARTBEAT);
+            hub_hb.broadcast_raw(b": ping\n\n");
+        });
+    }
 
-    let stop_accept = Arc::clone(&stop);
+    // Filesystem watcher on output/ and legacy runs/ waking the native estate thread.
+    let _watcher = start_watchers(&opts.state_dir, Arc::clone(&wake), opts.dlog.clone());
+
     let hub_accept = Arc::clone(&hub);
     let rows_accept = Arc::clone(&latest_rows);
     let route_cfg = Arc::new(opts.route_cfg);
@@ -153,12 +186,8 @@ pub fn start_server(opts: ServerOptions, model: ModelHost) -> io::Result<Running
     let dlog = opts.dlog;
 
     let handle = thread::spawn(move || {
-        // Keep `_watcher` alive for the server's lifetime.
         let _keep_watcher = _watcher;
         for stream in listener.incoming() {
-            if stop_accept.load(Ordering::SeqCst) {
-                break;
-            }
             let Ok(tcp) = stream else {
                 continue;
             };
@@ -205,14 +234,17 @@ fn serve_connection<S: Read + Write + Send + 'static>(
     cfg: &RouteConfig,
     model: &ModelHost,
     hub: &SseHub,
-    latest_rows: &Mutex<Vec<Value>>,
+    latest_rows: &Mutex<Option<Vec<Value>>>,
     guard: ConnGuard,
 ) {
     let req = match http::read_request(&mut stream) {
         Ok(Some(r)) => r,
         Ok(None) => return,
         Err(_) => {
-            let _ = http::write_response(&mut stream, &Response::json(400, &json!({ "error": "bad request" })));
+            let _ = http::write_response(
+                &mut stream,
+                &Response::json(400, &json!({ "error": "bad request" })),
+            );
             return;
         }
     };
@@ -226,19 +258,23 @@ fn serve_connection<S: Read + Write + Send + 'static>(
         }
         return;
     }
-    let snapshot_rows = latest_rows.lock().map(|g| g.clone()).unwrap_or_default();
-    let resp = handle_request(&req, cfg, model, &snapshot_rows);
+    let snapshot_rows = latest_rows.lock().ok().and_then(|g| g.clone());
+    let resp = handle_request(&req, cfg, model, snapshot_rows.as_deref());
     let _ = http::write_response(&mut stream, &resp);
 }
 
 fn start_watchers(
     state_dir: &Path,
-    model: ModelHost,
+    wake: Arc<(Mutex<bool>, Condvar)>,
     dlog: DaemonLog,
 ) -> Option<RecommendedWatcher> {
     let mut watcher = notify::recommended_watcher(move |res: Result<Event, notify::Error>| {
         if res.is_ok() {
-            let _ = model.call("refresh", json!({}));
+            let (lock, cv) = &*wake;
+            if let Ok(mut dirty) = lock.lock() {
+                *dirty = true;
+                cv.notify_one();
+            }
         }
     })
     .ok()?;

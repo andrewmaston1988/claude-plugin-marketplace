@@ -7,7 +7,7 @@ import { deepEqual, equal, ok } from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { buildSnapshot } from "../src/serve/estate.mjs";
+import { buildSnapshot } from "./helpers/serve-rust-bridge.mjs";
 
 function listed(dir, project, name) {
   return { dir, project, name, mtimeMs: 1, startedMs: null, active: false, aborted: false, stopped: false };

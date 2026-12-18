@@ -1,9 +1,18 @@
+use serde_json::{Value, json};
+
 pub const RETIRED_SHORTHANDS: &[&str] = &["haiku", "sonnet", "opus", "fable"];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct InferredIdentity {
     pub provider: Option<&'static str>,
     pub runner: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredIdentity {
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub explicit: bool,
 }
 
 pub fn is_ollama_cloud(model: &str) -> bool {
@@ -37,6 +46,41 @@ pub fn infer_stored_identity(model: Option<&str>) -> InferredIdentity {
         };
     }
     InferredIdentity::default()
+}
+
+/// Port of `identityOf` (`src/contracts.mjs:233-239`).
+pub fn identity_of(value: &Value) -> StoredIdentity {
+    let raw = match value {
+        Value::String(s) => Some(s.as_str()),
+        Value::Object(map) => map.get("model").and_then(Value::as_str),
+        _ => None,
+    };
+    let model = raw.map(|s| s.trim().to_string());
+    let declared = value
+        .as_object()
+        .and_then(|map| map.get("provider"))
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    let explicit = !declared.is_empty();
+    let provider = if explicit {
+        Some(declared)
+    } else {
+        infer_stored_identity(model.as_deref())
+            .provider
+            .map(str::to_string)
+    };
+    StoredIdentity {
+        provider,
+        model,
+        explicit,
+    }
+}
+
+/// Port of `identityKey` (`src/contracts.mjs:241-244`).
+pub fn identity_key(value: &Value) -> String {
+    let id = identity_of(value);
+    json!([id.provider, id.model]).to_string()
 }
 
 #[cfg(test)]

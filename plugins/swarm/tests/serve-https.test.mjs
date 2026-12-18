@@ -9,7 +9,7 @@ import http from "node:http";
 import https from "node:https";
 import { inflateSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
-import { ensureTls } from "../src/serve/tls-ca.mjs";
+import { ensureTls } from "./helpers/serve-rust-bridge.mjs";
 import { decodePng } from "../scripts/render-brand-icons.mjs";
 import { cfg, seedHome, withServer } from "./helpers/serve-fixture.mjs";
 

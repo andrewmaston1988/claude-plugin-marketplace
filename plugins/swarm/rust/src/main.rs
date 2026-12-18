@@ -1,3 +1,5 @@
+#[allow(dead_code)]
+mod aspects;
 mod cli;
 mod command;
 #[allow(dead_code)]
@@ -7,7 +9,11 @@ mod config_leaf_checks;
 #[allow(dead_code)]
 mod contracts;
 #[allow(dead_code)]
+mod cost_view;
+#[allow(dead_code)]
 mod discover;
+#[allow(dead_code)]
+mod discovery;
 #[allow(dead_code)]
 mod error;
 #[allow(dead_code)]
@@ -64,6 +70,8 @@ mod sha256;
 #[allow(dead_code)]
 mod statusline;
 #[allow(dead_code)]
+mod supersession;
+#[allow(dead_code)]
 mod text;
 #[allow(dead_code)]
 mod tokens;
@@ -91,6 +99,7 @@ pub(crate) const NODE_REQUIRED: &str = "Swarm requires Node 22 or later.";
 
 enum Mode {
     Resolve(Vec<OsString>),
+    ServeEval(String),
     StatuslineRender {
         args: Vec<String>,
         state: Option<OsString>,
@@ -140,6 +149,16 @@ impl Invocation {
 
         if !hook_mode && args.next_if(|arg| arg == "resolve").is_some() {
             return Ok(Mode::Resolve(args.collect()));
+        }
+        if !hook_mode && args.next_if(|arg| arg == "serve-eval").is_some() {
+            if env::var("SWARM_RUST_TEST").as_deref() != Ok("1") {
+                return Err("serve-eval requires SWARM_RUST_TEST=1".into());
+            }
+            let op = args
+                .next()
+                .and_then(|s| s.into_string().ok())
+                .ok_or("serve-eval requires an op name")?;
+            return Ok(Mode::ServeEval(op));
         }
 
         if !hook_mode && args.peek().is_some_and(|arg| arg == "statusline") {
@@ -265,6 +284,7 @@ fn main() {
     }
     let result = Invocation::parse().and_then(|mode| match mode {
         Mode::Resolve(args) => Ok(cli::resolve::run(args)),
+        Mode::ServeEval(op) => Ok(serve::eval::run(&op)),
         Mode::StatuslineRender { args, state } => {
             Ok(cli::statusline::run_render_standalone(&args, state))
         }
