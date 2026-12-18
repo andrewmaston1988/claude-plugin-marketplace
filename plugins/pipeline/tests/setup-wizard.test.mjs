@@ -40,6 +40,7 @@ const baseOpts = {
   installAutostart: false,
   installPathAlias: false,
   continueOnFailedPrechecks: true,
+  _testHooks:     { say: () => {} },
 };
 
 test("wizard: step labels renumbered to /11 (no stale /10 strings emitted)", async () => {
