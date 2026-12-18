@@ -21,6 +21,8 @@ pub mod discovery;
 #[allow(dead_code)]
 pub mod error;
 #[allow(dead_code)]
+pub mod expr;
+#[allow(dead_code)]
 pub mod flags;
 #[allow(dead_code)]
 pub mod fsx;
@@ -43,6 +45,10 @@ pub mod jsonl;
 pub mod leaf_ids;
 #[allow(dead_code)]
 pub mod markers;
+#[allow(dead_code)]
+pub mod model_identity;
+#[allow(dead_code)]
+pub mod native_schema;
 #[allow(dead_code)]
 pub mod net;
 pub mod node;
@@ -68,6 +74,8 @@ pub mod roots;
 pub mod run_cost;
 #[allow(dead_code)]
 pub mod runlog;
+#[allow(dead_code)]
+pub mod schema;
 #[allow(dead_code)]
 pub mod scores;
 #[allow(dead_code)]
