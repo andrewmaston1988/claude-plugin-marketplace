@@ -39,11 +39,14 @@ use crate::serve::routes::RouteConfig;
 use crate::serve::server::ServerOptions;
 use crate::ui;
 
-pub fn serve_now_ms() -> i64 {
+pub fn serve_clock_override() -> Option<i64> {
     env::var("SWARM_SERVE_NOW_MS")
         .ok()
         .and_then(|s| s.parse::<i64>().ok())
-        .unwrap_or_else(now_ms)
+}
+
+pub fn serve_now_ms() -> i64 {
+    serve_clock_override().unwrap_or_else(now_ms)
 }
 
 fn cloud_suffix_of(cfg: &Value) -> String {
@@ -456,6 +459,15 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
         dlog.log("crash", json!({ "msg": "SWARM_SERVE_TEST_CRASH: after-listen" }));
         std::process::exit(1);
     }
+
+    dlog.log(
+        "serve",
+        json!({
+            "msg": format!("listening on {bind}:{bound_port}"),
+            "pid": own_pid,
+            "version": installed_ver,
+        }),
+    );
 
     ui::out(&format!(
         "dashboard: serving ~/.swarm/runs on port {bound_port}"

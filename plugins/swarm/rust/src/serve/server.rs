@@ -1,25 +1,29 @@
-use std::io::{self, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use serde_json::{Value, json};
 
-use crate::http::{self, Response};
+use crate::http::{self, KEEP_ALIVE_TIMEOUT_SECS, MAX_KEEP_ALIVE_REQS, Response};
 use crate::runlog;
 use crate::serve::estate::{self, EstateCache};
 use crate::serve::log::DaemonLog;
 use crate::serve::model::ModelHost;
 use crate::serve::routes::{RouteConfig, check_token, handle_request};
+use crate::serve::routes_perf::PerfCache;
 use crate::serve::serve_now_ms;
 
-const MAX_CONNECTIONS: usize = 64;
+const MAX_CONNECTIONS: usize = 128;
+const INITIAL_SCAN_WAIT: Duration = Duration::from_secs(15);
 const SSE_HEARTBEAT: Duration = Duration::from_secs(5);
+
+type SnapshotSlot = Arc<(Mutex<Option<Arc<Vec<Value>>>>, Condvar)>;
 
 trait SseSink: Write + Send {}
 impl<T: Write + Send> SseSink for T {}
@@ -116,7 +120,8 @@ pub fn start_server(opts: ServerOptions, model: ModelHost) -> io::Result<Running
 
     let active_conns = Arc::new(AtomicUsize::new(0));
     let hub = Arc::new(SseHub::new());
-    let latest_rows: Arc<Mutex<Option<Vec<Value>>>> = Arc::new(Mutex::new(None));
+    let latest_rows: SnapshotSlot = Arc::new((Mutex::new(None), Condvar::new()));
+    let perf_cache = Arc::new(PerfCache::new());
     let wake = Arc::new((Mutex::new(true), Condvar::new()));
 
     // Native Rust estate scan thread (replaces estate-worker.mjs).
@@ -130,10 +135,23 @@ pub fn start_server(opts: ServerOptions, model: ModelHost) -> io::Result<Running
         let cloud_suffix = opts.route_cfg.cloud_suffix.clone();
         let poll_dur = Duration::from_millis(opts.poll_ms.max(50));
         let model_es = model.clone();
+        let dlog_es = opts.dlog.clone();
         thread::spawn(move || {
             let mut cache = EstateCache::new();
             let mut last_version = String::new();
+            let mut last_mirror_err: Option<String> = None;
             loop {
+                let mirror_err = match model_es.call("refresh_run_mirror", json!({})) {
+                    Ok(v) => v.get("error").and_then(Value::as_str).map(str::to_string),
+                    Err(e) => Some(e),
+                };
+                if let Some(ref err) = mirror_err {
+                    if last_mirror_err.as_deref() != Some(err.as_str()) {
+                        dlog_es.log("build-error", json!({ "msg": format!("WSL run mirror: {err}") }));
+                    }
+                }
+                last_mirror_err = mirror_err;
+
                 let deps = model_es.cost_deps(&cloud_suffix);
                 let (rows, version) = estate::build_snapshot(
                     &state_dir,
@@ -146,8 +164,10 @@ pub fn start_server(opts: ServerOptions, model: ModelHost) -> io::Result<Running
                 if version != last_version {
                     let changed = !last_version.is_empty();
                     last_version = version;
-                    if let Ok(mut slot) = rows_es.lock() {
-                        *slot = Some(rows);
+                    let (lock, cv) = &*rows_es;
+                    if let Ok(mut slot) = lock.lock() {
+                        *slot = Some(Arc::new(rows));
+                        cv.notify_all();
                     }
                     if changed {
                         hub_es.broadcast_event("runs", &json!({}));
@@ -181,6 +201,7 @@ pub fn start_server(opts: ServerOptions, model: ModelHost) -> io::Result<Running
 
     let hub_accept = Arc::clone(&hub);
     let rows_accept = Arc::clone(&latest_rows);
+    let perf_accept = Arc::clone(&perf_cache);
     let route_cfg = Arc::new(opts.route_cfg);
     let tls = opts.tls;
     let dlog = opts.dlog;
@@ -205,17 +226,18 @@ pub fn start_server(opts: ServerOptions, model: ModelHost) -> io::Result<Running
             let model = model.clone();
             let hub = Arc::clone(&hub_accept);
             let rows = Arc::clone(&rows_accept);
+            let perf = Arc::clone(&perf_accept);
             let tls = tls.clone();
             thread::spawn(move || {
-                let _ = tcp.set_read_timeout(Some(Duration::from_secs(10)));
+                let _ = tcp.set_read_timeout(Some(Duration::from_secs(KEEP_ALIVE_TIMEOUT_SECS)));
                 let _ = tcp.set_write_timeout(Some(Duration::from_secs(15)));
                 if let Some(tls_cfg) = tls {
                     if let Ok(conn) = ServerConnection::new(tls_cfg) {
                         let stream = StreamOwned::new(conn, tcp);
-                        serve_connection(stream, &cfg, &model, &hub, &rows, guard);
+                        serve_connection(stream, &cfg, &model, &hub, &rows, &perf, guard);
                     }
                 } else {
-                    serve_connection(tcp, &cfg, &model, &hub, &rows, guard);
+                    serve_connection(tcp, &cfg, &model, &hub, &rows, &perf, guard);
                 }
             });
         }
@@ -229,38 +251,87 @@ pub fn start_server(opts: ServerOptions, model: ModelHost) -> io::Result<Running
     })
 }
 
+fn await_snapshot(slot: &SnapshotSlot) -> Option<Arc<Vec<Value>>> {
+    let (lock, cv) = &**slot;
+    let mut guard = lock.lock().ok()?;
+    if let Some(ref rows) = *guard {
+        return Some(Arc::clone(rows));
+    }
+    let deadline = Instant::now() + INITIAL_SCAN_WAIT;
+    while guard.is_none() {
+        let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        let Ok((g, res)) = cv.wait_timeout(guard, rem) else {
+            return None;
+        };
+        guard = g;
+        if res.timed_out() {
+            break;
+        }
+    }
+    guard.as_ref().map(Arc::clone)
+}
+
 fn serve_connection<S: Read + Write + Send + 'static>(
-    mut stream: S,
+    stream: S,
     cfg: &RouteConfig,
     model: &ModelHost,
     hub: &SseHub,
-    latest_rows: &Mutex<Option<Vec<Value>>>,
+    latest_rows: &SnapshotSlot,
+    perf_cache: &PerfCache,
     guard: ConnGuard,
 ) {
-    let req = match http::read_request(&mut stream) {
-        Ok(Some(r)) => r,
-        Ok(None) => return,
-        Err(_) => {
-            let _ = http::write_response(
-                &mut stream,
-                &Response::json(400, &json!({ "error": "bad request" })),
-            );
+    let mut reader = BufReader::new(stream);
+    for idx in 0..MAX_KEEP_ALIVE_REQS {
+        let req = match http::read_request_buffered(&mut reader) {
+            Ok(Some(r)) => r,
+            Ok(None) => return,
+            Err(e) => {
+                if e.kind() == io::ErrorKind::InvalidData {
+                    let _ = http::write_response(
+                        reader.get_mut(),
+                        &Response::json(400, &json!({ "error": "bad request" })),
+                    );
+                }
+                return;
+            }
+        };
+        if req.pathname == "/events" && req.method == "GET" {
+            if let Some(resp) = check_token(&req, cfg) {
+                let _ = http::write_response(reader.get_mut(), &resp);
+                return;
+            }
+            let mut inner = reader.into_inner();
+            if http::write_sse_headers(&mut inner).is_ok() {
+                hub.add(Box::new(inner), guard);
+            }
             return;
         }
-    };
-    if req.pathname == "/events" && req.method == "GET" {
-        if let Some(resp) = check_token(&req, cfg) {
-            let _ = http::write_response(&mut stream, &resp);
+        let snapshot_rows = if req.pathname == "/api/runs"
+            && req.method == "GET"
+            && check_token(&req, cfg).is_none()
+        {
+            await_snapshot(latest_rows)
+        } else {
+            None
+        };
+        let resp = handle_request(
+            &req,
+            cfg,
+            model,
+            snapshot_rows.as_deref().map(Vec::as_slice),
+            perf_cache,
+        );
+        let keep_alive =
+            resp.status < 400 && http::wants_keep_alive(&req) && idx + 1 < MAX_KEEP_ALIVE_REQS;
+        if http::write_response_keep_alive(reader.get_mut(), &resp, keep_alive).is_err() {
             return;
         }
-        if http::write_sse_headers(&mut stream).is_ok() {
-            hub.add(Box::new(stream), guard);
+        if !keep_alive {
+            return;
         }
-        return;
     }
-    let snapshot_rows = latest_rows.lock().ok().and_then(|g| g.clone());
-    let resp = handle_request(&req, cfg, model, snapshot_rows.as_deref());
-    let _ = http::write_response(&mut stream, &resp);
 }
 
 fn start_watchers(

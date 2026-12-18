@@ -52,7 +52,11 @@ export function installCursorShellGrant(tree, { fs = nodeFs } = {}) {
   if (!isObject(config)) config = {};
   const permissions = isObject(config.permissions) ? config.permissions : {};
   const allow = Array.isArray(permissions.allow) ? permissions.allow : [];
-  const merged = { ...config, permissions: { ...permissions, allow: [...allow.filter((entry) => entry !== "Shell(*)"), "Shell(*)"] } };
+  const deny = Array.isArray(permissions.deny) ? permissions.deny : [];
+  const merged = {
+    ...config,
+    permissions: { ...permissions, allow: [...allow.filter((entry) => entry !== "Shell(*)"), "Shell(*)"], deny },
+  };
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(file, JSON.stringify(merged, null, 2));
   return () => {

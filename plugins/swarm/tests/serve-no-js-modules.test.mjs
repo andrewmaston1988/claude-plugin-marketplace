@@ -70,6 +70,7 @@ test("T7: scripts/serve-model.mjs exposes only the Stage 4 engine seam", () => {
     "leaf",
     "overall",
     "provider_probe",
+    "refresh_run_mirror",
     "report_payload",
     "resolve_run",
     "scores_rows",

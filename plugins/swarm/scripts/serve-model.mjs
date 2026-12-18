@@ -21,6 +21,7 @@ import { defaultProviderRegistry } from "../src/default-providers.mjs";
 import { enabledProviderIds, probeProvider, providerConfig } from "../src/providers.mjs";
 import { cloudSuffixOf, seatCostProviders } from "../src/cost-settings.mjs";
 import { mdToHtml } from "../src/md_to_html.mjs";
+import { refreshRunMirror } from "../src/wsl/client.mjs";
 
 const SEGMENT_RE = /^[A-Za-z0-9._\[\]~-]+$/;
 const safeSegment = (s) => typeof s === "string" && SEGMENT_RE.test(s) && s !== "." && s !== "..";
@@ -50,6 +51,7 @@ export const MODEL_HOST_METHODS = [
   "cost_view",
   "usage_payload",
   "provider_probe",
+  "refresh_run_mirror",
 ];
 
 export function createModelDispatcher({
@@ -181,6 +183,19 @@ export function createModelDispatcher({
     return mdToHtml(readFileSync(md, "utf8"), { title: `${name} · ${kind}`, kind });
   }
 
+  let usageReaderPromise = null;
+  const loadUsageReader = () => {
+    if (!usageReaderPromise) {
+      usageReaderPromise = import("./swarm.mjs")
+        .then((m) => m.readProviderUsage)
+        .catch((err) => {
+          usageReaderPromise = null;
+          throw err;
+        });
+    }
+    return usageReaderPromise;
+  };
+
   return async function dispatch(method, params = {}) {
     switch (method) {
       case "cost_deps":
@@ -249,7 +264,7 @@ export function createModelDispatcher({
       case "usage_payload": {
         if (testUsage) return testUsage;
         if (_readProviderUsage) return await _readProviderUsage(cfg, { live: true });
-        const { readProviderUsage } = await import("./swarm.mjs");
+        const readProviderUsage = await loadUsageReader();
         return await readProviderUsage(cfg, { live: true });
       }
       case "provider_probe": {
@@ -258,6 +273,15 @@ export function createModelDispatcher({
           out.push(await probeProvider(id, { config: cfg, registry: rosterRegistry, env: homeEnv }));
         }
         return out;
+      }
+      case "refresh_run_mirror": {
+        if (inTest) return { error: null };
+        try {
+          const mirror = await refreshRunMirror();
+          return { error: mirror?.error ?? null };
+        } catch (e) {
+          return { error: e?.message || String(e) };
+        }
       }
       default:
         throw new Error(`unknown model-host method: ${method}`);

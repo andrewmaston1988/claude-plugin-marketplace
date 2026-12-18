@@ -12,7 +12,7 @@ use crate::serve::assets;
 use crate::serve::estate::{self, EstateCache, filter_runs};
 use crate::serve::grouping::project_grouping;
 use crate::serve::model::ModelHost;
-use crate::serve::routes_perf::{handle_api_cost, handle_api_perf};
+use crate::serve::routes_perf::{PerfCache, handle_api_cost, handle_api_perf};
 use crate::serve::serve_now_ms;
 
 #[derive(Debug, Clone)]
@@ -79,6 +79,7 @@ pub fn handle_request(
     cfg: &RouteConfig,
     model: &ModelHost,
     latest_rows: Option<&[Value]>,
+    perf_cache: &PerfCache,
 ) -> Response {
     let p = req.pathname.as_str();
     if let Some(ca) = &cfg.ca_cert_pem {
@@ -136,8 +137,8 @@ pub fn handle_request(
             assets::logos_script().as_bytes().to_vec(),
         ),
         "/api/runs" => handle_api_runs(req, cfg, model, latest_rows),
-        "/api/perf" => handle_api_perf(req, cfg, model),
-        "/api/cost" => handle_api_cost(cfg, model),
+        "/api/perf" => handle_api_perf(req, cfg, model, perf_cache),
+        "/api/cost" => handle_api_cost(cfg, model, perf_cache),
         "/api/usage" => match model.call("usage_payload", json!({})) {
             Ok(v) => Response::json(200, &v),
             Err(_) => Response::json(500, &json!({ "error": "internal" })),
