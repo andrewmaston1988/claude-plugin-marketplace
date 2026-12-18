@@ -24,6 +24,7 @@ struct Pending {
 struct Inner {
     child: Option<Child>,
     stdin: Option<ChildStdin>,
+    generation: u64,
     ready: bool,
     closed: bool,
     backoff_ms: u64,
@@ -36,7 +37,6 @@ pub struct ModelHost {
     state_dir: PathBuf,
     dlog: DaemonLog,
     next_id: Arc<AtomicU64>,
-    call_lock: Arc<Mutex<()>>,
     inner: Arc<Mutex<Inner>>,
     ready_cv: Arc<Condvar>,
 }
@@ -48,10 +48,10 @@ impl ModelHost {
             state_dir,
             dlog,
             next_id: Arc::new(AtomicU64::new(1)),
-            call_lock: Arc::new(Mutex::new(())),
             inner: Arc::new(Mutex::new(Inner {
                 child: None,
                 stdin: None,
+                generation: 0,
                 ready: false,
                 closed: false,
                 backoff_ms: 1_000,
@@ -122,6 +122,7 @@ impl ModelHost {
             };
             guard.child = Some(child);
             guard.stdin = stdin;
+            guard.generation = guard.generation.wrapping_add(1);
             guard.ready = false;
         }
         if let Some(err_stream) = stderr {
@@ -221,7 +222,6 @@ impl ModelHost {
     }
 
     pub fn call(&self, method: &str, params: Value) -> Result<Value, String> {
-        let _serial = self.call_lock.lock().map_err(|_| "model lock poisoned".to_string())?;
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let pending = Arc::new(Pending {
             done: Mutex::new(None),
@@ -230,7 +230,7 @@ impl ModelHost {
         let frame = serde_json::to_string(&json!({ "id": id, "method": method, "params": params }))
             .map_err(|e| e.to_string())?;
 
-        {
+        let call_gen = {
             let mut guard = self.inner.lock().map_err(|_| "model lock poisoned".to_string())?;
             if guard.closed {
                 return Err("model host closed".to_string());
@@ -238,6 +238,7 @@ impl ModelHost {
             if guard.stdin.is_none() {
                 return Err("model host unavailable".to_string());
             }
+            let generation = guard.generation;
             guard.pending.insert(id, Arc::clone(&pending));
             let write_res = {
                 let stdin = guard.stdin.as_mut().unwrap();
@@ -247,7 +248,8 @@ impl ModelHost {
                 guard.pending.remove(&id);
                 return Err(format!("model host write failed: {e}"));
             }
-        }
+            generation
+        };
 
         let deadline = Instant::now() + CALL_TIMEOUT;
         let mut done = pending.done.lock().map_err(|_| "pending lock poisoned".to_string())?;
@@ -267,15 +269,17 @@ impl ModelHost {
         if let Some(result) = done.take() {
             return result;
         }
-        // Timed out — log and restart the wedged host.
+        // Timed out — log and kill only the generation that served this call (read_loop reaps it).
         self.dlog.log("model-timeout", json!({ "method": method }));
         if let Ok(mut guard) = self.inner.lock() {
             guard.pending.remove(&id);
-            if let Some(mut child) = guard.child.take() {
-                let _ = child.kill();
+            if guard.generation == call_gen {
+                if let Some(ref mut child) = guard.child {
+                    let _ = child.kill();
+                }
+                guard.stdin = None;
+                guard.ready = false;
             }
-            guard.stdin = None;
-            guard.ready = false;
         }
         Err(format!("model host timed out on {method}"))
     }

@@ -7,11 +7,14 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
 /// Cap HTTP request header block at 8 KiB (matches Node's dashboard GET-only contract).
 pub const MAX_HEADER_BYTES: usize = 8 * 1024;
+pub const KEEP_ALIVE_TIMEOUT_SECS: u64 = 10;
+pub const MAX_KEEP_ALIVE_REQS: usize = 100;
 
 #[derive(Debug, Clone)]
 pub struct Request {
     pub method: String,
     pub raw_url: String,
+    pub version: String,
     pub pathname: String,
     pub query: Vec<(String, String)>,
     pub headers: HashMap<String, String>,
@@ -171,21 +174,34 @@ pub fn split_url(raw: &str) -> (String, Vec<(String, String)>) {
 }
 
 pub fn read_request<R: Read>(stream: R) -> io::Result<Option<Request>> {
-    let mut reader = BufReader::new(stream.take((MAX_HEADER_BYTES + 1) as u64));
+    let mut reader = BufReader::new(stream);
+    read_request_buffered(&mut reader)
+}
+
+pub fn read_request_buffered<R: Read>(reader: &mut BufReader<R>) -> io::Result<Option<Request>> {
     let mut line = String::new();
-    let n = reader.read_line(&mut line)?;
+    let n = reader
+        .by_ref()
+        .take((MAX_HEADER_BYTES + 1) as u64)
+        .read_line(&mut line)?;
     if n == 0 {
         return Ok(None);
     }
     let mut total = n;
+    if total > MAX_HEADER_BYTES {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "headers too large"));
+    }
     let trimmed = line.trim_end_matches(&['\r', '\n'][..]);
     let mut parts = trimmed.split_whitespace();
     let method = parts.next().unwrap_or("").to_string();
     let raw_url = parts.next().unwrap_or("/").to_string();
+    let version = parts.next().unwrap_or("HTTP/1.1").to_string();
     let mut headers = HashMap::new();
+    let mut terminated = false;
     loop {
         line.clear();
-        let m = reader.read_line(&mut line)?;
+        let rem = (MAX_HEADER_BYTES + 1).saturating_sub(total) as u64;
+        let m = reader.by_ref().take(rem).read_line(&mut line)?;
         if m == 0 {
             break;
         }
@@ -195,23 +211,59 @@ pub fn read_request<R: Read>(stream: R) -> io::Result<Option<Request>> {
         }
         let h = line.trim_end_matches(&['\r', '\n'][..]);
         if h.is_empty() {
+            terminated = true;
             break;
         }
         if let Some((k, v)) = h.split_once(':') {
             headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
         }
     }
+    if !terminated {
+        return Ok(None);
+    }
     let (pathname, query) = split_url(&raw_url);
     Ok(Some(Request {
         method,
         raw_url,
+        version,
         pathname,
         query,
         headers,
     }))
 }
 
+pub fn wants_keep_alive(req: &Request) -> bool {
+    if req.headers.contains_key("transfer-encoding") {
+        return false;
+    }
+    if let Some(cl) = req.headers.get("content-length") {
+        if cl.trim() != "0" {
+            return false;
+        }
+    }
+    let conn = req
+        .headers
+        .get("connection")
+        .map(|v| v.to_ascii_lowercase())
+        .unwrap_or_default();
+    if conn.contains("close") {
+        return false;
+    }
+    if req.version.eq_ignore_ascii_case("HTTP/1.0") {
+        return conn.contains("keep-alive");
+    }
+    true
+}
+
 pub fn write_response<W: Write>(stream: &mut W, resp: &Response) -> io::Result<()> {
+    write_response_keep_alive(stream, resp, false)
+}
+
+pub fn write_response_keep_alive<W: Write>(
+    stream: &mut W,
+    resp: &Response,
+    keep_alive: bool,
+) -> io::Result<()> {
     write!(
         stream,
         "HTTP/1.1 {} {}\r\n",
@@ -221,11 +273,15 @@ pub fn write_response<W: Write>(stream: &mut W, resp: &Response) -> io::Result<(
     for (k, v) in &resp.headers {
         write!(stream, "{k}: {v}\r\n")?;
     }
-    write!(
-        stream,
-        "content-length: {}\r\nconnection: close\r\n\r\n",
-        resp.body.len()
-    )?;
+    write!(stream, "content-length: {}\r\n", resp.body.len())?;
+    if keep_alive {
+        write!(
+            stream,
+            "connection: keep-alive\r\nkeep-alive: timeout={KEEP_ALIVE_TIMEOUT_SECS}, max={MAX_KEEP_ALIVE_REQS}\r\n\r\n"
+        )?;
+    } else {
+        write!(stream, "connection: close\r\n\r\n")?;
+    }
     stream.write_all(&resp.body)?;
     stream.flush()
 }
@@ -290,5 +346,32 @@ mod tests {
         let text = String::from_utf8(out).unwrap();
         assert!(text.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(text.ends_with("{\"ok\":true}"));
+    }
+
+    #[test]
+    fn keep_alive_reads_multiple_requests_and_rejects_truncated_or_bodied() {
+        let pipelined = b"GET /a HTTP/1.1\r\nHost: x\r\n\r\nGET /b HTTP/1.1\r\nConnection: close\r\n\r\n";
+        let mut reader = BufReader::new(&pipelined[..]);
+        let r1 = read_request_buffered(&mut reader).unwrap().unwrap();
+        assert_eq!(r1.pathname, "/a");
+        assert!(wants_keep_alive(&r1));
+        let r2 = read_request_buffered(&mut reader).unwrap().unwrap();
+        assert_eq!(r2.pathname, "/b");
+        assert!(!wants_keep_alive(&r2));
+        assert!(read_request_buffered(&mut reader).unwrap().is_none());
+
+        // Truncated headers (EOF before blank line) return None, not a partial request.
+        let truncated = b"GET /a HTTP/1.1\r\nHost: x\r\n";
+        assert!(read_request(&truncated[..]).unwrap().is_none());
+
+        // Non-zero Content-Length or HTTP/1.0 without keep-alive disables keep-alive.
+        let with_body = read_request(&b"POST /a HTTP/1.1\r\nContent-Length: 4\r\n\r\n"[..])
+            .unwrap()
+            .unwrap();
+        assert!(!wants_keep_alive(&with_body));
+        let http10 = read_request(&b"GET /a HTTP/1.0\r\nHost: x\r\n\r\n"[..])
+            .unwrap()
+            .unwrap();
+        assert!(!wants_keep_alive(&http10));
     }
 }

@@ -1,4 +1,8 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+use std::fs;
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::UNIX_EPOCH;
 
 use serde_json::{Map, Value, json};
 
@@ -7,15 +11,102 @@ use crate::http::{Request, Response};
 use crate::serve::model::ModelHost;
 use crate::serve::perf_views;
 use crate::serve::routes::RouteConfig;
-use crate::serve::serve_now_ms;
+use crate::serve::{serve_clock_override, serve_now_ms};
 
-pub(crate) fn handle_api_cost(cfg: &RouteConfig, model: &ModelHost) -> Response {
+const MAX_CACHE_ENTRIES: usize = 32;
+const TIME_BUCKET_MS: i64 = 60_000;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct CacheKey {
+    kind: &'static str,
+    grading: bool,
+    cloud_suffix: String,
+    aspect: Option<String>,
+    model: Option<String>,
+    domain: Option<String>,
+    stamp: [(u128, u64); 5],
+    clock_bucket: i64,
+}
+
+#[derive(Default)]
+pub struct PerfCache {
+    entries: Mutex<HashMap<CacheKey, Response>>,
+}
+
+impl PerfCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn get(&self, key: &CacheKey) -> Option<Response> {
+        self.entries.lock().ok()?.get(key).cloned()
+    }
+
+    fn insert(&self, key: CacheKey, resp: Response) {
+        if let Ok(mut map) = self.entries.lock() {
+            if map.len() >= MAX_CACHE_ENTRIES && !map.contains_key(&key) {
+                map.clear();
+            }
+            map.insert(key, resp);
+        }
+    }
+}
+
+fn file_stamp(path: &Path) -> (u128, u64) {
+    let Ok(meta) = fs::metadata(path) else {
+        return (0, 0);
+    };
+    let nanos = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    (nanos, meta.len())
+}
+
+fn state_stamp(state_dir: &Path) -> ([(u128, u64); 5], i64) {
+    let stamp = [
+        file_stamp(&state_dir.join("model-scores.jsonl")),
+        file_stamp(&state_dir.join("usage-history.jsonl")),
+        file_stamp(&state_dir.join("rate-cards.json")),
+        file_stamp(&state_dir.join("models-cache.json")),
+        file_stamp(&state_dir.join("config.json")),
+    ];
+    let clock_bucket = match serve_clock_override() {
+        Some(fixed) => fixed,
+        None => serve_now_ms() / TIME_BUCKET_MS,
+    };
+    (stamp, clock_bucket)
+}
+
+pub(crate) fn handle_api_cost(
+    cfg: &RouteConfig,
+    model: &ModelHost,
+    cache: &PerfCache,
+) -> Response {
+    let (stamp, clock_bucket) = state_stamp(&cfg.state_dir);
+    let key = CacheKey {
+        kind: "cost",
+        grading: cfg.grading,
+        cloud_suffix: cfg.cloud_suffix.clone(),
+        aspect: None,
+        model: None,
+        domain: None,
+        stamp,
+        clock_bucket,
+    };
+    if let Some(hit) = cache.get(&key) {
+        return hit;
+    }
     match model.call("cost_view", json!({ "grading": cfg.grading })) {
         Ok(mut v) => {
             if let Some(obj) = v.as_object_mut() {
                 obj.insert("grading".into(), Value::Bool(cfg.grading));
             }
-            Response::json(200, &v)
+            let resp = Response::json(200, &v);
+            cache.insert(key, resp.clone());
+            resp
         }
         Err(_) => Response::json(500, &json!({ "error": "internal" })),
     }
@@ -38,7 +129,12 @@ fn rank_of(cells: &[Value], model: &str, cloud_suffix: &str) -> Value {
     }
 }
 
-pub(crate) fn handle_api_perf(req: &Request, cfg: &RouteConfig, model: &ModelHost) -> Response {
+pub(crate) fn handle_api_perf(
+    req: &Request,
+    cfg: &RouteConfig,
+    model: &ModelHost,
+    cache: &PerfCache,
+) -> Response {
     let aspect = req.query_get("aspect").filter(|s| !s.is_empty());
     let model_filter = req.query_get("model").filter(|s| !s.is_empty());
     let domain = req.query_get("domain").filter(|s| !s.is_empty());
@@ -57,6 +153,21 @@ pub(crate) fn handle_api_perf(req: &Request, cfg: &RouteConfig, model: &ModelHos
             200,
             &json!({ "grading": false, "path": scores_file.to_string_lossy() }),
         );
+    }
+
+    let (stamp, clock_bucket) = state_stamp(&cfg.state_dir);
+    let key = CacheKey {
+        kind: "perf",
+        grading: cfg.grading,
+        cloud_suffix: cfg.cloud_suffix.clone(),
+        aspect: aspect.map(str::to_string),
+        model: model_filter.map(str::to_string),
+        domain: domain.map(str::to_string),
+        stamp,
+        clock_bucket,
+    };
+    if let Some(hit) = cache.get(&key) {
+        return hit;
     }
 
     let at = serve_now_ms();
@@ -154,5 +265,7 @@ pub(crate) fn handle_api_perf(req: &Request, cfg: &RouteConfig, model: &ModelHos
             "cost": cost,
         }),
     );
-    Response::json(200, &Value::Object(body))
+    let resp = Response::json(200, &Value::Object(body));
+    cache.insert(key, resp.clone());
+    resp
 }

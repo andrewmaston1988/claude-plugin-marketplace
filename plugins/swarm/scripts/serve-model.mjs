@@ -181,6 +181,19 @@ export function createModelDispatcher({
     return mdToHtml(readFileSync(md, "utf8"), { title: `${name} · ${kind}`, kind });
   }
 
+  let usageReaderPromise = null;
+  const loadUsageReader = () => {
+    if (!usageReaderPromise) {
+      usageReaderPromise = import("./swarm.mjs")
+        .then((m) => m.readProviderUsage)
+        .catch((err) => {
+          usageReaderPromise = null;
+          throw err;
+        });
+    }
+    return usageReaderPromise;
+  };
+
   return async function dispatch(method, params = {}) {
     switch (method) {
       case "cost_deps":
@@ -249,7 +262,7 @@ export function createModelDispatcher({
       case "usage_payload": {
         if (testUsage) return testUsage;
         if (_readProviderUsage) return await _readProviderUsage(cfg, { live: true });
-        const { readProviderUsage } = await import("./swarm.mjs");
+        const readProviderUsage = await loadUsageReader();
         return await readProviderUsage(cfg, { live: true });
       }
       case "provider_probe": {
