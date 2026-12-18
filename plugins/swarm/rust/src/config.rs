@@ -8,6 +8,7 @@ use crate::config_leaf_checks::{
 };
 use crate::roots::is_windows_path;
 
+pub const DEFAULT_TIMEOUT_MS: u64 = 600_000;
 const RECLAIM_DIRS_EXAMPLE: &str = r#""reclaimDirs": ["target", "node_modules"]"#;
 const WSL_EXAMPLE: &str = r#""wsl": {"distro": "my-distro"}"#;
 const WSL_KEYS: &[&str] = &["distro", "port", "cloneRoot", "treeRoot", "overrides"];

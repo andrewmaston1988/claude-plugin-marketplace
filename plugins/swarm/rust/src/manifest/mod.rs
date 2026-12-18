@@ -1,6 +1,10 @@
 pub mod context_fit;
+pub mod dispatch_budget;
 pub mod leaf_guard;
+pub mod loader;
+pub mod model_gates;
 pub mod must_read;
+pub mod normalize;
 pub mod relations;
 pub mod role;
 pub mod task_policy;

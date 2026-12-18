@@ -1,3 +1,6 @@
+pub mod aggregate;
+pub mod prior;
+
 use serde_json::Value;
 use std::collections::HashSet;
 use std::fs::{self, File};

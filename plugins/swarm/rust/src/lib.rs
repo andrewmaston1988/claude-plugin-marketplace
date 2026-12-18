@@ -5,6 +5,8 @@ pub mod citations;
 pub mod cli;
 #[allow(dead_code)]
 pub mod clock;
+#[allow(dead_code)]
+pub mod codex_write_preview;
 pub mod command;
 #[allow(dead_code)]
 pub mod config;
@@ -13,13 +15,19 @@ pub mod config_leaf_checks;
 #[allow(dead_code)]
 pub mod contracts;
 #[allow(dead_code)]
+pub mod cost;
+#[allow(dead_code)]
 pub mod cost_view;
+#[allow(dead_code)]
+pub mod digest;
 #[allow(dead_code)]
 pub mod discover;
 #[allow(dead_code)]
 pub mod discovery;
 #[allow(dead_code)]
 pub mod error;
+#[allow(dead_code)]
+pub mod estimate;
 #[allow(dead_code)]
 pub mod expr;
 #[allow(dead_code)]
@@ -96,6 +104,10 @@ pub mod runlog;
 pub mod schema;
 #[allow(dead_code)]
 pub mod scores;
+#[allow(dead_code)]
+pub mod seat_check;
+#[allow(dead_code)]
+pub mod seats;
 #[allow(dead_code)]
 pub mod serve;
 #[allow(dead_code)]
