@@ -72,6 +72,7 @@ export default {
             "tests/cli-launcher.test.mjs",
             "tests/cli-entry-parity.test.mjs",
             "tests/statusline-rust.test.mjs",
+            "tests/serve-rust-parity.test.mjs",
           ],
           timeoutMs: TWENTY_MIN,
         },
@@ -83,7 +84,7 @@ export default {
         {
           label: "cargo",
           cwd: "plugins/swarm/rust",
-          command: ["cargo", "test"],
+          command: ["cargo", "test", "--locked"],
           cargo: true,
           format: "libtest",
           paths: [
@@ -103,6 +104,7 @@ export default {
             "tests/cli-launcher.test.mjs",
             "tests/cli-entry-parity.test.mjs",
             "tests/statusline-rust.test.mjs",
+            "tests/serve-rust-parity.test.mjs",
           ],
           timeoutMs: TEN_MIN,
         },

@@ -17,6 +17,7 @@ enum Route {
     NativeList,
     NativeInstall,
     NativeStatusline,
+    NativeServe,
     Forward,
 }
 
@@ -25,6 +26,7 @@ fn route_for(cmd: &str) -> Option<Route> {
         "list" => Some(Route::NativeList),
         "install" => Some(Route::NativeInstall),
         "statusline" => Some(Route::NativeStatusline),
+        "serve" => Some(Route::NativeServe),
         "models"
         | "validate"
         | "run"
@@ -47,7 +49,6 @@ fn route_for(cmd: &str) -> Option<Route> {
         | "scores"
         | "cost"
         | "refresh-prices"
-        | "serve"
         | "service"
         | "config" => Some(Route::Forward),
         _ => None,
@@ -133,7 +134,7 @@ fn forward_windows(mut command: Command) -> Result<i32, Error> {
     Ok(status.code().unwrap_or(1))
 }
 
-fn forward(plugin_root: &Path, state_dir: &Path, argv: &[OsString]) -> Result<i32, Error> {
+pub(crate) fn forward(plugin_root: &Path, state_dir: &Path, argv: &[OsString]) -> Result<i32, Error> {
     let state_env = paths::state_env(state_dir);
     let Some(node_bin) = node::resolve(plugin_root, state_dir, &state_env) else {
         ui::err(crate::NODE_REQUIRED);
@@ -171,6 +172,7 @@ pub fn run(argv: Vec<OsString>, plugin_root: PathBuf, state_dir: PathBuf) -> i32
         Route::NativeList => list::run(&state_dir),
         Route::NativeInstall => install::run(),
         Route::NativeStatusline => statusline::run(&argv, &state_dir),
+        Route::NativeServe => crate::serve::run(&argv, &plugin_root, &state_dir),
         Route::Forward => forward(&plugin_root, &state_dir, &argv),
     };
     match result {

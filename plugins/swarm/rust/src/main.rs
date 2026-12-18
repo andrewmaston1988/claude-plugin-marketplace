@@ -22,11 +22,15 @@ mod hook;
 #[allow(dead_code)]
 mod host;
 #[allow(dead_code)]
+mod http;
+#[allow(dead_code)]
 mod jsonl;
 #[allow(dead_code)]
 mod leaf_ids;
 #[allow(dead_code)]
 mod markers;
+#[allow(dead_code)]
+mod net;
 mod node;
 mod paths;
 #[allow(dead_code)]
@@ -47,9 +51,15 @@ mod registry;
 mod results;
 mod roots;
 #[allow(dead_code)]
+mod run_cost;
+#[allow(dead_code)]
 mod runlog;
 #[allow(dead_code)]
 mod scores;
+#[allow(dead_code)]
+mod serve;
+#[allow(dead_code)]
+mod sha1;
 mod sha256;
 #[allow(dead_code)]
 mod statusline;

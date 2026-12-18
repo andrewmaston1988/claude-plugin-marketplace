@@ -1,0 +1,319 @@
+use std::collections::HashSet;
+use std::sync::OnceLock;
+
+use regex::Regex;
+use serde_json::{Map, Value, json};
+
+use crate::http::{Request, Response, percent_decode};
+use crate::run_cost::{RunCost, format_cost};
+use crate::serve::assets;
+use crate::serve::estate::filter_runs;
+use crate::serve::model::ModelHost;
+
+#[derive(Debug, Clone)]
+pub struct RouteConfig {
+    pub token: Option<String>,
+    pub ca_cert_pem: Option<String>,
+    pub finished_per_project: usize,
+    pub clock_ms: u64,
+    pub ui_poll_ms: u64,
+    pub usage_poll_ms: u64,
+    pub stats_poll_ms: u64,
+    pub grading: bool,
+    pub money: bool,
+}
+
+pub fn safe_segment(s: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"^[A-Za-z0-9._\[\]~-]+$").unwrap());
+    !s.is_empty() && s != "." && s != ".." && re.is_match(s)
+}
+
+pub fn decode_segments(pathname: &str) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    for part in pathname.split('/').filter(|p| !p.is_empty()) {
+        let decoded = percent_decode(part)?;
+        if !safe_segment(&decoded) {
+            return None;
+        }
+        out.push(decoded);
+    }
+    Some(out)
+}
+
+fn not_found() -> Response {
+    Response::json(404, &json!({ "error": "not found" }))
+}
+
+fn send_asset(req: &Request, cfg: &RouteConfig, content_type: &str, bytes: &[u8]) -> Response {
+    let tokened = cfg.token.as_deref().is_some_and(|t| !t.is_empty())
+        && req.query_get("t").is_some_and(|t| !t.is_empty());
+    let cache = if tokened {
+        "private, no-store"
+    } else {
+        "public, max-age=86400"
+    };
+    Response::text(200, content_type, bytes.to_vec()).with_cache(cache)
+}
+
+pub fn check_token(req: &Request, cfg: &RouteConfig) -> Option<Response> {
+    let tok = cfg.token.as_deref().filter(|t| !t.is_empty())?;
+    if req.query_get("t") != Some(tok) {
+        Some(Response::json(401, &json!({ "error": "token" })))
+    } else {
+        None
+    }
+}
+
+pub fn handle_request(
+    req: &Request,
+    cfg: &RouteConfig,
+    model: &ModelHost,
+    latest_rows: &[Value],
+) -> Response {
+    let p = req.pathname.as_str();
+    if let Some(ca) = &cfg.ca_cert_pem {
+        if req.method == "GET" && p == "/swarm-ca.crt" {
+            return Response::text(200, "application/x-x509-ca-cert", ca.as_bytes().to_vec());
+        }
+    }
+    if let Some(resp) = check_token(req, cfg) {
+        return resp;
+    }
+    if req.method != "GET" {
+        return Response::json(405, &json!({ "error": "GET only" }));
+    }
+
+    match p {
+        "/" => match assets::page_html() {
+            Ok(html) => {
+                let stamped = assets::stamp_brand_urls(&html, cfg.token.as_deref());
+                Response::text(200, "text/html; charset=utf-8", stamped.into_bytes())
+            }
+            Err(_) => Response::text(500, "text/plain", b"page.html missing".to_vec()),
+        },
+        "/manifest.webmanifest" => {
+            let body = serde_json::to_vec(&assets::manifest_for(cfg.token.as_deref()))
+                .unwrap_or_default();
+            Response::text(200, "application/manifest+json", body)
+        }
+        "/swarm-32.png" => send_asset(
+            req,
+            cfg,
+            "image/png",
+            assets::brand_bytes("swarm-32.png").unwrap_or_default(),
+        ),
+        "/swarm-nav.svg" => send_asset(
+            req,
+            cfg,
+            "image/svg+xml",
+            assets::brand_bytes("swarm-nav.svg").unwrap_or_default(),
+        ),
+        "/swarm-textured.png" => send_asset(
+            req,
+            cfg,
+            "image/png",
+            assets::brand_bytes("swarm-textured.png").unwrap_or_default(),
+        ),
+        "/favicon.svg" => send_asset(
+            req,
+            cfg,
+            "image/svg+xml",
+            assets::brand_bytes("swarm.svg").unwrap_or_default(),
+        ),
+        "/logos.js" => Response::text(
+            200,
+            "text/javascript; charset=utf-8",
+            assets::logos_script().as_bytes().to_vec(),
+        ),
+        "/api/runs" => handle_api_runs(req, cfg, model, latest_rows),
+        "/api/perf" => handle_api_perf(req, model),
+        "/api/cost" => match model.call("cost_payload", json!({})) {
+            Ok(v) => Response::json(200, &v),
+            Err(_) => Response::json(500, &json!({ "error": "internal" })),
+        },
+        "/api/usage" => match model.call("usage_payload", json!({})) {
+            Ok(v) => Response::json(200, &v),
+            Err(_) => Response::json(500, &json!({ "error": "internal" })),
+        },
+        _ => {
+            if let Some(js) = assets::js_asset(p) {
+                return Response::text(200, "text/javascript; charset=utf-8", js.as_bytes().to_vec());
+            }
+            if let Some(resp) = try_icon_route(req, cfg, p) {
+                return resp;
+            }
+            handle_run_route(p, model)
+        }
+    }
+}
+
+fn try_icon_route(req: &Request, cfg: &RouteConfig, p: &str) -> Option<Response> {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"^/icon-(maskable-)?(\d+)\.png$").unwrap());
+    let caps = re.captures(p)?;
+    let maskable = caps.get(1).is_some();
+    let size = caps.get(2)?.as_str().parse::<u32>().ok()?;
+    let allowed = if maskable {
+        assets::MASKABLE_SIZES
+    } else {
+        assets::ICON_SIZES
+    };
+    if !allowed.contains(&size) {
+        return Some(not_found());
+    }
+    let bytes = assets::icon_png(size, maskable)?;
+    Some(send_asset(req, cfg, "image/png", bytes))
+}
+
+fn handle_api_runs(
+    req: &Request,
+    cfg: &RouteConfig,
+    model: &ModelHost,
+    latest_rows: &[Value],
+) -> Response {
+    let rows_owned: Vec<Value>;
+    let rows: &[Value] = if latest_rows.is_empty() {
+        match model.call("snapshot", json!({})) {
+            Ok(v) => {
+                rows_owned = v
+                    .get("rows")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                &rows_owned
+            }
+            Err(_) => return Response::json(500, &json!({ "error": "internal" })),
+        }
+    } else {
+        latest_rows
+    };
+    let expanded: HashSet<String> = req.query_all("expand").into_iter().collect();
+    let (picked, finished_totals) = filter_runs(rows, cfg.finished_per_project, &expanded);
+    let runs: Vec<Value> = picked
+        .into_iter()
+        .map(|mut row| {
+            if let Some(obj) = row.as_object_mut() {
+                if let Some(cost_val) = obj.remove("cost") {
+                    if let Ok(cost) = serde_json::from_value::<RunCost>(cost_val) {
+                        obj.insert(
+                            "costText".to_string(),
+                            Value::String(format_cost(&cost, cfg.money)),
+                        );
+                    }
+                }
+            }
+            row
+        })
+        .collect();
+    Response::json(
+        200,
+        &json!({
+            "runs": runs,
+            "finishedTotals": Value::Object(finished_totals),
+            "clockMs": cfg.clock_ms,
+            "uiPollMs": cfg.ui_poll_ms,
+            "usagePollMs": cfg.usage_poll_ms,
+            "statsPollMs": cfg.stats_poll_ms,
+            "grading": cfg.grading,
+        }),
+    )
+}
+
+fn handle_api_perf(req: &Request, model: &ModelHost) -> Response {
+    let mut params = Map::new();
+    for key in ["aspect", "model", "domain"] {
+        if let Some(v) = req.query_get(key).filter(|s| !s.is_empty()) {
+            params.insert(key.to_string(), Value::String(v.to_string()));
+        }
+    }
+    match model.call("perf_payload", Value::Object(params)) {
+        Ok(v) => {
+            let status = v.get("status").and_then(Value::as_u64).unwrap_or(200) as u16;
+            let body = v.get("body").cloned().unwrap_or(Value::Null);
+            Response::json(status, &body)
+        }
+        Err(_) => Response::json(500, &json!({ "error": "internal" })),
+    }
+}
+
+fn handle_run_route(p: &str, model: &ModelHost) -> Response {
+    if !p.starts_with("/api/runs/") || p.ends_with('/') {
+        return not_found();
+    }
+    let Some(seg) = decode_segments(&p["/api/runs/".len()..]) else {
+        return not_found();
+    };
+    if seg.len() < 2 {
+        return not_found();
+    }
+    let resolved = match model.call(
+        "resolve_run",
+        json!({ "project": seg[0], "name": seg[1] }),
+    ) {
+        Ok(v) => v,
+        Err(_) => return Response::json(500, &json!({ "error": "internal" })),
+    };
+    let dir = match resolved.get("kind").and_then(Value::as_str) {
+        Some("dir") => match resolved.get("dir").and_then(Value::as_str) {
+            Some(d) => d.to_string(),
+            None => return not_found(),
+        },
+        Some("conflict") => {
+            let body = resolved.get("body").cloned().unwrap_or(Value::Null);
+            return Response::json(409, &body);
+        }
+        _ => return not_found(),
+    };
+
+    if seg.len() == 2 {
+        return match model.call("run_payload", json!({ "dir": dir })) {
+            Ok(v) if v.get("found").and_then(Value::as_bool) == Some(true) => {
+                Response::json(200, &v["body"])
+            }
+            Ok(_) => not_found(),
+            Err(_) => Response::json(500, &json!({ "error": "internal" })),
+        };
+    }
+    if seg.len() == 3 && (seg[2] == "report" || seg[2] == "digest") {
+        let method = if seg[2] == "report" {
+            "report_payload"
+        } else {
+            "digest_payload"
+        };
+        return match model.call(method, json!({ "dir": dir, "name": seg[1] })) {
+            Ok(v) if v.get("found").and_then(Value::as_bool) == Some(true) => {
+                let html = v.get("html").and_then(Value::as_str).unwrap_or("");
+                Response::text(200, "text/html; charset=utf-8", html.as_bytes().to_vec())
+            }
+            Ok(_) => not_found(),
+            Err(_) => Response::json(500, &json!({ "error": "internal" })),
+        };
+    }
+    if seg.len() == 4 && seg[2] == "leaves" {
+        return match model.call("leaf_payload", json!({ "dir": dir, "leafId": seg[3] })) {
+            Ok(v) if v.get("found").and_then(Value::as_bool) == Some(true) => {
+                Response::json(200, &v["body"])
+            }
+            Ok(_) => not_found(),
+            Err(_) => Response::json(500, &json!({ "error": "internal" })),
+        };
+    }
+    not_found()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn safe_segment_rejects_traversal_and_separators() {
+        assert!(safe_segment("C--code-x"));
+        assert!(safe_segment("sweep-1"));
+        assert!(!safe_segment("."));
+        assert!(!safe_segment(".."));
+        assert!(!safe_segment("a/b"));
+        assert!(!safe_segment("a\\b"));
+        assert!(decode_segments("a/%2e%2e/b").is_none());
+    }
+}

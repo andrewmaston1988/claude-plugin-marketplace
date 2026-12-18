@@ -124,3 +124,15 @@ pub fn resolve_installed(home: &Path, registry_override: Option<&str>) -> Result
         tried.join("; ")
     ))
 }
+
+/// Port of `hostFromInstallPath` (`src/host.mjs:36-40`).
+pub fn host_from_install_path(path: &Path) -> &'static str {
+    let s = path.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+    if s.contains("/.codex/") {
+        "codex"
+    } else if s.contains("/.claude/") {
+        "claude"
+    } else {
+        "unknown"
+    }
+}

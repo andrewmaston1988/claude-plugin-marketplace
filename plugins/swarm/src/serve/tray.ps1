@@ -1,4 +1,4 @@
-# Windows tray icon for the swarm dashboard daemon. Spawned by `swarm serve --daemon`
+﻿# Windows tray icon for the swarm dashboard daemon. Spawned by `swarm serve --daemon`
 # (cmd /c start shape — see cmdServe) with every path a named parameter:
 #   powershell -WindowStyle Hidden -NonInteractive -File tray.ps1 `
 #     -PidFile <dashboard.pid> -NodeExe <node.exe> -ShimPath <~/.swarm/serve.mjs> `
@@ -107,7 +107,7 @@ $menu.Items.Add($script:itemOpen) | Out-Null
 # menu's own Restart click and the poll's auto-restart (D4c).
 function Start-SwarmDaemonRestart {
   Start-Process -FilePath $script:NodeExe -WindowStyle Hidden `
-    -ArgumentList @($script:ShimPath, 'scripts/swarm.mjs', 'serve', 'restart')
+    -ArgumentList @($script:ShimPath, 'bin/swarm.mjs', 'serve', 'restart')
 }
 
 $script:itemRestart = New-Object System.Windows.Forms.ToolStripMenuItem
@@ -120,10 +120,10 @@ $menu.Items.Add($script:itemRestart) | Out-Null
 # refused enable is not followed by a start that cannot work.
 function Start-SwarmEnable {
   $enable = Start-Process -FilePath $script:NodeExe -WindowStyle Hidden -Wait -PassThru `
-    -ArgumentList @($script:ShimPath, 'scripts/swarm.mjs', 'serve', 'enable')
+    -ArgumentList @($script:ShimPath, 'bin/swarm.mjs', 'serve', 'enable')
   if ($enable.ExitCode -ne 0) { return }
   Start-Process -FilePath $script:NodeExe -WindowStyle Hidden `
-    -ArgumentList @($script:ShimPath, 'scripts/swarm.mjs', 'serve')
+    -ArgumentList @($script:ShimPath, 'bin/swarm.mjs', 'serve')
   $script:disabled = $false
   Set-TrayDisabledUi
 }
@@ -154,7 +154,7 @@ $script:itemStop.add_Click({
     return
   }
   Start-Process -FilePath $script:NodeExe -WindowStyle Hidden `
-    -ArgumentList @($script:ShimPath, 'scripts/swarm.mjs', 'serve', 'stop')
+    -ArgumentList @($script:ShimPath, 'bin/swarm.mjs', 'serve', 'stop')
 })
 $menu.Items.Add($script:itemStop) | Out-Null
 
