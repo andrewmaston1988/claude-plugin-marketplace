@@ -40,6 +40,7 @@ test("a Cursor leaf gets a per-tree cli.json granting Shell(*)", () => {
     const restore = installCursorShellGrant(tree);
     const config = JSON.parse(readFileSync(join(tree, ".cursor", "cli.json"), "utf8"));
     deepEqual(config.permissions.allow, ["Shell(*)"]);
+    deepEqual(config.permissions.deny, []);
     restore();
     equal(existsSync(join(tree, ".cursor")), false, "the created directory is removed");
   } finally { rmSync(tree, { recursive: true, force: true }); }
