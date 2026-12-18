@@ -1,5 +1,5 @@
 use std::io::{self, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -21,8 +21,23 @@ const SSE_HEARTBEAT: Duration = Duration::from_secs(5);
 trait SseSink: Write + Send {}
 impl<T: Write + Send> SseSink for T {}
 
+struct ConnGuard {
+    active: Arc<AtomicUsize>,
+}
+
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        self.active.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+struct SseClient {
+    sink: Box<dyn SseSink>,
+    _guard: ConnGuard,
+}
+
 struct SseHub {
-    clients: Mutex<Vec<Box<dyn SseSink>>>,
+    clients: Mutex<Vec<SseClient>>,
 }
 
 impl SseHub {
@@ -32,15 +47,24 @@ impl SseHub {
         }
     }
 
-    fn add(&self, sink: Box<dyn SseSink>) {
+    fn add(&self, sink: Box<dyn SseSink>, guard: ConnGuard) {
         if let Ok(mut list) = self.clients.lock() {
-            list.push(sink);
+            list.push(SseClient {
+                sink,
+                _guard: guard,
+            });
         }
     }
 
     fn broadcast_raw(&self, frame: &[u8]) {
         if let Ok(mut list) = self.clients.lock() {
-            list.retain_mut(|sink| sink.write_all(frame).and_then(|_| sink.flush()).is_ok());
+            list.retain_mut(|client| {
+                client
+                    .sink
+                    .write_all(frame)
+                    .and_then(|_| client.sink.flush())
+                    .is_ok()
+            });
         }
     }
 
@@ -70,21 +94,10 @@ pub struct ServerOptions {
 
 pub struct RunningServer {
     pub port: u16,
-    stop: Arc<AtomicBool>,
-    hub: Arc<SseHub>,
     handle: Option<thread::JoinHandle<()>>,
 }
 
 impl RunningServer {
-    pub fn stop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        self.hub.clear();
-        let _ = TcpStream::connect(("127.0.0.1", self.port));
-        if let Some(h) = self.handle.take() {
-            let _ = h.join();
-        }
-    }
-
     pub fn join(mut self) {
         if let Some(h) = self.handle.take() {
             let _ = h.join();
@@ -155,7 +168,9 @@ pub fn start_server(opts: ServerOptions, model: ModelHost) -> io::Result<Running
                 drop(tcp);
                 continue;
             }
-            let conns = Arc::clone(&active_conns);
+            let guard = ConnGuard {
+                active: Arc::clone(&active_conns),
+            };
             let cfg = Arc::clone(&route_cfg);
             let model = model.clone();
             let hub = Arc::clone(&hub_accept);
@@ -167,21 +182,19 @@ pub fn start_server(opts: ServerOptions, model: ModelHost) -> io::Result<Running
                 if let Some(tls_cfg) = tls {
                     if let Ok(conn) = ServerConnection::new(tls_cfg) {
                         let stream = StreamOwned::new(conn, tcp);
-                        serve_connection(stream, &cfg, &model, &hub, &rows);
+                        serve_connection(stream, &cfg, &model, &hub, &rows, guard);
                     }
                 } else {
-                    serve_connection(tcp, &cfg, &model, &hub, &rows);
+                    serve_connection(tcp, &cfg, &model, &hub, &rows, guard);
                 }
-                conns.fetch_sub(1, Ordering::SeqCst);
             });
         }
+        hub_accept.clear();
         model.close();
     });
 
     Ok(RunningServer {
         port: bound_port,
-        stop,
-        hub,
         handle: Some(handle),
     })
 }
@@ -192,6 +205,7 @@ fn serve_connection<S: Read + Write + Send + 'static>(
     model: &ModelHost,
     hub: &SseHub,
     latest_rows: &Mutex<Vec<Value>>,
+    guard: ConnGuard,
 ) {
     let req = match http::read_request(&mut stream) {
         Ok(Some(r)) => r,
@@ -209,7 +223,7 @@ fn serve_connection<S: Read + Write + Send + 'static>(
             }
         }
         if http::write_sse_headers(&mut stream).is_ok() {
-            hub.add(Box::new(stream));
+            hub.add(Box::new(stream), guard);
         }
         return;
     }

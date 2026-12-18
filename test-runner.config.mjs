@@ -84,7 +84,7 @@ export default {
         {
           label: "cargo",
           cwd: "plugins/swarm/rust",
-          command: ["cargo", "test"],
+          command: ["cargo", "test", "--locked"],
           cargo: true,
           format: "libtest",
           paths: [

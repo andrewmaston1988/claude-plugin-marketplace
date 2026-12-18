@@ -1,9 +1,5 @@
 #!/usr/bin/env node
-// Temporary Stage 3a model host for the Rust `swarm serve` server.
-// Reads JSON-lines requests `{id, method, params}` on stdin, writes
-// `{id, ok, result}` or `{id, ok: false, error}` on stdout, and pushes
-// `{event: "snapshot", version, rows}` whenever the estate snapshot changes.
-// Deleted method by method in Stage 3b and Stage 4.
+// JSON-lines model host for the Rust `swarm serve` process (`{id, method, params}` -> `{id, ok, result}`).
 import { createInterface } from "node:readline";
 import { Worker } from "node:worker_threads";
 import { swarmHome, getConfig } from "../src/config.mjs";
