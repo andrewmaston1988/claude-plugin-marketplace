@@ -122,7 +122,7 @@ function buildFixtureHome(root, { token = "secret-tok" } = {}) {
 }
 
 test("serve Rust vs JS A/B parity: HTML, assets, token gate, traversal, runs/detail/leaf/report/digest, SSE, and CLI verbs", async () => {
-  const base = realpathSync(mkdtempSync(join(tmpdir(), "swarm-serve-ab-")));
+  const base = realpathSync.native(mkdtempSync(join(tmpdir(), "swarm-serve-ab-")));
   const home = join(base, "home");
   buildFixtureHome(home, { token: "secret-tok" });
 
