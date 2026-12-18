@@ -3,7 +3,7 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync, rmSync, mkdtempSync, utimesSync } from "node:fs";
+import { mkdirSync, writeFileSync, rmSync, mkdtempSync, realpathSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn, spawnSync } from "node:child_process";
@@ -122,7 +122,7 @@ function buildFixtureHome(root, { token = "secret-tok" } = {}) {
 }
 
 test("serve Rust vs JS A/B parity: HTML, assets, token gate, traversal, runs/detail/leaf/report/digest, SSE, and CLI verbs", async () => {
-  const base = mkdtempSync(join(tmpdir(), "swarm-serve-ab-"));
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "swarm-serve-ab-")));
   const home = join(base, "home");
   buildFixtureHome(home, { token: "secret-tok" });
 
