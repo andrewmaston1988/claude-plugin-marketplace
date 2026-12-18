@@ -1,12 +1,12 @@
-use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Map, Value, json};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process;
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
+pub use crate::clock::{ms_to_iso, now_ms, parse_iso_ms};
 use crate::fsx;
 use crate::sha256;
 
@@ -15,25 +15,6 @@ const NUDGE_MAX_AGE_MS: i64 = 86_400_000;
 pub const SPENT_MAX_AGE_MS: i64 = 24 * 60 * 60 * 1000;
 const SESSION_LOCK_WAIT_MS: u64 = 250;
 const SESSION_LOCK_RETRY_MS: u64 = 10;
-
-pub fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
-
-pub fn ms_to_iso(ms: i64) -> String {
-    DateTime::<Utc>::from_timestamp_millis(ms)
-        .unwrap_or_else(Utc::now)
-        .to_rfc3339_opts(SecondsFormat::Millis, true)
-}
-
-pub fn parse_iso_ms(iso: &str) -> Option<i64> {
-    DateTime::parse_from_rfc3339(iso.trim())
-        .ok()
-        .map(|dt| dt.timestamp_millis())
-}
 
 pub fn write_run_marker(dir: &Path, name: &str, session_id: &str) {
     let _ = fs::write(dir.join(name), session_id);

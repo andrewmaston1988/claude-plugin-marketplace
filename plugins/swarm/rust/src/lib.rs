@@ -1,6 +1,10 @@
 #[allow(dead_code)]
 pub mod aspects;
+#[allow(dead_code)]
+pub mod citations;
 pub mod cli;
+#[allow(dead_code)]
+pub mod clock;
 pub mod command;
 #[allow(dead_code)]
 pub mod config;
@@ -29,6 +33,10 @@ pub mod hook;
 pub mod host;
 #[allow(dead_code)]
 pub mod http;
+#[allow(dead_code)]
+pub mod io;
+#[allow(dead_code)]
+pub mod json;
 #[allow(dead_code)]
 pub mod jsonl;
 #[allow(dead_code)]
@@ -68,9 +76,15 @@ pub mod serve;
 pub mod sha1;
 pub mod sha256;
 #[allow(dead_code)]
+pub mod stale_lock;
+#[allow(dead_code)]
 pub mod statusline;
 #[allow(dead_code)]
 pub mod supersession;
+#[allow(dead_code)]
+pub mod task_key;
+#[allow(dead_code)]
+pub mod temp_dir;
 #[allow(dead_code)]
 pub mod text;
 #[allow(dead_code)]
@@ -82,13 +96,15 @@ pub mod ui;
 #[allow(dead_code)]
 pub mod usage;
 #[allow(dead_code)]
+pub mod validated;
+#[allow(dead_code)]
 pub mod waves;
 #[allow(dead_code)]
 pub mod wsl_record;
 
 use std::env;
 use std::ffi::OsString;
-use std::io;
+use std::io as std_io;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -235,7 +251,7 @@ impl Invocation {
         }))
     }
 
-    fn run(self) -> io::Result<i32> {
+    fn run(self) -> std_io::Result<i32> {
         if let Some(ref hook) = self.hook {
             let ctx = Ctx::from_env(self.plugin_root.clone(), self.state_dir.clone());
             if let Some(res) = hook.try_native(&ctx, &self.target, &self.args) {
@@ -267,13 +283,13 @@ impl Invocation {
 }
 
 #[cfg(unix)]
-fn forward(mut command: Command) -> io::Result<i32> {
+fn forward(mut command: Command) -> std_io::Result<i32> {
     use std::os::unix::process::CommandExt;
     Err(command.exec())
 }
 
 #[cfg(windows)]
-fn forward(mut command: Command) -> io::Result<i32> {
+fn forward(mut command: Command) -> std_io::Result<i32> {
     Ok(command.status()?.code().unwrap_or(1))
 }
 
