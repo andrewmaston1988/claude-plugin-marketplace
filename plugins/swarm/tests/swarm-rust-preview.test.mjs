@@ -1,9 +1,10 @@
+import "./helpers/isolate-home.mjs";
 // Cross-implementation parity + confirm-token handoff between Rust `run` preview
 // and Node `run --confirm`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PLUGIN_ROOT, rustBinary } from "./helpers/rust-bin.mjs";
@@ -16,7 +17,7 @@ function normConfirm(text) {
 }
 
 function setupFixture() {
-  const root = mkdtempSync(join(tmpdir(), "swarm-rust-preview-"));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "swarm-rust-preview-")));
   const repo = join(root, "repo");
   const state = join(root, "state");
   mkdirSync(repo, { recursive: true });
@@ -99,7 +100,7 @@ test("Rust run preview matches Node baseline and hands off a valid confirm token
 
 test("Rust preview -> Rust CLI run --confirm forwards to Node dispatch once and refuses replay", () => {
   const bin = rustBinary();
-  const root = mkdtempSync(join(tmpdir(), "swarm-rust-confirm-e2e-"));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "swarm-rust-confirm-e2e-")));
   const repo = join(root, "repo");
   const state = join(root, "state");
   mkdirSync(repo, { recursive: true });

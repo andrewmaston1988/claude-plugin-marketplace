@@ -18,7 +18,9 @@ fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("swarm-preview-int-{}-{tag}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    dir
+    let canon = fs::canonicalize(&dir).unwrap_or(dir);
+    let s = canon.to_string_lossy();
+    PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s))
 }
 
 fn init_git_repo(dir: &PathBuf) {

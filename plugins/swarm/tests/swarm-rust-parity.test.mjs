@@ -1,3 +1,4 @@
+import "./helpers/isolate-home.mjs";
 // Black-box CLI parity suite (Stage 4A).
 // Enforces zero imports from ../src/, ../scripts/, or ../hooks/ so the exact
 // same tests run against both the Rust binary (SWARM_CLI_BIN=auto) and the
@@ -5,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,7 +34,7 @@ function runCli(args, { cwd, state, extraEnv = {} }) {
 }
 
 function makeFixture() {
-  const root = mkdtempSync(join(tmpdir(), "swarm-parity-"));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "swarm-parity-")));
   const repo = join(root, "repo");
   const state = join(root, "state");
   mkdirSync(repo, { recursive: true });
