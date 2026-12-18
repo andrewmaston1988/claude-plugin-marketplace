@@ -135,10 +135,23 @@ pub fn start_server(opts: ServerOptions, model: ModelHost) -> io::Result<Running
         let cloud_suffix = opts.route_cfg.cloud_suffix.clone();
         let poll_dur = Duration::from_millis(opts.poll_ms.max(50));
         let model_es = model.clone();
+        let dlog_es = opts.dlog.clone();
         thread::spawn(move || {
             let mut cache = EstateCache::new();
             let mut last_version = String::new();
+            let mut last_mirror_err: Option<String> = None;
             loop {
+                let mirror_err = match model_es.call("refresh_run_mirror", json!({})) {
+                    Ok(v) => v.get("error").and_then(Value::as_str).map(str::to_string),
+                    Err(e) => Some(e),
+                };
+                if let Some(ref err) = mirror_err {
+                    if last_mirror_err.as_deref() != Some(err.as_str()) {
+                        dlog_es.log("build-error", json!({ "msg": format!("WSL run mirror: {err}") }));
+                    }
+                }
+                last_mirror_err = mirror_err;
+
                 let deps = model_es.cost_deps(&cloud_suffix);
                 let (rows, version) = estate::build_snapshot(
                     &state_dir,

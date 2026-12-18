@@ -21,6 +21,7 @@ import { defaultProviderRegistry } from "../src/default-providers.mjs";
 import { enabledProviderIds, probeProvider, providerConfig } from "../src/providers.mjs";
 import { cloudSuffixOf, seatCostProviders } from "../src/cost-settings.mjs";
 import { mdToHtml } from "../src/md_to_html.mjs";
+import { refreshRunMirror } from "../src/wsl/client.mjs";
 
 const SEGMENT_RE = /^[A-Za-z0-9._\[\]~-]+$/;
 const safeSegment = (s) => typeof s === "string" && SEGMENT_RE.test(s) && s !== "." && s !== "..";
@@ -50,6 +51,7 @@ export const MODEL_HOST_METHODS = [
   "cost_view",
   "usage_payload",
   "provider_probe",
+  "refresh_run_mirror",
 ];
 
 export function createModelDispatcher({
@@ -271,6 +273,15 @@ export function createModelDispatcher({
           out.push(await probeProvider(id, { config: cfg, registry: rosterRegistry, env: homeEnv }));
         }
         return out;
+      }
+      case "refresh_run_mirror": {
+        if (inTest) return { error: null };
+        try {
+          const mirror = await refreshRunMirror();
+          return { error: mirror?.error ?? null };
+        } catch (e) {
+          return { error: e?.message || String(e) };
+        }
       }
       default:
         throw new Error(`unknown model-host method: ${method}`);
