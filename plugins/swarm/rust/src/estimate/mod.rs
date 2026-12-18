@@ -36,9 +36,11 @@ pub fn input_bytes_of(t: &Value) -> Option<usize> {
     Some(prompt_bytes + sized.bytes)
 }
 
-/// Port of `leafCounts` (`src/estimate.mjs:163-180`).
-pub fn leaf_counts(tasks: &[Value], digest: Option<&Value>) -> BTreeMap<String, usize> {
-    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+fn for_each_leaf_slot(
+    tasks: &[Value],
+    digest: Option<&Value>,
+    mut f: impl FnMut(&Value, usize),
+) {
     for t in tasks {
         if is_agentless(t) {
             continue;
@@ -62,22 +64,25 @@ pub fn leaf_counts(tasks: &[Value], digest: Option<&Value>) -> BTreeMap<String, 
                     .and_then(|f| f.get("maxItems"))
                     .and_then(Value::as_u64)
                     .unwrap_or(1) as usize;
-                if let Some(m) = c.get("model").and_then(Value::as_str) {
-                    *counts.entry(m.to_string()).or_insert(0) += mult * cmult;
-                }
+                f(c, mult * cmult);
             }
             continue;
         }
+        f(t, mult);
+    }
+    if let Some(d) = digest.filter(|d| d.get("model").is_some()) {
+        f(d, 1);
+    }
+}
+
+/// Port of `leafCounts` (`src/estimate.mjs:163-180`).
+pub fn leaf_counts(tasks: &[Value], digest: Option<&Value>) -> BTreeMap<String, usize> {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for_each_leaf_slot(tasks, digest, |t, mult| {
         if let Some(m) = t.get("model").and_then(Value::as_str) {
             *counts.entry(m.to_string()).or_insert(0) += mult;
         }
-    }
-    if let Some(m) = digest
-        .and_then(|d| d.get("model"))
-        .and_then(Value::as_str)
-    {
-        *counts.entry(m.to_string()).or_insert(0) += 1;
-    }
+    });
     counts
 }
 
@@ -181,35 +186,9 @@ pub fn estimate_run(tasks: &[Value], digest: Option<&Value>, corpus: &Corpus) ->
         }
     };
 
-    for t in tasks {
-        if is_agentless(t) {
-            continue;
-        }
-        let mult = t
-            .get("forEach")
-            .and_then(|f| f.get("maxItems"))
-            .and_then(Value::as_u64)
-            .unwrap_or(1) as usize;
-        if let Some(children) = t
-            .get("childPlan")
-            .and_then(|c| c.get("tasks"))
-            .and_then(Value::as_array)
-        {
-            for c in children {
-                let cmult = c
-                    .get("forEach")
-                    .and_then(|f| f.get("maxItems"))
-                    .and_then(Value::as_u64)
-                    .unwrap_or(1) as usize;
-                add(c, mult * cmult);
-            }
-        } else {
-            add(t, mult);
-        }
-    }
-    if let Some(d) = digest.filter(|d| d.get("model").is_some()) {
-        add(d, 1);
-    }
+    for_each_leaf_slot(tasks, digest, |task, leaves| {
+        add(task, leaves);
+    });
 
     let mut counted = Vec::new();
     let mut unknown = Vec::new();

@@ -2,7 +2,7 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use crate::contracts::{identity_key, identity_of};
+use crate::contracts::{display_identity as shown, identity_key, identity_of};
 use crate::cost::band;
 use crate::scores::aggregate::{aggregate, frontier};
 
@@ -25,17 +25,6 @@ pub struct SeatRefusal {
     pub wtd: f64,
     pub dominated_by: String,
     pub digest: bool,
-}
-
-fn shown(val: &Value) -> String {
-    let ident = identity_of(val);
-    let m = ident.model.unwrap_or_default();
-    if ident.explicit {
-        if let Some(p) = ident.provider.filter(|s| !s.is_empty()) {
-            return format!("{p}/{m}");
-        }
-    }
-    m
 }
 
 fn n_part(n: u64) -> String {

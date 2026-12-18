@@ -37,16 +37,7 @@ pub fn sole_provider(cell: &Value) -> String {
 }
 
 pub fn display_of(value: &Value) -> String {
-    let ident = identity_of(value);
-    let model = ident.model.unwrap_or_default();
-    if ident.explicit {
-        if let Some(p) = ident.provider {
-            if !p.is_empty() {
-                return format!("{p}/{model}");
-            }
-        }
-    }
-    model
+    crate::contracts::display_identity(value)
 }
 
 pub fn compare_identity(a: &Value, b: &Value) -> Ordering {

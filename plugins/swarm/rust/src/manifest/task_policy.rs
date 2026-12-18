@@ -2,6 +2,7 @@ use serde_json::Value;
 use std::fs;
 use std::path::Path;
 
+use crate::leaf_mcp::{strip_paren_args, tool_list};
 use crate::paths;
 
 pub const DEFAULT_TOOLS: &str = "Read,Grep,Glob";
@@ -41,16 +42,9 @@ fn tool_names(allowed_tools: Option<&str>) -> Vec<String> {
     let Some(s) = allowed_tools else {
         return Vec::new();
     };
-    s.split(',')
-        .map(|t| {
-            let trimmed = t.trim().to_ascii_lowercase();
-            if trimmed.ends_with(')') {
-                if let Some(open) = trimmed.find('(') {
-                    return trimmed[..open].trim().to_string();
-                }
-            }
-            trimmed
-        })
+    tool_list(s)
+        .into_iter()
+        .map(|t| strip_paren_args(t).to_ascii_lowercase())
         .filter(|t| !t.is_empty())
         .collect()
 }

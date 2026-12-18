@@ -85,7 +85,7 @@ pub fn validate_plan(
     }
 
     let headroom = read_ollama_cached(&cfg, state_dir, now_ms());
-    let platform = if cfg!(windows) { "win32" } else { "linux" };
+    let platform = crate::host::current_platform();
     let opts = LoadOptions {
         args: args.as_ref(),
         from_registry,

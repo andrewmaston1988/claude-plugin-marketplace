@@ -58,7 +58,7 @@ pub fn validate_check_executables(
             for c in children {
                 let mut copy = c.clone();
                 if let Some(cid) = c.get("id").and_then(Value::as_str) {
-                    copy["id"] = Value::String(format!("{pid}~{cid}"));
+                    copy["id"] = Value::String(crate::leaf_ids::child_id(pid, cid));
                 }
                 all.push(copy);
             }

@@ -86,6 +86,18 @@ pub fn identity_key(value: &Value) -> String {
     json!([id.provider, id.model]).to_string()
 }
 
+/// Canonical display string (`provider/model` when explicit, else `model`).
+pub fn display_identity(value: &Value) -> String {
+    let id = identity_of(value);
+    let model = id.model.unwrap_or_default();
+    if id.explicit {
+        if let Some(p) = id.provider.filter(|s| !s.is_empty()) {
+            return format!("{p}/{model}");
+        }
+    }
+    model
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

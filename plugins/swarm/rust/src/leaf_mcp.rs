@@ -22,7 +22,7 @@ pub fn tool_prefix_for(server: &str) -> String {
     format!("mcp__{server}")
 }
 
-fn strip_paren_args(tool: &str) -> &str {
+pub fn strip_paren_args(tool: &str) -> &str {
     let trimmed = tool.trim();
     if trimmed.ends_with(')') {
         if let Some(open) = trimmed.find('(') {

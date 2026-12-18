@@ -3,21 +3,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::relations::reaches;
 use super::task_policy::{is_shared_tree, resolve_worktree_name};
-
-pub fn as_pos_int(v: &Value) -> Option<i64> {
-    if let Some(n) = v.as_i64() {
-        return (n >= 1).then_some(n);
-    }
-    if let Some(n) = v.as_u64() {
-        return (n >= 1 && n <= i64::MAX as u64).then_some(n as i64);
-    }
-    if let Some(f) = v.as_f64() {
-        if f.is_finite() && f.fract() == 0.0 && f >= 1.0 && f <= i64::MAX as f64 {
-            return Some(f as i64);
-        }
-    }
-    None
-}
+pub use crate::json::as_pos_int;
 
 /// Port of `validateWorktreeGroups` (`src/manifest-relations.mjs:55-133`).
 pub fn validate_worktree_groups(

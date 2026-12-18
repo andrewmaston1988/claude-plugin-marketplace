@@ -255,6 +255,93 @@ pub fn check_denylist(model: &str, label: &str, cfg: &Value, errors: &mut Vec<St
     }
 }
 
+/// Shared MCP config overlap check for providers that cannot switch MCP off (Cursor, Antigravity).
+pub(crate) fn check_mcp_overlaps(
+    off: &[String],
+    files: &[std::path::PathBuf],
+    label: &str,
+    problems: &mut Vec<String>,
+) {
+    for file in files {
+        let text = match std::fs::read_to_string(file) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                problems.push(format!("Cannot read {label} MCP config {}: {e}", file.display()));
+                continue;
+            }
+        };
+        if text.trim().is_empty() {
+            continue;
+        }
+        let parsed: Value = match serde_json::from_str(&text) {
+            Ok(v) => v,
+            Err(e) => {
+                problems.push(format!("Cannot read {label} MCP config {}: {e}", file.display()));
+                continue;
+            }
+        };
+        let Some(obj) = parsed.as_object() else {
+            problems.push(format!(
+                "Cannot read {label} MCP config {}: invalid mcpServers",
+                file.display()
+            ));
+            continue;
+        };
+        let servers = match obj.get("mcpServers") {
+            None => continue,
+            Some(v) if v.is_object() => v.as_object().unwrap(),
+            Some(_) => {
+                problems.push(format!(
+                    "Cannot read {label} MCP config {}: invalid mcpServers",
+                    file.display()
+                ));
+                continue;
+            }
+        };
+        let overlap: Vec<&str> = off
+            .iter()
+            .filter(|name| servers.contains_key(name.as_str()))
+            .map(String::as_str)
+            .collect();
+        if !overlap.is_empty() {
+            problems.push(format!(
+                "{label} cannot switch MCP off: {} present in {}",
+                overlap.join(", "),
+                file.display()
+            ));
+        }
+    }
+}
+
+/// Shared `writeRoots` confinement check for always-writer providers (Cursor, Antigravity).
+pub(crate) fn check_write_roots_unconfined(task: &Value, label: &str, problems: &mut Vec<String>) {
+    let Some(wr) = task.get("writeRoots").and_then(Value::as_array) else {
+        return;
+    };
+    let cwd = task.get("cwd").and_then(Value::as_str);
+    let out_dir = task.get("outputDir").and_then(Value::as_str);
+    let allowed: Vec<&str> = [cwd, out_dir]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .collect();
+    let bad = wr.iter().any(|r| {
+        r.get("kind").and_then(Value::as_str) != Some("directory")
+            || r.get("path").and_then(Value::as_str).is_none_or(|p| {
+                !allowed.iter().any(|a| {
+                    crate::roots::normalize_for_compare(p)
+                        == crate::roots::normalize_for_compare(a)
+                })
+            })
+    });
+    if bad {
+        problems.push(format!(
+            "{label} cannot confine writes to typed roots — it writes anywhere in the tree; remove writeRoots"
+        ));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

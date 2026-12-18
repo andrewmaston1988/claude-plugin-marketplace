@@ -83,6 +83,27 @@ pub fn elide_duplicate_output(row: &Value) -> Value {
     Value::Object(out)
 }
 
+/// Extract an exact JSON integer (including whole-number floats).
+pub fn as_int(v: &Value) -> Option<i64> {
+    if let Some(n) = v.as_i64() {
+        return Some(n);
+    }
+    if let Some(n) = v.as_u64() {
+        return i64::try_from(n).ok();
+    }
+    if let Some(f) = v.as_f64() {
+        if f.is_finite() && f.fract() == 0.0 && f >= i64::MIN as f64 && f <= i64::MAX as f64 {
+            return Some(f as i64);
+        }
+    }
+    None
+}
+
+/// Extract a positive JSON integer (`>= 1`).
+pub fn as_pos_int(v: &Value) -> Option<i64> {
+    as_int(v).filter(|&n| n >= 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

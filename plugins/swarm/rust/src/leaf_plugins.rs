@@ -2,7 +2,7 @@ use serde_json::Value;
 use std::collections::{BTreeSet, HashSet};
 
 use crate::leaf_mcp::leaf_mcp_off;
-pub use crate::config_leaf_checks::is_swarm_plugin;
+pub use crate::config_leaf_checks::{is_swarm_plugin, plugin_name};
 
 /// Port of `leafPluginsOff` (`src/leaf-plugins.mjs:6-9`).
 pub fn leaf_plugins_off(project: Option<&Value>, cfg: &Value) -> Vec<String> {
@@ -27,14 +27,6 @@ pub fn leaf_plugins_off(project: Option<&Value>, cfg: &Value) -> Vec<String> {
     off.sort();
     off.dedup();
     off
-}
-
-/// Port of `pluginName` (`src/leaf-plugins.mjs:12-16`).
-pub fn plugin_name(id: &str) -> &str {
-    match id.rfind('@') {
-        Some(at) if at > 0 => &id[..at],
-        _ => id,
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,8 +1,8 @@
 use serde_json::Value;
 use std::collections::HashSet;
-use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::{check_mcp_overlaps, check_write_roots_unconfined};
 use crate::manifest::task_policy::has_write_tools;
 use crate::paths;
 use crate::roots::normalize_for_compare;
@@ -99,38 +99,9 @@ pub fn validate_antigravity_task(task: &Value, home: Option<&Path>) -> Vec<Strin
         {
             files.push(PathBuf::from(repo).join(".agents").join("mcp_config.json"));
         }
-        for file in &files {
-            let text = match fs::read_to_string(file) {
-                Ok(t) => t,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(e) => {
-                    problems.push(format!("Cannot read Antigravity MCP config {}: {e}", file.display()));
-                    continue;
-                }
-            };
-            if text.trim().is_empty() {
-                continue;
-            }
-            let Ok(parsed) = serde_json::from_str::<Value>(&text) else {
-                problems.push(format!("Cannot read Antigravity MCP config {}: invalid JSON", file.display()));
-                continue;
-            };
-            if let Some(servers) = parsed.get("mcpServers").and_then(Value::as_object) {
-                let overlap: Vec<&str> = off
-                    .iter()
-                    .filter(|n| servers.contains_key(n.as_str()))
-                    .map(String::as_str)
-                    .collect();
-                if !overlap.is_empty() {
-                    problems.push(format!(
-                        "Antigravity cannot switch MCP off: {} present in {}",
-                        overlap.join(", "),
-                        file.display()
-                    ));
-                }
-            }
-        }
+        check_mcp_overlaps(&off, &files, "Antigravity", &mut problems);
     }
+    check_write_roots_unconfined(task, "Antigravity", &mut problems);
     if let Some(settings) = task.get("settings") {
         if let Some(obj) = settings.as_object() {
             let refused: Vec<String> = obj

@@ -2,7 +2,8 @@ use serde_json::Value;
 use std::collections::HashSet;
 
 use super::task_policy::{has_write_tools, is_agentless};
-use crate::json::to_string_js;
+use crate::json::as_pos_int;
+use crate::leaf_ids::parse_clone_id;
 
 const KNOWN_TASK_KEYS: &[&str] = &[
     "id",
@@ -78,13 +79,7 @@ fn is_valid_id(s: &str) -> bool {
 }
 
 fn is_clone_id(s: &str) -> bool {
-    let Some(stripped) = s.strip_suffix(']') else {
-        return false;
-    };
-    let Some((_, digits)) = stripped.rsplit_once('[') else {
-        return false;
-    };
-    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+    parse_clone_id(s).is_some()
 }
 
 fn is_canonical_provider(s: &str) -> bool {
@@ -109,16 +104,7 @@ fn is_branch_safe(s: &str) -> bool {
 }
 
 fn is_pos_int(v: &Value) -> bool {
-    if let Some(n) = v.as_i64() {
-        return n >= 1;
-    }
-    if let Some(n) = v.as_u64() {
-        return n >= 1;
-    }
-    if let Some(f) = v.as_f64() {
-        return f.is_finite() && f.fract() == 0.0 && f >= 1.0;
-    }
-    false
+    as_pos_int(v).is_some()
 }
 
 /// Port of `validateTaskShapes` (`src/manifest-task-shape.mjs:46-196`).
@@ -389,6 +375,5 @@ pub fn validate_task_shapes(
                 ));
             }
         }
-        let _ = to_string_js;
     }
 }

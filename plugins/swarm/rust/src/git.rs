@@ -85,3 +85,9 @@ pub fn real_repo_toplevel(cwd: &Path) -> Option<String> {
         _ => None,
     }
 }
+
+pub fn checkout_toplevel(cwd: &Path) -> Option<String> {
+    let r = git(&["rev-parse", "--show-toplevel"], cwd);
+    let s = r.stdout.trim();
+    (r.status == Some(0) && !s.is_empty()).then(|| s.to_string())
+}

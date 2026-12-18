@@ -3,30 +3,23 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use super::prior::{PRIOR_WEIGHT, decay_weight, fair_prior, later_ts, shrink};
-use crate::aspects::{ASPECTS, GRADED_OUTCOMES, INFRA_OUTCOMES, OUTCOMES, UNIVERSAL};
-use crate::contracts::{identity_key, identity_of};
+use crate::aspects::{ASPECTS, GRADED_OUTCOMES, INFRA_OUTCOMES, UNIVERSAL, blank_outcomes};
+use crate::contracts::{display_identity, identity_key, identity_of};
 use crate::cost::band;
 use crate::results::anchor_path;
 
 pub const PROVISIONAL_N: u64 = 5;
 
-fn blank_outcomes() -> Map<String, Value> {
-    OUTCOMES.iter().map(|&o| (o.to_string(), json!(0))).collect()
-}
-
 fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
-fn display_identity(val: &Value) -> String {
-    let ident = identity_of(val);
-    let m = ident.model.unwrap_or_default();
-    if ident.explicit {
-        if let Some(p) = ident.provider.filter(|s| !s.is_empty()) {
-            return format!("{p}/{m}");
-        }
+fn score_key(val: &Value, combine_providers: bool) -> String {
+    if combine_providers {
+        json!([identity_of(val).model.unwrap_or_default()]).to_string()
+    } else {
+        identity_key(val)
     }
-    m
 }
 
 /// Port of `dedupe` (`src/scores.mjs:236-240`).
@@ -69,14 +62,7 @@ pub fn aggregate(
         .map(|r| decay_weight(r.get("ts").and_then(Value::as_str), now))
         .collect();
 
-    let key_for = |val: &Value| -> String {
-        if combine_providers {
-            let m = identity_of(val).model.unwrap_or_default();
-            json!([m]).to_string()
-        } else {
-            identity_key(val)
-        }
-    };
+    let key_for = |val: &Value| score_key(val, combine_providers);
 
     let mut infra: HashMap<String, Value> = HashMap::new();
     for r in &scoped {
@@ -242,13 +228,7 @@ pub fn overall(rows: &[Value], combine_providers: bool, now: i64, home: &Path) -
                 .collect()
         })
         .unwrap_or_default();
-    let key_for = |val: &Value| -> String {
-        if combine_providers {
-            json!([identity_of(val).model.unwrap_or_default()]).to_string()
-        } else {
-            identity_key(val)
-        }
-    };
+    let key_for = |val: &Value| score_key(val, combine_providers);
     let mut by_model: HashMap<String, Value> = HashMap::new();
     for a in &universals {
         let aname = a.get("aspect").and_then(Value::as_str).unwrap_or("");
@@ -272,6 +252,24 @@ pub fn overall(rows: &[Value], combine_providers: bool, now: i64, home: &Path) -
                 obj.insert("wtds".to_string(), json!({}));
                 Value::Object(obj)
             });
+            if combine_providers {
+                let mut provs: Vec<String> = entry["providers"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                    .unwrap_or_default();
+                let incoming: Vec<String> = c
+                    .get("providers")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                    .unwrap_or_else(|| ident.provider.into_iter().collect());
+                for p in incoming {
+                    if !p.is_empty() && !provs.contains(&p) {
+                        provs.push(p);
+                    }
+                }
+                provs.sort();
+                entry["providers"] = json!(provs);
+            }
             if let Some(w) = c.get("weighted").and_then(Value::as_f64) {
                 entry["wtds"][aname] = json!(w);
             }

@@ -134,12 +134,5 @@ pub fn build_ollama_argv(task: &Value, prompt: &str, cfg: &Value) -> Result<Vec<
         }
         return Ok(argv);
     }
-    let exe = cfg
-        .get("claudePath")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("claude");
-    let mut argv = vec![exe.to_string()];
-    argv.extend(args);
-    Ok(argv)
+    Ok(build_claude_argv(task, prompt, cfg))
 }

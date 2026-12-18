@@ -1,8 +1,7 @@
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::path::Path;
 
-use crate::git::git;
+pub use crate::git::checkout_toplevel;
 use crate::governance::{GovernanceIo, check_governance};
 use crate::model_identity::check_model_identity;
 use crate::models::{declared_efforts, effort_for, validate_effort};
@@ -10,12 +9,6 @@ use crate::provider::{ProviderKind, check_denylist, resolve_provider_identity};
 use crate::providers::provider_config;
 use crate::usage::UsageSnapshot;
 use crate::usage::render::{format_reset_time, provenance_banner};
-
-pub fn checkout_toplevel(cwd: &Path) -> Option<String> {
-    let r = git(&["rev-parse", "--show-toplevel"], cwd);
-    let s = r.stdout.trim();
-    (r.status == Some(0) && !s.is_empty()).then(|| s.to_string())
-}
 
 pub fn runner_can_edit_task(t: &Value) -> Option<bool> {
     t.get("provider")

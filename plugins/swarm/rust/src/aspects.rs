@@ -34,3 +34,10 @@ pub const OUTCOMES: &[&str] = &[
 ];
 pub const INFRA_OUTCOMES: &[&str] = &["quota", "rate-limited", "harness"];
 pub const GRADED_OUTCOMES: &[&str] = &["completed", "wrong"];
+
+pub fn blank_outcomes() -> serde_json::Map<String, serde_json::Value> {
+    OUTCOMES
+        .iter()
+        .map(|&o| (o.to_string(), serde_json::json!(0)))
+        .collect()
+}

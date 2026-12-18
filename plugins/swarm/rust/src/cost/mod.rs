@@ -1,9 +1,9 @@
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::contracts::identity_key;
+use crate::jsonl::for_each_json_line;
 use crate::providers::{enabled_provider_ids, provider_config};
 use crate::run_cost::{RateCard, resolve_card_price};
 
@@ -18,18 +18,10 @@ pub fn usage_history_path(home: &Path) -> PathBuf {
 }
 
 pub fn read_snapshots(path: &Path) -> Vec<Value> {
-    let Ok(text) = fs::read_to_string(path) else {
-        return Vec::new();
-    };
     let mut out = Vec::new();
-    for line in text.split('\n') {
-        if line.trim().is_empty() {
-            continue;
-        }
-        if let Ok(v) = serde_json::from_str::<Value>(line) {
-            out.push(v);
-        }
-    }
+    let _ = for_each_json_line(path, |v| {
+        out.push(v);
+    });
     out
 }
 
@@ -300,11 +292,48 @@ pub fn rate_card_rows(provider: &str, card: &RateCard, base_model: &str, models:
 pub fn seat_cost_rows(cfg: &Value, home: &Path, models: &[Value]) -> Vec<Value> {
     let enabled = enabled_provider_ids(cfg);
     let snaps = read_snapshots(&usage_history_path(home));
-    let mut rows = Vec::new();
-    if enabled.iter().any(|p| p == "ollama") {
-        rows.extend(ollama_cloud_cost_rows(&snaps, &cloud_suffix_of(cfg)));
+    let mut by_provider: HashMap<String, Vec<String>> = HashMap::new();
+    for m in models {
+        let Some(model) = m.get("model").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let p = m
+            .get("provider")
+            .and_then(Value::as_str)
+            .unwrap_or("ollama")
+            .to_string();
+        let entry = by_provider.entry(p).or_default();
+        if !entry.iter().any(|x| x == model) {
+            entry.push(model.to_string());
+        }
     }
-    let _ = models;
+    let stored_cards = crate::fsx::read_json(&home.join("rate-cards.json"));
+    let mut rows = Vec::new();
+    for prov in &enabled {
+        if prov == "ollama" {
+            rows.extend(ollama_cloud_cost_rows(&snaps, &cloud_suffix_of(cfg)));
+            continue;
+        }
+        let Some(raw_card) = stored_cards
+            .as_ref()
+            .and_then(|v| v.get("cards").or(Some(v)))
+            .and_then(|c| c.get(prov))
+        else {
+            continue;
+        };
+        let Ok(card) = serde_json::from_value::<RateCard>(raw_card.clone()) else {
+            continue;
+        };
+        let base_model = raw_card
+            .get("baseModel")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let mut prov_models = by_provider.remove(prov).unwrap_or_default();
+        if !base_model.is_empty() && !prov_models.iter().any(|m| m == base_model) {
+            prov_models.insert(0, base_model.to_string());
+        }
+        rows.extend(rate_card_rows(prov, &card, base_model, &prov_models));
+    }
     rows
 }
 

@@ -45,25 +45,15 @@ pub fn read_engine_lock(dir: &Path) -> Option<LockOwner> {
     })
 }
 
-fn current_host_id() -> String {
-    if let Ok(distro) = std::env::var("WSL_DISTRO_NAME") {
-        let trimmed = distro.trim();
-        if !trimmed.is_empty() {
-            return format!("wsl:{}", trimmed.to_ascii_lowercase());
-        }
-    }
-    if cfg!(windows) {
-        "win".to_string()
-    } else if cfg!(target_os = "macos") {
-        "darwin".to_string()
-    } else {
-        "linux".to_string()
-    }
-}
-
 /// Port of `engineClaimStale(dir, owner, opts)` (`src/engine-lock.mjs:47-72`).
 pub fn engine_claim_stale(dir: &Path, owner: &LockOwner, heartbeat_ms: i64) -> bool {
-    engine_claim_stale_at(dir, owner, heartbeat_ms, clock::now_ms(), &current_host_id())
+    engine_claim_stale_at(
+        dir,
+        owner,
+        heartbeat_ms,
+        clock::now_ms(),
+        &crate::host::current_host_id(),
+    )
 }
 
 pub fn engine_claim_stale_at(

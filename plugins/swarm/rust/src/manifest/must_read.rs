@@ -4,28 +4,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::relations::find_template_refs;
-use crate::json::to_string_js;
+use crate::json::{as_int, to_string_js};
 use crate::paths::resolve_from;
-use crate::roots::is_windows_path;
+use crate::roots::is_abs_or_win_drive;
 
 pub const MUST_READ_MAX_ENTRIES: usize = 500;
 const KNOWN_MUST_READ_KEYS: &[&str] = &["path", "lines", "index", "lane"];
 pub const TRANSCRIPT_RUNNERS: &[&str] = &["claude", "codex", "cursor", "antigravity"];
-
-fn as_int(v: &Value) -> Option<i64> {
-    if let Some(n) = v.as_i64() {
-        return Some(n);
-    }
-    if let Some(n) = v.as_u64() {
-        return i64::try_from(n).ok();
-    }
-    if let Some(f) = v.as_f64() {
-        if f.is_finite() && f.fract() == 0.0 && f >= i64::MIN as f64 && f <= i64::MAX as f64 {
-            return Some(f as i64);
-        }
-    }
-    None
-}
 
 /// Port of `validateMustRead` (`src/manifest-must-read.mjs:15-87`).
 pub fn validate_must_read(
@@ -337,7 +322,7 @@ pub fn resolve_must_read(
     let mut out = ResolvedMustRead::default();
 
     fn resolve_entry_path(cwd: &Path, p: &str) -> PathBuf {
-        if is_windows_path(p) || p.starts_with('/') || Path::new(p).is_absolute() {
+        if is_abs_or_win_drive(p) {
             PathBuf::from(p)
         } else {
             resolve_from(cwd, p)

@@ -76,15 +76,7 @@ pub fn manifest_host(raw: &Value, errors: &mut Vec<String>) -> Option<String> {
     }
 }
 
-pub fn host_id(env: &HashMap<String, String>) -> String {
-    if let Some(distro) = env.get("WSL_DISTRO_NAME").filter(|s| !s.is_empty()) {
-        format!("wsl:{distro}")
-    } else if cfg!(windows) {
-        "windows".to_string()
-    } else {
-        "linux".to_string()
-    }
-}
+pub use crate::host::host_id;
 
 /// Port of `checkHostMatch` (`src/manifest-top.mjs:45-52`).
 pub fn check_host_match(
@@ -98,7 +90,7 @@ pub fn check_host_match(
     };
     let is_wsl = env
         .get("WSL_DISTRO_NAME")
-        .is_some_and(|s| !s.is_empty());
+        .is_some_and(|s| !s.trim().is_empty());
     let kind = if platform == "win32" {
         "windows"
     } else if platform == "linux" && is_wsl {
@@ -116,6 +108,7 @@ pub fn check_host_match(
             .get("COMPUTERNAME")
             .or_else(|| env.get("HOSTNAME"))
             .map(String::as_str)
+            .filter(|s| !s.is_empty())
             .unwrap_or("localhost");
         format!("{platform}:{hname}")
     };
