@@ -142,21 +142,22 @@ test("serve enable on a machine with no config file creates one carrying only th
 // the row Windows-only, so it failed on the Linux CI runner that never records a
 // spawn. The recorder is the test harness's own seam: when it is armed, the gate
 // yields to it and the row bites on every OS.
-test("the tray recorder overrides the win32 gate, so the disabled path is pinned on any OS", async () => {
+test("the tray recorder overrides the win32 gate, so the disabled path is pinned on any OS", () => {
   const dir = tmp();
   const home = join(dir, "home");
   mkdirSync(home, { recursive: true });
+  writeFileSync(join(home, "config.json"), JSON.stringify({ dashboard: { enabled: false, tray: true } }), "utf8");
   const trayLog = join(dir, "tray.jsonl");
   try {
-    const { launchTray } = await import("../src/serve/tray.mjs");
-    const env = { NODE_TEST_CONTEXT: "1", SWARM_SERVE_TEST_TRAY: trayLog };
-    const rec = await launchTray({ home, port: 41999, platform: "linux", disabled: true, env });
-    equal(rec.recorded, true, `a recorder armed on a non-win32 platform must still record: ${JSON.stringify(rec)}`);
+    const r = runCli(["serve"], { env: { SWARM_HOME: home, NODE_TEST_CONTEXT: "1", SWARM_SERVE_TEST_TRAY: trayLog } });
+    equal(r.status, 0, r.stdout + r.stderr);
     ok(readFileSync(trayLog, "utf8").includes("-Disabled"), "and record the disabled argv");
     // `tray: false` is the operator's own switch and outranks the recorder.
-    equal((await launchTray({ home, port: 41999, platform: "linux", tray: false, env })).skipped, true);
-    // Without the recorder a non-win32 platform still spawns nothing.
-    equal((await launchTray({ home, port: 41999, platform: "linux", env: { NODE_TEST_CONTEXT: "1" } })).skipped, true);
+    const trayLog2 = join(dir, "tray2.jsonl");
+    writeFileSync(join(home, "config.json"), JSON.stringify({ dashboard: { enabled: false, tray: false } }), "utf8");
+    const r2 = runCli(["serve"], { env: { SWARM_HOME: home, NODE_TEST_CONTEXT: "1", SWARM_SERVE_TEST_TRAY: trayLog2 } });
+    equal(r2.status, 0, r2.stdout + r2.stderr);
+    equal(existsSync(trayLog2), false, "tray:false skips launching the tray");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

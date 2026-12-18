@@ -23,10 +23,10 @@ test("tray.ps1: no parameter shadows a read-only PowerShell variable, and the da
   assert.equal(out.parseErrors, 0, "tray.ps1 parses clean");
   assert.deepEqual([out.clash].flat(), [], `parameters shadowing read-only variables: ${out.clash}`);
   // Every -Flag the daemon hands the tray must be a parameter the tray declares.
-  // The spawn lives in src/serve/tray.mjs — one module, because both the start path
+  // The spawn lives in rust/src/serve/tray.rs — one module, because both the start path
   // and the DISABLED path launch it. From `-PidFile`, the first flag tray.ps1
   // declares: -WindowStyle and -NonInteractive ahead of it belong to powershell.exe.
-  const trayMod = readFileSync(fileURLToPath(new URL("../src/serve/tray.mjs", import.meta.url)), "utf8");
+  const trayMod = readFileSync(fileURLToPath(new URL("../rust/src/serve/tray.rs", import.meta.url)), "utf8");
   const from = trayMod.indexOf('"-PidFile"');
   assert.ok(from > 0, "found the tray argv array");
   const spawnArgs = trayMod.slice(from, trayMod.indexOf("];", from));
@@ -34,5 +34,5 @@ test("tray.ps1: no parameter shadows a read-only PowerShell variable, and the da
   const passed = [...spawnArgs.matchAll(/"-(\w+)"/g)].map((m) => m[1].toLowerCase());
   const declared = [out.params].flat().map((p) => p.toLowerCase());
   assert.ok(passed.length >= 5, `found the tray spawn flags: ${passed}`);
-  for (const p of passed) assert.ok(declared.includes(p), `swarm.mjs passes -${p}, which tray.ps1 does not declare`);
+  for (const p of passed) assert.ok(declared.includes(p), `tray.rs passes -${p}, which tray.ps1 does not declare`);
 });

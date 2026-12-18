@@ -10,7 +10,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "nod
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import http from "node:http";
-import { createServer } from "../src/serve/server.mjs";
+import { createServer } from "./helpers/serve-rust-bridge.mjs";
 import * as costSettings from "../src/cost-settings.mjs";
 import { parseModels } from "../src/antigravity.mjs";
 import { costText } from "../src/run-cost.mjs";

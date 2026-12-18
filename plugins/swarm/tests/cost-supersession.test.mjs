@@ -1,7 +1,7 @@
 import "./helpers/isolate-home.mjs";
 import { test } from "node:test";
 import { deepEqual, equal, ok } from "node:assert/strict";
-import { rankCells } from "../src/serve/perf-views.mjs";
+import { rankCells } from "./helpers/serve-rust-bridge.mjs";
 import { costView } from "../src/cost-view.mjs";
 import { overall } from "../src/scores.mjs";
 import { costSections } from "../src/cost.mjs";

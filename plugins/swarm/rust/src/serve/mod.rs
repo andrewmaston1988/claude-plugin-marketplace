@@ -1,10 +1,16 @@
 pub mod assets;
 pub mod daemon;
+pub mod doctor;
 pub mod estate;
+pub mod eval;
+pub mod grouping;
 pub mod log;
 pub mod model;
+pub mod perf_views;
 pub mod routes;
+pub mod routes_perf;
 pub mod server;
+pub mod tls;
 pub mod tray;
 
 use std::env;
@@ -18,79 +24,42 @@ use crate::cli::usage;
 use crate::config;
 use crate::error::Error;
 use crate::flags::get_flag;
-use crate::fsx;
-use crate::host;
 use crate::http;
 use crate::markers::now_ms;
 use crate::net;
 use crate::node;
 use crate::process;
-use crate::serve::daemon::{BindFailureAction, PidRecord};
+use crate::serve::daemon::{
+    BindFailureAction, PidRecord, config_file_path, installed_version, print_tls_hints, print_urls,
+    set_dashboard_enabled,
+};
 use crate::serve::log::DaemonLog;
 use crate::serve::model::ModelHost;
 use crate::serve::routes::RouteConfig;
 use crate::serve::server::ServerOptions;
 use crate::ui;
 
-fn config_file_path(state_dir: &Path) -> PathBuf {
-    env::var_os("SWARM_CONFIG")
+pub fn serve_now_ms() -> i64 {
+    env::var("SWARM_SERVE_NOW_MS")
+        .ok()
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or_else(now_ms)
+}
+
+fn cloud_suffix_of(cfg: &Value) -> String {
+    cfg.get("providers")
+        .and_then(|p| p.get("ollama"))
+        .and_then(|o| o.get("cloud"))
+        .and_then(|c| c.get("suffix"))
+        .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| state_dir.join("config.json"))
+        .unwrap_or(":cloud")
+        .to_string()
 }
 
 fn load_merged_config(plugin_root: &Path, state_dir: &Path) -> Value {
     let user_path = config_file_path(state_dir);
     config::load(plugin_root, state_dir, Some(&user_path)).unwrap_or_else(|_| json!({}))
-}
-
-fn set_dashboard_enabled(state_dir: &Path, want: bool) -> Result<PathBuf, Error> {
-    let path = config_file_path(state_dir);
-    let mut doc = fsx::read_json(&path)
-        .filter(Value::is_object)
-        .unwrap_or_else(|| json!({}));
-    if !doc.get("dashboard").is_some_and(Value::is_object) {
-        doc["dashboard"] = json!({});
-    }
-    doc["dashboard"]["enabled"] = Value::Bool(want);
-    let text = serde_json::to_string_pretty(&doc).map_err(|e| Error::new(e.to_string()))?;
-    fsx::write_text_atomic(&path, &(text + "\n"))?;
-    Ok(path)
-}
-
-fn installed_version(home: &Path) -> Option<(PathBuf, String)> {
-    let reg_override = env::var("SWARM_PLUGIN_REGISTRY").ok();
-    let install_path = host::resolve_installed(home, reg_override.as_deref()).ok()?;
-    let ver = install_path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .map(str::to_string)
-        .unwrap_or_default();
-    Some((install_path, ver))
-}
-
-fn print_urls(port: u16, scheme: &str) {
-    for u in net::url_lines(port, scheme, None, None) {
-        ui::out(&format!("  {u}"));
-    }
-}
-
-fn print_tls_hints(scheme: &str, port: u16, state_dir: &Path) {
-    if scheme != "https" {
-        return;
-    }
-    let ca_path = state_dir.join("tls").join("ca.crt");
-    let first_url = net::url_lines(port, scheme, None, None)
-        .into_iter()
-        .next()
-        .unwrap_or_else(|| format!("https://localhost:{port}/"));
-    ui::out(&format!(
-        "dashboard: install the CA on this PC and each phone from {first_url}swarm-ca.crt"
-    ));
-    ui::out(&format!(
-        "  trust it once: {}",
-        daemon::host_trust_hint(&ca_path)
-    ));
 }
 
 pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i32, Error> {
@@ -213,7 +182,14 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
             return Ok(0);
         }
         "doctor" => {
-            return crate::cli::forward(plugin_root, state_dir, argv);
+            return Ok(doctor::run_doctor(
+                plugin_root,
+                state_dir,
+                installed_ver,
+                port,
+                &bind,
+                &shim_path,
+            ));
         }
         "start" | "restart" => {}
         _ => {
@@ -359,21 +335,13 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
     let model = ModelHost::start(plugin_root.to_path_buf(), state_dir.to_path_buf(), dlog.clone());
     let (tls_cfg, ca_cert_pem) = if cfg_scheme == "https" {
         let names = net::lan_names(None, None);
-        match model.call("ensure_tls", json!({ "names": names })) {
-            Ok(v) => {
-                let cert = v.get("cert").and_then(Value::as_str).unwrap_or("");
-                let key = v.get("key").and_then(Value::as_str).unwrap_or("");
-                let ca = v.get("caCertPem").and_then(Value::as_str).map(str::to_string);
-                match http::build_tls_config(cert, key) {
-                    Ok(cfg) => (Some(cfg), ca),
-                    Err(e) => {
-                        dlog.log("tls-error", json!({ "err": e }));
-                        return Err(Error::new(format!("TLS failed: {e}")));
-                    }
-                }
-            }
+        let res = tls::ensure_tls(state_dir, &names, serve_now_ms(), &tls::permitted, false)
+            .and_then(|v| http::build_tls_config(&v.cert, &v.key).map(|c| (c, v.ca_cert_pem)));
+        match res {
+            Ok((cfg, ca)) => (Some(cfg), Some(ca)),
             Err(e) => {
-                dlog.log("tls-error", json!({ "err": e }));
+                dlog.log("tls-error", json!({ "msg": e }));
+                model.close();
                 return Err(Error::new(format!("TLS failed: {e}")));
             }
         }
@@ -393,7 +361,35 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
     };
     let _ = daemon::write_pid(state_dir, &my_record);
 
+    let test_crash = env::var("NODE_TEST_CONTEXT")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .and_then(|_| env::var("SWARM_SERVE_TEST_CRASH").ok());
+    if test_crash.as_deref() == Some("before-listen") {
+        dlog.log("crash", json!({ "msg": "SWARM_SERVE_TEST_CRASH: before-listen" }));
+        model.close();
+        return Ok(1);
+    }
+
+    let quiet_warn_ms = cfg
+        .get("quietWarnSecs")
+        .and_then(Value::as_i64)
+        .unwrap_or(60)
+        * 1000;
+    let heartbeat_ms = (cfg
+        .get("heartbeatSecs")
+        .and_then(Value::as_i64)
+        .unwrap_or(15)
+        * 1000)
+        .max(50);
+    let poll_ms = dash
+        .get("livenessPollMs")
+        .and_then(Value::as_u64)
+        .unwrap_or(10_000);
+    let cloud_suffix = cloud_suffix_of(&cfg);
+
     let route_cfg = RouteConfig {
+        state_dir: state_dir.to_path_buf(),
         token: dash.get("token").and_then(Value::as_str).map(str::to_string),
         ca_cert_pem,
         finished_per_project: dash
@@ -404,6 +400,9 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
         ui_poll_ms: dash.get("uiPollMs").and_then(Value::as_u64).unwrap_or(5000),
         usage_poll_ms: dash.get("usagePollMs").and_then(Value::as_u64).unwrap_or(60000),
         stats_poll_ms: dash.get("statsPollMs").and_then(Value::as_u64).unwrap_or(300000),
+        quiet_warn_ms,
+        heartbeat_ms,
+        cloud_suffix,
         grading: cfg
             .get("grading")
             .and_then(|g| g.get("enabled"))
@@ -421,6 +420,7 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
             bind: bind.clone(),
             port,
             state_dir: state_dir.to_path_buf(),
+            poll_ms,
             route_cfg,
             tls: tls_cfg,
             dlog: dlog.clone(),
@@ -451,6 +451,11 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
     live_rec.port = Some(bound_port);
     live_rec.listening = Some(true);
     let _ = daemon::write_pid(state_dir, &live_rec);
+
+    if test_crash.as_deref() == Some("after-listen") {
+        dlog.log("crash", json!({ "msg": "SWARM_SERVE_TEST_CRASH: after-listen" }));
+        std::process::exit(1);
+    }
 
     ui::out(&format!(
         "dashboard: serving ~/.swarm/runs on port {bound_port}"

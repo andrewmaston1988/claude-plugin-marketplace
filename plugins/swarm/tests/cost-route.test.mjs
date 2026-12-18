@@ -8,7 +8,7 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import http from "node:http";
-import { createServer } from "../src/serve/server.mjs";
+import { createServer } from "./helpers/serve-rust-bridge.mjs";
 import { refreshStubs } from "./helpers/serve-fixture.mjs";
 import { PAGE, loadPage, listData, listRow } from "./helpers/page-harness.mjs";
 import { loadPerfViews, H } from "./helpers/perf-views-harness.mjs";

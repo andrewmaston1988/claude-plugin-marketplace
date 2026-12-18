@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
-import { logosScript } from "../src/serve/logos.mjs";
+import { logosScript } from "./helpers/serve-rust-bridge.mjs";
 
 // live.js is a browser static, never imported as a module — load it in a bare
 // vm context the way the real page does (a `window` global and nothing else),

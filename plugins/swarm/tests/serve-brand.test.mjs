@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import http from "node:http";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { ICON_SIZES, MASKABLE_SIZES } from "../src/serve/icon.mjs";
+import { ICON_SIZES, MASKABLE_SIZES } from "./helpers/serve-rust-bridge.mjs";
 import { cfg, seedHome, withServer } from "./helpers/serve-fixture.mjs";
 import { backgroundOf, maskable } from "../scripts/render-brand-icons.mjs";
 import { loadPage, listData, listRow, serialize } from "./helpers/page-harness.mjs";

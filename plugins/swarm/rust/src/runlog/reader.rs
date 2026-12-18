@@ -13,11 +13,15 @@ pub struct TaskRow {
     pub model: String,
     pub provider: Option<String>,
     pub runner: Option<String>,
+    pub provider_inferred: bool,
+    pub runner_inferred: bool,
     pub state: String,
     pub duration_ms: Option<i64>,
     pub started_ms: Option<i64>,
     pub tokens: Option<Tokens>,
     pub num_turns: Option<u64>,
+    pub activity: Option<Value>,
+    pub coverage: Option<Value>,
     pub last_event_ms: Option<i64>,
     pub quiet_ms: Option<i64>,
     pub kind: String,
@@ -40,6 +44,8 @@ struct RosterItem {
     model: String,
     provider: Option<String>,
     runner: Option<String>,
+    provider_inferred: bool,
+    runner_inferred: bool,
 }
 
 fn roster_item_from_value(v: &Value) -> Option<RosterItem> {
@@ -49,6 +55,8 @@ fn roster_item_from_value(v: &Value) -> Option<RosterItem> {
             model: "?".to_string(),
             provider: None,
             runner: None,
+            provider_inferred: false,
+            runner_inferred: false,
         });
     }
     let obj = v.as_object()?;
@@ -59,23 +67,27 @@ fn roster_item_from_value(v: &Value) -> Option<RosterItem> {
         .unwrap_or("")
         .to_string();
     let inferred = infer_stored_identity(if model.is_empty() { None } else { Some(&model) });
-    let provider = obj
+    let explicit_provider = obj
         .get("provider")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or_else(|| inferred.provider.map(str::to_string));
-    let runner = obj
+        .map(str::to_string);
+    let explicit_runner = obj
         .get("runner")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or_else(|| inferred.runner.map(str::to_string));
+        .map(str::to_string);
+    let provider_inferred = explicit_provider.is_none() && inferred.provider.is_some();
+    let runner_inferred = explicit_runner.is_none() && inferred.runner.is_some();
+    let provider = explicit_provider.or_else(|| inferred.provider.map(str::to_string));
+    let runner = explicit_runner.or_else(|| inferred.runner.map(str::to_string));
     Some(RosterItem {
         id,
         model,
         provider,
         runner,
+        provider_inferred,
+        runner_inferred,
     })
 }
 
@@ -96,6 +108,8 @@ pub fn read_run_log(content: &str, now: i64) -> RunLogSnapshot {
     let mut turns: HashMap<String, u64> = HashMap::new();
     let mut durations: HashMap<String, i64> = HashMap::new();
     let mut running_since: HashMap<String, i64> = HashMap::new();
+    let mut activity: HashMap<String, Value> = HashMap::new();
+    let mut coverage: HashMap<String, Value> = HashMap::new();
     let mut last_event: HashMap<String, i64> = HashMap::new();
 
     for entry in parse_json_lines(content) {
@@ -113,6 +127,8 @@ pub fn read_run_log(content: &str, now: i64) -> RunLogSnapshot {
             turns.clear();
             durations.clear();
             running_since.clear();
+            activity.clear();
+            coverage.clear();
             last_event.clear();
             continue;
         }
@@ -140,6 +156,8 @@ pub fn read_run_log(content: &str, now: i64) -> RunLogSnapshot {
                     model: model.clone(),
                     provider: provider.clone(),
                     runner: runner.clone(),
+                    provider_inferred: false,
+                    runner_inferred: false,
                 })
                 .collect();
             let pos = roster
@@ -178,6 +196,8 @@ pub fn read_run_log(content: &str, now: i64) -> RunLogSnapshot {
                                 model,
                                 provider,
                                 runner,
+                                provider_inferred: false,
+                                runner_inferred: false,
                             })
                         })
                         .collect()
@@ -241,6 +261,18 @@ pub fn read_run_log(content: &str, now: i64) -> RunLogSnapshot {
             if let Some(tok) = entry.get("tokens").and_then(Tokens::from_value) {
                 tokens.insert(id.to_string(), tok);
             }
+        } else if ev == Some("activity") {
+            if let Some(act) = entry.get("activity") {
+                activity.insert(id.to_string(), act.clone());
+            }
+        } else if ev == Some("coverage") {
+            let mut cov = serde_json::Map::new();
+            for k in ["status", "required", "read", "missed", "retried"] {
+                if let Some(v) = entry.get(k) {
+                    cov.insert(k.to_string(), v.clone());
+                }
+            }
+            coverage.insert(id.to_string(), Value::Object(cov));
         } else if let Some(st) = entry.get("state").and_then(Value::as_str) {
             state.insert(id.to_string(), st.to_string());
             if st == "running" {
@@ -276,11 +308,15 @@ pub fn read_run_log(content: &str, now: i64) -> RunLogSnapshot {
                 model: item.model,
                 provider: item.provider,
                 runner: item.runner,
+                provider_inferred: item.provider_inferred,
+                runner_inferred: item.runner_inferred,
                 state: st,
                 duration_ms: durations.get(&item.id).copied(),
                 started_ms: running_since.get(&item.id).copied(),
                 tokens: tokens.get(&item.id).copied(),
                 num_turns: turns.get(&item.id).copied(),
+                activity: activity.get(&item.id).cloned(),
+                coverage: coverage.get(&item.id).cloned(),
                 last_event_ms: last,
                 quiet_ms,
                 kind: "leaf".to_string(),

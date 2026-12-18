@@ -1590,7 +1590,7 @@ test("serve restart: a live daemon on the current version is killed and replaced
   writeFileSync(registry, JSON.stringify({
     plugins: { "swarm@andrewmaston1988-claude-plugins": [{ scope: "user", installPath: dir, version, lastUpdated: "2026-09-12T00:00:00Z" }] },
   }));
-  const { writePid, readPid, isAlive, waitForExit } = await import("../src/serve/daemon.mjs");
+  const { writePid, readPid, isAlive, waitForExit } = await import("./helpers/serve-rust-bridge.mjs");
 
   // A real, long-lived process standing in for the old daemon — isAlive/kill must
   // observe a real pid, not a fake one that was never running.

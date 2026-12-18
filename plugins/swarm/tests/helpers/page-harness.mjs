@@ -7,8 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
-import { logosScript } from "../../src/serve/logos.mjs";
-import { PAGE, pageHtml } from "../../src/serve/page-assets.mjs";
+import { PAGE, logosScript, pageHtml } from "./serve-rust-bridge.mjs";
 
 // page.html is one IIFE inside a <script> tag with no exports: route(), the
 // renderers, the paint primitives and `api` are all closed over. So this

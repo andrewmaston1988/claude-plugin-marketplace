@@ -106,7 +106,6 @@ let inProcessQueue = Promise.resolve();
 export const RESET_MODULES = [
   "../../src/rate-card.mjs",
   "../../src/taken.mjs",
-  "../../src/serve/logos.mjs",
   "../../src/scheduler/loop-stall.mjs",
 ];
 

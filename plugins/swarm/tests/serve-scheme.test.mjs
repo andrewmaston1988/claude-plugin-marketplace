@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { runCli } from "./helpers/cli.mjs";
-import { hostTrustHint, pidPath } from "../src/serve/daemon.mjs";
+import { hostTrustHint, pidPath } from "./helpers/serve-rust-bridge.mjs";
 
 function tmp() {
   return mkdtempSync(join(tmpdir(), "swarm-scheme-"));

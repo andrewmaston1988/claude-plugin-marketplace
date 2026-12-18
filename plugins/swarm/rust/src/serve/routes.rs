@@ -1,17 +1,23 @@
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use regex::Regex;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::http::{Request, Response, percent_decode};
-use crate::run_cost::{RunCost, format_cost};
+use crate::run_cost::{RunCost, format_cost, run_cost};
+use crate::runlog;
 use crate::serve::assets;
-use crate::serve::estate::filter_runs;
+use crate::serve::estate::{self, EstateCache, filter_runs};
+use crate::serve::grouping::project_grouping;
 use crate::serve::model::ModelHost;
+use crate::serve::routes_perf::{handle_api_cost, handle_api_perf};
+use crate::serve::serve_now_ms;
 
 #[derive(Debug, Clone)]
 pub struct RouteConfig {
+    pub state_dir: PathBuf,
     pub token: Option<String>,
     pub ca_cert_pem: Option<String>,
     pub finished_per_project: usize,
@@ -19,6 +25,9 @@ pub struct RouteConfig {
     pub ui_poll_ms: u64,
     pub usage_poll_ms: u64,
     pub stats_poll_ms: u64,
+    pub quiet_warn_ms: i64,
+    pub heartbeat_ms: i64,
+    pub cloud_suffix: String,
     pub grading: bool,
     pub money: bool,
 }
@@ -69,7 +78,7 @@ pub fn handle_request(
     req: &Request,
     cfg: &RouteConfig,
     model: &ModelHost,
-    latest_rows: &[Value],
+    latest_rows: Option<&[Value]>,
 ) -> Response {
     let p = req.pathname.as_str();
     if let Some(ca) = &cfg.ca_cert_pem {
@@ -127,11 +136,8 @@ pub fn handle_request(
             assets::logos_script().as_bytes().to_vec(),
         ),
         "/api/runs" => handle_api_runs(req, cfg, model, latest_rows),
-        "/api/perf" => handle_api_perf(req, model),
-        "/api/cost" => match model.call("cost_payload", json!({})) {
-            Ok(v) => Response::json(200, &v),
-            Err(_) => Response::json(500, &json!({ "error": "internal" })),
-        },
+        "/api/perf" => handle_api_perf(req, cfg, model),
+        "/api/cost" => handle_api_cost(cfg, model),
         "/api/usage" => match model.call("usage_payload", json!({})) {
             Ok(v) => Response::json(200, &v),
             Err(_) => Response::json(500, &json!({ "error": "internal" })),
@@ -143,7 +149,7 @@ pub fn handle_request(
             if let Some(resp) = try_icon_route(req, cfg, p) {
                 return resp;
             }
-            handle_run_route(p, model)
+            handle_run_route(p, cfg, model)
         }
     }
 }
@@ -170,23 +176,25 @@ fn handle_api_runs(
     req: &Request,
     cfg: &RouteConfig,
     model: &ModelHost,
-    latest_rows: &[Value],
+    latest_rows: Option<&[Value]>,
 ) -> Response {
     let rows_owned: Vec<Value>;
-    let rows: &[Value] = if latest_rows.is_empty() {
-        match model.call("snapshot", json!({})) {
-            Ok(v) => {
-                rows_owned = v
-                    .get("rows")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
-                &rows_owned
-            }
-            Err(_) => return Response::json(500, &json!({ "error": "internal" })),
+    let rows: &[Value] = match latest_rows {
+        Some(r) => r,
+        None => {
+            let deps = model.cost_deps(&cfg.cloud_suffix);
+            let mut cache = EstateCache::new();
+            rows_owned = estate::build_snapshot(
+                &cfg.state_dir,
+                &mut cache,
+                serve_now_ms(),
+                cfg.heartbeat_ms,
+                cfg.quiet_warn_ms,
+                &deps,
+            )
+            .0;
+            &rows_owned
         }
-    } else {
-        latest_rows
     };
     let expanded: HashSet<String> = req.query_all("expand").into_iter().collect();
     let (picked, finished_totals) = filter_runs(rows, cfg.finished_per_project, &expanded);
@@ -220,24 +228,7 @@ fn handle_api_runs(
     )
 }
 
-fn handle_api_perf(req: &Request, model: &ModelHost) -> Response {
-    let mut params = Map::new();
-    for key in ["aspect", "model", "domain"] {
-        if let Some(v) = req.query_get(key).filter(|s| !s.is_empty()) {
-            params.insert(key.to_string(), Value::String(v.to_string()));
-        }
-    }
-    match model.call("perf_payload", Value::Object(params)) {
-        Ok(v) => {
-            let status = v.get("status").and_then(Value::as_u64).unwrap_or(200) as u16;
-            let body = v.get("body").cloned().unwrap_or(Value::Null);
-            Response::json(status, &body)
-        }
-        Err(_) => Response::json(500, &json!({ "error": "internal" })),
-    }
-}
-
-fn handle_run_route(p: &str, model: &ModelHost) -> Response {
+fn handle_run_route(p: &str, cfg: &RouteConfig, model: &ModelHost) -> Response {
     if !p.starts_with("/api/runs/") || p.ends_with('/') {
         return not_found();
     }
@@ -267,13 +258,26 @@ fn handle_run_route(p: &str, model: &ModelHost) -> Response {
     };
 
     if seg.len() == 2 {
-        return match model.call("run_payload", json!({ "dir": dir })) {
-            Ok(v) if v.get("found").and_then(Value::as_bool) == Some(true) => {
-                Response::json(200, &v["body"])
-            }
-            Ok(_) => not_found(),
-            Err(_) => Response::json(500, &json!({ "error": "internal" })),
+        let Some(run) = runlog::read_run_with_quiet(
+            Path::new(&dir),
+            serve_now_ms(),
+            cfg.quiet_warn_ms,
+            cfg.heartbeat_ms,
+        ) else {
+            return not_found();
         };
+        let keys = runlog::project_keys(&cfg.state_dir);
+        let grouping = project_grouping(&keys);
+        let group_label = grouping.label_of(&grouping.group_of(&run.project));
+        let deps = model.cost_deps(&cfg.cloud_suffix);
+        let tasks_json = run.tasks_json();
+        let cost_text = format_cost(&run_cost(&tasks_json, &deps), cfg.money);
+        let mut obj = run.to_json();
+        if let Some(map) = obj.as_object_mut() {
+            map.insert("groupLabel".into(), json!(group_label));
+            map.insert("costText".into(), json!(cost_text));
+        }
+        return Response::json(200, &obj);
     }
     if seg.len() == 3 && (seg[2] == "report" || seg[2] == "digest") {
         let method = if seg[2] == "report" {
@@ -291,9 +295,42 @@ fn handle_run_route(p: &str, model: &ModelHost) -> Response {
         };
     }
     if seg.len() == 4 && seg[2] == "leaves" {
-        return match model.call("leaf_payload", json!({ "dir": dir, "leafId": seg[3] })) {
+        let leaf_id = &seg[3];
+        let run = runlog::read_run_with_quiet(
+            Path::new(&dir),
+            serve_now_ms(),
+            cfg.quiet_warn_ms,
+            cfg.heartbeat_ms,
+        );
+        let leaf_row = run
+            .as_ref()
+            .and_then(|r| r.tasks.iter().find(|t| t.id == *leaf_id));
+        let superseded = runlog::result_superseded(leaf_row.map(|t| t.state.as_str()));
+        return match model.call(
+            "leaf",
+            json!({ "dir": dir, "leafId": leaf_id, "superseded": superseded }),
+        ) {
             Ok(v) if v.get("found").and_then(Value::as_bool) == Some(true) => {
-                Response::json(200, &v["body"])
+                if v.get("authored").and_then(Value::as_bool) == Some(true) {
+                    return Response::json(
+                        200,
+                        &json!({ "id": leaf_id, "prompt": v["prompt"], "authored": true }),
+                    );
+                }
+                let mut body = v.get("result").cloned().unwrap_or_else(|| json!({}));
+                let cost_text = if let Some(row) = leaf_row {
+                    let deps = model.cost_deps(&cfg.cloud_suffix);
+                    format_cost(
+                        &run_cost(&[runlog::task_row_to_json(row)], &deps),
+                        cfg.money,
+                    )
+                } else {
+                    String::new()
+                };
+                if let Some(map) = body.as_object_mut() {
+                    map.insert("costText".into(), json!(cost_text));
+                }
+                Response::json(200, &body)
             }
             Ok(_) => not_found(),
             Err(_) => Response::json(500, &json!({ "error": "internal" })),

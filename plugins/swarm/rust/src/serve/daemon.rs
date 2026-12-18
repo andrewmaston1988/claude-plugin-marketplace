@@ -321,6 +321,60 @@ pub fn uninstall_autostart(startup_dir: &Path) -> std::io::Result<(PathBuf, bool
     Ok((lp, true))
 }
 
+pub fn config_file_path(state_dir: &Path) -> PathBuf {
+    env::var_os("SWARM_CONFIG")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| state_dir.join("config.json"))
+}
+
+pub fn set_dashboard_enabled(state_dir: &Path, want: bool) -> Result<PathBuf, crate::error::Error> {
+    let path = config_file_path(state_dir);
+    let mut doc = fsx::read_json(&path)
+        .filter(serde_json::Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({}));
+    if !doc.get("dashboard").is_some_and(serde_json::Value::is_object) {
+        doc["dashboard"] = serde_json::json!({});
+    }
+    doc["dashboard"]["enabled"] = serde_json::Value::Bool(want);
+    let text = serde_json::to_string_pretty(&doc)
+        .map_err(|e| crate::error::Error::new(e.to_string()))?;
+    fsx::write_text_atomic(&path, &(text + "\n"))?;
+    Ok(path)
+}
+
+pub fn installed_version(home: &Path) -> Option<(PathBuf, String)> {
+    let reg_override = env::var("SWARM_PLUGIN_REGISTRY").ok();
+    let install_path = crate::host::resolve_installed(home, reg_override.as_deref()).ok()?;
+    let ver = install_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(str::to_string)
+        .unwrap_or_default();
+    Some((install_path, ver))
+}
+
+pub fn print_urls(port: u16, scheme: &str) {
+    for u in net::url_lines(port, scheme, None, None) {
+        crate::ui::out(&format!("  {u}"));
+    }
+}
+
+pub fn print_tls_hints(scheme: &str, port: u16, state_dir: &Path) {
+    if scheme != "https" {
+        return;
+    }
+    let ca_path = state_dir.join("tls").join("ca.crt");
+    let first_url = net::url_lines(port, scheme, None, None)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| format!("https://localhost:{port}/"));
+    crate::ui::out(&format!(
+        "dashboard: install the CA on this PC and each phone from {first_url}swarm-ca.crt"
+    ));
+    crate::ui::out(&format!("  trust it once: {}", host_trust_hint(&ca_path)));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

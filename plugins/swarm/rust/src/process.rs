@@ -243,7 +243,7 @@ pub fn spawn_detached(
     log_path: Option<&Path>,
 ) -> io::Result<u32> {
     let mut cmd = Command::new(program);
-    cmd.args(args);
+    cmd.args(args).current_dir(std::env::temp_dir());
     for (k, v) in env {
         cmd.env(k, v);
     }
@@ -264,6 +264,18 @@ pub fn spawn_detached(
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+        use windows_sys::Win32::System::Console::{
+            GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+        };
+        unsafe {
+            for std_id in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+                let h = GetStdHandle(std_id);
+                if !h.is_null() {
+                    SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0);
+                }
+            }
+        }
         cmd.creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW);
     }
     #[cfg(unix)]

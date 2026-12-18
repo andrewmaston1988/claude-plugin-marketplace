@@ -5,7 +5,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
-import { logosScript } from "../src/serve/logos.mjs";
+import { logosScript } from "../tests/helpers/serve-rust-bridge.mjs";
 
 export const PROVIDERS = { claude: "Claude", ollama: "Ollama", codex: "Codex", cursor: "Cursor", antigravity: "Antigravity" };
 export const ASSET_DIR = fileURLToPath(new URL("../docs/assets/", import.meta.url));

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import vm from "node:vm";
-import { logosScript } from "../src/serve/logos.mjs";
+import { logosScript } from "./helpers/serve-rust-bridge.mjs";
 
 const dir = new URL("../src/serve/logos/", import.meta.url);
 const hashes = { ollama: "4305f4ae1db553f1cc7d5bf19ab4e2cb1a074b65082ba9749275e2b884f5fb3b", claude: "1845ffc14c53430ac091f29d96be240b0b92e7510db5174cd713e6b2c1ac05e1", codex: "f7fa9205c0b3d0e5dfb9d09496a917d0b3ea543acd3fb3b5499ef48cfe6775ce" };

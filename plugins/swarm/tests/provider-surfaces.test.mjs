@@ -20,8 +20,7 @@ import { cmdModels, cmdUsage, readProviderUsage } from "../scripts/swarm.mjs";
 import { runCliInProcess } from "./helpers/cli.mjs";
 import { readRunLog } from "../src/runlog.mjs";
 import { readResult, readSummary } from "../src/results.mjs";
-import { buildSnapshot } from "../src/serve/estate.mjs";
-import { createServer } from "../src/serve/server.mjs";
+import { buildSnapshot, createServer } from "./helpers/serve-rust-bridge.mjs";
 import { refreshStubs } from "./helpers/serve-fixture.mjs";
 import { costView } from "../src/cost-view.mjs";
 import { identityLabel } from "../statusline/swarm-statusline.mjs";
@@ -164,11 +163,15 @@ test("a fourth provider crosses discovery, usage, manifest, scheduler, persisten
     const page = readFileSync(new URL("../src/serve/page.html", import.meta.url), "utf8");
     ok(page.includes("providerTokens") && page.includes("identityName"), "page consumes provider identity and token projections");
 
-    const estate = { current: () => Promise.resolve(snapshot), refresh() {}, onSnapshot() {}, close() {} };
+    const runDir = join(home, "output", "repo", "run");
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(join(runDir, "run.log"), [
+      JSON.stringify({ ts: new Date().toISOString(), event: "run-start", pid: process.pid, tasks: [{ id: "a", provider: "fixture", model: FIXTURE_MODEL }] }),
+      JSON.stringify({ ts: new Date().toISOString(), id: "a", state: "running", tokens: { input: 3, output: 2 } }),
+    ].join("\n") + "\n");
     const server = createServer({ tls: null,
       home,
       cfg: { ...cfg, grading: { enabled: true }, dashboard: { port: 0, bind: "127.0.0.1", token: null } },
-      _estate: estate,
       ...refreshStubs,
     });
     try {

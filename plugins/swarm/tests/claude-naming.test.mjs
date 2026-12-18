@@ -124,7 +124,7 @@ test("N5 a held usage reading paints the Claude provider by its product name", a
 });
 
 test("N6 the logo script reuses the provider-names mapping instead of a second regex", async () => {
-  const { logosScript } = await import("../src/serve/logos.mjs");
+  const { logosScript } = await import("./helpers/serve-rust-bridge.mjs");
   const logos = readFileSync(new URL("../src/serve/logos.js", import.meta.url), "utf8");
   const providerNames = readFileSync(new URL("../src/serve/provider-names.js", import.meta.url), "utf8");
   const script = logosScript();

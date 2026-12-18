@@ -18,7 +18,8 @@ import { runTask } from "../src/scheduler/run-task.mjs";
 import { refreshRateCards, CODEX_RATE_CARD_SEED, CLAUDE_RATE_CARD_SEED, RATE_CARD_REFRESH_HOURS } from "../src/rate-card.mjs";
 import { refreshPrices, refreshStaleRateCards } from "../src/rate-card-cli.mjs";
 import { costSections } from "../src/cost.mjs";
-import { createServer } from "../src/serve/server.mjs";
+import { createServer } from "./helpers/serve-rust-bridge.mjs";
+import { createModelDispatcher } from "../scripts/serve-model.mjs";
 import { refreshRoster } from "../src/roster.mjs";
 import { refreshStubs } from "./helpers/serve-fixture.mjs";
 import { runCli } from "./helpers/cli.mjs";
@@ -165,14 +166,12 @@ const estate = { current: () => Promise.resolve({ version: 0, runs: [] }), refre
 
 async function getCost(cfg, refreshLog) {
   const home = mkdtempSync(join(tmpdir(), "swarm-silent-srv-"));
-  const server = createServer({ tls: null,
-    home, cfg: { dashboard: { port: 0, bind: "127.0.0.1", token: null }, ...cfg }, _estate: estate,
-    _watch: () => ({ close() {} }), _heartbeatMs: 60_000, _pollMs: 60_000,
-    ...refreshStubs,
-    // Both of the dashboard's own refreshes, their networks swapped for the recorder.
+  const fullCfg = { dashboard: { port: 0, bind: "127.0.0.1", token: null }, ...cfg };
+  const dispatch = createModelDispatcher({
+    home,
+    cfg: fullCfg,
+    log: () => {},
     _refreshPrices: (opts) => refreshStaleRateCards({ ...opts, _fetch: refreshLog._fetch }),
-    // One catalogue row, so discovery banks a roster rather than falling through to
-    // spawning the picker command.
     _refreshRoster: (opts) => refreshRoster({
       ...opts,
       fetchImpl: async (url) => {
@@ -181,19 +180,11 @@ async function getCost(cfg, refreshLog) {
       },
     }),
   });
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
   try {
-    const body = await new Promise((resolve, reject) => http.get({ host: "127.0.0.1", port: server.address().port, path: "/api/cost" }, (res) => {
-      let text = "";
-      res.setEncoding("utf8");
-      res.on("data", (c) => { text += c; });
-      res.on("end", () => resolve(JSON.parse(text)));
-    }).on("error", reject));
-    await new Promise((r) => setTimeout(r, 50)); // the refresh is fire-and-forget off the request path
-    return body;
+    const view = await dispatch("cost_view", { grading: fullCfg.grading?.enabled === true });
+    await new Promise((r) => setTimeout(r, 50));
+    return { ...view, grading: fullCfg.grading?.enabled === true };
   } finally {
-    server.closeAllConnections();
-    await new Promise((r) => server.close(r));
     rmSync(home, { recursive: true, force: true });
   }
 }

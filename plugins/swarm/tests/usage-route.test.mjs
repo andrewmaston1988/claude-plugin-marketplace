@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import http from "node:http";
-import { createServer } from "../src/serve/server.mjs";
+import { createServer } from "./helpers/serve-rust-bridge.mjs";
 import { PAGE, loadPage, listData, listRow } from "./helpers/page-harness.mjs";
 
 const estate = { current: () => Promise.resolve({ version: 0, runs: [] }), refresh() {}, onSnapshot() {}, close() {} };
@@ -35,11 +35,11 @@ test("/api/usage answers from the injected live reader", async () => {
   }
 });
 
-test("the dashboard command wires the real reader into the server", () => {
-  const cli = readFileSync(new URL("../scripts/swarm.mjs", import.meta.url), "utf8");
-  const serve = readFileSync(new URL("../scripts/cmd-serve.mjs", import.meta.url), "utf8");
-  assert.match(cli, /cmdServe\(rest, \{ readProviderUsage \}\)/, "the dispatcher hands serve the real reader");
-  assert.match(serve, /createServer\(\{.*_readProviderUsage: readProviderUsage/, "and serve hands it to the server");
+test("the dashboard model host wires the real reader into /api/usage", () => {
+  const model = readFileSync(new URL("../scripts/serve-model.mjs", import.meta.url), "utf8");
+  const routes = readFileSync(new URL("../rust/src/serve/routes.rs", import.meta.url), "utf8");
+  assert.match(routes, /"\/api\/usage"[\s\S]*?"usage_payload"/, "Rust routes /api/usage to the model host");
+  assert.match(model, /readProviderUsage\(cfg,\s*\{\s*live:\s*true\s*\}\)/, "and the model host invokes the live reader");
 });
 
 // ── the page ─────────────────────────────────────────────────────────────

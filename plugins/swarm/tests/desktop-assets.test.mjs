@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { cfg, withServer } from "./helpers/serve-fixture.mjs";
-import { pageHtml } from "../src/serve/page-assets.mjs";
+import { pageHtml } from "./helpers/serve-rust-bridge.mjs";
 
 // The asset routes never read `home`, but the shared fixture builds an estate snapshot on
 // start, so an empty runs/ has to exist.

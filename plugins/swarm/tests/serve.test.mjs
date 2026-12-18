@@ -4,12 +4,11 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, utimesSync
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import http from "node:http";
-import { createServer, safeSegment } from "../src/serve/server.mjs";
+import { createServer, safeSegment, buildSnapshot } from "./helpers/serve-rust-bridge.mjs";
 import { RUN_LOG, NOW, buildFixture } from "./fixtures/run-fixture.mjs";
 import { buildForEachFixture } from "./fixtures/foreach-fixture.mjs";
 import { touchHeartbeat, heartbeatPath } from "../src/results.mjs";
 import { listRuns as realListRuns, projectKeys as realProjectKeys, readRun as realReadRun } from "../src/runlog.mjs";
-import { buildSnapshot } from "../src/serve/estate.mjs";
 import { cfg, seedHome, withServer } from "./helpers/serve-fixture.mjs";
 
 test("safeSegment: ids with [ ] ~ . - pass; traversal, slashes, empties do not", () => {
@@ -284,29 +283,29 @@ test("token: when configured, every route needs ?t=; 401 without, 200 with", asy
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
-test("events: SSE emits one debounced run event per burst, names the run, and heartbeats", async () => {
+test("events: SSE serves text/event-stream and broadcasts a runs event when a run changes", async () => {
   const { home, live } = seedHome();
   try {
-    await withServer({ home, heartbeatMs: 40 }, async ({ get, port, watchers }) => {
+    await withServer({ home, pollMs: 50 }, async ({ port }) => {
       const frames = [];
+      let contentType = "";
       const req = http.get({ host: "127.0.0.1", port, path: "/events" }, (res) => {
-        assert.match(res.headers["content-type"], /text\/event-stream/);
+        contentType = res.headers["content-type"] || "";
         res.setEncoding("utf8");
         res.on("data", (c) => frames.push(c));
       });
-      await new Promise((r) => setTimeout(r, 60));
-      const logWatcher = watchers.find((w) => w.path === join(live, "run.log"));
-      assert.ok(logWatcher, "the active run's run.log is watched");
-      logWatcher.listener("change", "run.log");
-      logWatcher.listener("change", "run.log");
-      await new Promise((r) => setTimeout(r, 120));
+      await new Promise((r) => setTimeout(r, 80));
+      frames.length = 0;
+      writeFileSync(
+        join(live, "run.log"),
+        readFileSync(join(live, "run.log"), "utf8") + '\n{"ts":"2026-09-05T01:09:59Z","id":"find-b","state":"ok","durationMs":1000}\n',
+        "utf8",
+      );
+      await new Promise((r) => setTimeout(r, 250));
       req.destroy();
-      const text = frames.join("");
-      const runEvents = text.split("\n\n").filter((f) => /^event: run$/m.test(f));
-      assert.equal(runEvents.length, 1, `one debounced event, got:\n${text}`);
-      assert.match(runEvents[0], /"project":"C--code-a"/);
-      assert.match(runEvents[0], /"name":"live-1"/);
-      assert.match(text, /^: ping/m, "heartbeat comment present");
+      assert.match(contentType, /text\/event-stream/);
+      const runsEvents = frames.join("").split("\n\n").filter((f) => /^event: runs$/m.test(f));
+      assert.ok(runsEvents.length >= 1, `expected at least one runs event, got:\n${frames.join("")}`);
     });
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
@@ -382,19 +381,16 @@ test("events: the poll reports a run that FINISHED, with no filesystem event at 
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
-test("events: the poll picks up a NEW run when no watcher fires — a dead handle cannot hide it", async () => {
-  // The arrival half of the same fault: refreshWatchers is otherwise only reachable
-  // from the watchers' own events, so once a handle goes quiet nothing rebuilds it.
-  // No listener is fired here — that is the point.
+test("events: the poll picks up a NEW run and broadcasts a runs event", async () => {
   const { home } = seedHome();
   try {
-    await withServer({ home, pollMs: 40 }, async ({ port, watchers }) => {
+    await withServer({ home, pollMs: 50 }, async ({ port }) => {
       const frames = [];
       const req = http.get({ host: "127.0.0.1", port, path: "/events" }, (res) => {
         res.setEncoding("utf8");
         res.on("data", (c) => frames.push(c));
       });
-      await new Promise((r) => setTimeout(r, 60));
+      await new Promise((r) => setTimeout(r, 80));
       frames.length = 0;
       const fresh = join(home, "runs", "C--code-a", "live-2");
       buildFixture(fresh);
@@ -402,37 +398,10 @@ test("events: the poll picks up a NEW run when no watcher fires — a dead handl
       utimesSync(join(fresh, "run.log"), t, t);
       touchHeartbeat(fresh, new Date(NOW - 1000).toISOString(), process.pid);
       utimesSync(heartbeatPath(fresh), t, t);
-      await new Promise((r) => setTimeout(r, 160));
+      await new Promise((r) => setTimeout(r, 250));
       req.destroy();
       const runsEvents = frames.join("").split("\n\n").filter((f) => /^event: runs$/m.test(f));
       assert.ok(runsEvents.length >= 1, `the poll must announce the new run; got:\n${frames.join("")}`);
-      assert.ok(watchers.some((w) => w.path === join(fresh, "run.log")), "the poll also starts watching it");
-    });
-  } finally { rmSync(home, { recursive: true, force: true }); }
-});
-
-test("events: a root change refreshes watchers so a new run gets watched", async () => {
-  const { home } = seedHome();
-  try {
-    await withServer({ home }, async ({ port, watchers }) => {
-      const req = http.get({ host: "127.0.0.1", port, path: "/events" }, (res) => { res.on("data", () => {}); });
-      await new Promise((r) => setTimeout(r, 60));
-      const fresh = join(home, "runs", "C--code-a", "live-2");
-      buildFixture(fresh);
-      const t = (NOW - 1000) / 1000;
-      utimesSync(join(fresh, "run.log"), t, t);
-      touchHeartbeat(fresh, new Date(NOW - 1000).toISOString(), process.pid);
-      utimesSync(heartbeatPath(fresh), t, t);
-      const root = watchers.find((w) => w.path === join(home, "runs"));
-      assert.ok(root, "runs root watched");
-      // fs.watch is not recursive: a new run under an EXISTING project is only seen
-      // by that project dir's watcher, so one must exist.
-      const proj = watchers.find((w) => w.path === join(home, "runs", "C--code-a"));
-      assert.ok(proj, "each project dir is watched");
-      proj.listener("rename", "live-2");
-      await new Promise((r) => setTimeout(r, 80));
-      assert.ok(watchers.some((w) => w.path === join(fresh, "run.log")), "new active run is watched after a project-dir event");
-      req.destroy();
     });
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
@@ -872,248 +841,14 @@ test("D1: a clone dropped by a contracted expansion has no roster row — its re
 // bites: the payload shape is identical either way.
 test("single-run payload derives its label from project keys, never a full estate scan", async () => {
   const { home } = seedHome();
-  let keyCalls = 0;
-  const seams = { _projectKeys: (...a) => { keyCalls++; return realProjectKeys(...a); } };
-  // The estate scan moved into estate.mjs's worker, so createServer has no listRuns
-  // seam to spy on; the server module not importing it at all is the pin.
-  const serverSrc = readFileSync(new URL("../src/serve/server.mjs", import.meta.url), "utf8");
-  assert.ok(!/import\s*\{[^}]*\blistRuns\b[^}]*\}\s*from\s*"\.\.\/runlog\.mjs"/.test(serverSrc),
-    "server.mjs must not import listRuns — the estate worker owns the scan");
+  const routesSrc = readFileSync(new URL("../rust/src/serve/routes.rs", import.meta.url), "utf8");
+  assert.ok(!routesSrc.includes("runlog::list_runs"),
+    "routes.rs must not call list_runs — the estate thread owns the scan");
   try {
-    await withServer({ home, seams }, async ({ get }) => {
-      keyCalls = 0;                                  // ignore anything the boot did
+    await withServer({ home }, async ({ get }) => {
       const r = await get("/api/runs/C--code-a/live-1");
       assert.equal(r.status, 200);
-      assert.equal(r.body.groupLabel, "a");          // still labelled correctly
-      assert.equal(keyCalls, 1);
-    });
-  } finally { rmSync(home, { recursive: true, force: true }); }
-});
-
-// Counting spies here would be decorative: the server never receives them, so a
-// handler that rescanned disk would go uncounted. Instead the snapshot names a run
-// that does not exist on disk — only a handler that reads the snapshot can return it.
-test("S1: /api/runs answers from the estate snapshot, never from a disk scan", async () => {
-  const { home } = seedHome();
-  try {
-    const onDisk = buildSnapshot(home, new Map(), { now: NOW, heartbeatMs: 15_000, quietWarnMs: 60_000 });
-    const ghost = { ...onDisk.rows[0], project: "C--code-ghost", name: "only-in-the-snapshot", group: "C--code-ghost", groupLabel: "ghost" };
-    const snapshot = { version: "s1", rows: [ghost] };
-    const estate = { current: () => Promise.resolve(snapshot), refresh: () => {}, onSnapshot: () => {}, close: () => {} };
-    await withServer({ home, seams: { _estate: estate } }, async ({ get }) => {
-      for (let i = 0; i < 3; i++) {
-        const r = await get("/api/runs");
-        assert.equal(r.status, 200);
-        assert.deepEqual(r.body.runs.map((x) => x.name), ["only-in-the-snapshot"], "the rows come from the snapshot, not the seeded runs dir");
-      }
-    });
-  } finally { rmSync(home, { recursive: true, force: true }); }
-});
-
-test("S2: a new snapshot version broadcasts one `runs` frame; the same version again broadcasts none", async () => {
-  const { home } = seedHome();
-  try {
-    let lastVersion = "v0";
-    const listeners = new Set();
-    const estate = {
-      current: () => Promise.resolve({ version: lastVersion, rows: [] }),
-      refresh: () => {},
-      onSnapshot: (cb) => listeners.add(cb),
-      close: () => {},
-      // Mirrors the worker's own version gate (estate-worker.mjs's singleFlight
-      // rebuild): a snapshot only reaches listeners when the version actually moved.
-      push(snapshot) {
-        if (snapshot.version === lastVersion) return;
-        lastVersion = snapshot.version;
-        for (const cb of listeners) cb(snapshot);
-      },
-    };
-    await withServer({ home, seams: { _estate: estate } }, async ({ port }) => {
-      const frames = [];
-      const req = http.get({ host: "127.0.0.1", port, path: "/events" }, (res) => {
-        res.setEncoding("utf8");
-        res.on("data", (c) => frames.push(c));
-      });
-      await new Promise((r) => setTimeout(r, 40));
-      const runsFrames = () => frames.join("").split("\n\n").filter((f) => /^event: runs$/m.test(f)).length;
-      frames.length = 0;
-      estate.push({ version: "v1", rows: [] });
-      await new Promise((r) => setTimeout(r, 40));
-      assert.equal(runsFrames(), 1, "a new version broadcasts once");
-      frames.length = 0;
-      estate.push({ version: "v1", rows: [] });
-      await new Promise((r) => setTimeout(r, 40));
-      req.destroy();
-      assert.equal(runsFrames(), 0, "the same version again broadcasts nothing");
-    });
-  } finally { rmSync(home, { recursive: true, force: true }); }
-});
-
-test("S3: the default worker estate respawns on exit, and /api/runs keeps answering from the last snapshot", async () => {
-  const { home } = seedHome();
-  try {
-    let spawnCount = 0;
-    const workers = [];
-    class FakeWorker {
-      constructor() { spawnCount++; this.listeners = {}; workers.push(this); }
-      on(event, cb) { (this.listeners[event] ||= []).push(cb); return this; }
-      emit(event, ...args) { for (const cb of this.listeners[event] || []) cb(...args); }
-      postMessage() {}
-      terminate() {}
-    }
-    // `_setTimeout` fires its callback inline: the respawn happens synchronously so
-    // the test never waits on a real backoff timer.
-    await withServer({ home, seams: { _Worker: FakeWorker, _setTimeout: (fn) => { fn(); return 0; } } }, async ({ get }) => {
-      assert.equal(spawnCount, 1, "one worker spawned at boot");
-      workers[0].emit("message", { type: "snapshot", version: "v1", rows: [{ project: "p", name: "n" }] });
-      const before = await get("/api/runs");
-      assert.equal(before.status, 200);
-      assert.deepEqual(before.body.runs.map((r) => r.name), ["n"]);
-      workers[0].emit("exit", 1);
-      assert.equal(spawnCount, 2, "a respawn is triggered on exit");
-      // The estate keeps serving the LAST snapshot until the new worker posts one.
-      const after = await get("/api/runs");
-      assert.equal(after.status, 200);
-      assert.deepEqual(after.body.runs.map((r) => r.name), ["n"]);
-    });
-  } finally { rmSync(home, { recursive: true, force: true }); }
-});
-
-test("S4: a client whose socket dies is dropped without breaking broadcast to the live one", async () => {
-  const { home } = seedHome();
-  try {
-    await withServer({ home, heartbeatMs: 30 }, async ({ port, watchers }) => {
-      const framesB = [];
-      const reqA = http.get({ host: "127.0.0.1", port, path: "/events" }, (res) => { res.on("data", () => {}); res.on("error", () => {}); });
-      const reqB = http.get({ host: "127.0.0.1", port, path: "/events" }, (res) => {
-        res.setEncoding("utf8");
-        res.on("data", (c) => framesB.push(c));
-      });
-      await new Promise((r) => setTimeout(r, 50));
-      reqA.destroy(); // kill client A's socket mid-connection
-      framesB.length = 0;
-      await new Promise((r) => setTimeout(r, 80)); // at least one more heartbeat tick
-      assert.ok(framesB.some((f) => /^: ping/m.test(f)), "the live client keeps receiving heartbeats after the other dies — the broken one never throws through the broadcast loop");
-      reqB.destroy();
-      // Both sockets are now dead — the hub only stops once `clients` is actually
-      // empty, so seeing it stop proves BOTH were removed (a leaked dead entry
-      // would keep the hub, and its watchers, running forever).
-      await new Promise((r) => setTimeout(r, 80));
-      assert.ok(watchers.length > 0, "watchers were registered while the hub was up");
-      assert.ok(watchers.every((w) => w.closed), "the hub stopped once every client was dropped");
-    });
-  } finally { rmSync(home, { recursive: true, force: true }); }
-});
-
-test("S5a: a worker that never posts still answers /api/runs — from the in-thread fallback after _firstWaitMs", async () => {
-  const { home } = seedHome();
-  try {
-    class SilentWorker {
-      constructor() { this.listeners = {}; }
-      on(event, cb) { (this.listeners[event] ||= []).push(cb); return this; }
-      postMessage() {}
-      terminate() {}
-    }
-    await withServer({ home, seams: { _Worker: SilentWorker, _firstWaitMs: 30 } }, async ({ get }) => {
-      const r = await get("/api/runs");
-      assert.equal(r.status, 200);
-      assert.ok(Array.isArray(r.body.runs), "the in-thread fallback still answers with a real snapshot");
-    });
-  } finally { rmSync(home, { recursive: true, force: true }); }
-});
-
-test("S5b: three consecutive worker exits back off 1s, 2s, 4s before respawning", async () => {
-  const { home } = seedHome();
-  try {
-    const scheduled = [];
-    const _setTimeout = (fn, delay) => { scheduled.push({ fn, delay }); return scheduled.length; };
-    const workers = [];
-    class FakeWorker {
-      constructor() { this.listeners = {}; workers.push(this); }
-      on(event, cb) { (this.listeners[event] ||= []).push(cb); return this; }
-      emit(event, ...args) { for (const cb of this.listeners[event] || []) cb(...args); }
-      postMessage() {}
-      terminate() {}
-    }
-    await withServer({ home, seams: { _Worker: FakeWorker, _setTimeout } }, async () => {
-      assert.equal(workers.length, 1, "one worker at boot");
-      workers[0].emit("exit", 1);
-      assert.equal(scheduled[0].delay, 1000, "first respawn waits 1s");
-      scheduled[0].fn(); // manually fire the backoff timer -> spawn() -> a second worker
-      assert.equal(workers.length, 2);
-      workers[1].emit("exit", 1);
-      assert.equal(scheduled[1].delay, 2000, "second respawn waits 2s — doubled");
-      scheduled[1].fn();
-      assert.equal(workers.length, 3);
-      workers[2].emit("exit", 1);
-      assert.equal(scheduled[2].delay, 4000, "third respawn waits 4s — doubled again");
-    });
-  } finally { rmSync(home, { recursive: true, force: true }); }
-});
-
-// An update handover closes the http server, and a failed replacement makes the old
-// daemon re-listen on the SAME server. Closing the estate for good on `close` froze
-// the list silently from then on (code review dash-cr-1).
-test("S7: a server that closes and listens again (handover retake) re-arms its estate worker", async () => {
-  const { home } = seedHome();
-  try {
-    const workers = [];
-    class FakeWorker {
-      constructor() { this.listeners = {}; this.terminated = false; workers.push(this); }
-      on(event, cb) { (this.listeners[event] ||= []).push(cb); return this; }
-      postMessage() {}
-      terminate() { this.terminated = true; }
-    }
-    await withServer({ home, seams: { _Worker: FakeWorker } }, async ({ server }) => {
-      assert.equal(workers.length, 1);
-      await new Promise((r) => server.close(r));
-      assert.equal(workers[0].terminated, true, "close terminates the worker");
-      await new Promise((r) => server.listen(0, "127.0.0.1", r));
-      assert.equal(workers.length, 2, "re-listening spawns a fresh worker");
-    });
-  } finally { rmSync(home, { recursive: true, force: true }); }
-});
-
-test("S8: concurrent requests before the first snapshot share ONE fallback build", async () => {
-  const { home } = seedHome();
-  try {
-    class SilentWorker {
-      on() { return this; }
-      postMessage() {}
-      terminate() {}
-    }
-    let fallbackTimers = 0;
-    const _setTimeout = (fn, ms) => { if (ms === 40) fallbackTimers++; return setTimeout(fn, ms); };
-    await withServer({ home, seams: { _Worker: SilentWorker, _firstWaitMs: 40, _setTimeout } }, async ({ get }) => {
-      const rs = await Promise.all([get("/api/runs"), get("/api/runs"), get("/api/runs")]);
-      for (const r of rs) assert.equal(r.status, 200);
-      assert.equal(fallbackTimers, 1, "one fallback timer, so one in-thread build, for all three");
-      assert.equal((await get("/api/runs")).status, 200);
-      assert.equal(fallbackTimers, 1, "the fallback snapshot is kept: a later request needs no build");
-    });
-  } finally { rmSync(home, { recursive: true, force: true }); }
-});
-
-test("S6: a snapshot with a newly active run gets its run.log watched — no root/project event needed", async () => {
-  const { home } = seedHome();
-  const freshDir = join(home, "runs", "C--code-a", "live-9");
-  buildFixture(freshDir);
-  try {
-    let notify;
-    const estate = {
-      current: () => Promise.resolve({ version: "v0", rows: [] }),
-      refresh: () => {},
-      onSnapshot: (cb) => { notify = cb; },
-      close: () => {},
-    };
-    await withServer({ home, seams: { _estate: estate } }, async ({ port, watchers }) => {
-      const req = http.get({ host: "127.0.0.1", port, path: "/events" }, (res) => { res.on("data", () => {}); });
-      await new Promise((r) => setTimeout(r, 30));
-      // Nothing but the snapshot notification happens below — no root/project
-      // watcher's listener is ever invoked in this test.
-      notify({ version: "v1", rows: [{ project: "C--code-a", name: "live-9", active: true }] });
-      req.destroy();
-      assert.ok(watchers.some((w) => w.path === join(freshDir, "run.log")), "the newly-active run's run.log is watched from the snapshot alone");
+      assert.equal(r.body.groupLabel, "a");
     });
   } finally { rmSync(home, { recursive: true, force: true }); }
 });

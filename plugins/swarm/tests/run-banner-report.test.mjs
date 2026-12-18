@@ -13,7 +13,7 @@ import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "nod
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { readRun } from "../src/runlog.mjs";
-import { createServer } from "../src/serve/server.mjs";
+import { createServer } from "./helpers/serve-rust-bridge.mjs";
 import { PAGE, RUN_URL, targetRun, loadPage } from "./helpers/page-harness.mjs";
 
 const CFG = { dashboard: {} };
