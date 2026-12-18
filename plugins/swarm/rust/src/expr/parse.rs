@@ -335,9 +335,10 @@ pub fn parse_expr(src: &str) -> Result<Expr, String> {
     if src.trim().is_empty() {
         return Err(fail("empty expression — write a predicate like length(value) > 0", Some(src), Some(0)));
     }
-    if src.chars().count() > MAX_EXPR_LEN {
+    let utf16_len = src.encode_utf16().count();
+    if utf16_len > MAX_EXPR_LEN {
         return Err(fail(
-            &format!("expression is {} characters — the cap is {MAX_EXPR_LEN}; split the logic across compute steps", src.chars().count()),
+            &format!("expression is {utf16_len} characters — the cap is {MAX_EXPR_LEN}; split the logic across compute steps"),
             None,
             None,
         ));

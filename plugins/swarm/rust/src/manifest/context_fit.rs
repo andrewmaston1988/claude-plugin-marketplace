@@ -32,14 +32,29 @@ fn window_of(
 }
 
 fn range_bytes(path: &Path, ranges: &[(usize, usize)]) -> std::io::Result<usize> {
-    let text = fs::read_to_string(path)?;
-    let rows: Vec<&str> = text.split_inclusive('\n').collect();
+    use std::io::{BufRead, BufReader};
+    let merged = merge_intervals(ranges);
+    let Some(max_end) = merged.last().map(|&(_, b)| b) else {
+        return Ok(0);
+    };
+    let file = fs::File::open(path)?;
+    let mut reader = BufReader::new(file);
+    let mut line = String::new();
+    let mut line_no = 0usize;
+    let mut idx = 0usize;
     let mut bytes = 0usize;
-    for (a, b) in merge_intervals(ranges) {
-        let start = a.max(1);
-        let end = b.min(rows.len());
-        for row in rows.iter().take(end).skip(start - 1) {
-            bytes += row.len();
+    while line_no < max_end {
+        line.clear();
+        let n = reader.read_line(&mut line)?;
+        if n == 0 {
+            break;
+        }
+        line_no += 1;
+        while idx < merged.len() && merged[idx].1 < line_no {
+            idx += 1;
+        }
+        if idx < merged.len() && line_no >= merged[idx].0 && line_no <= merged[idx].1 {
+            bytes += n;
         }
     }
     Ok(bytes)

@@ -50,8 +50,9 @@ impl Io {
         self.http.get_blocking(url, headers, timeout)
     }
 
-    /// Available OS memory in MiB (operator decision 2026-12-18: prefer available
-    /// memory over strictly-free pages so macOS/Linux don't false-park).
+    /// Available OS memory in MiB (prefers reclaimable available pages over
+    /// strictly-free pages; returns `u64::MAX` when the OS probe is unavailable
+    /// so the memory valve fails open rather than false-parking).
     pub fn available_mem_mb(&self) -> u64 {
         if let Some(v) = self.free_mem_mb_override {
             return v;
@@ -74,7 +75,6 @@ fn os_available_mem_mb() -> Option<u64> {
 
 #[cfg(target_os = "windows")]
 fn os_available_mem_mb() -> Option<u64> {
-    // Fallback until 4B adds GlobalMemoryStatusEx; returning None disables false parking.
     None
 }
 

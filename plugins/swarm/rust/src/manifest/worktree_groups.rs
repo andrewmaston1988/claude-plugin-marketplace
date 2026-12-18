@@ -100,17 +100,37 @@ pub fn validate_worktree_groups(
             continue;
         };
         let tid = t.get("id").and_then(Value::as_str).unwrap_or("");
-        for i in 0..max_items {
-            let clone_name = format!("{tid}-{i}");
-            if let Some((_, clash)) = raw_tasks.iter().enumerate().find(|(j, o)| {
-                *j != idx && resolve_worktree_name(o, runner_can_edit).as_deref() == Some(&clone_name)
-            }) {
-                let cid = clash.get("id").and_then(Value::as_str).unwrap_or("");
-                errors.push(format!(
-                    "{}: forEach clone worktree \"{clone_name}\" would collide with task '{cid}', which already resolves to that same worktree name — rename '{cid}''s worktree.",
-                    label(t)
-                ));
+        let prefix = format!("{tid}-");
+        let mut clashes: Vec<(i64, String, &str)> = Vec::new();
+        for (j, o) in raw_tasks.iter().enumerate() {
+            if j == idx {
+                continue;
             }
+            let Some(wt) = resolve_worktree_name(o, runner_can_edit) else {
+                continue;
+            };
+            let Some(suffix) = wt.strip_prefix(&prefix) else {
+                continue;
+            };
+            if suffix.is_empty()
+                || !suffix.bytes().all(|b| b.is_ascii_digit())
+                || (suffix.len() > 1 && suffix.starts_with('0'))
+            {
+                continue;
+            }
+            if let Ok(i) = suffix.parse::<i64>() {
+                if (0..max_items).contains(&i) {
+                    let cid = o.get("id").and_then(Value::as_str).unwrap_or("");
+                    clashes.push((i, wt, cid));
+                }
+            }
+        }
+        clashes.sort_by_key(|(i, _, _)| *i);
+        for (_, clone_name, cid) in clashes {
+            errors.push(format!(
+                "{}: forEach clone worktree \"{clone_name}\" would collide with task '{cid}', which already resolves to that same worktree name — rename '{cid}''s worktree.",
+                label(t)
+            ));
         }
     }
 }

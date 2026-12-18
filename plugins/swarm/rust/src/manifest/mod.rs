@@ -18,7 +18,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::config::runs_key_for;
-use crate::json::{canonicalize, to_string_js};
+use crate::json::to_string_js;
 use crate::paths::resolve_from;
 use crate::runlog::read_roots;
 use crate::sha1::hex as sha1_hex;
@@ -108,8 +108,7 @@ pub fn args_fingerprint(args: Option<&Map<String, Value>>) -> Option<String> {
     if map.is_empty() {
         return None;
     }
-    let canon = canonicalize(&Value::Object(map.clone()));
-    let json = to_string_js(&canon);
+    let json = crate::json::to_canonical_json_js(&Value::Object(map.clone()));
     Some(sha1_hex(json.as_bytes())[..8].to_string())
 }
 

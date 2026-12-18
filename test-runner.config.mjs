@@ -110,7 +110,6 @@ export default {
             "tests/serve-rust-golden.test.mjs",
             "tests/serve-no-js-modules.test.mjs",
             "tests/swarm-rust-preview.test.mjs",
-            "tests/swarm-rust-parity.test.mjs",
           ],
           timeoutMs: TEN_MIN,
         },

@@ -192,6 +192,10 @@ jobs:
         env:
           SWARM_CLI_BIN: auto
         run: node scripts/test.mjs --suite swarm-rust-parity ${{ github.event_name == 'pull_request' && format('--if-selected --against {0}', github.event.pull_request.base.sha) || '' }}
+      - name: Run parity suite (Node baseline)
+        env:
+          SWARM_CLI_BIN: node
+        run: node scripts/test.mjs --suite swarm-rust-parity ${{ github.event_name == 'pull_request' && format('--if-selected --against {0}', github.event.pull_request.base.sha) || '' }}
 
   ui-probe:
     name: ui-probe

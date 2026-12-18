@@ -30,11 +30,11 @@ pub fn validation_key(files: &[PathBuf], args: Option<&Value>) -> io::Result<Str
         buf.extend_from_slice(format!("{}\n", bytes.len()).as_bytes());
         buf.extend_from_slice(&bytes);
     }
-    let canon = match args {
-        Some(v) => js_json::canonicalize(v),
-        None => Value::Null,
+    let json = match args {
+        Some(v) => js_json::to_canonical_json_js(v),
+        None => "null".to_string(),
     };
-    buf.extend_from_slice(js_json::to_string_js(&canon).as_bytes());
+    buf.extend_from_slice(json.as_bytes());
     Ok(sha256::hex(&buf))
 }
 

@@ -59,6 +59,45 @@ pub fn to_string_js(v: &Value) -> String {
     serde_json::to_string(&normalize_numbers(v)).unwrap_or_else(|_| "null".to_string())
 }
 
+/// Canonical compact JSON string whose object keys are sorted by UTF-16 code units,
+/// matching JavaScript's `Object.keys(v).sort()` (`src/manifest.mjs:75-81`).
+pub fn to_canonical_json_js(v: &Value) -> String {
+    fn write_canon(v: &Value, out: &mut String) {
+        match v {
+            Value::Array(items) => {
+                out.push('[');
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    write_canon(item, out);
+                }
+                out.push(']');
+            }
+            Value::Object(map) => {
+                let mut keys: Vec<&String> = map.keys().collect();
+                keys.sort_by(|a, b| crate::registry::cmp_utf16(a, b));
+                out.push('{');
+                for (i, k) in keys.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    out.push_str(&serde_json::to_string(k).unwrap_or_default());
+                    out.push(':');
+                    write_canon(&map[*k], out);
+                }
+                out.push('}');
+            }
+            other => {
+                out.push_str(&to_string_js(other));
+            }
+        }
+    }
+    let mut out = String::new();
+    write_canon(v, &mut out);
+    out
+}
+
 /// Two-space pretty V8-compatible JSON string with a trailing newline
 /// (matches `src/results.mjs:109-112,155-165`).
 pub fn to_pretty_js(v: &Value) -> String {
