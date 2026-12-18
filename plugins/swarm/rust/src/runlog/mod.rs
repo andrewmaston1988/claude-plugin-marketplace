@@ -1,3 +1,13 @@
+pub mod reader;
+pub mod topology;
+
+#[allow(unused_imports)]
+pub use crate::leaf_ids::{child_id, clone_id, parse_clone_id};
+#[allow(unused_imports)]
+pub use reader::{RunLogSnapshot, TaskRow, read_run_log};
+#[allow(unused_imports)]
+pub use topology::{ReadRun, Topology, read_run, rollup_state, topology};
+
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -6,6 +16,15 @@ use crate::fsx;
 use crate::markers::{now_ms, parse_iso_ms};
 use crate::results::log::read_heartbeat;
 use crate::results::store::read_summary;
+
+pub const ALIVE_STATES: &[&str] = &["pending", "running", "retrying"];
+
+pub fn result_superseded(state: Option<&str>) -> bool {
+    match state {
+        None => true,
+        Some(s) => ALIVE_STATES.contains(&s),
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct Liveness {
@@ -18,10 +37,13 @@ impl Liveness {
     pub fn is_ended(&self) -> bool {
         self.finished_ms.is_some() || self.stopped_ms.is_some()
     }
+
+    pub fn is_resolved(&self) -> bool {
+        self.finished_ms.is_some() || self.stopped_ms.is_some() || self.aborted_ms.is_some()
+    }
 }
 
 /// Read `<dir>/run.log` and return the `launcher` string from its latest `run-start` event.
-/// Returns `None` if `run.log` is absent or has no `run-start`; `Some(None)` if `run-start` has no `launcher`.
 pub fn run_launcher(dir: &Path) -> Option<Option<String>> {
     let text = fs::read_to_string(dir.join("run.log")).ok()?;
     let start = last_run_start_event(&text)?;
@@ -62,8 +84,8 @@ pub fn summary_superseded(finished_ms: Option<i64>, started_ms: Option<i64>) -> 
     }
 }
 
-/// Port of `runLiveness` from `src/runlog.mjs:389-422` (including logless summary/heartbeat handling).
-pub fn run_liveness(dir: &Path, heartbeat_ms: i64) -> Liveness {
+/// Port of `runLiveness` from `src/runlog.mjs:389-422` with explicit `now` clock.
+pub fn run_liveness_at(dir: &Path, now: i64, heartbeat_ms: i64) -> Liveness {
     let log_path = dir.join("run.log");
     let summary_path = dir.join("summary.json");
     let log_mtime = fsx::mtime_ms(&log_path);
@@ -108,7 +130,7 @@ pub fn run_liveness(dir: &Path, heartbeat_ms: i64) -> Liveness {
 
     let hb = read_heartbeat(dir);
     if let Some(ref h) = hb {
-        if now_ms() - h.mtime_ms < heartbeat_ms * 3 {
+        if now - h.mtime_ms < heartbeat_ms * 3 {
             return Liveness::default();
         }
     }
@@ -120,6 +142,10 @@ pub fn run_liveness(dir: &Path, heartbeat_ms: i64) -> Liveness {
         stopped_ms: None,
         aborted_ms: hb.map(|h| h.mtime_ms).or(log_mtime),
     }
+}
+
+pub fn run_liveness(dir: &Path, heartbeat_ms: i64) -> Liveness {
+    run_liveness_at(dir, now_ms(), heartbeat_ms)
 }
 
 /// Both results roots (`output/` and legacy `runs/`), filtered to those that exist.
@@ -194,7 +220,6 @@ mod tests {
         assert!(l.finished_ms.is_none());
         assert!(l.stopped_ms.is_some());
 
-        // Write a newer run.log with a run-start after summary.finished + fresh heartbeat
         std::thread::sleep(std::time::Duration::from_millis(20));
         let event = json!({ "event": "run-start", "ts": "2026-12-17T12:05:00.000Z" });
         fs::write(dir.join("run.log"), format!("{event}\n")).unwrap();

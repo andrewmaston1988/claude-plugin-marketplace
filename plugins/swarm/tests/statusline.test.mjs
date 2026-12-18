@@ -9,7 +9,7 @@ import { touchHeartbeat, heartbeatPath } from "../src/results.mjs";
 import { runCliInProcess } from "./helpers/cli.mjs";
 
 // ---- the fleet bar (swarm-statusline.mjs): session-scoped live runs ----
-import { render as renderFleet, liveRuns } from "../statusline/swarm-statusline.mjs";
+import { render as renderFleet, liveRuns } from "./helpers/statusline-impl.mjs";
 
 // `a` finishes ok, `b` is still running as of `quietMs` ago — state and ts are
 // explicit on every event, since liveRuns now derives everything from run.log,
@@ -70,7 +70,8 @@ test("installed shim: paints a run under output/ when the legacy runs/ root is a
   try {
     const r = await runCliInProcess(["statusline", "install"], { cwd: home, env: { SWARM_HOME: home } });
     assert.equal(r.status, 0, r.stderr);
-    const shim = join(home, "statusline.mjs");
+    const isRust = Boolean(process.env.SWARM_CLI_BIN);
+    const shim = join(home, isRust ? (process.platform === "win32" ? "statusline.exe" : "statusline") : "statusline.mjs");
     // A fake registry whose installPath is THIS working tree — the shipped statusline
     // source, not a stand-in.
     const registry = join(home, "installed_plugins.json");
@@ -88,10 +89,16 @@ test("installed shim: paints a run under output/ when the legacy runs/ root is a
     touchHeartbeat(rd, new Date(now).toISOString(), 1);
     utimesSync(heartbeatPath(rd), now / 1000, now / 1000);
     assert.equal(existsSync(join(home, "runs")), false, "the pre-upgrade root does not exist");
-    const out = spawnSync(process.execPath, [shim], {
-      encoding: "utf8", input: JSON.stringify({ session_id: "sess-1" }),
-      env: { ...process.env, SWARM_HOME: home, SWARM_PLUGIN_REGISTRY: registry },
-    });
+    const out = isRust
+      ? spawnSync(shim, ["statusline", "render", "--state-dir", home], {
+          encoding: "utf8", input: JSON.stringify({ session_id: "sess-1" }),
+          env: { ...process.env, SWARM_HOME: home },
+          windowsHide: true,
+        })
+      : spawnSync(process.execPath, [shim], {
+          encoding: "utf8", input: JSON.stringify({ session_id: "sess-1" }),
+          env: { ...process.env, SWARM_HOME: home, SWARM_PLUGIN_REGISTRY: registry },
+        });
     assert.equal(out.status, 0, out.stderr);
     assert.match(out.stdout.replace(/\x1B\[[0-9;]*m/g, ""), /sweep 1\/2 ◐/, out.stdout);
   } finally {

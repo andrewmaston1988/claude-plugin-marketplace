@@ -3,6 +3,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::error::Error;
+use crate::fsx;
 use crate::paths;
 use crate::ui;
 
@@ -42,8 +43,7 @@ pub fn run() -> Result<i32, Error> {
     let exe = env::current_exe()?;
     let resolver_path = user_bin.join(RESOLVER_NAME);
     let resolver_existed = resolver_path.exists();
-    fs::copy(&exe, &resolver_path)?;
-    set_exec(&resolver_path)?;
+    fsx::copy_binary_atomic(&exe, &resolver_path)?;
     ui::out(&format!(
         "install: {} {}",
         if resolver_existed { "refreshed" } else { "wrote" },

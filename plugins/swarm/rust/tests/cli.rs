@@ -48,7 +48,7 @@ fn list_empty_populated_collision_unreadable_and_utf16_without_node() {
             .contains("no saved manifests")
     );
 
-    // Populate local + global, collision, unreadable, non-ASCII.
+    // Populate local + global, collision, unreadable, non-ASCII UTF-16 order (U+1F600 < U+E000 in UTF-16, reversed in UTF-8), and a non-JSON multibyte file.
     Install::write_file(
         &cwd,
         ".swarm/manifests/shared.json",
@@ -60,10 +60,21 @@ fn list_empty_populated_collision_unreadable_and_utf16_without_node() {
         &json!({ "goal": "global copy" }).to_string(),
     );
     Install::write_file(&cwd, ".swarm/manifests/broken.json", "{not json");
+    Install::write_file(&cwd, ".swarm/manifests/café.txt", "ignored");
     Install::write_file(
         &state,
         "manifests/alpha.json",
         &json!({ "goal": "first" }).to_string(),
+    );
+    Install::write_file(
+        &state,
+        "manifests/\u{E000}-bmp.json",
+        &json!({ "goal": "bmp" }).to_string(),
+    );
+    Install::write_file(
+        &state,
+        "manifests/\u{1F600}-astral.json",
+        &json!({ "goal": "astral" }).to_string(),
     );
 
     let mut populated = install.launcher();
@@ -78,11 +89,13 @@ fn list_empty_populated_collision_unreadable_and_utf16_without_node() {
     assert!(out.status.success());
     let text = String::from_utf8(out.stdout).unwrap();
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines.len(), 4, "{text}");
+    assert_eq!(lines.len(), 6, "{text}");
     assert!(lines[0].starts_with("alpha  (global)  first — "), "{}", lines[0]);
     assert!(lines[1].starts_with("broken  (local)  (unreadable) — "), "{}", lines[1]);
     assert!(lines[2].starts_with("⚠ collision: shared  (global)  global copy — "), "{}", lines[2]);
     assert!(lines[3].starts_with("⚠ collision: shared  (local)  local copy — "), "{}", lines[3]);
+    assert!(lines[4].starts_with("\u{1F600}-astral  (global)  astral — "), "{}", lines[4]);
+    assert!(lines[5].starts_with("\u{E000}-bmp  (global)  bmp — "), "{}", lines[5]);
 }
 
 #[test]

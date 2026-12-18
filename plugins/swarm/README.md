@@ -86,7 +86,9 @@ and an `allow`-posture entry lets the call continue and writes the line to stder
 
 An existing install keeps working after a plugin update without re-running `swarm install`:
 the resolver copy already on disk forwards to the launcher by its existing route. Re-running
-`swarm install` refreshes that copy and drops one Node start from each command.
+`swarm install` refreshes that copy and drops one Node start from each command. Re-running
+`swarm statusline install` once swaps the Node status-bar shim for a native binary copy pinned
+to the current state root (re-run after a plugin update to refresh the bar logic).
 
 ### The native binary
 

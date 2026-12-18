@@ -47,6 +47,7 @@ fn claude_install(registry: &Path) -> Result<Option<PathBuf>, String> {
         .first()
         .and_then(|e| e.get("installPath"))
         .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
         .map(PathBuf::from))
 }
 

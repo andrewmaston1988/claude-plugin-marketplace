@@ -5,6 +5,8 @@ mod config;
 #[allow(dead_code)]
 mod config_leaf_checks;
 #[allow(dead_code)]
+mod contracts;
+#[allow(dead_code)]
 mod discover;
 #[allow(dead_code)]
 mod error;
@@ -19,6 +21,8 @@ mod grade_nudge;
 mod hook;
 #[allow(dead_code)]
 mod host;
+#[allow(dead_code)]
+mod jsonl;
 #[allow(dead_code)]
 mod leaf_ids;
 #[allow(dead_code)]
@@ -48,11 +52,19 @@ mod runlog;
 mod scores;
 mod sha256;
 #[allow(dead_code)]
+mod statusline;
+#[allow(dead_code)]
+mod text;
+#[allow(dead_code)]
+mod tokens;
+#[allow(dead_code)]
 mod tree_records;
 #[allow(dead_code)]
 mod ui;
 #[allow(dead_code)]
 mod usage;
+#[allow(dead_code)]
+mod waves;
 #[allow(dead_code)]
 mod wsl_record;
 
@@ -69,6 +81,10 @@ pub(crate) const NODE_REQUIRED: &str = "Swarm requires Node 22 or later.";
 
 enum Mode {
     Resolve(Vec<OsString>),
+    StatuslineRender {
+        args: Vec<String>,
+        state: Option<OsString>,
+    },
     Hook(Invocation),
     Cli {
         plugin_root: PathBuf,
@@ -114,6 +130,26 @@ impl Invocation {
 
         if !hook_mode && args.next_if(|arg| arg == "resolve").is_some() {
             return Ok(Mode::Resolve(args.collect()));
+        }
+
+        if !hook_mode && args.peek().is_some_and(|arg| arg == "statusline") {
+            let rest: Vec<OsString> = args.collect();
+            if rest.get(1).is_some_and(|arg| arg == "render") {
+                return Ok(Mode::StatuslineRender {
+                    args: rest[2..]
+                        .iter()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .collect(),
+                    state,
+                });
+            }
+            let plugin_root = paths::plugin_root(root)?;
+            let state_dir = paths::state_dir(&plugin_root, state)?;
+            return Ok(Mode::Cli {
+                plugin_root,
+                state_dir,
+                args: rest,
+            });
         }
 
         let plugin_root = paths::plugin_root(root)?;
@@ -219,6 +255,9 @@ fn main() {
     }
     let result = Invocation::parse().and_then(|mode| match mode {
         Mode::Resolve(args) => Ok(cli::resolve::run(args)),
+        Mode::StatuslineRender { args, state } => {
+            Ok(cli::statusline::run_render_standalone(&args, state))
+        }
         Mode::Hook(call) => Ok(call.run()?),
         Mode::Cli {
             plugin_root,
