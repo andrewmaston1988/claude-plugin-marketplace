@@ -1,11 +1,10 @@
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
 use std::path::{Path, PathBuf};
 
-use chrono::{TimeZone, Utc};
 use serde_json::{Map, Value};
 
-use crate::markers::now_ms;
+use crate::fsx;
+use crate::markers::{ms_to_iso, now_ms};
 
 pub const LOG_MAX_BYTES: u64 = 1_000_000;
 
@@ -46,11 +45,7 @@ impl DaemonLog {
                 let _ = fs::rename(&self.path, PathBuf::from(rotated));
             }
         }
-        let iso = Utc
-            .timestamp_millis_opt(ts_ms)
-            .single()
-            .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
-            .unwrap_or_else(|| Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+        let iso = ms_to_iso(ts_ms);
         let mut obj = Map::new();
         obj.insert("t".to_string(), Value::String(iso));
         obj.insert("event".to_string(), Value::String(event.to_string()));
@@ -60,9 +55,7 @@ impl DaemonLog {
             }
         }
         if let Ok(line) = serde_json::to_string(&Value::Object(obj)) {
-            if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&self.path) {
-                let _ = writeln!(file, "{line}");
-            }
+            let _ = fsx::append_line(&self.path, &line);
         }
     }
 }

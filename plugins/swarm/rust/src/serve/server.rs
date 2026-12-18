@@ -11,9 +11,10 @@ use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use serde_json::{Value, json};
 
 use crate::http::{self, Response};
+use crate::runlog;
 use crate::serve::log::DaemonLog;
 use crate::serve::model::ModelHost;
-use crate::serve::routes::{RouteConfig, handle_request};
+use crate::serve::routes::{RouteConfig, check_token, handle_request};
 
 const MAX_CONNECTIONS: usize = 64;
 const SSE_HEARTBEAT: Duration = Duration::from_secs(5);
@@ -216,11 +217,9 @@ fn serve_connection<S: Read + Write + Send + 'static>(
         }
     };
     if req.pathname == "/events" && req.method == "GET" {
-        if let Some(tok) = cfg.token.as_deref().filter(|t| !t.is_empty()) {
-            if req.query_get("t") != Some(tok) {
-                let _ = http::write_response(&mut stream, &Response::json(401, &json!({ "error": "token" })));
-                return;
-            }
+        if let Some(resp) = check_token(&req, cfg) {
+            let _ = http::write_response(&mut stream, &resp);
+            return;
         }
         if http::write_sse_headers(&mut stream).is_ok() {
             hub.add(Box::new(stream), guard);
@@ -243,12 +242,12 @@ fn start_watchers(
         }
     })
     .ok()?;
-    for sub in ["output", "runs"] {
-        let root = state_dir.join(sub);
-        if root.is_dir() {
-            if let Err(e) = watcher.watch(&root, RecursiveMode::Recursive) {
-                dlog.log("watch-error", json!({ "root": root.display().to_string(), "err": e.to_string() }));
-            }
+    for root in runlog::read_roots(state_dir) {
+        if let Err(e) = watcher.watch(&root, RecursiveMode::Recursive) {
+            dlog.log(
+                "watch-error",
+                json!({ "root": root.display().to_string(), "err": e.to_string() }),
+            );
         }
     }
     Some(watcher)

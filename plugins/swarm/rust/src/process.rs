@@ -231,6 +231,11 @@ pub fn wait_for_exit(pid: u32, timeout: Duration) -> bool {
     }
 }
 
+#[cfg(windows)]
+pub(crate) const DETACHED_PROCESS: u32 = 0x0000_0008;
+#[cfg(windows)]
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 pub fn spawn_detached(
     program: &std::ffi::OsStr,
     args: &[std::ffi::OsString],
@@ -259,8 +264,6 @@ pub fn spawn_detached(
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW);
     }
     #[cfg(unix)]

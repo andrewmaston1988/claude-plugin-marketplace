@@ -9,7 +9,6 @@ pub mod tray;
 
 use std::env;
 use std::ffi::OsString;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -41,18 +40,13 @@ fn config_file_path(state_dir: &Path) -> PathBuf {
 }
 
 fn load_merged_config(plugin_root: &Path, state_dir: &Path) -> Value {
-    let override_path = env::var_os("SWARM_CONFIG")
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from);
-    config::load(plugin_root, state_dir, override_path.as_deref())
-        .unwrap_or_else(|_| json!({}))
+    let user_path = config_file_path(state_dir);
+    config::load(plugin_root, state_dir, Some(&user_path)).unwrap_or_else(|_| json!({}))
 }
 
 fn set_dashboard_enabled(state_dir: &Path, want: bool) -> Result<PathBuf, Error> {
     let path = config_file_path(state_dir);
-    let mut doc = fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+    let mut doc = fsx::read_json(&path)
         .filter(Value::is_object)
         .unwrap_or_else(|| json!({}));
     if !doc.get("dashboard").is_some_and(Value::is_object) {
@@ -73,6 +67,12 @@ fn installed_version(home: &Path) -> Option<(PathBuf, String)> {
         .map(str::to_string)
         .unwrap_or_default();
     Some((install_path, ver))
+}
+
+fn print_urls(port: u16, scheme: &str) {
+    for u in net::url_lines(port, scheme, None, None) {
+        ui::out(&format!("  {u}"));
+    }
 }
 
 fn print_tls_hints(scheme: &str, port: u16, state_dir: &Path) {
@@ -241,9 +241,7 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
     if verb != "restart" && daemon::blocks_start(running.as_ref(), installed_ver, own_pid, alive_running) {
         let r = running.unwrap();
         ui::out(&format!("dashboard: already running (pid {})", r.pid));
-        for u in net::url_lines(r.port.unwrap_or(port), r.scheme.as_deref().unwrap_or("http"), None, None) {
-            ui::out(&format!("  {u}"));
-        }
+        print_urls(r.port.unwrap_or(port), r.scheme.as_deref().unwrap_or("http"));
         return Ok(0);
     }
     if takeover {
@@ -323,9 +321,7 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
                     rec.pid,
                     rec.version.as_deref().unwrap_or("unknown")
                 ));
-                for u in net::url_lines(rec.port.unwrap_or(port), rec.scheme.as_deref().unwrap_or("http"), None, None) {
-                    ui::out(&format!("  {u}"));
-                }
+                print_urls(rec.port.unwrap_or(port), rec.scheme.as_deref().unwrap_or("http"));
                 return Ok(0);
             }
             Err(reason) => {
@@ -345,9 +341,7 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
                     rec.pid,
                     rec.port.unwrap_or(port)
                 ));
-                for u in net::url_lines(rec.port.unwrap_or(port), rec.scheme.as_deref().unwrap_or("http"), None, None) {
-                    ui::out(&format!("  {u}"));
-                }
+                print_urls(rec.port.unwrap_or(port), rec.scheme.as_deref().unwrap_or("http"));
                 return Ok(0);
             }
             Err(reason) => {
@@ -461,9 +455,7 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
     ui::out(&format!(
         "dashboard: serving ~/.swarm/runs on port {bound_port}"
     ));
-    for u in net::url_lines(bound_port, cfg_scheme, None, None) {
-        ui::out(&format!("  {u}"));
-    }
+    print_urls(bound_port, cfg_scheme);
     print_tls_hints(cfg_scheme, bound_port, state_dir);
     ui::out(&format!("  firewall: {}", net::firewall_hint(bound_port)));
 

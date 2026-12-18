@@ -3,8 +3,7 @@
 import { createInterface } from "node:readline";
 import { Worker } from "node:worker_threads";
 import { swarmHome, getConfig } from "../src/config.mjs";
-import { cloudSuffixOf } from "../src/cost-settings.mjs";
-import { createPayloads } from "../src/serve/payloads.mjs";
+import { createPayloads, estateTiming } from "../src/serve/payloads.mjs";
 import { createWorkerEstate } from "../src/serve/estate.mjs";
 import { createLogger } from "../src/serve/log.mjs";
 import { ensureTls, certStatus } from "../src/serve/tls-ca.mjs";
@@ -16,11 +15,7 @@ const emit = (obj) => {
 
 const home = process.env.SWARM_HOME || swarmHome();
 const cfg = getConfig();
-const dash = cfg.dashboard || {};
-const cloudSuffix = cloudSuffixOf(cfg);
-const quietWarnMs = (cfg.quietWarnSecs ?? 60) * 1000;
-const heartbeatMs = Math.max(50, (cfg.heartbeatSecs ?? 15) * 1000);
-const pollMs = dash.livenessPollMs ?? 10_000;
+const { cloudSuffix, quietWarnMs, heartbeatMs, pollMs } = estateTiming(cfg);
 const dlog = createLogger({ logDir: home }).log;
 
 const fixedNow = process.env.SWARM_SERVE_NOW_MS ? Number(process.env.SWARM_SERVE_NOW_MS) : null;

@@ -6,13 +6,21 @@ pub fn digest(bytes: &[u8]) -> [u8; 20] {
     h.finalize().into()
 }
 
-pub fn hex(bytes: &[u8]) -> String {
+pub fn hex_slices(parts: &[&[u8]]) -> String {
+    let mut h = Sha1::new();
+    for part in parts {
+        h.update(part);
+    }
     let mut out = String::with_capacity(40);
-    for b in digest(bytes) {
+    for b in h.finalize() {
         use std::fmt::Write;
         let _ = write!(&mut out, "{b:02x}");
     }
     out
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    hex_slices(&[bytes])
 }
 
 #[cfg(test)]

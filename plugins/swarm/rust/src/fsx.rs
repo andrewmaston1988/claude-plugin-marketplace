@@ -34,17 +34,21 @@ pub fn write_text(path: &Path, text: &str) -> io::Result<()> {
     fs::write(path, text)
 }
 
-pub fn write_text_atomic(path: &Path, text: &str) -> io::Result<()> {
+pub fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
     let tmp = unique_temp(path);
-    fs::write(&tmp, text)?;
+    fs::write(&tmp, bytes)?;
     if let Err(err) = fs::rename(&tmp, path) {
         let _ = fs::remove_file(&tmp);
         return Err(err);
     }
     Ok(())
+}
+
+pub fn write_text_atomic(path: &Path, text: &str) -> io::Result<()> {
+    write_bytes_atomic(path, text.as_bytes())
 }
 
 pub fn write_json_atomic(path: &Path, value: &Value) -> io::Result<()> {

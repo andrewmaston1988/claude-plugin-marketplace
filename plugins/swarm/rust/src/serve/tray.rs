@@ -1,7 +1,5 @@
 use std::env;
-use std::fs;
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 use serde_json::json;
 
@@ -31,9 +29,7 @@ pub fn launch_tray(
     daemon::ensure_shim(home, plugin_root).map_err(|e| format!("tray not started: {e}"))?;
     let icon_path = home.join("dashboard-icon.png");
     if let Some(bytes) = assets::brand_bytes("swarm-32.png") {
-        let tmp = fsx::unique_temp(&icon_path);
-        fs::write(&tmp, bytes).map_err(|e| format!("tray not started: {e}"))?;
-        let _ = fs::rename(&tmp, &icon_path);
+        fsx::write_bytes_atomic(&icon_path, bytes).map_err(|e| format!("tray not started: {e}"))?;
     }
     let tray_script = plugin_root.join("src").join("serve").join("tray.ps1");
     let state_env = crate::paths::state_env(home);
@@ -77,16 +73,8 @@ pub fn launch_tray(
     }
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        Command::new("cmd.exe")
-            .args(&tray_args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW)
-            .spawn()
+        let os_args: Vec<std::ffi::OsString> = tray_args.iter().map(std::ffi::OsString::from).collect();
+        crate::process::spawn_detached(std::ffi::OsStr::new("cmd.exe"), &os_args, &[], None)
             .map_err(|e| format!("tray not started: {e}"))?;
     }
     Ok(())

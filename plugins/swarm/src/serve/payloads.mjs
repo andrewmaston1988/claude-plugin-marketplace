@@ -29,6 +29,16 @@ export function safeSegment(s) {
   return typeof s === "string" && SEGMENT_RE.test(s) && s !== "." && s !== "..";
 }
 
+export function estateTiming(cfg) {
+  const dash = cfg.dashboard || {};
+  return {
+    cloudSuffix: cloudSuffixOf(cfg),
+    quietWarnMs: (cfg.quietWarnSecs ?? 60) * 1000,
+    heartbeatMs: Math.max(50, (cfg.heartbeatSecs ?? 15) * 1000),
+    pollMs: dash.livenessPollMs ?? 10_000,
+  };
+}
+
 export function createPayloads({
   home,
   cfg,
@@ -41,9 +51,7 @@ export function createPayloads({
   _refreshRoster = refreshRoster,
 }) {
   const dash = cfg.dashboard || {};
-  const cloudSuffix = cloudSuffixOf(cfg);
-  const quietWarnMs = (cfg.quietWarnSecs ?? 60) * 1000;
-  const heartbeatMs = Math.max(50, (cfg.heartbeatSecs ?? 15) * 1000);
+  const { cloudSuffix, quietWarnMs, heartbeatMs } = estateTiming(cfg);
   const grading = cfg.grading?.enabled === true;
   const money = cfg.display?.money === true;
 
@@ -67,13 +75,14 @@ export function createPayloads({
     return resolveTaskId(id, m?.tasks).def?.prompt || null;
   };
 
-  const scoresFile = scoresPath({ ...process.env, SWARM_HOME: home });
+  const homeEnv = { ...process.env, SWARM_HOME: home };
+  const scoresFile = scoresPath(homeEnv);
   let scoreCache = { mtimeMs: -1, rows: [] };
-  const costFile = usageHistoryPath({ ...process.env, SWARM_HOME: home });
-  const rateCardPath = rateCardStorePath({ ...process.env, SWARM_HOME: home });
+  const costFile = usageHistoryPath(homeEnv);
+  const rateCardPath = rateCardStorePath(homeEnv);
   let priceRefreshInFlight = false;
   let costCache = { mtimeMs: -1, snaps: [] };
-  const rosterEnv = { ...process.env, SWARM_HOME: home };
+  const rosterEnv = homeEnv;
   const rosterRegistry = defaultProviderRegistry();
   const enabledProviders = enabledProviderIds(cfg, rosterRegistry);
   let rosterRefreshInFlight = false;
@@ -208,21 +217,16 @@ export function createPayloads({
     };
   }
 
-  function reportPayload(dir, name) {
-    const html = join(dir, "report.html");
+  function docPayload(dir, name, kind) {
+    const html = join(dir, `${kind}.html`);
     if (existsSync(html)) return readFileSync(html, "utf8");
-    const md = join(dir, "report.md");
+    const md = join(dir, `${kind}.md`);
     if (!existsSync(md)) return null;
-    return mdToHtml(readFileSync(md, "utf8"), { title: `${name} · report`, kind: "report" });
+    return mdToHtml(readFileSync(md, "utf8"), { title: `${name} · ${kind}`, kind });
   }
 
-  function digestPayload(dir, name) {
-    const html = join(dir, "digest.html");
-    if (existsSync(html)) return readFileSync(html, "utf8");
-    const md = join(dir, "digest.md");
-    if (!existsSync(md)) return null;
-    return mdToHtml(readFileSync(md, "utf8"), { title: `${name} · digest`, kind: "digest" });
-  }
+  const reportPayload = (dir, name) => docPayload(dir, name, "report");
+  const digestPayload = (dir, name) => docPayload(dir, name, "digest");
 
   function leafPayload(dir, leafId) {
     const file = resolve(dir, "results", `${leafId}.json`);

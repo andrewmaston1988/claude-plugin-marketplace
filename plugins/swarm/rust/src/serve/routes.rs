@@ -56,6 +56,15 @@ fn send_asset(req: &Request, cfg: &RouteConfig, content_type: &str, bytes: &[u8]
     Response::text(200, content_type, bytes.to_vec()).with_cache(cache)
 }
 
+pub fn check_token(req: &Request, cfg: &RouteConfig) -> Option<Response> {
+    let tok = cfg.token.as_deref().filter(|t| !t.is_empty())?;
+    if req.query_get("t") != Some(tok) {
+        Some(Response::json(401, &json!({ "error": "token" })))
+    } else {
+        None
+    }
+}
+
 pub fn handle_request(
     req: &Request,
     cfg: &RouteConfig,
@@ -68,10 +77,8 @@ pub fn handle_request(
             return Response::text(200, "application/x-x509-ca-cert", ca.as_bytes().to_vec());
         }
     }
-    if let Some(tok) = cfg.token.as_deref().filter(|t| !t.is_empty()) {
-        if req.query_get("t") != Some(tok) {
-            return Response::json(401, &json!({ "error": "token" }));
-        }
+    if let Some(resp) = check_token(req, cfg) {
+        return resp;
     }
     if req.method != "GET" {
         return Response::json(405, &json!({ "error": "GET only" }));

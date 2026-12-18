@@ -2,7 +2,8 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 use serde_json::{Value, json};
-use sha1::{Digest, Sha1};
+
+use crate::sha1;
 
 pub const ICON_SIZES: &[u32] = &[180, 192, 512];
 pub const MASKABLE_SIZES: &[u32] = &[192, 512];
@@ -111,8 +112,7 @@ pub fn page_html() -> Result<String, String> {
 pub fn brand_version() -> &'static str {
     static VER: OnceLock<String> = OnceLock::new();
     VER.get_or_init(|| {
-        let mut h = Sha1::new();
-        for name in [
+        let parts: Vec<&[u8]> = [
             "icon-180.png",
             "icon-192.png",
             "icon-512.png",
@@ -121,18 +121,11 @@ pub fn brand_version() -> &'static str {
             "swarm-32.png",
             "swarm-textured.png",
             "swarm-nav.svg",
-        ] {
-            if let Some(bytes) = brand_bytes(name) {
-                h.update(bytes);
-            }
-        }
-        let digest = h.finalize();
-        let mut hex = String::with_capacity(8);
-        for b in &digest[..4] {
-            use std::fmt::Write;
-            let _ = write!(&mut hex, "{b:02x}");
-        }
-        hex
+        ]
+        .into_iter()
+        .filter_map(brand_bytes)
+        .collect();
+        sha1::hex_slices(&parts)[..8].to_string()
     })
 }
 
