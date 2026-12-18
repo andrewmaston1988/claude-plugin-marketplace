@@ -29,6 +29,8 @@ pub mod fsx;
 #[allow(dead_code)]
 pub mod git;
 #[allow(dead_code)]
+pub mod governance;
+#[allow(dead_code)]
 pub mod grade_nudge;
 pub mod hook;
 #[allow(dead_code)]
@@ -44,9 +46,19 @@ pub mod jsonl;
 #[allow(dead_code)]
 pub mod leaf_ids;
 #[allow(dead_code)]
+pub mod leaf_mcp;
+#[allow(dead_code)]
+pub mod leaf_plugins;
+#[allow(dead_code)]
+pub mod manifest;
+#[allow(dead_code)]
 pub mod markers;
 #[allow(dead_code)]
 pub mod model_identity;
+#[allow(dead_code)]
+pub mod model_row;
+#[allow(dead_code)]
+pub mod models;
 #[allow(dead_code)]
 pub mod native_schema;
 #[allow(dead_code)]
@@ -60,6 +72,8 @@ pub mod port_nudge;
 #[allow(dead_code)]
 pub mod process;
 #[allow(dead_code)]
+pub mod provider;
+#[allow(dead_code)]
 pub mod providers;
 #[allow(dead_code)]
 pub mod prune;
@@ -69,7 +83,11 @@ pub mod prune_nudge;
 pub mod registry;
 #[allow(dead_code)]
 pub mod results;
+#[allow(dead_code)]
+pub mod resume_preview;
 pub mod roots;
+#[allow(dead_code)]
+pub mod roster;
 #[allow(dead_code)]
 pub mod run_cost;
 #[allow(dead_code)]
@@ -105,6 +123,8 @@ pub mod ui;
 pub mod usage;
 #[allow(dead_code)]
 pub mod validated;
+#[allow(dead_code)]
+pub mod validate_summary;
 #[allow(dead_code)]
 pub mod waves;
 #[allow(dead_code)]
