@@ -20,16 +20,10 @@ use crate::usage::normalize::{
 use crate::usage::read_cached_usage;
 use crate::usage::render::{format_reset_time, notable_lines, provenance_banner};
 
-fn dirs_home() -> Option<PathBuf> {
-    env::var_os("HOME")
-        .or_else(|| env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-}
-
 fn read_claude_oauth_token() -> Option<String> {
     let cred_path = env::var_os("SWARM_CREDENTIALS")
         .map(PathBuf::from)
-        .or_else(|| dirs_home().map(|h| h.join(".claude").join(".credentials.json")))?;
+        .or_else(|| crate::paths::home().ok().map(|h| h.join(".claude").join(".credentials.json")))?;
     let raw = fsx::read_json(&cred_path)?;
     raw.get("claudeAiOauth")
         .and_then(|o| o.get("accessToken"))

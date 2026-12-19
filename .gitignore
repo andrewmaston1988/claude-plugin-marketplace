@@ -39,6 +39,5 @@ STATE.md
 # `bin/*.part-*` is the in-flight staging file a fetch renames into place.
 plugins/swarm/bin/swarm
 plugins/swarm/bin/swarm.exe
-plugins/swarm/bin/.node-version
 plugins/swarm/bin/*.part-*
 plugins/swarm/rust/target/

@@ -143,38 +143,41 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
         }
         "install-autostart" | "uninstall-autostart" => {
             let startup_dir = daemon::default_startup_dir();
-            if !resolver_exe.exists() {
-                if let Some(parent) = resolver_exe.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                let _ = crate::fsx::copy_binary_atomic(&self_exe, &resolver_exe);
-            }
-            let target_exe = if resolver_exe.exists() { &resolver_exe } else { &self_exe };
-            let Some(dir) = startup_dir else {
-                ui::out(&format!(
-                    "no Startup folder on this platform — add \"{}\" bin/swarm serve --daemon to your login items by hand",
-                    target_exe.display()
-                ));
-                return Ok(0);
-            };
-            if verb == "install-autostart" {
-                let (lp, changed) = daemon::install_autostart(
-                    &dir,
-                    target_exe,
-                    &["bin/swarm", "serve", "--daemon"],
-                )?;
-                ui::out(&format!(
-                    "autostart: {} → {}",
-                    if changed { "installed" } else { "already installed" },
-                    lp.display()
-                ));
-            } else {
+            if verb == "uninstall-autostart" {
+                let Some(dir) = startup_dir else {
+                    ui::out("autostart: no Startup folder on this platform");
+                    return Ok(0);
+                };
                 let (_, removed) = daemon::uninstall_autostart(&dir)?;
                 ui::out(&format!(
                     "autostart: {}",
                     if removed { "removed" } else { "was not installed" }
                 ));
+                return Ok(0);
             }
+            if !resolver_exe.exists() {
+                if let Some(parent) = resolver_exe.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                crate::fsx::copy_binary_atomic(&self_exe, &resolver_exe)?;
+            }
+            let Some(dir) = startup_dir else {
+                ui::out(&format!(
+                    "no Startup folder on this platform — add \"{}\" bin/swarm serve --daemon to your login items by hand",
+                    resolver_exe.display()
+                ));
+                return Ok(0);
+            };
+            let (lp, changed) = daemon::install_autostart(
+                &dir,
+                &resolver_exe,
+                &["bin/swarm", "serve", "--daemon"],
+            )?;
+            ui::out(&format!(
+                "autostart: {} → {}",
+                if changed { "installed" } else { "already installed" },
+                lp.display()
+            ));
             return Ok(0);
         }
         "doctor" => {

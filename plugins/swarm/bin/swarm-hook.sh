@@ -16,7 +16,7 @@ fi
 # Hot path: the plugin-tree launcher resolves the state root itself. Touch only
 # shell builtins here so the wrapped hook pays no helper process.
 if [ -f "$script_dir/swarm" ]; then
-  exec "$script_dir/swarm" hook --event "$event" --host "$host" --on-missing-node "$posture" --plugin-root "$script_dir/.." "$target" "$@"
+  exec "$script_dir/swarm" hook --event "$event" --host "$host" --on-missing-binary "$posture" --plugin-root "$script_dir/.." "$target" "$@"
 fi
 
 plugin_root=$(cd -P -- "$script_dir/.." 2>/dev/null && pwd -P) || exit 1
@@ -87,7 +87,7 @@ elif [ -n "$key" ] && [ -f "$publish_fallback" ]; then
 fi
 
 if [ -n "$launcher" ]; then
-  exec "$launcher" hook --event "$event" --host "$host" --on-missing-node "$posture" --plugin-root "$plugin_root" --state-dir "$state_root" "$target" "$@"
+  exec "$launcher" hook --event "$event" --host "$host" --on-missing-binary "$posture" --plugin-root "$plugin_root" --state-dir "$state_root" "$target" "$@"
 fi
 
 manifest="$plugin_root/bin/release.json"

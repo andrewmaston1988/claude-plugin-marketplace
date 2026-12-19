@@ -241,7 +241,7 @@ impl Invocation {
                 Some("--state-dir") => &mut state,
                 Some("--event") if hook_mode => &mut event,
                 Some("--host") if hook_mode => &mut host,
-                Some("--on-missing-node") if hook_mode => &mut posture,
+                Some("--on-missing-binary" | "--on-missing-node") if hook_mode => &mut posture,
                 _ => break,
             };
             let flag = args.next().unwrap();
@@ -299,7 +299,7 @@ impl Invocation {
         let posture = match posture.as_deref().and_then(|s| s.to_str()) {
             Some("allow") => Posture::Allow,
             Some("deny") => Posture::Deny,
-            _ => return Err("expected --on-missing-node <deny|allow>".into()),
+            _ => return Err("expected --on-missing-binary <deny|allow>".into()),
         };
         let target = PathBuf::from(
             args.next()

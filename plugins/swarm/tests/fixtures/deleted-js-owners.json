@@ -5,55 +5,55 @@
   },
   {
     "deleted": "scripts/cmd-compact.mjs",
-    "owner": "rust/src/cli/mod.rs"
+    "owner": "rust/src/cli/compact.rs"
   },
   {
     "deleted": "scripts/cmd-cost.mjs",
-    "owner": "rust/src/cli/mod.rs"
+    "owner": "rust/src/cli/cost.rs"
   },
   {
     "deleted": "scripts/cmd-grade.mjs",
-    "owner": "rust/src/cli/mod.rs"
+    "owner": "rust/src/cli/grade.rs"
   },
   {
     "deleted": "scripts/cmd-mcp.mjs",
-    "owner": "rust/src/cli/mod.rs"
+    "owner": "rust/src/cli/mcp.rs"
   },
   {
     "deleted": "scripts/cmd-perf.mjs",
-    "owner": "rust/src/cli/mod.rs"
+    "owner": "rust/src/cli/perf.rs"
   },
   {
     "deleted": "scripts/cmd-plugins.mjs",
-    "owner": "rust/src/cli/mod.rs"
+    "owner": "rust/src/cli/plugins.rs"
   },
   {
     "deleted": "scripts/cmd-prune.mjs",
-    "owner": "rust/src/cli/mod.rs"
+    "owner": "rust/src/cli/prune.rs"
   },
   {
     "deleted": "scripts/cmd-report.mjs",
-    "owner": "rust/src/cli/mod.rs"
+    "owner": "rust/src/cli/report.rs"
   },
   {
     "deleted": "scripts/cmd-scores.mjs",
-    "owner": "rust/src/cli/mod.rs"
+    "owner": "rust/src/cli/scores.rs"
   },
   {
     "deleted": "scripts/cmd-serve.mjs",
-    "owner": "rust/src/cli/mod.rs"
+    "owner": "rust/src/serve/mod.rs"
   },
   {
     "deleted": "scripts/cmd-service.mjs",
-    "owner": "rust/src/cli/mod.rs"
+    "owner": "rust/src/cli/service.rs"
   },
   {
     "deleted": "scripts/cmd-status.mjs",
-    "owner": "rust/src/cli/mod.rs"
+    "owner": "rust/src/cli/status.rs"
   },
   {
     "deleted": "scripts/cmd-stop.mjs",
-    "owner": "rust/src/cli/mod.rs"
+    "owner": "rust/src/cli/stop.rs"
   },
   {
     "deleted": "scripts/cmd-validate.mjs",
@@ -97,467 +97,467 @@
   },
   {
     "deleted": "src/antigravity-stream.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/usage/mod.rs"
   },
   {
     "deleted": "src/antigravity-usage.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/usage/mod.rs"
   },
   {
     "deleted": "src/antigravity.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/usage/mod.rs"
   },
   {
     "deleted": "src/ask.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/ask.rs"
   },
   {
     "deleted": "src/aspects.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/aspects.rs"
   },
   {
     "deleted": "src/citations.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/citations.rs"
   },
   {
     "deleted": "src/claude-catalog.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/dispatch.rs"
   },
   {
     "deleted": "src/claude-invocation.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/dispatch.rs"
   },
   {
     "deleted": "src/claude-models.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/dispatch.rs"
   },
   {
     "deleted": "src/claude-usage.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/usage/mod.rs"
   },
   {
     "deleted": "src/cli-shim.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/cli/mod.rs"
   },
   {
     "deleted": "src/cmd-run.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/cli/mod.rs"
   },
   {
     "deleted": "src/codex-app-server.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/serve/mod.rs"
   },
   {
     "deleted": "src/codex-usage.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/usage/mod.rs"
   },
   {
     "deleted": "src/codex-write-preview.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/codex_write_preview.rs"
   },
   {
     "deleted": "src/codex.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/dispatch.rs"
   },
   {
     "deleted": "src/config-home.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/config.rs"
   },
   {
     "deleted": "src/config-leaf-checks.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/config_leaf_checks.rs"
   },
   {
     "deleted": "src/config.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/config.rs"
   },
   {
     "deleted": "src/contracts.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/contracts.rs"
   },
   {
     "deleted": "src/cost-cursor.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/cost/mod.rs"
   },
   {
     "deleted": "src/cost-match.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/cost/mod.rs"
   },
   {
     "deleted": "src/cost-rate-cards.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/cost/mod.rs"
   },
   {
     "deleted": "src/cost-settings.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/cost/mod.rs"
   },
   {
     "deleted": "src/cost-view.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/cost_view.rs"
   },
   {
     "deleted": "src/cost.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/cost/mod.rs"
   },
   {
     "deleted": "src/coverage-antigravity.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/usage/mod.rs"
   },
   {
     "deleted": "src/coverage-codex.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/dispatch.rs"
   },
   {
     "deleted": "src/coverage-cursor.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/dispatch.rs"
   },
   {
     "deleted": "src/coverage.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/coverage/mod.rs"
   },
   {
     "deleted": "src/cursor-stream.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/dispatch.rs"
   },
   {
     "deleted": "src/cursor-usage.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/usage/mod.rs"
   },
   {
     "deleted": "src/cursor.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/dispatch.rs"
   },
   {
     "deleted": "src/default-providers.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/dispatch.rs"
   },
   {
     "deleted": "src/digest.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/digest.rs"
   },
   {
     "deleted": "src/discovery.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/discovery.rs"
   },
   {
     "deleted": "src/dispatch.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/dispatch.rs"
   },
   {
     "deleted": "src/empty-chain.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/cli/mod.rs"
   },
   {
     "deleted": "src/engine-claim-guard.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/hook/mod.rs"
   },
   {
     "deleted": "src/engine-lock.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/results/mod.rs"
   },
   {
     "deleted": "src/estimate.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/estimate/mod.rs"
   },
   {
     "deleted": "src/expr.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/expr/mod.rs"
   },
   {
     "deleted": "src/flags.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/flags.rs"
   },
   {
     "deleted": "src/governance.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/governance.rs"
   },
   {
     "deleted": "src/grade-fields.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/scores/mod.rs"
   },
   {
     "deleted": "src/grade-init.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/scores/mod.rs"
   },
   {
     "deleted": "src/grade-nudge.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/grade_nudge.rs"
   },
   {
     "deleted": "src/heartbeat-worker.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/results/mod.rs"
   },
   {
     "deleted": "src/heartbeat.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/results/mod.rs"
   },
   {
     "deleted": "src/host.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/host.rs"
   },
   {
     "deleted": "src/inline-steps.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/inline_steps.rs"
   },
   {
     "deleted": "src/jsonl.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/jsonl.rs"
   },
   {
     "deleted": "src/landed.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/cli/mod.rs"
   },
   {
     "deleted": "src/leaf-ids.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/leaf_ids.rs"
   },
   {
     "deleted": "src/leaf-list.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/leaf_list.rs"
   },
   {
     "deleted": "src/leaf-mcp.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/leaf_mcp.rs"
   },
   {
     "deleted": "src/leaf-notices.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/leaf_notices.rs"
   },
   {
     "deleted": "src/leaf-plugins.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/leaf_plugins.rs"
   },
   {
     "deleted": "src/leaf-records.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/leaf_records.rs"
   },
   {
     "deleted": "src/legacy-names.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/cli/mod.rs"
   },
   {
     "deleted": "src/lock-file.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/results/mod.rs"
   },
   {
     "deleted": "src/log-line-filter.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/log_line_filter.rs"
   },
   {
     "deleted": "src/manifest-context-fit.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/manifest/mod.rs"
   },
   {
     "deleted": "src/manifest-dispatch-budget.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/manifest/mod.rs"
   },
   {
     "deleted": "src/manifest-leaf-guard.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/manifest/mod.rs"
   },
   {
     "deleted": "src/manifest-model-gates.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/manifest/mod.rs"
   },
   {
     "deleted": "src/manifest-must-read.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/manifest/mod.rs"
   },
   {
     "deleted": "src/manifest-normalize.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/manifest/mod.rs"
   },
   {
     "deleted": "src/manifest-relations.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/manifest/mod.rs"
   },
   {
     "deleted": "src/manifest-role.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/manifest/mod.rs"
   },
   {
     "deleted": "src/manifest-task-policy.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/manifest/mod.rs"
   },
   {
     "deleted": "src/manifest-task-shape.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/manifest/mod.rs"
   },
   {
     "deleted": "src/manifest-top.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/manifest/mod.rs"
   },
   {
     "deleted": "src/manifest.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/manifest/mod.rs"
   },
   {
     "deleted": "src/md_to_html.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/md_to_html.rs"
   },
   {
     "deleted": "src/migrate-home-distro.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/wsl/mod.rs"
   },
   {
     "deleted": "src/migrate-home.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/cli/migrate_home.rs"
   },
   {
     "deleted": "src/minidom.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/cli/mod.rs"
   },
   {
     "deleted": "src/model-identity.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/model_identity.rs"
   },
   {
     "deleted": "src/model-row.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/model_row.rs"
   },
   {
     "deleted": "src/models.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/models.rs"
   },
   {
     "deleted": "src/native-schema.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/native_schema.rs"
   },
   {
     "deleted": "src/notify.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/notify.rs"
   },
   {
     "deleted": "src/ollama-usage.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/usage/mod.rs"
   },
   {
     "deleted": "src/perf-overall.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/scores/mod.rs"
   },
   {
     "deleted": "src/perf-tail.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/scores/mod.rs"
   },
   {
     "deleted": "src/pid-alive.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/cli/mod.rs"
   },
   {
     "deleted": "src/port-complete.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/port_complete.rs"
   },
   {
     "deleted": "src/process-listing.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/process_listing.rs"
   },
   {
     "deleted": "src/provider-host-check.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/dispatch.rs"
   },
   {
     "deleted": "src/providers.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/providers.rs"
   },
   {
     "deleted": "src/prune-discover.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/prune/mod.rs"
   },
   {
     "deleted": "src/prune-execute.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/prune/mod.rs"
   },
   {
     "deleted": "src/prune-nudge.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/prune_nudge.rs"
   },
   {
     "deleted": "src/prune-wsl.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/prune/mod.rs"
   },
   {
     "deleted": "src/prune.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/prune/mod.rs"
   },
   {
     "deleted": "src/quota.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/usage/mod.rs"
   },
   {
     "deleted": "src/rate-card-cli.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/cost/mod.rs"
   },
   {
     "deleted": "src/rate-card-parse.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/cost/mod.rs"
   },
   {
     "deleted": "src/rate-card.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/cost/mod.rs"
   },
   {
     "deleted": "src/reap.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/reap.rs"
   },
   {
     "deleted": "src/reclaim.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/reclaim.rs"
   },
   {
     "deleted": "src/registry.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/registry.rs"
   },
   {
     "deleted": "src/results-render.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/results/mod.rs"
   },
   {
     "deleted": "src/results.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/results/mod.rs"
   },
   {
     "deleted": "src/resume-preview.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/resume_preview.rs"
   },
   {
     "deleted": "src/roots.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/roots.rs"
   },
   {
     "deleted": "src/roster.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/roster.rs"
   },
   {
     "deleted": "src/run-bases.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/run_bases.rs"
   },
   {
     "deleted": "src/run-cost.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/run_cost.rs"
   },
   {
     "deleted": "src/runlog-append.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/results/mod.rs"
   },
   {
     "deleted": "src/runlog.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/runlog/mod.rs"
   },
   {
     "deleted": "src/runners.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/cli/mod.rs"
   },
   {
     "deleted": "src/scheduler.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/scheduler/mod.rs"
   },
   {
     "deleted": "src/scheduler/check-run.mjs",
-    "owner": "rust/src/scheduler/mod.rs"
+    "owner": "rust/src/scheduler/check_run.rs"
   },
   {
     "deleted": "src/scheduler/commit-gate.mjs",
-    "owner": "rust/src/scheduler/mod.rs"
+    "owner": "rust/src/scheduler/commit_gate.rs"
   },
   {
     "deleted": "src/scheduler/deterministic-steps.mjs",
@@ -573,7 +573,7 @@
   },
   {
     "deleted": "src/scheduler/launch.mjs",
-    "owner": "rust/src/scheduler/mod.rs"
+    "owner": "rust/src/scheduler/launch.rs"
   },
   {
     "deleted": "src/scheduler/leaf-contract.mjs",
@@ -605,7 +605,7 @@
   },
   {
     "deleted": "src/scheduler/run-task.mjs",
-    "owner": "rust/src/scheduler/mod.rs"
+    "owner": "rust/src/scheduler/run_task.rs"
   },
   {
     "deleted": "src/scheduler/worktree-groups.mjs",
@@ -613,131 +613,131 @@
   },
   {
     "deleted": "src/schema.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/schema.rs"
   },
   {
     "deleted": "src/scores-backfill.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/scores/mod.rs"
   },
   {
     "deleted": "src/scores-prior.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/scores/mod.rs"
   },
   {
     "deleted": "src/scores.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/scores/mod.rs"
   },
   {
     "deleted": "src/seat-check.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/seat_check.rs"
   },
   {
     "deleted": "src/seats.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/seats.rs"
   },
   {
     "deleted": "src/session-dir.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/config.rs"
   },
   {
     "deleted": "src/spent-tokens.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/cost/mod.rs"
   },
   {
     "deleted": "src/stale-lock.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/stale_lock.rs"
   },
   {
     "deleted": "src/standing.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/cli/mod.rs"
   },
   {
     "deleted": "src/stream.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/stream/mod.rs"
   },
   {
     "deleted": "src/supersession.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/supersession.rs"
   },
   {
     "deleted": "src/taken.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/worktree/mod.rs"
   },
   {
     "deleted": "src/task-key.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/task_key.rs"
   },
   {
     "deleted": "src/temp-dir.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/temp_dir.rs"
   },
   {
     "deleted": "src/tokens.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/tokens.rs"
   },
   {
     "deleted": "src/ui.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/ui.rs"
   },
   {
     "deleted": "src/usage-cache.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/usage/mod.rs"
   },
   {
     "deleted": "src/usage-render.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/usage/mod.rs"
   },
   {
     "deleted": "src/usage.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/usage/mod.rs"
   },
   {
     "deleted": "src/validate-plan.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/validate_plan.rs"
   },
   {
     "deleted": "src/validate-summary.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/validate_summary.rs"
   },
   {
     "deleted": "src/validated.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/validated.rs"
   },
   {
     "deleted": "src/validation-error.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/config.rs"
   },
   {
     "deleted": "src/wait.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/cli/wait.rs"
   },
   {
     "deleted": "src/waves.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/waves.rs"
   },
   {
     "deleted": "src/worktree-add.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/worktree/mod.rs"
   },
   {
     "deleted": "src/worktree-collect.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/worktree/mod.rs"
   },
   {
     "deleted": "src/worktree-record.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/worktree/mod.rs"
   },
   {
     "deleted": "src/worktree.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/worktree/mod.rs"
   },
   {
     "deleted": "src/write-guard.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/hook/mod.rs"
   },
   {
     "deleted": "src/wsl-record.mjs",
-    "owner": "rust/src/lib.rs"
+    "owner": "rust/src/wsl_record.rs"
   },
   {
     "deleted": "src/wsl/capture.mjs",
@@ -745,31 +745,31 @@
   },
   {
     "deleted": "src/wsl/client.mjs",
-    "owner": "rust/src/wsl/mod.rs"
+    "owner": "rust/src/wsl/client.rs"
   },
   {
     "deleted": "src/wsl/derived-config.mjs",
-    "owner": "rust/src/wsl/mod.rs"
+    "owner": "rust/src/wsl/derived_config.rs"
   },
   {
     "deleted": "src/wsl/distro.mjs",
-    "owner": "rust/src/wsl/mod.rs"
+    "owner": "rust/src/wsl/distro.rs"
   },
   {
     "deleted": "src/wsl/doctor.mjs",
-    "owner": "rust/src/wsl/mod.rs"
+    "owner": "rust/src/wsl/doctor.rs"
   },
   {
     "deleted": "src/wsl/exec.mjs",
-    "owner": "rust/src/wsl/mod.rs"
+    "owner": "rust/src/wsl/exec.rs"
   },
   {
     "deleted": "src/wsl/git-http.mjs",
-    "owner": "rust/src/wsl/mod.rs"
+    "owner": "rust/src/wsl/git_http.rs"
   },
   {
     "deleted": "src/wsl/lifecycle.mjs",
-    "owner": "rust/src/wsl/mod.rs"
+    "owner": "rust/src/wsl/lifecycle.rs"
   },
   {
     "deleted": "src/wsl/mirror-mark.mjs",
@@ -777,7 +777,7 @@
   },
   {
     "deleted": "src/wsl/paths.mjs",
-    "owner": "rust/src/wsl/mod.rs"
+    "owner": "rust/src/wsl/paths.rs"
   },
   {
     "deleted": "src/wsl/plugin-copy-identity.mjs",
@@ -789,7 +789,7 @@
   },
   {
     "deleted": "src/wsl/plugin-copy.mjs",
-    "owner": "rust/src/wsl/mod.rs"
+    "owner": "rust/src/wsl/plugin_copy.rs"
   },
   {
     "deleted": "src/wsl/push-back.mjs",
@@ -801,7 +801,7 @@
   },
   {
     "deleted": "src/wsl/repos.mjs",
-    "owner": "rust/src/wsl/mod.rs"
+    "owner": "rust/src/wsl/repos.rs"
   },
   {
     "deleted": "src/wsl/request-repos.mjs",
@@ -809,7 +809,7 @@
   },
   {
     "deleted": "src/wsl/route.mjs",
-    "owner": "rust/src/wsl/mod.rs"
+    "owner": "rust/src/wsl/route.rs"
   },
   {
     "deleted": "src/wsl/run-dir-lookup.mjs",
@@ -817,11 +817,11 @@
   },
   {
     "deleted": "src/wsl/run-dirs.mjs",
-    "owner": "rust/src/wsl/mod.rs"
+    "owner": "rust/src/wsl/run_dirs.rs"
   },
   {
     "deleted": "src/wsl/run-mirror.mjs",
-    "owner": "rust/src/wsl/mod.rs"
+    "owner": "rust/src/wsl/run_mirror.rs"
   },
   {
     "deleted": "src/wsl/run-record.mjs",
@@ -833,7 +833,7 @@
   },
   {
     "deleted": "src/wsl/service.mjs",
-    "owner": "rust/src/wsl/mod.rs"
+    "owner": "rust/src/wsl/service.rs"
   },
   {
     "deleted": "src/wsl/stop-sigterm.mjs",
@@ -841,7 +841,7 @@
   },
   {
     "deleted": "src/wsl/translate.mjs",
-    "owner": "rust/src/wsl/mod.rs"
+    "owner": "rust/src/wsl/translate.rs"
   },
   {
     "deleted": "src/wsl/worker-handoff.mjs",

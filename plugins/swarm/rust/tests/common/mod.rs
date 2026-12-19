@@ -46,7 +46,7 @@ impl Install {
                 event,
                 "--host",
                 host,
-                "--on-missing-node",
+                "--on-missing-binary",
                 posture,
             ])
             .arg("--plugin-root")
@@ -95,7 +95,7 @@ impl Install {
                 event,
                 "--host",
                 host,
-                "--on-missing-node",
+                "--on-missing-binary",
                 posture,
             ])
             .arg("--plugin-root")

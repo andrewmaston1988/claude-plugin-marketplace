@@ -1,0 +1,1598 @@
+[
+  {
+    "deleted": "tests/antigravity-dispatch-regression.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/antigravity-stream.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/antigravity-usage.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/antigravity.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/ask-in-run.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/ask-migrate.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/ask-tokens.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/ask.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/aspects.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/bottom-nav.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/cache-key.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/cdp.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/citations.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/claude-models.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/claude-naming.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/claude-usage.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/cli-ask-refusal.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/cli-entry-parity.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/cli-inprocess.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/cli-input-size.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/cli-launcher.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/cli-prune-reclaim.test.mjs",
+    "owner": "rust/tests/worktree.rs"
+  },
+  {
+    "deleted": "tests/cli-prune-unlinked.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/cli-prune-wsl-routed.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/cli-prune.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/cli-prune.win.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/cli-quota-line.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/cli-shim.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/cli.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/closing-documents.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/cmd-compact.test.mjs",
+    "owner": "rust/tests/results_layout.rs"
+  },
+  {
+    "deleted": "tests/cmd-mcp.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/cmd-plugins.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/cmd-run-home.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/cmd-stop-reap.test.mjs",
+    "owner": "rust/tests/scheduler.rs"
+  },
+  {
+    "deleted": "tests/codex-app-server-stdin-error.test.mjs",
+    "owner": "rust/src/serve/server.rs"
+  },
+  {
+    "deleted": "tests/codex-common-dir.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/codex-hooks.test.mjs",
+    "owner": "rust/tests/native_nudge_hooks.rs"
+  },
+  {
+    "deleted": "tests/codex-package.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/codex-preflight-config.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/codex-repo-gate.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/codex-settings.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/codex-usage-bank.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/codex-usage.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/codex-write-preview.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/codex.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/codex.win.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/comment-hygiene.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/comment-runs.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/config-init.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/config-migrate.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/config-plugins.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/config-reclaim-dirs.test.mjs",
+    "owner": "rust/tests/worktree.rs"
+  },
+  {
+    "deleted": "tests/config-state-root.test.mjs",
+    "owner": "rust/tests/state_root.rs"
+  },
+  {
+    "deleted": "tests/config-tree-root.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/config-wsl.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/config.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/conflict-remedy.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/contracts.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/cost-rate-cards.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/cost-route.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/cost-screen.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/cost-supersession.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/cost-view.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/cost.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/coverage-antigravity.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/coverage-codex-shapes.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/coverage-codex.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/coverage-cursor.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/coverage-wsl-index.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/coverage.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/coverage.win.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/cursor-cookie.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/cursor-dispatch-regression.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/cursor-hook.test.mjs",
+    "owner": "rust/tests/native_nudge_hooks.rs"
+  },
+  {
+    "deleted": "tests/cursor-stream.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/cursor-usage.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/cursor.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/daemon.test.mjs",
+    "owner": "rust/src/serve/server.rs"
+  },
+  {
+    "deleted": "tests/data-refresh.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/default-governance-tree-root.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/default-tools.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/denylist.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/desktop-assets.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/desktop-cost.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/desktop-coverage.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/desktop-leaf.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/desktop-model.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/desktop-overview-run.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/desktop-overview.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/desktop-parts.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/desktop-routing.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/desktop-run.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/desktop-runs-table.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/desktop-shell.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/digest.test.mjs",
+    "owner": "rust/tests/results_layout.rs"
+  },
+  {
+    "deleted": "tests/disabled-provider-silent.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/disabled-provider-transcript.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/discovery-cache.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/discovery.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/dispatch-cmdline.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/dispatch-codex.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/dispatch-tools.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/dispatch-wsl.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/dispatch.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/dispatch.win.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/docs-consistency.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/doctor-providers.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/empty-chain.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/engine-claim-entry.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/engine-fence.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/engine-lock-host.test.mjs",
+    "owner": "rust/tests/results_layout.rs"
+  },
+  {
+    "deleted": "tests/engine-lock-migration.test.mjs",
+    "owner": "rust/tests/results_layout.rs"
+  },
+  {
+    "deleted": "tests/engine-lock-skeleton.test.mjs",
+    "owner": "rust/tests/results_layout.rs"
+  },
+  {
+    "deleted": "tests/engine-lock.test.mjs",
+    "owner": "rust/tests/results_layout.rs"
+  },
+  {
+    "deleted": "tests/engine-race.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/engine-writer-fence.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/estate-root-label.test.mjs",
+    "owner": "rust/src/serve/server.rs"
+  },
+  {
+    "deleted": "tests/estate.test.mjs",
+    "owner": "rust/src/serve/server.rs"
+  },
+  {
+    "deleted": "tests/estimate.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/expr.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/fetch-contract.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/fetch-release.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/foreign-leaves.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/format-reset-time.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/governance-lookup.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/governance-tree-root.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/governance.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/grade-cli.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/grade-domain-cli.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/grade-fields.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/grade-init.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/grade-nudge.test.mjs",
+    "owner": "rust/tests/native_nudge_hooks.rs"
+  },
+  {
+    "deleted": "tests/grouping.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/header-bar.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/heartbeat-thread.test.mjs",
+    "owner": "rust/tests/results_layout.rs"
+  },
+  {
+    "deleted": "tests/host.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/isolate-home-coverage.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/landed-batch.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/landed-fixtures.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/landed.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/leaf-claude-profile.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/leaf-contract-coverage.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/leaf-contract-file-reask.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/leaf-contract-keep-valid.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/leaf-contract-reask-answer.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/leaf-contract-reask-size.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/leaf-ids.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/leaf-mcp.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/leaf-notices.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/leaf-page.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/leaf-plugins.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/leaf-records.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/leaf-tree-sampler.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/lifecycle-tree-root.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/linked-worktree-cwd.test.mjs",
+    "owner": "rust/tests/worktree.rs"
+  },
+  {
+    "deleted": "tests/live.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/loading-skeleton.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/log-line-filter.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/loop-stall.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/maintenance-lease.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/manifest-args.test.mjs",
+    "owner": "rust/tests/preview.rs"
+  },
+  {
+    "deleted": "tests/manifest-composition.test.mjs",
+    "owner": "rust/tests/preview.rs"
+  },
+  {
+    "deleted": "tests/manifest-context-fit.test.mjs",
+    "owner": "rust/tests/preview.rs"
+  },
+  {
+    "deleted": "tests/manifest-deterministic-steps.test.mjs",
+    "owner": "rust/tests/preview.rs"
+  },
+  {
+    "deleted": "tests/manifest-digest.test.mjs",
+    "owner": "rust/tests/results_layout.rs"
+  },
+  {
+    "deleted": "tests/manifest-distro.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/manifest-headroom.test.mjs",
+    "owner": "rust/tests/preview.rs"
+  },
+  {
+    "deleted": "tests/manifest-helpers.test.mjs",
+    "owner": "rust/tests/preview.rs"
+  },
+  {
+    "deleted": "tests/manifest-host.test.mjs",
+    "owner": "rust/tests/preview.rs"
+  },
+  {
+    "deleted": "tests/manifest-integrate.test.mjs",
+    "owner": "rust/tests/worktree.rs"
+  },
+  {
+    "deleted": "tests/manifest-leaf-guard.test.mjs",
+    "owner": "rust/tests/native_nudge_hooks.rs"
+  },
+  {
+    "deleted": "tests/manifest-mcp-roster.test.mjs",
+    "owner": "rust/tests/preview.rs"
+  },
+  {
+    "deleted": "tests/manifest-provider-policy.test.mjs",
+    "owner": "rust/tests/preview.rs"
+  },
+  {
+    "deleted": "tests/manifest-relations.test.mjs",
+    "owner": "rust/tests/preview.rs"
+  },
+  {
+    "deleted": "tests/manifest-results-dir.test.mjs",
+    "owner": "rust/tests/results_layout.rs"
+  },
+  {
+    "deleted": "tests/manifest-role.test.mjs",
+    "owner": "rust/tests/preview.rs"
+  },
+  {
+    "deleted": "tests/manifest-run-home.test.mjs",
+    "owner": "rust/tests/preview.rs"
+  },
+  {
+    "deleted": "tests/manifest-top.test.mjs",
+    "owner": "rust/tests/preview.rs"
+  },
+  {
+    "deleted": "tests/manifest-workspace.test.mjs",
+    "owner": "rust/tests/preview.rs"
+  },
+  {
+    "deleted": "tests/manifest.test.mjs",
+    "owner": "rust/tests/preview.rs"
+  },
+  {
+    "deleted": "tests/md-to-html.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/migrate-home-distro.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/migrate-home.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/minidom.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/model-identity.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/model-roster-envelope.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/model-roster.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/models-cmd.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/models.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/module-surface.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/must-read-result-path.test.mjs",
+    "owner": "rust/tests/results_layout.rs"
+  },
+  {
+    "deleted": "tests/native-schema.test.mjs",
+    "owner": "rust/tests/preview.rs"
+  },
+  {
+    "deleted": "tests/notify.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/notify.win.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/ollama-usage-cache.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/ollama-usage.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/page-assets.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/page-live-visibility.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/page-route-refresh.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/page-route.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/perf-overall.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/perf-views.test.mjs",
+    "owner": "rust/src/serve/server.rs"
+  },
+  {
+    "deleted": "tests/persist.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/phone-snapshot.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/port-fixture-copy.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/process-listing.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/provider-host-check.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/provider-logos.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/provider-meter-isolation.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/provider-surfaces.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/providers.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/prune-branch-only.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/prune-execute.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/prune-initializing-lock.test.mjs",
+    "owner": "rust/tests/results_layout.rs"
+  },
+  {
+    "deleted": "tests/prune-nudge.test.mjs",
+    "owner": "rust/tests/native_nudge_hooks.rs"
+  },
+  {
+    "deleted": "tests/prune-orphan.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/prune-ownership.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/prune-partial.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/prune-size-total.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/prune-stale-lock.test.mjs",
+    "owner": "rust/tests/results_layout.rs"
+  },
+  {
+    "deleted": "tests/prune-unlinked.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/prune-wsl.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/prune.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/quota-stale.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/quota.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/rank-screen.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/rate-card-parse.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/rate-card-refresh-antigravity.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/rate-card-refresh.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/readme-logos.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/reap-env.test.mjs",
+    "owner": "rust/tests/scheduler.rs"
+  },
+  {
+    "deleted": "tests/reap-lineage.test.mjs",
+    "owner": "rust/tests/scheduler.rs"
+  },
+  {
+    "deleted": "tests/reap-real.posix.test.mjs",
+    "owner": "rust/tests/scheduler.rs"
+  },
+  {
+    "deleted": "tests/reap-real.win.test.mjs",
+    "owner": "rust/tests/scheduler.rs"
+  },
+  {
+    "deleted": "tests/reap.test.mjs",
+    "owner": "rust/tests/scheduler.rs"
+  },
+  {
+    "deleted": "tests/reclaim.test.mjs",
+    "owner": "rust/tests/worktree.rs"
+  },
+  {
+    "deleted": "tests/registry.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/report.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/results-anchors.test.mjs",
+    "owner": "rust/tests/results_layout.rs"
+  },
+  {
+    "deleted": "tests/results-coverage.test.mjs",
+    "owner": "rust/tests/results_layout.rs"
+  },
+  {
+    "deleted": "tests/results-duplicate-output.test.mjs",
+    "owner": "rust/tests/results_layout.rs"
+  },
+  {
+    "deleted": "tests/results-write-fence.test.mjs",
+    "owner": "rust/tests/results_layout.rs"
+  },
+  {
+    "deleted": "tests/results-wsl-kept.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/results.test.mjs",
+    "owner": "rust/tests/results_layout.rs"
+  },
+  {
+    "deleted": "tests/resume-preflight-skip.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/resume-preview.test.mjs",
+    "owner": "rust/tests/preview.rs"
+  },
+  {
+    "deleted": "tests/roots-spelling.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/roots.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/roster-callers.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/roster-token-cell.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/run-banner-report.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/run-bases.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/run-confirm-cli.test.mjs",
+    "owner": "rust/tests/preview.rs"
+  },
+  {
+    "deleted": "tests/run-cost-plumbing.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/run-cost-surfaces.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/run-cost.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/run-task-exit-settle.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/run-task-log-thinning.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/run-task-schema-claim.test.mjs",
+    "owner": "rust/tests/preview.rs"
+  },
+  {
+    "deleted": "tests/runlog-coverage.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/runlog-fallback.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/runlog-golden.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/runlog.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/runner-of.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/runners.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/runs-screen.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/scheduler-check-contract.test.mjs",
+    "owner": "rust/tests/scheduler.rs"
+  },
+  {
+    "deleted": "tests/scheduler-check.test.mjs",
+    "owner": "rust/tests/scheduler.rs"
+  },
+  {
+    "deleted": "tests/scheduler-commit-gate.test.mjs",
+    "owner": "rust/tests/scheduler.rs"
+  },
+  {
+    "deleted": "tests/scheduler-contract-cost.test.mjs",
+    "owner": "rust/tests/scheduler.rs"
+  },
+  {
+    "deleted": "tests/scheduler-deterministic.test.mjs",
+    "owner": "rust/tests/scheduler.rs"
+  },
+  {
+    "deleted": "tests/scheduler-dispatch.test.mjs",
+    "owner": "rust/tests/scheduler.rs"
+  },
+  {
+    "deleted": "tests/scheduler-foreach-integrate.test.mjs",
+    "owner": "rust/tests/worktree.rs"
+  },
+  {
+    "deleted": "tests/scheduler-liveness.test.mjs",
+    "owner": "rust/tests/scheduler.rs"
+  },
+  {
+    "deleted": "tests/scheduler-lookup-retry.test.mjs",
+    "owner": "rust/tests/scheduler.rs"
+  },
+  {
+    "deleted": "tests/scheduler-manifest.test.mjs",
+    "owner": "rust/tests/scheduler.rs"
+  },
+  {
+    "deleted": "tests/scheduler-model-stamp.test.mjs",
+    "owner": "rust/tests/scheduler.rs"
+  },
+  {
+    "deleted": "tests/scheduler-overview.test.mjs",
+    "owner": "rust/tests/scheduler.rs"
+  },
+  {
+    "deleted": "tests/scheduler-provider-usage.test.mjs",
+    "owner": "rust/tests/scheduler.rs"
+  },
+  {
+    "deleted": "tests/scheduler-providers.test.mjs",
+    "owner": "rust/tests/scheduler.rs"
+  },
+  {
+    "deleted": "tests/scheduler-quota-dispatch.test.mjs",
+    "owner": "rust/tests/scheduler.rs"
+  },
+  {
+    "deleted": "tests/scheduler-reclaim.test.mjs",
+    "owner": "rust/tests/worktree.rs"
+  },
+  {
+    "deleted": "tests/scheduler-resume-stream.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/scheduler-resume.test.mjs",
+    "owner": "rust/tests/scheduler.rs"
+  },
+  {
+    "deleted": "tests/scheduler-returns.test.mjs",
+    "owner": "rust/tests/scheduler.rs"
+  },
+  {
+    "deleted": "tests/scheduler-run-end-reap.test.mjs",
+    "owner": "rust/tests/scheduler.rs"
+  },
+  {
+    "deleted": "tests/scheduler-slots-integrate.test.mjs",
+    "owner": "rust/tests/worktree.rs"
+  },
+  {
+    "deleted": "tests/scheduler-spawn-env.test.mjs",
+    "owner": "rust/tests/scheduler.rs"
+  },
+  {
+    "deleted": "tests/scheduler-worktrees-async-add.test.mjs",
+    "owner": "rust/tests/worktree.rs"
+  },
+  {
+    "deleted": "tests/scheduler-worktrees.test.mjs",
+    "owner": "rust/tests/worktree.rs"
+  },
+  {
+    "deleted": "tests/schema.test.mjs",
+    "owner": "rust/tests/preview.rs"
+  },
+  {
+    "deleted": "tests/scores-backfill-preview.test.mjs",
+    "owner": "rust/tests/preview.rs"
+  },
+  {
+    "deleted": "tests/scores-decay.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/scores-disabled.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/scores-drill-in.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/scores-frontier-ties.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/scores-migration-home.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/scores-outcomes.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/scores-task.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/scores-write.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/scores.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/seat-cost-providers.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/seat-refusal.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/seats.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/serve-brand.test.mjs",
+    "owner": "rust/src/serve/server.rs"
+  },
+  {
+    "deleted": "tests/serve-cost-refresh.test.mjs",
+    "owner": "rust/src/serve/server.rs"
+  },
+  {
+    "deleted": "tests/serve-cost-roster.test.mjs",
+    "owner": "rust/src/serve/server.rs"
+  },
+  {
+    "deleted": "tests/serve-coverage.test.mjs",
+    "owner": "rust/src/serve/server.rs"
+  },
+  {
+    "deleted": "tests/serve-crash.test.mjs",
+    "owner": "rust/src/serve/server.rs"
+  },
+  {
+    "deleted": "tests/serve-documents.test.mjs",
+    "owner": "rust/src/serve/server.rs"
+  },
+  {
+    "deleted": "tests/serve-https.test.mjs",
+    "owner": "rust/src/serve/server.rs"
+  },
+  {
+    "deleted": "tests/serve-install.test.mjs",
+    "owner": "rust/src/serve/server.rs"
+  },
+  {
+    "deleted": "tests/serve-no-js-modules.test.mjs",
+    "owner": "rust/src/serve/server.rs"
+  },
+  {
+    "deleted": "tests/serve-rust-golden.test.mjs",
+    "owner": "rust/src/serve/server.rs"
+  },
+  {
+    "deleted": "tests/serve-scheme.test.mjs",
+    "owner": "rust/src/serve/server.rs"
+  },
+  {
+    "deleted": "tests/serve-verbs.test.mjs",
+    "owner": "rust/src/serve/server.rs"
+  },
+  {
+    "deleted": "tests/serve.test.mjs",
+    "owner": "rust/src/serve/server.rs"
+  },
+  {
+    "deleted": "tests/session-dir.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/shim-sha-bump.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/stale-lock.test.mjs",
+    "owner": "rust/tests/results_layout.rs"
+  },
+  {
+    "deleted": "tests/standing-topology.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/status-starting.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/statusline-rust.test.mjs",
+    "owner": "rust/tests/statusline.rs"
+  },
+  {
+    "deleted": "tests/statusline.test.mjs",
+    "owner": "rust/tests/statusline.rs"
+  },
+  {
+    "deleted": "tests/stop-reap.test.mjs",
+    "owner": "rust/tests/scheduler.rs"
+  },
+  {
+    "deleted": "tests/stream.test.mjs",
+    "owner": "rust/tests/streams.rs"
+  },
+  {
+    "deleted": "tests/supersession.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/swarm-rust-commands.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/swarm-rust-parity.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/swarm-rust-preview.test.mjs",
+    "owner": "rust/tests/preview.rs"
+  },
+  {
+    "deleted": "tests/swarm-rust-prune-compact.test.mjs",
+    "owner": "rust/tests/results_layout.rs"
+  },
+  {
+    "deleted": "tests/swarm-rust-run.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/swarm-rust-wsl.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/taken-fixture.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/taken.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/task-key-wsl.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/tls-ca.test.mjs",
+    "owner": "rust/src/serve/server.rs"
+  },
+  {
+    "deleted": "tests/tree-record.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/tree-root-consumers.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/ui.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/ultraswarm.test.mjs",
+    "owner": "rust/tests/native_nudge_hooks.rs"
+  },
+  {
+    "deleted": "tests/usage-cache.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/usage-exhausted-limit.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/usage-route.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/usage-screen.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/usage-stale.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/usage.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/validate-sanity-cli.test.mjs",
+    "owner": "rust/tests/preview.rs"
+  },
+  {
+    "deleted": "tests/validated.test.mjs",
+    "owner": "rust/tests/preview.rs"
+  },
+  {
+    "deleted": "tests/view-commit.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/wait.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/wave-seating.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/waves.test.mjs",
+    "owner": "rust/tests/cli_e2e.rs"
+  },
+  {
+    "deleted": "tests/worktree-add-debris.test.mjs",
+    "owner": "rust/tests/worktree.rs"
+  },
+  {
+    "deleted": "tests/worktree-add-timeout.test.mjs",
+    "owner": "rust/tests/worktree.rs"
+  },
+  {
+    "deleted": "tests/worktree-base.test.mjs",
+    "owner": "rust/tests/worktree.rs"
+  },
+  {
+    "deleted": "tests/worktree-integrate.test.mjs",
+    "owner": "rust/tests/worktree.rs"
+  },
+  {
+    "deleted": "tests/worktree-lfs.test.mjs",
+    "owner": "rust/tests/worktree.rs"
+  },
+  {
+    "deleted": "tests/worktree-tree-root.test.mjs",
+    "owner": "rust/tests/worktree.rs"
+  },
+  {
+    "deleted": "tests/worktree-uncommitted.test.mjs",
+    "owner": "rust/tests/worktree.rs"
+  },
+  {
+    "deleted": "tests/worktree.test.mjs",
+    "owner": "rust/tests/worktree.rs"
+  },
+  {
+    "deleted": "tests/worktree.win.test.mjs",
+    "owner": "rust/tests/worktree.rs"
+  },
+  {
+    "deleted": "tests/wsl-capture.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-client-conflict.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-client-drop.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-client-push.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-client-route.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-client.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-derived-config.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-doctor.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-exec-gate.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-exec-legacy-tree-roots.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-exec-recorded.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-exec-refusal.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-exec-service-pair.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-exec-sigterm.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-exec-size.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-exec-wait-spelling.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-exec-wait.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-exec.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-lifecycle-agy.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-lifecycle.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-paths.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-plugin-copy-forward.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-plugin-copy-install.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-plugin-copy-prune.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-plugin-copy.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-prune-landed.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-push-back.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-remote.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-repos.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-route.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-rundir.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-service-paths.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-service.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-translate.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-wait-pruned-snapshot.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  },
+  {
+    "deleted": "tests/wsl-worker-handoff.test.mjs",
+    "owner": "rust/tests/wsl_protocol.rs"
+  }
+]

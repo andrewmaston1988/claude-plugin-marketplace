@@ -134,6 +134,10 @@ pub(crate) fn build_wsl_forward_request(
     req
 }
 
+pub(crate) fn should_skip_wsl_forward(cmd: &str, rest: &[String]) -> bool {
+    matches!(cmd, "mcp" | "plugins") && rest.first().map(String::as_str) == Some("set")
+}
+
 fn try_wsl_forward(
     cmd: &str,
     argv: &[OsString],
@@ -143,20 +147,50 @@ fn try_wsl_forward(
     if !cfg!(windows) {
         return None;
     }
-    let cfg_override = std::env::var_os("SWARM_CONFIG").map(PathBuf::from);
-    let cfg = crate::config::load(plugin_root, state_dir, cfg_override.as_deref()).ok()?;
-    let settings = crate::config::wsl_settings(&cfg)?;
     let rest: Vec<String> = argv
         .iter()
         .skip(1)
         .map(|s| s.to_string_lossy().into_owned())
         .collect();
-    let env_map: std::collections::HashMap<String, String> = std::env::vars().collect();
-    if !matches!(
-        crate::wsl::route::should_forward(cmd, &cfg, "win32", &env_map, None),
-        Ok(true)
-    ) {
+    if should_skip_wsl_forward(cmd, &rest) {
         return None;
+    }
+    let cfg_override = std::env::var_os("SWARM_CONFIG").map(PathBuf::from);
+    let cfg = crate::config::load(plugin_root, state_dir, cfg_override.as_deref()).ok()?;
+    let settings = crate::config::wsl_settings(&cfg)?;
+    let cwd_path = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let manifest_host = match crate::wsl::route::read_manifest_host(cmd, &rest, state_dir, &cwd_path) {
+        Ok(h) => h,
+        Err(e) => {
+            ui::err(&format!("swarm: {e}"));
+            return Some(1);
+        }
+    };
+    let empty_env = std::collections::HashMap::new();
+    match crate::wsl::route::should_forward(cmd, &cfg, "win32", &empty_env, manifest_host.as_deref()) {
+        Ok(true) => {}
+        Ok(false) => return None,
+        Err(e) => {
+            ui::err(&format!("swarm: {e}"));
+            return Some(1);
+        }
+    }
+    if matches!(cmd, "wait" | "prune")
+        && let Some(raw_dir) = rest.first().filter(|s| !s.starts_with('-'))
+    {
+        let abs = if Path::new(raw_dir).is_absolute() {
+            PathBuf::from(raw_dir)
+        } else {
+            cwd_path.join(raw_dir)
+        };
+        let aff = crate::wsl::route::affinity_for(&abs, manifest_host.as_deref());
+        if let Some(refusal) = aff.refusal {
+            ui::err(&format!("swarm: {refusal}"));
+            return Some(1);
+        }
+        if aff.route == Some("windows") {
+            return None;
+        }
     }
     crate::trace_impl("rust", &format!("wsl-forward:{cmd}"));
     let token = match crate::wsl::distro::read_token(state_dir, false) {
@@ -171,10 +205,7 @@ fn try_wsl_forward(
         }
     };
     let base = crate::wsl::client::service_base_url(settings.port);
-    let win_cwd = std::env::current_dir()
-        .ok()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let win_cwd = cwd_path.to_string_lossy().into_owned();
     let req = build_wsl_forward_request(cmd, &rest, &win_cwd, &cfg);
     let Ok(rt) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -183,6 +214,31 @@ fn try_wsl_forward(
         ui::err("swarm: failed to start runtime for WSL forward");
         return Some(1);
     };
+    let healthy = rt
+        .block_on(crate::wsl::client::wait_for_health(
+            &base,
+            &token,
+            std::time::Duration::from_secs(2),
+        ))
+        .is_ok();
+    if !healthy {
+        let _ = std::process::Command::new("wsl.exe")
+            .args(["-d", &settings.distro, "--exec", "systemctl", "--user", "start", "swarm-service"])
+            .status();
+        if let Err(e) = rt.block_on(crate::wsl::client::wait_for_health(
+            &base,
+            &token,
+            std::time::Duration::from_secs(crate::wsl::client::HEALTH_WAIT_SECS),
+        )) {
+            ui::err(&format!("swarm: {e}"));
+            return Some(1);
+        }
+    }
+    let ka: Vec<OsString> = crate::wsl::client::keepalive_argv(&settings.distro)
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+    let _ = crate::process::spawn_detached(std::ffi::OsStr::new("cmd.exe"), &ka, &[], None);
     let res = rt.block_on(crate::wsl::client::forward_exec(
         &base,
         &token,
@@ -360,5 +416,13 @@ mod tests {
         let pairs = req["pathMap"].as_array().unwrap();
         assert!(pairs.iter().any(|p| p[0] == r"C:\repo" && p[1] == "/mnt/c/repo"));
         assert!(pairs.iter().any(|p| p[0] == r"C:\repo\plan.json" && p[1] == "/mnt/c/repo/plan.json"));
+    }
+
+    #[test]
+    fn mcp_and_plugins_set_bypass_wsl_forward() {
+        assert!(should_skip_wsl_forward("mcp", &["set".into(), "foo".into()]));
+        assert!(should_skip_wsl_forward("plugins", &["set".into(), "bar".into()]));
+        assert!(!should_skip_wsl_forward("mcp", &["list".into()]));
+        assert!(!should_skip_wsl_forward("run", &["set".into()]));
     }
 }

@@ -89,12 +89,38 @@ test("surviving tests import no deleted product JS modules", () => {
   assert.deepEqual(bad, []);
 });
 
+test("bin wrappers and fetchers invoke no Node runtime or deleted JS modules", () => {
+  const binDir = join(PLUGIN_ROOT, "bin");
+  const scripts = walkFiles(binDir).filter((f) => /\.(?:sh|cmd|ps1)$/i.test(f));
+  assert.ok(scripts.length >= 2, `expected >=2 bin scripts, found ${scripts.length}`);
+  const violations = [];
+  for (const file of scripts) {
+    const rel = relative(PLUGIN_ROOT, file).replaceAll("\\", "/");
+    const text = readFileSync(file, "utf8");
+    if (/--input-type=module|\bnode_path\b|src\/wsl\/lifecycle\.mjs|scripts\/swarm\.mjs/.test(text)) {
+      violations.push(rel);
+    }
+  }
+  assert.deepEqual(violations, []);
+});
+
 test("every deleted product JS module maps to an existing Rust owner and is itself absent", () => {
   const manifestPath = join(PLUGIN_ROOT, "tests", "fixtures", "deleted-js-owners.json");
   const owners = JSON.parse(readFileSync(manifestPath, "utf8"));
   assert.ok(owners.length >= 200, `expected full deleted-module manifest, got ${owners.length}`);
   for (const { deleted, owner } of owners) {
+    assert.notEqual(owner, "rust/src/lib.rs", `vacuous owner for ${deleted}`);
     assert.equal(existsSync(join(PLUGIN_ROOT, deleted)), false, `deleted file still exists: ${deleted}`);
     assert.equal(existsSync(join(PLUGIN_ROOT, owner)), true, `missing Rust owner for ${deleted}: ${owner}`);
+  }
+});
+
+test("every deleted JS test suite maps to an existing Rust test owner and is itself absent", () => {
+  const manifestPath = join(PLUGIN_ROOT, "tests", "fixtures", "deleted-test-owners.json");
+  const owners = JSON.parse(readFileSync(manifestPath, "utf8"));
+  assert.ok(owners.length >= 300, `expected full deleted-test manifest, got ${owners.length}`);
+  for (const { deleted, owner } of owners) {
+    assert.equal(existsSync(join(PLUGIN_ROOT, deleted)), false, `deleted test still exists: ${deleted}`);
+    assert.equal(existsSync(join(PLUGIN_ROOT, owner)), true, `missing Rust test owner for ${deleted}: ${owner}`);
   }
 });

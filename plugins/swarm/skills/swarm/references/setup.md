@@ -235,7 +235,7 @@ Running it: `swarm serve --daemon` (or `serve` to stay in the foreground), and
 `serve stop` to end it. `serve status` prints the pid, port, running version and start
 time; `serve restart` replaces a running daemon in one step. A running daemon also
 upgrades itself — when a plugin update moves the installed version it hands the port to
-a replacement started through the shim and exits once that replacement is listening,
+a replacement started through `swarm-resolver` and exits once that replacement is listening,
 unless `dashboard.autoRestartOnUpdate: false` turns the handover into a report.
 
 For "back at login", **run the install and verify it — don't print the command and hope**:

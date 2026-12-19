@@ -14,7 +14,14 @@ if [ ! -x "$BIN" ]; then
 fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/swarm-node-free-XXXXXX")"
-trap 'rm -rf "$TMP"' EXIT
+HOOK_BIN_COPIED=0
+cleanup() {
+  if [ "$HOOK_BIN_COPIED" = "1" ]; then
+    rm -f "$PLUGIN_ROOT/bin/swarm"
+  fi
+  rm -rf "$TMP"
+}
+trap cleanup EXIT
 
 # Build a clean PATH with standard POSIX tools + git, explicitly excluding node.
 CLEAN_BIN="$TMP/bin"
@@ -113,7 +120,6 @@ printf '# node-free smoke report\n' > "$RUN_DIR/report.md"
 
 echo "== 3. hook (native PreToolUse leaf-guard via bin/swarm-hook.sh) =="
 mkdir -p "$PLUGIN_ROOT/bin"
-HOOK_BIN_COPIED=0
 if [ ! -x "$PLUGIN_ROOT/bin/swarm" ]; then
   cp "$BIN" "$PLUGIN_ROOT/bin/swarm"
   chmod +x "$PLUGIN_ROOT/bin/swarm"

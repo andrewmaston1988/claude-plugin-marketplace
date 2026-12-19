@@ -88,9 +88,9 @@ test("POSIX wrapper execs either published launcher with full argv", posixOnly, 
   for (const path of [primary, published]) {
     const hot = path === primary;
     const expected = hot
-      ? ["hook", "--event", args[0], "--host", args[2], "--on-missing-node", args[1],
+      ? ["hook", "--event", args[0], "--host", args[2], "--on-missing-binary", args[1],
         "--plugin-root", `${root}/bin/..`, ...tail, "hook payload", ""]
-      : ["hook", "--event", args[0], "--host", args[2], "--on-missing-node", args[1],
+      : ["hook", "--event", args[0], "--host", args[2], "--on-missing-binary", args[1],
         "--plugin-root", root, "--state-dir", state, ...tail, "hook payload", ""];
     const forwardedHome = hot ? "../state root" : state;
     for (const entry of ["swarm-hook.sh", "swarm-hook.cmd"]) {
@@ -164,7 +164,7 @@ test("POSIX wrapper hot path spawns no helper process when bin/swarm exists", po
 
   const args = ["PreToolUse", "deny", "claude", "hooks/fixture.mjs", "first", "second argument"];
   const expected = [
-    "--event", args[0], "--host", args[2], "--on-missing-node", args[1],
+    "--event", args[0], "--host", args[2], "--on-missing-binary", args[1],
     "--plugin-root", `${wrapperBin}/..`, ...args.slice(3),
   ];
   for (const entry of ["swarm-hook.sh", "swarm-hook.cmd"]) {
@@ -235,7 +235,7 @@ test("POSIX .cmd wrapper execs bin/swarm without hopping through swarm-hook.sh",
   deepEqual(
     lines.slice(1).map((line) => line.replace(/^arg=/, "")),
     [
-      "hook", "--event", "Stop", "--host", "claude", "--on-missing-node", "allow",
+      "hook", "--event", "Stop", "--host", "claude", "--on-missing-binary", "allow",
       "--plugin-root", `${wrapperBin}/..`,
       "hooks/prune-nudge.mjs", "extra", "quoted arg",
     ],
