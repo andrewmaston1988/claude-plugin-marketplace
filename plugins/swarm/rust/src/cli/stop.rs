@@ -223,6 +223,33 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
     let cfg_override = std::env::var_os("SWARM_CONFIG").map(PathBuf::from);
     let cfg = load_config(plugin_root, state_dir, cfg_override.as_deref())
         .unwrap_or_else(|_| serde_json::json!({}));
+    if crate::cli::has_mirror_mark(&dir)
+        && let Some(settings) = crate::config::wsl_settings(&cfg)
+    {
+        let token = crate::wsl::distro::read_token(state_dir, false)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        if token.is_empty() {
+            ui::err("swarm: WSL service token missing — run `swarm service install`");
+            return Ok(1);
+        }
+        let base = crate::wsl::client::service_base_url(settings.port);
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| Error::with_code(e.to_string(), 1))?;
+        match rt.block_on(crate::wsl::client::stop_wsl_run(&dir, &base, &token)) {
+            Ok(()) => {
+                ui::out(&format!("swarm: {} stop requested on WSL service.", dir.display()));
+                return Ok(0);
+            }
+            Err(e) => {
+                ui::err(&format!("swarm: could not stop WSL run: {e}"));
+                return Ok(1);
+            }
+        }
+    }
     let hb_ms = heartbeat_ms(&cfg);
     let live = run_liveness(&dir, hb_ms);
 

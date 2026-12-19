@@ -59,6 +59,22 @@ fn missing_runtime_host_answers_and_native_cli_runs_without_node() {
     );
     assert!(String::from_utf8_lossy(&output.stderr).contains("swarm-impl: rust usage"));
 
+    // Default state-root and executable-relative plugin-root discovery (no explicit flags).
+    let mut implicit = install.launcher();
+    implicit
+        .arg("list")
+        .env("HOME", &install.0)
+        .env("USERPROFILE", &install.0)
+        .env_remove("SWARM_HOME")
+        .env("SWARM_IMPL_TRACE", "1");
+    let imp_out = run(implicit, b"");
+    assert!(
+        imp_out.status.success(),
+        "implicit root discovery failed: {}",
+        String::from_utf8_lossy(&imp_out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&imp_out.stderr).contains("swarm-impl: rust list"));
+
     // Unknown hook target falls back to the host's posture with the missing-binary message (never Node 22).
     for (event, expected) in [
         ("PreToolUse", json!({"decision": "allow"})),

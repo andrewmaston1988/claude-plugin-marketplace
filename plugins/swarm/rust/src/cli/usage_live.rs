@@ -97,7 +97,7 @@ fn read_claude_oauth_token() -> Option<String> {
         .map(str::to_string)
 }
 
-/// Port of `parseUsageLimits` (`src/quota.mjs:87-102`).
+/// Parse Claude OAuth usage `limits[]` and compute unscoped account exhaustion.
 pub fn parse_claude_usage(raw: &Value) -> Value {
     let mut limits = Vec::new();
     if let Some(arr) = raw.get("limits").and_then(Value::as_array) {
@@ -186,6 +186,9 @@ pub fn fetch_claude_live(cfg: &Value, state_dir: &Path, force: bool) -> UsageSna
         return read_cached_or_none("claude", cfg, state_dir, now);
     };
     let result = parse_claude_usage(&raw);
+    if result.get("limits").and_then(Value::as_array).is_none_or(Vec::is_empty) {
+        return read_cached_or_none("claude", cfg, state_dir, now);
+    }
     let _ = write_json_atomic(
         &usage_cache_path("claude", state_dir),
         &json!({ "fetchedAt": now, "result": result }),

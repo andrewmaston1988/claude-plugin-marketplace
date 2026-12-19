@@ -9,7 +9,7 @@ use crate::stale_lock::read_engine_lock;
 use crate::wsl_record::read_wsl_record;
 
 pub const FORWARDED: &[&str] = &[
-    "validate", "run", "ask", "prune", "wait", "models", "mcp", "plugins",
+    "validate", "run", "ask", "prune", "wait", "models", "quota", "usage", "mcp", "plugins",
 ];
 
 pub const STAYS_PUT: &str = "its trees and leaf sessions stay where they were made";

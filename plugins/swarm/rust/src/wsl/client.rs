@@ -57,14 +57,14 @@ pub async fn wait_for_health(base: &str, token: &str, max_wait: Duration) -> Res
 }
 
 /// Forward a command to `POST /v1/exec`, parse NDJSON frames, emit lines to callbacks,
-/// and return the engine exit code.
-pub async fn forward_exec<FOut, FErr>(
+/// and return `(exit_code, git_transfers)`.
+pub async fn forward_exec_frames<FOut, FErr>(
     base: &str,
     token: &str,
     req_body: &Value,
     mut on_out: FOut,
     mut on_err: FErr,
-) -> Result<i32, String>
+) -> Result<(i32, Vec<Value>), String>
 where
     FOut: FnMut(&str),
     FErr: FnMut(&str),
@@ -95,6 +95,7 @@ where
         return Err(msg);
     }
     let mut exit_code = 1;
+    let mut transfers = Vec::new();
     let mut pending = String::new();
     let mut process_line = |line: &str| {
         let trimmed = line.trim();
@@ -115,7 +116,9 @@ where
             ExecFrame::Exit { exit } => {
                 exit_code = exit;
             }
-            ExecFrame::Git { .. } => {}
+            ExecFrame::Git { git } => {
+                transfers.push(git);
+            }
         }
     };
     while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
@@ -128,7 +131,25 @@ where
     if !pending.is_empty() {
         process_line(&pending);
     }
-    Ok(exit_code)
+    Ok((exit_code, transfers))
+}
+
+/// Forward a command to `POST /v1/exec`, parse NDJSON frames, emit lines to callbacks,
+/// and return the engine exit code.
+pub async fn forward_exec<FOut, FErr>(
+    base: &str,
+    token: &str,
+    req_body: &Value,
+    on_out: FOut,
+    on_err: FErr,
+) -> Result<i32, String>
+where
+    FOut: FnMut(&str),
+    FErr: FnMut(&str),
+{
+    forward_exec_frames(base, token, req_body, on_out, on_err)
+        .await
+        .map(|(code, _)| code)
 }
 
 /// Register a clone on the service (`PUT /v1/git/<name>`) with transient transport retries.

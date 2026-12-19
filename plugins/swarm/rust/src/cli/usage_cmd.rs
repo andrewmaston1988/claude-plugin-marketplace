@@ -70,6 +70,8 @@ pub fn read_all_provider_usage(
             other => {
                 if let Some(snap) = cached.iter().find(|u| u.provider == other) {
                     out.push(snap.clone());
+                } else {
+                    out.push(crate::usage::normalize::none_snapshot(other, "usage"));
                 }
             }
         }
@@ -103,10 +105,16 @@ pub fn run_quota(_argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Re
         .unwrap_or_else(|_| json!({}));
     let snap = fetch_claude_live(&cfg, state_dir, false);
     let now = now_ms();
-    for line in format_usage_lines(std::slice::from_ref(&snap)) {
+    let mut all = vec![snap.clone()];
+    for cached in read_cached_usage(&cfg, state_dir, Some(now)) {
+        if cached.provider != "claude" && !cached.limits.is_empty() {
+            all.push(cached);
+        }
+    }
+    for line in format_usage_lines(&all) {
         ui::out(&line);
     }
-    for line in notable_lines(std::slice::from_ref(&snap), now) {
+    for line in notable_lines(&all, now) {
         ui::out(&line);
     }
     Ok(if snap.state == "exhausted" && snap.provenance != "stale" { 1 } else { 0 })

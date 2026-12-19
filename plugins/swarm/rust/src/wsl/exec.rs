@@ -107,6 +107,8 @@ pub const ALLOWED_EXEC_CMDS: &[&str] = &[
     "report",
     "ask",
     "models",
+    "quota",
+    "usage",
     "prune",
     "stop",
     "mcp",

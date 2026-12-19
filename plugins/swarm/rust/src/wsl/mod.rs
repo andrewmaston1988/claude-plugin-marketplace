@@ -3,6 +3,7 @@ pub mod derived_config;
 pub mod distro;
 pub mod doctor;
 pub mod exec;
+pub mod forward;
 pub mod git_http;
 pub mod http_io;
 pub mod lifecycle;

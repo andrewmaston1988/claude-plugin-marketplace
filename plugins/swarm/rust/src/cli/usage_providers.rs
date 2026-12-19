@@ -65,10 +65,23 @@ pub fn parse_cursor_current_period(raw: &Value) -> Option<(f64, String)> {
 }
 
 pub fn cursor_snapshot_from_cached(cached: &Value, provenance: &str) -> UsageSnapshot {
-    let Some(pct) = cached.get("pctUsed").and_then(Value::as_f64) else {
+    let pct_opt = cached
+        .get("pctUsed")
+        .and_then(Value::as_f64)
+        .or_else(|| {
+            cached
+                .get("pool")
+                .and_then(|p| p.get("percentUsed"))
+                .and_then(Value::as_f64)
+        });
+    let Some(pct) = pct_opt else {
         return none_snapshot("cursor", "cursor-dashboard");
     };
-    let resets_at = cached.get("resetsAt").and_then(Value::as_str).map(str::to_string);
+    let resets_at = cached
+        .get("resetsAt")
+        .and_then(Value::as_str)
+        .or_else(|| cached.get("pool").and_then(|p| p.get("resetAt")).and_then(Value::as_str))
+        .map(str::to_string);
     let mut snap = none_snapshot("cursor", "cursor-dashboard");
     snap.state = if pct >= 100.0 { "exhausted" } else { "ok" }.to_string();
     snap.provenance = provenance.to_string();
@@ -150,7 +163,7 @@ pub fn fetch_cursor_live(cfg: &Value, state_dir: &Path) -> UsageSnapshot {
     read_cached_or_none("cursor", cfg, state_dir, now)
 }
 
-/// Port of `parseAntigravityUsage` (`src/antigravity-usage.mjs:39-75`).
+/// Parse `agy usage --json` Gemini quota buckets.
 pub fn parse_antigravity_usage(raw: &Value, now: i64) -> Option<Value> {
     let groups = raw
         .get("command")
@@ -216,13 +229,44 @@ pub fn fetch_antigravity_live(cfg: &Value, state_dir: &Path) -> UsageSnapshot {
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .unwrap_or("agy");
-    let Ok(out) = Command::new(exe).args(["usage", "--json"]).output() else {
+    let mut child = match Command::new(exe)
+        .args(["usage", "--json"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(_) => return read_cached_or_none("antigravity", cfg, state_dir, now),
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break Some(st),
+            Ok(None) if std::time::Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    let Some(st) = status else {
         return read_cached_or_none("antigravity", cfg, state_dir, now);
     };
-    if !out.status.success() {
+    if !st.success() {
         return read_cached_or_none("antigravity", cfg, state_dir, now);
     }
-    let Ok(raw) = serde_json::from_slice::<Value>(&out.stdout) else {
+    let mut stdout = Vec::new();
+    if let Some(pipe) = child.stdout.take() {
+        use std::io::Read;
+        let _ = pipe.take(4 * 1024 * 1024).read_to_end(&mut stdout);
+    }
+    let Ok(raw) = serde_json::from_slice::<Value>(&stdout) else {
         return read_cached_or_none("antigravity", cfg, state_dir, now);
     };
     let Some(parsed) = parse_antigravity_usage(&raw, now) else {
