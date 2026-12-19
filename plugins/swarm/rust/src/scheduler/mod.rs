@@ -56,15 +56,25 @@ pub struct RunPlanSummary {
 }
 
 fn deps_of(task: &Value) -> Vec<String> {
-    task.get("dependsOn")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
+    let mut out = Vec::new();
+    for key in ["after", "dependsOn"] {
+        if let Some(arr) = task.get(key).and_then(Value::as_array) {
+            for s in arr.iter().filter_map(Value::as_str) {
+                if !out.iter().any(|x| x == s) {
+                    out.push(s.to_string());
+                }
+            }
+        }
+    }
+    if let Some(from) = task
+        .get("when")
+        .and_then(|w| w.get("from"))
+        .and_then(Value::as_str)
+        && !out.iter().any(|x| x == from)
+    {
+        out.push(from.to_string());
+    }
+    out
 }
 
 /// Execute a normalized plan graph. Caller MUST hold `engine.lock` before calling and

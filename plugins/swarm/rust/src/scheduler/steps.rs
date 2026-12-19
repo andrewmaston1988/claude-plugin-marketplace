@@ -27,11 +27,30 @@ fn is_truthy(v: &Value) -> bool {
 }
 
 /// Evaluate a task's optional `when` guard expression (`src/scheduler/deterministic-steps.mjs`).
+/// Supports both object form `{"from": "<id>", "expr": "..."}` (real manifests) and string form.
 pub fn eval_when(task: &Value, dep_results: &HashMap<String, Value>) -> Result<bool, String> {
-    let Some(expr_src) = task.get("when").and_then(Value::as_str) else {
+    let Some(when_val) = task.get("when").filter(|v| !v.is_null()) else {
         return Ok(true);
     };
-    let scope = build_scope(dep_results);
+    let mut scope = build_scope(dep_results);
+    let expr_src = if let Some(s) = when_val.as_str() {
+        s
+    } else if let Some(obj) = when_val.as_object() {
+        if let Some(from) = obj.get("from").and_then(Value::as_str)
+            && let Some(dep) = dep_results.get(from)
+        {
+            let v = dep
+                .get("outputJson")
+                .cloned()
+                .unwrap_or_else(|| dep.get("output").cloned().unwrap_or(Value::Null));
+            scope.insert("value".to_string(), v);
+        }
+        obj.get("expr")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "when.expr must be a string".to_string())?
+    } else {
+        return Err("when must be an object or string".to_string());
+    };
     let val = eval_expr(expr_src, &scope).map_err(|e| format!("when eval error: {e}"))?;
     Ok(is_truthy(&val))
 }

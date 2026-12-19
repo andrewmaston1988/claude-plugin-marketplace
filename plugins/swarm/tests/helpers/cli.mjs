@@ -7,7 +7,7 @@ import { PLUGIN_ROOT, rustBinary } from "./rust-bin.mjs";
 
 export const CLI = fileURLToPath(new URL("../../scripts/swarm.mjs", import.meta.url));
 export const SHIMS = fileURLToPath(new URL("../shims", import.meta.url));
-const USE_RUST = Boolean(process.env.SWARM_CLI_BIN);
+const USE_RUST = Boolean(process.env.SWARM_CLI_BIN && process.env.SWARM_CLI_BIN !== "node");
 
 function spawnSpec(args) {
   if (USE_RUST) {
