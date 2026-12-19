@@ -47,6 +47,9 @@ fn missing_runtime_host_answers_and_native_cli_runs_without_node() {
         .arg("--state-dir")
         .arg(install.0.join("state"))
         .arg("usage")
+        .env("HOME", &install.0)
+        .env("USERPROFILE", &install.0)
+        .env("SWARM_CREDENTIALS", install.0.join("missing-credentials.json"))
         .env("SWARM_IMPL_TRACE", "1");
     let output = run(cli, b"");
     assert!(

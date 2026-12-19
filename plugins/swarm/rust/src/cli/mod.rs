@@ -21,6 +21,8 @@ pub mod statusline;
 pub mod stop;
 pub mod usage;
 pub mod usage_cmd;
+pub mod usage_live;
+pub mod usage_providers;
 pub mod wait;
 
 use std::ffi::OsString;
@@ -138,6 +140,33 @@ pub(crate) fn should_skip_wsl_forward(cmd: &str, rest: &[String]) -> bool {
     matches!(cmd, "mcp" | "plugins") && rest.first().map(String::as_str) == Some("set")
 }
 
+pub(crate) fn named_run_dir(cmd: &str, rest: &[String], cwd: &Path) -> Option<PathBuf> {
+    let raw = match cmd {
+        "wait" | "prune" | "ask" => rest.iter().find(|a| !a.starts_with('-'))?,
+        "run" => {
+            let manifest_arg = rest.iter().find(|a| !a.starts_with('-'))?;
+            let mpath = if Path::new(manifest_arg).is_absolute() {
+                PathBuf::from(manifest_arg)
+            } else {
+                cwd.join(manifest_arg)
+            };
+            let doc = crate::fsx::read_json(&mpath)?;
+            let dir = doc.get("resultsDir").and_then(serde_json::Value::as_str)?;
+            return Some(if Path::new(dir).is_absolute() {
+                PathBuf::from(dir)
+            } else {
+                cwd.join(dir)
+            });
+        }
+        _ => return None,
+    };
+    Some(if Path::new(raw).is_absolute() {
+        PathBuf::from(raw)
+    } else {
+        cwd.join(raw)
+    })
+}
+
 fn try_wsl_forward(
     cmd: &str,
     argv: &[OsString],
@@ -175,14 +204,7 @@ fn try_wsl_forward(
             return Some(1);
         }
     }
-    if matches!(cmd, "wait" | "prune")
-        && let Some(raw_dir) = rest.first().filter(|s| !s.starts_with('-'))
-    {
-        let abs = if Path::new(raw_dir).is_absolute() {
-            PathBuf::from(raw_dir)
-        } else {
-            cwd_path.join(raw_dir)
-        };
+    if let Some(abs) = named_run_dir(cmd, &rest, &cwd_path) {
         let aff = crate::wsl::route::affinity_for(&abs, manifest_host.as_deref());
         if let Some(refusal) = aff.refusal {
             ui::err(&format!("swarm: {refusal}"));
@@ -443,6 +465,10 @@ mod tests {
         assert_eq!(host.as_deref(), Some("windows"));
         let aff = crate::wsl::route::affinity_for(&run_dir, None);
         assert_eq!(aff.route, Some("local"));
+        assert_eq!(
+            named_run_dir("prune", &["--dry-run".into(), run_dir.to_string_lossy().into_owned()], &cwd),
+            Some(run_dir.clone())
+        );
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

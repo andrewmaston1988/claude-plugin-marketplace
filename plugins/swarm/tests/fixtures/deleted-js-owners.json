@@ -101,7 +101,7 @@
   },
   {
     "deleted": "src/antigravity-usage.mjs",
-    "owner": "rust/src/usage/mod.rs"
+    "owner": "rust/src/cli/usage_live.rs"
   },
   {
     "deleted": "src/antigravity.mjs",
