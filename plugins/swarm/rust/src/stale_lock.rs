@@ -4,11 +4,11 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::clock;
-use crate::fsx;
 use crate::process;
+use crate::results::lock::{MUTATION_LOCK_FILE, read_lock_file};
 use crate::results::log::read_heartbeat;
 
-const MUTATION_LOCK: &str = ".engine-claim.lock";
+const MUTATION_LOCK: &str = MUTATION_LOCK_FILE;
 const STARTUP_EVENTS: &[&str] = &["run-start", "bases"];
 
 #[derive(Debug, Clone)]
@@ -24,24 +24,11 @@ pub fn engine_lock_path(dir: &Path) -> PathBuf {
 
 /// Port of `readEngineLock(dir)` (`src/engine-lock.mjs:34-36` + `src/lock-file.mjs`).
 pub fn read_engine_lock(dir: &Path) -> Option<LockOwner> {
-    let path = engine_lock_path(dir);
-    let mtime_ms = fsx::mtime_ms(&path)?;
-    let text = fs::read_to_string(&path).ok()?;
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return Some(LockOwner {
-            pid: None,
-            host: None,
-            mtime_ms,
-        });
-    }
-    let mut parts = trimmed.split_whitespace();
-    let pid = parts.next().and_then(|s| s.parse::<u32>().ok());
-    let host = parts.find_map(|tok| tok.strip_prefix("host=").map(str::to_string));
+    let rec = read_lock_file(&engine_lock_path(dir))?;
     Some(LockOwner {
-        pid,
-        host,
-        mtime_ms,
+        pid: rec.pid,
+        host: rec.host,
+        mtime_ms: rec.mtime_ms,
     })
 }
 
