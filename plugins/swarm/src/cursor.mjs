@@ -10,13 +10,34 @@ import "./cursor-stream.mjs"; // registers the "cursor" runner parser
 
 import { WRAPPER_PATH as HOOK_WRAPPER } from "./write-guard.mjs";
 
+const SWARM_HOOK_MARKER = "PreToolUse deny cursor hooks/leaf-guard.mjs";
+
+function removeIfEmptyDir(fs, dir) {
+  try {
+    if (fs.existsSync(dir) && fs.readdirSync(dir).length === 0) fs.rmSync(dir, { recursive: true, force: true });
+  } catch { /* best-effort cleanup */ }
+}
+
+function isSwarmOnlyShellGrant(config) {
+  if (!isObject(config)) return false;
+  const keys = Object.keys(config);
+  if (keys.length !== 1 || keys[0] !== "permissions") return false;
+  const p = config.permissions;
+  if (!isObject(p)) return false;
+  const pKeys = Object.keys(p).sort();
+  if (pKeys.length !== 2 || pKeys[0] !== "allow" || pKeys[1] !== "deny") return false;
+  return Array.isArray(p.allow) && p.allow.length === 1 && p.allow[0] === "Shell(*)"
+    && Array.isArray(p.deny) && p.deny.length === 0;
+}
+
 // Cursor leaves never load the plugin's hooks.json, so the leaf guard reaches them
 // through `<tree>/.cursor/hooks.json`. Written before spawn; the returned restore puts
 // back the exact prior bytes (or removes what swarm created) before collect.
+// If a prior crashed run left swarm's own file behind, strip/remove it rather than
+// snapshotting the dirty file as `original` (which loops into UNCOMMITTED_WORK).
 export function installCursorHooks(tree, { fs = nodeFs, wrapper = HOOK_WRAPPER, platform = process.platform } = {}) {
   const dir = join(tree, ".cursor");
   const file = join(dir, "hooks.json");
-  const hadDir = fs.existsSync(dir);
   const original = fs.existsSync(file) ? fs.readFileSync(file) : null;
   let config = { version: 1, hooks: {} };
   if (original) {
@@ -24,16 +45,24 @@ export function installCursorHooks(tree, { fs = nodeFs, wrapper = HOOK_WRAPPER, 
   }
   const hooks = config.hooks && typeof config.hooks === "object" ? config.hooks : {};
   const existing = Array.isArray(hooks.beforeShellExecution) ? hooks.beforeShellExecution : [];
+  const userExisting = existing.filter((e) => !(typeof e?.command === "string" && e.command.includes(SWARM_HOOK_MARKER)));
+  const hadStaleSwarm = userExisting.length !== existing.length;
+  const otherHooks = Object.keys(hooks).filter((k) => k !== "beforeShellExecution" && Array.isArray(hooks[k]) && hooks[k].length > 0);
+  const restoreTarget = !original ? null
+    : hadStaleSwarm && userExisting.length === 0 && otherHooks.length === 0 ? null
+    : hadStaleSwarm ? Buffer.from(JSON.stringify({ ...config, hooks: { ...hooks, beforeShellExecution: userExisting } }, null, 2))
+    : original;
   // Cursor runs Windows hooks under PowerShell, which rejects a bare quoted path as a
   // string literal; the call operator invokes the wrapper.
   const call = platform === "win32" ? "& " : "";
-  const command = `${call}"${wrapper.replace(/\\/g, "/")}" PreToolUse deny cursor hooks/leaf-guard.mjs`;
-  const merged = { ...config, version: config.version ?? 1, hooks: { ...hooks, beforeShellExecution: [...existing, { command }] } };
+  const command = `${call}"${wrapper.replace(/\\/g, "/")}" ${SWARM_HOOK_MARKER}`;
+  const merged = { ...config, version: config.version ?? 1, hooks: { ...hooks, beforeShellExecution: [...userExisting, { command }] } };
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(file, JSON.stringify(merged, null, 2));
   return () => {
-    if (original) return fs.writeFileSync(file, original);
-    fs.rmSync(hadDir ? file : dir, { recursive: true, force: true });
+    if (restoreTarget) return fs.writeFileSync(file, restoreTarget);
+    fs.rmSync(file, { force: true });
+    removeIfEmptyDir(fs, dir);
   };
 }
 
@@ -43,13 +72,13 @@ export function installCursorHooks(tree, { fs = nodeFs, wrapper = HOOK_WRAPPER, 
 export function installCursorShellGrant(tree, { fs = nodeFs } = {}) {
   const dir = join(tree, ".cursor");
   const file = join(dir, "cli.json");
-  const hadDir = fs.existsSync(dir);
   const original = fs.existsSync(file) ? fs.readFileSync(file) : null;
   let config = {};
   if (original) {
     try { config = JSON.parse(original.toString("utf8")); } catch { /* unreadable: replaced, then restored */ }
   }
   if (!isObject(config)) config = {};
+  const restoreTarget = !original || isSwarmOnlyShellGrant(config) ? null : original;
   const permissions = isObject(config.permissions) ? config.permissions : {};
   const allow = Array.isArray(permissions.allow) ? permissions.allow : [];
   const deny = Array.isArray(permissions.deny) ? permissions.deny : [];
@@ -60,8 +89,9 @@ export function installCursorShellGrant(tree, { fs = nodeFs } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(file, JSON.stringify(merged, null, 2));
   return () => {
-    if (original) return fs.writeFileSync(file, original);
-    fs.rmSync(hadDir ? file : dir, { recursive: true, force: true });
+    if (restoreTarget) return fs.writeFileSync(file, restoreTarget);
+    fs.rmSync(file, { force: true });
+    removeIfEmptyDir(fs, dir);
   };
 }
 
