@@ -7,7 +7,7 @@ use crate::config::wsl_settings;
 use crate::fsx;
 use crate::wsl::paths::{rewrite_path_text, win_to_wsl};
 
-fn expand_home(path: &str, home_dir: &str) -> String {
+pub fn expand_home(path: &str, home_dir: &str) -> String {
     if let Some(rest) = path.strip_prefix("~/") {
         format!("{}/{}", home_dir.trim_end_matches('/'), rest)
     } else {

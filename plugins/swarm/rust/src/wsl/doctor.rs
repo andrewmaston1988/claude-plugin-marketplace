@@ -104,6 +104,23 @@ pub fn collect_local_probes(cfg: &Value, plugin_root: &Path, state_dir: &Path) -
         .and_then(|v| v.get("version").and_then(Value::as_str).map(str::to_string));
     let launcher_present = has_executable_binary(plugin_root)
         || plugin_root.join("bin").join("swarm.exe").is_file();
+    let complete_marker = plugin_root.join(".swarm-copy-complete");
+    let copy_complete = if complete_marker.exists() {
+        true
+    } else {
+        !plugin_root.join(".swarm-copy-pending").exists() && launcher_present
+    };
+    let agy_pending = plugin_root.join(".swarm-agy-pending");
+    let agy_state = if agy_pending.is_file() {
+        let complete = std::fs::read_to_string(&agy_pending)
+            .ok()
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .and_then(|v| v.get("complete").and_then(Value::as_bool))
+            .unwrap_or(false);
+        Some(if complete { "complete" } else { "pending" }.to_string())
+    } else {
+        Some("no-record".to_string())
+    };
     DoctorProbes {
         wsl_configured: settings.is_some(),
         distro: settings.map(|s| s.distro),
@@ -112,8 +129,8 @@ pub fn collect_local_probes(cfg: &Value, plugin_root: &Path, state_dir: &Path) -
         health_version: None,
         expected_version,
         live_count: 0,
-        copy_complete: launcher_present,
+        copy_complete,
         launcher_present,
-        agy_state: Some("no-record".to_string()),
+        agy_state,
     }
 }

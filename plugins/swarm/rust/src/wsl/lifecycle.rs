@@ -70,10 +70,16 @@ pub fn ensure_token(home: &Path) -> Result<String, String> {
             return Ok(trimmed.to_string());
         }
     }
-    let mut seed = Vec::new();
-    seed.extend_from_slice(&clock::now_ms().to_le_bytes());
-    seed.extend_from_slice(&std::process::id().to_le_bytes());
-    let token = crate::sha256::hex(&seed);
+    let mut raw_bytes = [0u8; 32];
+    #[allow(deprecated)]
+    rustls::crypto::ring::default_provider()
+        .secure_random
+        .fill(&mut raw_bytes)
+        .map_err(|_| "OS CSPRNG unavailable for bearer token generation".to_string())?;
+    let mut token = String::with_capacity(64);
+    for b in raw_bytes {
+        token.push_str(&format!("{b:02x}"));
+    }
     fsx::write_text_atomic(&path, &format!("{token}\n"))
         .map_err(|e| format!("write token {}: {e}", path.display()))?;
     #[cfg(unix)]

@@ -339,6 +339,7 @@ pub async fn start_service(cfg: ServiceConfig) -> Result<RunningService, String>
     let bound_port = addr.port();
     let shared = Arc::new(cfg);
     let live = Arc::new(AtomicUsize::new(0));
+    let conn_sem = Arc::new(tokio::sync::Semaphore::new(64));
     let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
 
     tokio::spawn(async move {
@@ -347,9 +348,11 @@ pub async fn start_service(cfg: ServiceConfig) -> Result<RunningService, String>
                 _ = &mut shutdown_rx => break,
                 accepted = listener.accept() => {
                     let Ok((stream, _)) = accepted else { continue };
+                    let Ok(permit) = Arc::clone(&conn_sem).acquire_owned().await else { break };
                     let cfg_c = Arc::clone(&shared);
                     let live_c = Arc::clone(&live);
                     tokio::spawn(async move {
+                        let _permit = permit;
                         handle_connection(stream, bound_port, cfg_c, live_c).await;
                     });
                 }

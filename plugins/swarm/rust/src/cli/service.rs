@@ -9,13 +9,15 @@ use crate::config::{heartbeat_ms, load as load_config, wsl_settings};
 use crate::error::Error;
 use crate::ui;
 use crate::wsl::client::{service_base_url, wait_for_health};
-use crate::wsl::distro::read_token;
+use crate::wsl::derived_config::expand_home;
+use crate::wsl::distro::{read_token, run_in_distro, shq};
 use crate::wsl::doctor::{collect_local_probes, run_doctor};
 use crate::wsl::exec::make_default_exec_handler;
 use crate::wsl::lifecycle::{
     complete_agy_registration, ensure_token, install_unit_in_distro, systemctl_user,
 };
-use crate::wsl::plugin_copy::ensure_plugin_copy;
+use crate::wsl::paths::win_to_wsl;
+use crate::wsl::plugin_copy::{ensure_plugin_copy, plugin_identity};
 use crate::wsl::run_dirs::service_runs_root;
 use crate::wsl::service::{ServiceConfig, start_service};
 
@@ -114,10 +116,48 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
             Ok(if results.iter().all(|r| r.ok) { 0 } else { 1 })
         }
         "install" => {
+            let Some(settings) = wsl_settings(&cfg) else {
+                return Err(Error::with_code(
+                    "swarm: service install needs a wsl block — add \"wsl\": {\"distro\": \"<name>\"} to ~/.swarm/config.json",
+                    1,
+                ));
+            };
             let _tok = ensure_token(state_dir).map_err(|e| Error::with_code(e, 1))?;
-            let copy_dir = plugin_root.to_string_lossy().into_owned();
-            let swarm_home = state_dir.to_string_lossy().into_owned();
-            let login_path = env::var("PATH").unwrap_or_default();
+            let id = plugin_identity(plugin_root, Some(state_dir))
+                .map_err(|e| Error::with_code(e, 1))?;
+            let distro_home_res = run_in_distro(
+                &settings.distro,
+                "printf '%s\\n%s\\n' \"$HOME\" \"$PATH\"",
+                Some(Duration::from_secs(15)),
+            );
+            let distro_lines: Vec<&str> = distro_home_res.stdout.lines().collect();
+            let distro_home = distro_lines
+                .first()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("/root");
+            let login_path = distro_lines
+                .get(1)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "/usr/local/bin:/usr/bin:/bin".to_string());
+            let copies_root_linux = format!("{distro_home}/.swarm/plugin");
+            let copy_dir = format!("{copies_root_linux}/{id}");
+            let src_wsl = win_to_wsl(&plugin_root.to_string_lossy(), "/mnt");
+            let swarm_home = win_to_wsl(&state_dir.to_string_lossy(), "/mnt");
+            let sync_cmd = format!(
+                "mkdir -p {dst} && cp -r {src}/. {dst}/",
+                dst = shq(&copy_dir),
+                src = shq(&src_wsl),
+            );
+            let sync_res =
+                run_in_distro(&settings.distro, &sync_cmd, Some(Duration::from_secs(60)));
+            if sync_res.status != Some(0) {
+                return Err(Error::with_code(
+                    format!("sync plugin copy failed: {}", sync_res.stderr.trim()),
+                    1,
+                ));
+            }
             install_unit_in_distro(&cfg, &copy_dir, &swarm_home, &login_path)
                 .map_err(|e| Error::with_code(e, 1))?;
             ui::out("swarm service: installed and started.");
@@ -184,7 +224,11 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
                 read_token(&state_clone, false)?
                     .ok_or_else(|| "missing token".to_string())
             });
-            let clone_root = wsl_settings(&cfg).map(|s| PathBuf::from(s.clone_root));
+            let home_str = env::var("HOME")
+                .or_else(|_| env::var("USERPROFILE"))
+                .unwrap_or_else(|_| ".".to_string());
+            let clone_root = wsl_settings(&cfg)
+                .map(|s| PathBuf::from(expand_home(&s.clone_root, &home_str)));
             let runs_root = Some(service_runs_root(state_dir));
             let svc_cfg = ServiceConfig {
                 port,
