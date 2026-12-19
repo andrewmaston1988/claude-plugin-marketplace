@@ -32,8 +32,34 @@ Set up the poll now, before your other startup work:
 
 That checks every 3 minutes. The job lives only in this session and expires after 7 days — create it again in your next session. Between ticks, call check_messages directly whenever you are waiting on a peer's reply.`;
 
-export function buildInstructions(channelsAvailable) {
-  return channelsAvailable ? INSTRUCTIONS : `${INSTRUCTIONS}\n\n${POLLING_INSTRUCTIONS}`;
+export function isAntigravityClient(clientInfo, env = process.env) {
+  const name = String(clientInfo?.name ?? "");
+  return Boolean(
+    /antigravity|\bagy\b/i.test(name) ||
+    env?.ANTIGRAVITY_CONVERSATION_ID ||
+    env?.ANTIGRAVITY_LS_ADDRESS
+  );
+}
+
+export function buildAntigravityPollingInstructions(binPath, myId) {
+  const idToken = myId || "<your-peer-id>";
+  return `MESSAGE DELIVERY IN THIS SESSION: push is UNAVAILABLE. This Antigravity session cannot render <channel source="claude-peers"> notifications — ignore the paragraph above about channel push and arm the zero-token wakeup watcher instead.
+
+Set up the watcher now, after calling set_summary:
+
+1. Call set_summary (it prints your peer ID${myId ? `: ${myId}` : ""}).
+2. Run in the background via run_command (WaitMsBeforeAsync=500):
+   node "${binPath}" wait ${idToken} 2000
+3. That process sleeps at 0 tokens and exits 0 as soon as a peer message arrives, waking your session automatically with the message text and a re-arm command. Handle the message via send_message and immediately re-arm the watcher. Between wakeups, you can also call check_messages directly.`;
+}
+
+export function buildInstructions(channelsAvailable, { antigravity = false, binPath = "", myId = null } = {}) {
+  if (channelsAvailable) return INSTRUCTIONS;
+  if (antigravity) {
+    const resolvedBin = binPath || fileURLToPath(new URL("../../bin/claude-peers.mjs", import.meta.url));
+    return `${INSTRUCTIONS}\n\n${buildAntigravityPollingInstructions(resolvedBin, myId)}`;
+  }
+  return `${INSTRUCTIONS}\n\n${POLLING_INSTRUCTIONS}`;
 }
 
 export const TOOLS = [
@@ -166,6 +192,7 @@ export function createPeersServer({
   _setInterval = setInterval,
   _detectChannels = detectChannelsEnabled,
   _now = () => Date.now(),
+  _env = process.env,
 } = {}) {
   const brokerUrl = `http://127.0.0.1:${config.port}`;
   const binPath = fileURLToPath(new URL("../../bin/claude-peers.mjs", import.meta.url));
@@ -331,7 +358,7 @@ export function createPeersServer({
         await brokerFetch("/set-summary", { id: myId, summary: args.summary, cwd: workCwd });
         mySummary = String(args.summary ?? "");
         mySummaryAt = _now();
-        return text(`Summary updated: "${args.summary}" (working in ${workCwd})`);
+        return text(`Summary updated (peer ${myId}): "${args.summary}" (working in ${workCwd})`);
       } catch (e) {
         return errText("Error setting summary", e);
       }
@@ -356,13 +383,18 @@ export function createPeersServer({
   async function onRequest(method, params) {
     if (method === "initialize") {
       channelsAvailable ??= _detectChannels();
-      if (!channelsAvailable) log("channels unavailable — instructing this session to poll");
+      const antigravity = isAntigravityClient(params?.clientInfo, _env);
+      if (!channelsAvailable) {
+        log(antigravity
+          ? "channels unavailable (Antigravity) — instructing zero-token wait watcher"
+          : "channels unavailable — instructing this session to poll");
+      }
       return {
         // we implement 2024-11-05 semantics — never echo an arbitrary requested version
         protocolVersion: PROTOCOL_VERSION,
         capabilities: { experimental: { "claude/channel": {} }, tools: {} },
         serverInfo: { name: "claude-peers", version: SERVER_VERSION },
-        instructions: buildInstructions(channelsAvailable),
+        instructions: buildInstructions(channelsAvailable, { antigravity, binPath, myId }),
       };
     }
     if (method === "tools/list") return { tools: TOOLS };
