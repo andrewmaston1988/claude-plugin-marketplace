@@ -7,13 +7,13 @@ use serde_json::Value;
 
 use crate::config::runs_key_for;
 use crate::jsonl::parse_json_lines;
+use crate::config::DEFAULT_HEARTBEAT_MS;
 use crate::registry::cmp_utf16;
 use crate::runlog::{read_roots, read_run, run_liveness_at};
 use crate::text::format_tokens;
 use crate::tokens::{Tokens, work_tokens};
 
 pub const QUIET_FLAG_MS: i64 = 5 * 60 * 1000;
-const DEFAULT_HEARTBEAT_MS: i64 = 15_000;
 
 #[derive(Debug, Clone, Default)]
 pub struct SessionInfo {

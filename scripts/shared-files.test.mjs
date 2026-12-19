@@ -11,9 +11,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 // One source file followed by its copies.
-const SHARED = [
-  ["plugins/swarm/src/claude-catalog.mjs", "plugins/checkpoint/hooks/lib/claude-catalog.mjs"],
-];
+const SHARED = [];
 
 /** Byte offset of the first difference, or -1 when the bodies are equal. */
 function firstDifference(a, b) {

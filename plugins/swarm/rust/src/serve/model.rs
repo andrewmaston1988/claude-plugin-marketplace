@@ -1,305 +1,354 @@
-use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::collections::{BTreeMap, HashMap};
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::node;
-use crate::run_cost::CostDeps;
+use crate::cli::usage_cmd::read_all_provider_usage;
+use crate::config::{load as load_config, wsl_settings};
+use crate::cost::{cost_settings, ollama_cloud_cost_rows, read_snapshots, seat_cost_rows, usage_history_path};
+use crate::fsx;
+use crate::markers::now_ms;
+use crate::md_to_html::render_markdown_to_html;
+use crate::providers::enabled_provider_ids;
+use crate::roster::model_roster;
+use crate::run_cost::{CostDeps, MeterRow, RateCard, RatePrice};
+use crate::scores::aggregate::{aggregate, dedupe, overall};
+use crate::scores::prior::PRIOR_WEIGHT;
+use crate::scores::{read_rows, scores_path};
 use crate::serve::log::DaemonLog;
+use crate::wsl::client::service_base_url;
+use crate::wsl::distro::read_token;
+use crate::wsl::run_mirror::mirror_runs;
 
-const READY_TIMEOUT: Duration = Duration::from_secs(5);
-const CALL_TIMEOUT: Duration = Duration::from_secs(15);
-
-struct Pending {
-    done: Mutex<Option<Result<Value, String>>>,
-    cv: Condvar,
+fn safe_segment(s: &str) -> bool {
+    !s.is_empty()
+        && s != "."
+        && s != ".."
+        && s.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(b, b'.' | b'_' | b'[' | b']' | b'~' | b'-')
+        })
 }
 
-struct Inner {
-    child: Option<Child>,
-    stdin: Option<ChildStdin>,
-    generation: u64,
-    ready: bool,
-    closed: bool,
-    backoff_ms: u64,
-    pending: HashMap<u64, Arc<Pending>>,
+fn load_rate_cards(home: &Path) -> BTreeMap<String, RateCard> {
+    let mut cards = BTreeMap::new();
+    let Some(raw) = fsx::read_json(&home.join("rate-cards.json")) else {
+        return cards;
+    };
+    let Some(obj) = raw.as_object() else {
+        return cards;
+    };
+    for (prov, entry) in obj {
+        let Some(prices_obj) = entry.get("prices").and_then(Value::as_object) else {
+            continue;
+        };
+        let mut prices = BTreeMap::new();
+        for (model, p) in prices_obj {
+            if let Ok(rp) = serde_json::from_value::<RatePrice>(p.clone()) {
+                prices.insert(model.clone(), rp);
+            }
+        }
+        cards.insert(
+            prov.clone(),
+            RateCard {
+                prices,
+                suffix_re_source: entry
+                    .get("suffixReSource")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+            },
+        );
+    }
+    cards
 }
 
+/// Pure in-process Rust model host for `swarm serve`.
 #[derive(Clone)]
 pub struct ModelHost {
     plugin_root: PathBuf,
     state_dir: PathBuf,
-    dlog: DaemonLog,
-    next_id: Arc<AtomicU64>,
-    inner: Arc<Mutex<Inner>>,
-    ready_cv: Arc<Condvar>,
+    _dlog: DaemonLog,
 }
 
 impl ModelHost {
     pub fn start(plugin_root: PathBuf, state_dir: PathBuf, dlog: DaemonLog) -> Self {
-        let host = Self {
+        Self {
             plugin_root,
             state_dir,
-            dlog,
-            next_id: Arc::new(AtomicU64::new(1)),
-            inner: Arc::new(Mutex::new(Inner {
-                child: None,
-                stdin: None,
-                generation: 0,
-                ready: false,
-                closed: false,
-                backoff_ms: 1_000,
-                pending: HashMap::new(),
-            })),
-            ready_cv: Arc::new(Condvar::new()),
-        };
-        host.spawn_process();
-        host.wait_ready(READY_TIMEOUT);
-        host
-    }
-
-    fn wait_ready(&self, timeout: Duration) -> bool {
-        let deadline = Instant::now() + timeout;
-        let Ok(mut guard) = self.inner.lock() else {
-            return false;
-        };
-        while !guard.ready && !guard.closed {
-            let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
-                break;
-            };
-            let Ok((g, res)) = self.ready_cv.wait_timeout(guard, rem) else {
-                return false;
-            };
-            guard = g;
-            if res.timed_out() {
-                break;
-            }
+            _dlog: dlog,
         }
-        guard.ready
     }
 
-    fn spawn_process(&self) {
-        let script = self.plugin_root.join("scripts").join("serve-model.mjs");
-        let state_env = crate::paths::state_env(&self.state_dir);
-        let Some(node_bin) = node::resolve(&self.plugin_root, &self.state_dir, &state_env) else {
-            self.dlog.log(
-                "model-exit",
-                json!({ "reason": "node 22+ not found for serve-model.mjs" }),
-            );
-            return;
-        };
-        let mut cmd = Command::new(node_bin);
-        cmd.arg(&script)
-            .current_dir(&self.plugin_root)
-            .env("SWARM_HOME", &self.state_dir)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        #[cfg(windows)]
+    pub fn close(&self) {}
+
+    fn in_test() -> bool {
+        env::var_os("NODE_TEST_CONTEXT").is_some()
+    }
+
+    fn clock(&self) -> i64 {
+        env::var("SWARM_SERVE_NOW_MS")
+            .ok()
+            .and_then(|s| s.parse::<i64>().ok())
+            .unwrap_or_else(now_ms)
+    }
+
+    fn load_cfg(&self) -> Value {
+        if Self::in_test()
+            && let Ok(raw) = env::var("SWARM_SERVE_TEST_CFG")
+            && let Ok(v) = serde_json::from_str::<Value>(&raw)
         {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(crate::process::CREATE_NO_WINDOW);
+            return v;
         }
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(e) => {
-                self.dlog.log("model-exit", json!({ "reason": e.to_string() }));
-                return;
-            }
-        };
-        let stdin = child.stdin.take();
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
+        let cfg_override = env::var_os("SWARM_CONFIG").map(PathBuf::from);
+        load_config(&self.plugin_root, &self.state_dir, cfg_override.as_deref())
+            .unwrap_or_else(|_| json!({}))
+    }
+
+    fn roster_rows(&self, cfg: &Value) -> Vec<Value> {
+        if Self::in_test()
+            && let Ok(raw) = env::var("SWARM_SERVE_TEST_ROSTER")
+            && let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(&raw)
         {
-            let Ok(mut guard) = self.inner.lock() else {
-                return;
-            };
-            guard.child = Some(child);
-            guard.stdin = stdin;
-            guard.generation = guard.generation.wrapping_add(1);
-            guard.ready = false;
+            return arr;
         }
-        if let Some(err_stream) = stderr {
-            let dlog = self.dlog.clone();
-            thread::spawn(move || {
-                let reader = BufReader::new(err_stream);
-                for line in reader.lines().map_while(Result::ok) {
-                    if !line.trim().is_empty() {
-                        dlog.log("model", json!({ "msg": line }));
+        let env_map: HashMap<String, String> = env::vars().collect();
+        model_roster(&self.state_dir, cfg, &env_map, None).models
+    }
+
+    fn score_rows(&self) -> Vec<Value> {
+        read_rows(&scores_path(&self.state_dir))
+    }
+
+    fn resolve_run(&self, project: &str, name: &str) -> Value {
+        if !safe_segment(project) || !safe_segment(name) {
+            return json!({ "kind": "missing" });
+        }
+        let mut found = Vec::new();
+        for sub in ["output", "runs"] {
+            let candidate = self.state_dir.join(sub).join(project).join(name);
+            if candidate.is_dir() {
+                found.push(candidate);
+            }
+        }
+        match found.len() {
+            0 => json!({ "kind": "missing" }),
+            1 => json!({ "kind": "dir", "dir": found[0].to_string_lossy() }),
+            _ => {
+                let paths: Vec<String> =
+                    found.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+                json!({
+                    "kind": "conflict",
+                    "body": {
+                        "conflict": paths,
+                        "remedy": "run swarm migrate-home to consolidate legacy runs/ and output/",
                     }
-                }
-            });
-        }
-        if let Some(out_stream) = stdout {
-            let this = self.clone();
-            thread::spawn(move || this.read_loop(out_stream));
+                })
+            }
         }
     }
 
-    fn read_loop(&self, stdout: std::process::ChildStdout) {
-        let reader = BufReader::new(stdout);
-        for line in reader.lines().map_while(Result::ok) {
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let Ok(msg) = serde_json::from_str::<Value>(trimmed) else {
-                continue;
-            };
-            if let Some(ev) = msg.get("event").and_then(Value::as_str) {
-                if ev == "ready" {
-                    if let Ok(mut guard) = self.inner.lock() {
-                        guard.ready = true;
-                        guard.backoff_ms = 1_000;
-                    }
-                    self.ready_cv.notify_all();
-                }
-                continue;
-            }
-            if let Some(id) = msg.get("id").and_then(Value::as_u64) {
-                let pending = self
-                    .inner
-                    .lock()
-                    .ok()
-                    .and_then(|mut g| g.pending.remove(&id));
-                if let Some(p) = pending {
-                    let res = if msg.get("ok").and_then(Value::as_bool).unwrap_or(false) {
-                        Ok(msg.get("result").cloned().unwrap_or(Value::Null))
-                    } else {
-                        Err(msg
-                            .get("error")
-                            .and_then(Value::as_str)
-                            .unwrap_or("model host error")
-                            .to_string())
-                    };
-                    if let Ok(mut done) = p.done.lock() {
-                        *done = Some(res);
-                    }
-                    p.cv.notify_all();
-                }
-            }
+    fn authored_prompt(dir: &Path, leaf_id: &str) -> Option<String> {
+        let m = fsx::read_json(&dir.join("manifest.json"))?;
+        if leaf_id == "digest" {
+            return m
+                .get("digest")
+                .and_then(|d| d.get("instructions"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
         }
-        self.handle_exit();
+        let tasks = m.get("tasks")?.as_array()?;
+        tasks
+            .iter()
+            .find(|t| t.get("id").and_then(Value::as_str) == Some(leaf_id))
+            .and_then(|t| t.get("prompt"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
     }
 
-    fn handle_exit(&self) {
-        let (closed, backoff) = {
-            let Ok(mut guard) = self.inner.lock() else {
-                return;
-            };
-            guard.ready = false;
-            guard.stdin = None;
-            if let Some(mut c) = guard.child.take() {
-                let _ = c.wait();
-            }
-            for (_, p) in guard.pending.drain() {
-                if let Ok(mut done) = p.done.lock() {
-                    *done = Some(Err("model host exited".to_string()));
-                }
-                p.cv.notify_all();
-            }
-            let b = guard.backoff_ms;
-            guard.backoff_ms = (guard.backoff_ms * 2).min(30_000);
-            (guard.closed, b)
-        };
-        if !closed {
-            self.dlog.log("model-exit", json!({ "backoffMs": backoff }));
-            let this = self.clone();
-            thread::spawn(move || {
-                thread::sleep(Duration::from_millis(backoff));
-                let should_spawn = this.inner.lock().map(|g| !g.closed && g.child.is_none()).unwrap_or(false);
-                if should_spawn {
-                    this.spawn_process();
-                }
-            });
+    fn doc_payload(dir: &Path, name: &str, kind: &str) -> Option<String> {
+        let html_path = dir.join(format!("{kind}.html"));
+        if let Ok(s) = fs::read_to_string(&html_path) {
+            return Some(s);
         }
+        let md_path = dir.join(format!("{kind}.md"));
+        let md = fs::read_to_string(&md_path).ok()?;
+        Some(render_markdown_to_html(&md, &format!("{name} · {kind}")))
     }
 
-    pub fn call(&self, method: &str, params: Value) -> Result<Value, String> {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let pending = Arc::new(Pending {
-            done: Mutex::new(None),
-            cv: Condvar::new(),
-        });
-        let frame = serde_json::to_string(&json!({ "id": id, "method": method, "params": params }))
-            .map_err(|e| e.to_string())?;
-
-        let call_gen = {
-            let mut guard = self.inner.lock().map_err(|_| "model lock poisoned".to_string())?;
-            if guard.closed {
-                return Err("model host closed".to_string());
-            }
-            if guard.stdin.is_none() {
-                return Err("model host unavailable".to_string());
-            }
-            let generation = guard.generation;
-            guard.pending.insert(id, Arc::clone(&pending));
-            let write_res = {
-                let stdin = guard.stdin.as_mut().unwrap();
-                writeln!(stdin, "{frame}").and_then(|_| stdin.flush())
-            };
-            if let Err(e) = write_res {
-                guard.pending.remove(&id);
-                return Err(format!("model host write failed: {e}"));
-            }
-            generation
-        };
-
-        let deadline = Instant::now() + CALL_TIMEOUT;
-        let mut done = pending.done.lock().map_err(|_| "pending lock poisoned".to_string())?;
-        while done.is_none() {
-            let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
-                break;
-            };
-            let (g, res) = pending
-                .cv
-                .wait_timeout(done, rem)
-                .map_err(|_| "pending wait failed".to_string())?;
-            done = g;
-            if res.timed_out() {
-                break;
-            }
-        }
-        if let Some(result) = done.take() {
-            return result;
-        }
-        // Timed out — log and kill only the generation that served this call (read_loop reaps it).
-        self.dlog.log("model-timeout", json!({ "method": method }));
-        if let Ok(mut guard) = self.inner.lock() {
-            guard.pending.remove(&id);
-            if guard.generation == call_gen {
-                if let Some(ref mut child) = guard.child {
-                    let _ = child.kill();
-                }
-                guard.stdin = None;
-                guard.ready = false;
-            }
-        }
-        Err(format!("model host timed out on {method}"))
-    }
-
-    pub fn close(&self) {
-        if let Ok(mut guard) = self.inner.lock() {
-            guard.closed = true;
-            guard.stdin = None;
-            if let Some(mut c) = guard.child.take() {
-                let _ = c.kill();
-                let _ = c.wait();
-            }
-        }
-        self.ready_cv.notify_all();
+    fn build_cost_deps(&self, cloud_suffix: &str) -> CostDeps {
+        let cards = load_rate_cards(&self.state_dir);
+        let snaps = read_snapshots(&usage_history_path(&self.state_dir));
+        let rows = ollama_cloud_cost_rows(&snaps, cloud_suffix);
+        let meter_rows = rows
+            .into_iter()
+            .filter_map(|r| {
+                let model = r.get("model")?.as_str()?.to_string();
+                let pts = r.get("ptsPerReq").and_then(Value::as_f64);
+                Some(MeterRow { model, pts_per_req: pts })
+            })
+            .collect();
+        CostDeps { cards, meter_rows }
     }
 
     pub fn cost_deps(&self, cloud_suffix: &str) -> CostDeps {
-        self.call("cost_deps", json!({ "cloudSuffix": cloud_suffix }))
-            .ok()
-            .and_then(|v| serde_json::from_value::<CostDeps>(v).ok())
-            .unwrap_or_default()
+        self.build_cost_deps(cloud_suffix)
+    }
+
+    pub fn call(&self, method: &str, params: Value) -> Result<Value, String> {
+        let cfg = self.load_cfg();
+        match method {
+            "cost_deps" => {
+                let suffix = params
+                    .get("cloudSuffix")
+                    .and_then(Value::as_str)
+                    .unwrap_or(":cloud");
+                let deps = self.build_cost_deps(suffix);
+                serde_json::to_value(deps).map_err(|e| e.to_string())
+            }
+            "resolve_run" => {
+                let project = params.get("project").and_then(Value::as_str).unwrap_or("");
+                let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+                Ok(self.resolve_run(project, name))
+            }
+            "leaf" => {
+                let dir = PathBuf::from(params.get("dir").and_then(Value::as_str).unwrap_or(""));
+                let leaf_id = params.get("leafId").and_then(Value::as_str).unwrap_or("");
+                let superseded = params
+                    .get("superseded")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                if leaf_id.contains('/') || leaf_id.contains('\\') || leaf_id.contains("..") {
+                    return Ok(json!({ "found": false }));
+                }
+                let file = dir.join("results").join(format!("{leaf_id}.json"));
+                if !file.exists() || superseded {
+                    return Ok(match Self::authored_prompt(&dir, leaf_id) {
+                        Some(prompt) => json!({ "found": true, "authored": true, "prompt": prompt }),
+                        None => json!({ "found": false }),
+                    });
+                }
+                let Some(r) = fsx::read_json(&file) else {
+                    return Ok(json!({ "found": false }));
+                };
+                Ok(json!({ "found": true, "result": r }))
+            }
+            "report_payload" => {
+                let dir = PathBuf::from(params.get("dir").and_then(Value::as_str).unwrap_or(""));
+                let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+                Ok(match Self::doc_payload(&dir, name, "report") {
+                    Some(html) => json!({ "found": true, "html": html }),
+                    None => json!({ "found": false }),
+                })
+            }
+            "digest_payload" => {
+                let dir = PathBuf::from(params.get("dir").and_then(Value::as_str).unwrap_or(""));
+                let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+                Ok(match Self::doc_payload(&dir, name, "digest") {
+                    Some(html) => json!({ "found": true, "html": html }),
+                    None => json!({ "found": false }),
+                })
+            }
+            "scores_rows" => {
+                let rows = self.score_rows();
+                let live = dedupe(&rows, &self.state_dir);
+                Ok(json!({
+                    "path": scores_path(&self.state_dir).to_string_lossy(),
+                    "lines": rows.len(),
+                    "live": live,
+                    "priorWeight": PRIOR_WEIGHT,
+                }))
+            }
+            "aggregate" => {
+                let rows = self.score_rows();
+                let aspect = params.get("aspect").and_then(Value::as_str);
+                let model = params.get("model").and_then(Value::as_str);
+                let domain = params.get("domain").and_then(Value::as_str);
+                let now = params
+                    .get("now")
+                    .and_then(Value::as_i64)
+                    .unwrap_or_else(|| self.clock());
+                let filtered: Vec<Value> = rows
+                    .into_iter()
+                    .filter(|r| {
+                        domain.is_none_or(|d| r.get("domain").and_then(Value::as_str) == Some(d))
+                            && model.is_none_or(|m| r.get("model").and_then(Value::as_str) == Some(m))
+                    })
+                    .collect();
+                Ok(aggregate(&filtered, aspect, true, now, &self.state_dir))
+            }
+            "overall" => {
+                let rows = self.score_rows();
+                let domain = params.get("domain").and_then(Value::as_str);
+                let model = params.get("model").and_then(Value::as_str);
+                let now = params
+                    .get("now")
+                    .and_then(Value::as_i64)
+                    .unwrap_or_else(|| self.clock());
+                let filtered: Vec<Value> = rows
+                    .into_iter()
+                    .filter(|r| {
+                        domain.is_none_or(|d| r.get("domain").and_then(Value::as_str) == Some(d))
+                            && model.is_none_or(|m| r.get("model").and_then(Value::as_str) == Some(m))
+                    })
+                    .collect();
+                Ok(overall(&filtered, true, now, &self.state_dir))
+            }
+            "cost_view" => {
+                let settings = cost_settings(&cfg);
+                let roster = self.roster_rows(&cfg);
+                let rows = seat_cost_rows(&cfg, &self.state_dir, &roster);
+                Ok(json!({
+                    "rows": rows,
+                    "bands": settings.bands,
+                    "valueMargin": settings.value_margin,
+                    "cloudSuffix": settings.cloud_suffix,
+                }))
+            }
+            "usage_payload" => {
+                if Self::in_test()
+                    && let Ok(raw) = env::var("SWARM_SERVE_TEST_USAGE")
+                    && let Ok(v) = serde_json::from_str::<Value>(&raw)
+                {
+                    return Ok(v);
+                }
+                let usages = read_all_provider_usage(&cfg, &self.state_dir, None, true);
+                let serialized: Vec<Value> = usages
+                    .into_iter()
+                    .filter_map(|u| serde_json::to_value(u).ok())
+                    .collect();
+                Ok(json!({ "usages": serialized, "errors": {} }))
+            }
+            "provider_probe" => {
+                let enabled = enabled_provider_ids(&cfg);
+                let probes: Vec<Value> = enabled
+                    .into_iter()
+                    .map(|id| json!({ "id": id, "ok": true }))
+                    .collect();
+                Ok(Value::Array(probes))
+            }
+            "refresh_run_mirror" => {
+                if Self::in_test() {
+                    return Ok(json!({ "error": null }));
+                }
+                let Some(settings) = wsl_settings(&cfg) else {
+                    return Ok(json!({ "error": null }));
+                };
+                let Ok(Some(token)) = read_token(&self.state_dir, true) else {
+                    return Ok(json!({ "error": null }));
+                };
+                let base = service_base_url(settings.port);
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|e| e.to_string())?;
+                match rt.block_on(mirror_runs(&base, &token)) {
+                    Ok(_) => Ok(json!({ "error": Value::Null })),
+                    Err(e) => Ok(json!({ "error": e })),
+                }
+            }
+            other => Err(format!("unknown model-host method: {other}")),
+        }
     }
 }

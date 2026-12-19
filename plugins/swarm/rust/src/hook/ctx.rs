@@ -46,7 +46,7 @@ impl Ctx {
     }
 
     pub fn engine_path(&self) -> PathBuf {
-        self.plugin_root.join("scripts").join("swarm.mjs")
+        env::current_exe().unwrap_or_else(|_| PathBuf::from("swarm"))
     }
 
     pub fn config_path(&self) -> PathBuf {
@@ -59,5 +59,18 @@ impl Ctx {
 
     pub fn state_dir(&self) -> &Path {
         &self.state_dir
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn engine_path_points_to_native_binary_not_mjs() {
+        let ctx = Ctx::from_env(PathBuf::from("/plugin"), PathBuf::from("/state"));
+        let p = ctx.engine_path();
+        assert_ne!(p.extension().and_then(|s| s.to_str()), Some("mjs"));
+        assert!(!p.to_string_lossy().contains("swarm.mjs"));
     }
 }

@@ -90,9 +90,7 @@ fn kept_detail(row: &PlanRow) -> String {
     }
 }
 
-fn same_host(a: &str, b: &str) -> bool {
-    a == b || (a.starts_with("wsl:") && b.starts_with("wsl:") && a.eq_ignore_ascii_case(b))
-}
+use crate::host::same_host;
 
 fn prune_refusal(dir: &Path, hb_ms: i64) -> Option<String> {
     // Refuse foreign-host / WSL-mirrored runs at the native boundary before planning or mutating.

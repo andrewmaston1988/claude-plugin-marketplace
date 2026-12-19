@@ -174,7 +174,7 @@ fn format_port_reason(
         String::new()
     };
     let prune = format!(
-        "`cd \"{}\" && node {} prune {}`",
+        "`cd \"{}\" && \"{}\" prune {}`",
         porting_tree.display(),
         cli.display(),
         dir.display()

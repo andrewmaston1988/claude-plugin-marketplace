@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { swarmTempDir } from "../src/temp-dir.mjs";
+import { swarmTempDir } from "./helpers/isolate-home.mjs";
 
 const winOnly = { skip: process.platform !== "win32" && "needs cmd.exe" };
 
@@ -140,7 +140,7 @@ test("cmd wrapper hot path spawns no powershell when bin/swarm.exe exists", winO
   equal(readFileSync(spawnLog, "utf8"), "", "cmd hot path spawns no powershell");
   deepEqual(JSON.parse(result.stdout), {
     state: null,
-    argv: ["--event", args[0], "--host", args[2], "--on-missing-node", args[1],
+    argv: ["--event", args[0], "--host", args[2], "--on-missing-binary", args[1],
       "--plugin-root", `${root}\\bin\\..`, ...args.slice(3)],
     input: "hook payload\n",
   });
@@ -206,9 +206,9 @@ test("cmd wrapper launches either published executable with full argv", winOnly,
       executable,
       state: hot ? "../state root" : state,
       argv: hot
-        ? ["--event", args[0], "--host", args[2], "--on-missing-node", args[1],
+        ? ["--event", args[0], "--host", args[2], "--on-missing-binary", args[1],
           "--plugin-root", `${root}\\bin\\..`, ...tail]
-        : ["--event", args[0], "--host", args[2], "--on-missing-node", args[1],
+        : ["--event", args[0], "--host", args[2], "--on-missing-binary", args[1],
           "--plugin-root", root, "--state-dir", state, ...tail],
       input: "hook payload\n",
     });

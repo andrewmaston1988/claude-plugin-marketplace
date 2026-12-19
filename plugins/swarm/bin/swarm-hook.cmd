@@ -25,7 +25,7 @@ goto :collect_tail
 
 :dispatch
 if not exist "%WRAPPER_DIR%swarm.exe" goto :slow_launcher
-"%WRAPPER_DIR%swarm.exe" hook --event "%EVENT%" --host "%HOST%" --on-missing-node "%POSTURE%" --plugin-root "%WRAPPER_DIR%.." "%TARGET%"%TAIL%
+"%WRAPPER_DIR%swarm.exe" hook --event "%EVENT%" --host "%HOST%" --on-missing-binary "%POSTURE%" --plugin-root "%WRAPPER_DIR%.." "%TARGET%"%TAIL%
 exit /b %ERRORLEVEL%
 
 :slow_launcher
@@ -203,7 +203,7 @@ if ($Action -eq 'resolve') {
 
 if (-not [string]::IsNullOrEmpty($launcher)) {
   $env:SWARM_HOME = $stateRoot
-  $argv = @('hook', '--event', $env:EVENT, '--host', $env:HOST, '--on-missing-node', $env:POSTURE, '--plugin-root', $env:SWARM_HOOK_PLUGIN_ROOT, '--state-dir', $stateRoot, $env:TARGET)
+  $argv = @('hook', '--event', $env:EVENT, '--host', $env:HOST, '--on-missing-binary', $env:POSTURE, '--plugin-root', $env:SWARM_HOOK_PLUGIN_ROOT, '--state-dir', $stateRoot, $env:TARGET)
   $tailCount = 0
   [void][int]::TryParse($env:TAIL_N, [ref]$tailCount)
   for ($i = 1; $i -le $tailCount; $i++) {
@@ -276,4 +276,4 @@ if (-not $antigravity -and $event -eq 'SessionStart') {
 [Console]::Out.WriteLine((ConvertTo-Json -InputObject $response -Compress))
 
 CMDBLOCK
-d=${0%/*}; [ "$d" = "$0" ] && d=.; if [ -f "$d/swarm" ]; then event=${1:-}; posture=${2:-}; host=${3:-}; target=${4:-}; [ "$#" -ge 4 ] && shift 4; exec "$d/swarm" hook --event "$event" --host "$host" --on-missing-node "$posture" --plugin-root "$d/.." "$target" "$@"; fi; exec "$d/swarm-hook.sh" "$@" #
+d=${0%/*}; [ "$d" = "$0" ] && d=.; if [ -f "$d/swarm" ]; then event=${1:-}; posture=${2:-}; host=${3:-}; target=${4:-}; [ "$#" -ge 4 ] && shift 4; exec "$d/swarm" hook --event "$event" --host "$host" --on-missing-binary "$posture" --plugin-root "$d/.." "$target" "$@"; fi; exec "$d/swarm-hook.sh" "$@" #

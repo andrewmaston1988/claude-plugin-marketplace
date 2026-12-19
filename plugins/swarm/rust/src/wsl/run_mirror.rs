@@ -139,12 +139,7 @@ pub async fn mirror_runs(base: &str, token: &str) -> Result<MirrorSummary, Strin
                 .await
             {
                 Ok(r) if (200..300).contains(&r.status) => {
-                    if let Some(p) = file.parent() {
-                        let _ = fs::create_dir_all(p);
-                    }
-                    let tmp = fsx::unique_temp(&file);
-                    if let Err(e) = fs::write(&tmp, &r.body).and_then(|_| fs::rename(&tmp, &file)) {
-                        let _ = fs::remove_file(&tmp);
+                    if let Err(e) = fsx::write_bytes_atomic(&file, &r.body) {
                         failed = Some(format!("write {}: {e}", file.display()));
                         break;
                     }

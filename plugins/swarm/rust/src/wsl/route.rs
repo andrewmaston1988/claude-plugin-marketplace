@@ -188,3 +188,18 @@ pub fn read_manifest_host(
         .map(str::to_string);
     Ok(host)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forwarded_commands_are_all_in_exec_allowlist() {
+        for cmd in FORWARDED {
+            assert!(
+                crate::wsl::exec::ALLOWED_EXEC_CMDS.contains(cmd),
+                "FORWARDED command {cmd:?} missing from ALLOWED_EXEC_CMDS"
+            );
+        }
+    }
+}

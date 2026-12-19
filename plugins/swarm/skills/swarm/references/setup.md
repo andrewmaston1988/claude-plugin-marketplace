@@ -235,17 +235,17 @@ Running it: `swarm serve --daemon` (or `serve` to stay in the foreground), and
 `serve stop` to end it. `serve status` prints the pid, port, running version and start
 time; `serve restart` replaces a running daemon in one step. A running daemon also
 upgrades itself — when a plugin update moves the installed version it hands the port to
-a replacement started through the shim and exits once that replacement is listening,
+a replacement started through `swarm-resolver` and exits once that replacement is listening,
 unless `dashboard.autoRestartOnUpdate: false` turns the handover into a report.
 
 For "back at login", **run the install and verify it — don't print the command and hope**:
 1. `swarm serve install-autostart` — writes a Startup launcher pointing at
-   `~/.swarm/serve.mjs`, the same self-resolving shim the status bar uses, so it follows
-   plugin updates instead of freezing on the sha-versioned cache dir the install happened
-   to run from. `serve uninstall-autostart` removes it.
-2. Verify: read the launcher back and confirm its command names the shim, not a
-   `plugins\cache` path. A launcher written before this shim existed is pinned to an old
-   build and keeps starting it silently; re-running `install-autostart` repoints it.
+   `~/.local/bin/swarm-resolver.exe` (installed by `swarm install`), which resolves the
+   active plugin install on every run so it follows plugin updates instead of freezing on
+   the sha-versioned cache dir. `serve uninstall-autostart` removes it.
+2. Verify: read the launcher back and confirm its command names `swarm-resolver`, not a
+   `plugins\cache` path. A launcher pinned to an old build keeps starting it silently;
+   re-running `install-autostart` repoints it.
 3. Smoke test: `swarm serve doctor` — one ✓/✗/⚠ line per check: `port` (reachable),
    `pid` (alive), `autostart` (launcher), `version` (current), `firewall` (rule), one
    line per configured provider, and — when the running daemon serves https (its pid record, not config) — `tls` (the leaf
@@ -415,7 +415,7 @@ Run `wsl.exe -l -q`. No distro listed → skip this stage and say nothing about 
 
 A distro listed → explain: **"WSL mode runs swarm's engine inside `<distro>`. Leaves run there,
 and their clones, trees and run dirs go on its ext4. Code and results move over git through the service, and Windows reads run dirs through it. Windows keeps the dashboard, status and config. The
-distro needs systemd, Node 22 or later, git, and Claude Code signed in; Ollama and Codex leaves need their own
+distro needs systemd, git, and Claude Code signed in; Ollama and Codex leaves need their own
 install there."** Then one `AskUserQuestion`:
 **"Run swarm's engine in `<distro>`?"** — "Yes, set up WSL mode" (steps 1–4) or "No, stay on
 Windows" (nothing written).

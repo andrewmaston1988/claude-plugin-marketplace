@@ -66,7 +66,6 @@ test("one tag grammar and its examples govern the scripts, both fetchers and the
   for (const path of [
     "plugins/swarm/bin/fetch-lib.sh",
     "plugins/swarm/bin/fetch-lib.ps1",
-    "plugins/swarm/src/wsl/plugin-copy.mjs",
   ]) {
     assert.ok(read(path).includes(TAG_PATTERN), `${path} must spell the contract tag grammar`);
   }

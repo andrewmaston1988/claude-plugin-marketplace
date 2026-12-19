@@ -93,7 +93,6 @@ pub mod models;
 pub mod native_schema;
 #[allow(dead_code)]
 pub mod net;
-pub mod node;
 #[allow(dead_code)]
 pub mod notify;
 pub mod paths;
@@ -190,12 +189,11 @@ use std::env;
 use std::ffi::OsString;
 use std::io as std_io;
 use std::path::PathBuf;
-use std::process::Command;
 
 use hook::ctx::Ctx;
 use hook::{Hook, Host, Posture};
 
-pub const NODE_REQUIRED: &str = "Swarm requires Node 22 or later.";
+pub const BINARY_REQUIRED: &str = "Swarm native binary is required (reinstall the plugin or run its fetcher).";
 
 /// Emit `swarm-impl: <side> <command>` to stderr when `SWARM_IMPL_TRACE=1`.
 pub fn trace_impl(side: &str, command: &str) {
@@ -206,7 +204,6 @@ pub fn trace_impl(side: &str, command: &str) {
 
 enum Mode {
     Resolve(Vec<OsString>),
-    ServeEval(String),
     StatuslineRender {
         args: Vec<String>,
         state: Option<OsString>,
@@ -244,7 +241,7 @@ impl Invocation {
                 Some("--state-dir") => &mut state,
                 Some("--event") if hook_mode => &mut event,
                 Some("--host") if hook_mode => &mut host,
-                Some("--on-missing-node") if hook_mode => &mut posture,
+                Some("--on-missing-binary" | "--on-missing-node") if hook_mode => &mut posture,
                 _ => break,
             };
             let flag = args.next().unwrap();
@@ -256,16 +253,6 @@ impl Invocation {
 
         if !hook_mode && args.next_if(|arg| arg == "resolve").is_some() {
             return Ok(Mode::Resolve(args.collect()));
-        }
-        if !hook_mode && args.next_if(|arg| arg == "serve-eval").is_some() {
-            if env::var("SWARM_RUST_TEST").as_deref() != Ok("1") {
-                return Err("serve-eval requires SWARM_RUST_TEST=1".into());
-            }
-            let op = args
-                .next()
-                .and_then(|s| s.into_string().ok())
-                .ok_or("serve-eval requires an op name")?;
-            return Ok(Mode::ServeEval(op));
         }
 
         if !hook_mode && args.peek().is_some_and(|arg| arg == "statusline") {
@@ -312,7 +299,7 @@ impl Invocation {
         let posture = match posture.as_deref().and_then(|s| s.to_str()) {
             Some("allow") => Posture::Allow,
             Some("deny") => Posture::Deny,
-            _ => return Err("expected --on-missing-node <deny|allow>".into()),
+            _ => return Err("expected --on-missing-binary <deny|allow>".into()),
         };
         let target = PathBuf::from(
             args.next()
@@ -342,39 +329,11 @@ impl Invocation {
                 trace_impl("rust", "hook");
                 return res;
             }
+            return hook.missing_runtime();
         }
-
-        trace_impl("node", "hook");
-        let state_env = paths::state_env(&self.state_dir);
-        let Some(node) = node::resolve(&self.plugin_root, &self.state_dir, &state_env) else {
-            if let Some(hook) = self.hook {
-                return hook.missing_node();
-            }
-            eprintln!("{NODE_REQUIRED}");
-            return Ok(1);
-        };
-
-        let mut command = Command::new(node);
-        command
-            .arg(self.target)
-            .args(self.args)
-            .env("SWARM_HOME", state_env);
-        if self.hook.is_some_and(|hook| hook.host == Host::Antigravity) {
-            command.current_dir(self.plugin_root);
-        }
-        forward(command)
+        eprintln!("{BINARY_REQUIRED}");
+        Ok(1)
     }
-}
-
-#[cfg(unix)]
-fn forward(mut command: Command) -> std_io::Result<i32> {
-    use std::os::unix::process::CommandExt;
-    Err(command.exec())
-}
-
-#[cfg(windows)]
-fn forward(mut command: Command) -> std_io::Result<i32> {
-    Ok(command.status()?.code().unwrap_or(1))
 }
 
 fn is_resolver_argv0() -> bool {
@@ -393,7 +352,6 @@ pub fn run_main() -> i32 {
     }
     let result = Invocation::parse().and_then(|mode| match mode {
         Mode::Resolve(args) => Ok(cli::resolve::run(args)),
-        Mode::ServeEval(op) => Ok(serve::eval::run(&op)),
         Mode::StatuslineRender { args, state } => {
             trace_impl("rust", "statusline");
             Ok(cli::statusline::run_render_standalone(&args, state))

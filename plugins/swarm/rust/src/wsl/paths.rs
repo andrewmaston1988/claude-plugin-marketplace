@@ -5,9 +5,7 @@ pub use crate::host::current_host_id as host_id;
 pub const SERVICE_UNIT: &str = "swarm-service";
 pub const SERVICE_UNIT_REL: &str = ".config/systemd/user/swarm-service.service";
 pub const SERVICE_BIN_REL: &str = "bin/swarm";
-pub const SERVICE_ENTRY_REL: &str = "scripts/swarm.mjs";
-pub const SERVICE_SHIM_ENTRY_REL: &str = "bin/swarm.mjs";
-pub const SERVICE_ENTRY_RELS: &[&str] = &[SERVICE_BIN_REL, SERVICE_ENTRY_REL, SERVICE_SHIM_ENTRY_REL];
+pub const SERVICE_ENTRY_RELS: &[&str] = &[SERVICE_BIN_REL];
 pub const SERVICE_SHIM: &str = ".local/bin/swarm-service";
 pub const SERVICE_DIR: &str = ".swarm-service";
 
