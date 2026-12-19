@@ -152,6 +152,7 @@ impl Drop for Install {
     }
 }
 
+#[allow(dead_code)]
 pub fn run(mut command: Command, payload: &[u8]) -> Output {
     // Tests run in parallel and each copies the launcher out of the target
     // directory before exec'ing it; a fork for `spawn` can inherit another

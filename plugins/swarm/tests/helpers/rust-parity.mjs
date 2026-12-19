@@ -9,24 +9,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PLUGIN_ROOT, rustBinary } from "./rust-bin.mjs";
 
-const NODE_CLI = join(PLUGIN_ROOT, "scripts", "swarm.mjs");
-export const USE_RUST = Boolean(process.env.SWARM_CLI_BIN && process.env.SWARM_CLI_BIN !== "node");
+export const USE_RUST = true;
 
 export function runCli(args, { cwd, state, extraEnv = {} }) {
   const env = { ...process.env, SWARM_HOME: state, SWARM_IMPL_TRACE: "1", ...extraEnv };
-  if (USE_RUST) {
-    return spawnSync(
-      rustBinary(),
-      ["--plugin-root", PLUGIN_ROOT, "--state-dir", state, ...args],
-      { cwd, env, encoding: "utf8", windowsHide: true },
-    );
-  }
-  return spawnSync(process.execPath, [NODE_CLI, ...args], {
-    cwd,
-    env,
-    encoding: "utf8",
-    windowsHide: true,
-  });
+  return spawnSync(
+    rustBinary(),
+    ["--plugin-root", PLUGIN_ROOT, "--state-dir", state, ...args],
+    { cwd, env, encoding: "utf8", windowsHide: true },
+  );
 }
 
 export function makeParityFixture({ prefix = "swarm-parity-", commit = false } = {}) {

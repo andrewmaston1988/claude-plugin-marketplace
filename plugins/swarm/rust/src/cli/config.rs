@@ -25,7 +25,7 @@ fn merge_missing_defaults(target: &mut Value, defaults: &Value) {
     }
 }
 
-/// Native `swarm config init` (`scripts/swarm.mjs:320-325` + `src/config.mjs:initConfig`).
+/// Native `swarm config init`.
 /// Serialized under `config.json.lock`: fills missing shipped defaults, folds legacy
 /// top-level keys into `providers` with a `config.json.bak` backup, and validates.
 pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i32, Error> {

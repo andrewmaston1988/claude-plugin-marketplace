@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { swarmTempDir } from "../src/temp-dir.mjs";
+import { swarmTempDir } from "./helpers/isolate-home.mjs";
 
 const winOnly = { skip: process.platform !== "win32" && "needs cmd.exe" };
 

@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::host::{self, PLUGIN_KEY};
-use crate::node;
 use crate::paths;
 use crate::sha256;
 use crate::ui;
@@ -51,7 +50,7 @@ pub fn run(argv: Vec<OsString>) -> i32 {
         Err(why) => return fail(&why, statusline_mode),
     };
 
-    let mut cmd = if !statusline_mode && rel == "bin/swarm.mjs" {
+    let cmd = if !statusline_mode && rel == "bin/swarm.mjs" {
         if let Some(launcher) = launcher_for(&install_path) {
             let mut c = Command::new(launcher);
             c.arg("--plugin-root").arg(&install_path).args(pass_args);
@@ -64,29 +63,10 @@ pub fn run(argv: Vec<OsString>) -> i32 {
     };
 
     if cmd.is_none() {
-        let mut target = install_path.clone();
-        for seg in rel.split('/') {
-            if !seg.is_empty() {
-                target.push(seg);
-            }
-        }
-        if !target.exists() {
-            return fail(
-                &format!("{PLUGIN_KEY} has no {rel} — try /reload-plugins"),
-                statusline_mode,
-            );
-        }
-        let state_dir = match paths::state_dir(&install_path, None) {
-            Ok(s) => s,
-            Err(e) => return fail(&e.to_string(), statusline_mode),
-        };
-        let state_env = paths::state_env(&state_dir);
-        let Some(node_bin) = node::resolve(&install_path, &state_dir, &state_env) else {
-            return fail(crate::NODE_REQUIRED, statusline_mode);
-        };
-        let mut c = Command::new(node_bin);
-        c.arg(target).args(pass_args);
-        cmd = Some(c);
+        return fail(
+            &format!("{PLUGIN_KEY} has no native binary at {install_path:?} — reinstall the plugin or rerun its fetcher"),
+            statusline_mode,
+        );
     }
 
     let mut child = cmd.unwrap();

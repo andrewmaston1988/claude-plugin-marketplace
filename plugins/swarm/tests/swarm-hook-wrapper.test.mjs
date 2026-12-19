@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { swarmTempDir } from "../src/temp-dir.mjs";
+import { swarmTempDir } from "./helpers/isolate-home.mjs";
 
 const bin = fileURLToPath(new URL("../bin/", import.meta.url));
 const posixOnly = { skip: process.platform === "win32" && "needs a POSIX sh" };

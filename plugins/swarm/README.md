@@ -75,9 +75,9 @@ where the reviewers disagreed.
 
 ## Install
 
-All registered hooks run natively in the Rust launcher with **no Node.js required** (hook command
-strings are unchanged, so Codex does not re-trust on upgrade). **Node.js 22 or later** is still
-required on `PATH` for the `swarm` CLI and engine until Stages 2–4 complete the cut-over.
+The entire `swarm` CLI, engine, hooks, statusline, dashboard, and WSL service run natively in
+the Rust binary with **no Node required** (hook command strings are unchanged, so Codex does
+not re-trust on upgrade).
 
 With no native binary installed, the hook wrapper never falls back to Node: it reports the
 missing binary path and the fix (reinstall the plugin, or rerun its fetch). A `SessionStart`

@@ -1,10 +1,27 @@
 // Imported first by every test file: points SWARM_HOME, HOME and USERPROFILE at a
 // throwaway dir so a run cannot read or write the real ~/.swarm or ~/.claude.
 // Child processes (node --test workers, CLI spawns) inherit it.
-import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { after } from "node:test";
-import { swarmTempDir } from "../../src/temp-dir.mjs";
+
+export const swarmTempDir = (prefix) => mkdtempSync(join(tmpdir(), `swarm-${prefix}`));
+
+export function fetchStateDir(pluginRoot, env = process.env) {
+  const stateRoot = env.SWARM_HOME || join(env.HOME || env.USERPROFILE || tmpdir(), ".swarm");
+  let norm = realpathSync.native(pluginRoot).replaceAll("\\", "/").replace(/\/+$/, "");
+  if (process.platform === "win32") norm = norm.toLowerCase();
+  const key = createHash("sha256").update(norm).digest("hex").slice(0, 12);
+  return { stateRoot, key, dir: join(stateRoot, "fetch", key) };
+}
+
+export const heartbeatPath = (dir) => join(dir, ".heartbeat");
+export function touchHeartbeat(dir, payload = {}) {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(heartbeatPath(dir), JSON.stringify({ at: Date.now(), pid: process.pid, ...payload }) + "\n");
+}
 
 // An inherited SWARM_HOME is only trustworthy when WE set it — the marker says so.
 // Without it, an operator who exports SWARM_HOME in their shell gets their real

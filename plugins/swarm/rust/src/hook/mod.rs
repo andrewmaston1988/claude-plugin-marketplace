@@ -24,7 +24,7 @@ use std::ffi::OsString;
 use std::io::{self, Read};
 use std::path::Path;
 
-use crate::NODE_REQUIRED;
+use crate::BINARY_REQUIRED;
 use crate::command::bang_alias;
 use ctx::Ctx;
 use leaf_guard::ALIAS_DENIAL;
@@ -62,10 +62,10 @@ impl Hook {
         Some(outcome.write_and_code())
     }
 
-    pub fn missing_node(&self) -> io::Result<i32> {
+    pub fn missing_runtime(&self) -> io::Result<i32> {
         let denial = match self.posture {
             Posture::Allow => {
-                eprintln!("{NODE_REQUIRED}");
+                eprintln!("{BINARY_REQUIRED}");
                 None
             }
             Posture::Deny if self.host == Host::Cursor => self.leaf_denial(),
@@ -114,7 +114,7 @@ impl Hook {
             .filter(|guard| !guard.is_empty())
             .map(|guard| {
                 format!(
-                    "leaf guard \"{}\" could not run: {NODE_REQUIRED}",
+                    "leaf guard \"{}\" could not run: {BINARY_REQUIRED}",
                     guard.to_string_lossy()
                 )
             })

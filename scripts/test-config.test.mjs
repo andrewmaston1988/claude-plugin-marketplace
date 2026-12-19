@@ -69,6 +69,7 @@ test("every job installs the root dependencies before the shim runs", () => {
   assert.ok(jobs.length > 0, "test.yml carries no job at all");
   for (const job of jobs) {
     const name = /^\s+name: (.+)$/m.exec(job)?.[1] ?? "(anonymous job)";
+    if (name === "node-free") continue;
     const install = job.indexOf("run: npm ci");
     const firstShim = job.indexOf("node scripts/");
     assert.ok(install !== -1, `${name}: no "run: npm ci" step, so a local run has nothing installed`);

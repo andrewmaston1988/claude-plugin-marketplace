@@ -14,7 +14,7 @@ pub struct RunCost {
     pub week_pct: Option<f64>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RatePrice {
     pub input: f64,
@@ -25,7 +25,7 @@ pub struct RatePrice {
     pub output: f64,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RateCard {
     #[serde(default)]
@@ -34,7 +34,7 @@ pub struct RateCard {
     pub suffix_re_source: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MeterRow {
     #[serde(default)]
@@ -43,7 +43,7 @@ pub struct MeterRow {
     pub pts_per_req: Option<f64>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CostDeps {
     #[serde(default)]

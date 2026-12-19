@@ -27,7 +27,6 @@ use crate::flags::get_flag;
 use crate::http;
 use crate::markers::now_ms;
 use crate::net;
-use crate::node;
 use crate::process;
 use crate::serve::daemon::{
     BindFailureAction, PidRecord, config_file_path, installed_version, print_tls_hints, print_urls,
@@ -152,23 +151,20 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
         "install-autostart" | "uninstall-autostart" => {
             let startup_dir = daemon::default_startup_dir();
             let shim = daemon::ensure_shim(state_dir, plugin_root)?;
-            let state_env = crate::paths::state_env(state_dir);
-            let node_exe = node::resolve(plugin_root, state_dir, &state_env)
-                .unwrap_or_else(|| PathBuf::from("node"));
+            let self_exe = env::current_exe().unwrap_or_else(|_| PathBuf::from("swarm"));
             let Some(dir) = startup_dir else {
                 ui::out(&format!(
-                    "no Startup folder on this platform — add \"{}\" \"{}\" bin/swarm.mjs serve --daemon to your login items by hand",
-                    node_exe.display(),
-                    shim.display()
+                    "no Startup folder on this platform — add \"{}\" serve --daemon to your login items by hand",
+                    self_exe.display()
                 ));
                 return Ok(0);
             };
             if verb == "install-autostart" {
                 let (lp, changed) = daemon::install_autostart(
                     &dir,
-                    &node_exe,
+                    &self_exe,
                     &shim,
-                    &["bin/swarm.mjs", "serve", "--daemon"],
+                    &["serve", "--daemon"],
                 )?;
                 ui::out(&format!(
                     "autostart: {} → {}",
