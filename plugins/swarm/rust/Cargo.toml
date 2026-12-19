@@ -26,11 +26,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha1 = "0.10"
 time = "0.3"
-tokio = { version = "1", features = ["rt-multi-thread", "process", "time", "io-util", "sync", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "process", "time", "io-util", "sync", "macros", "signal"] }
 x509-parser = { version = "0.16", features = ["verify"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Console"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Console", "Win32_Storage_FileSystem", "Win32_System_SystemInformation"] }

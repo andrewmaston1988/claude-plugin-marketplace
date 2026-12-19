@@ -1,0 +1,315 @@
+use serde_json::Value;
+use std::collections::HashMap;
+use std::path::Path;
+
+use crate::governance::{CwdAllowed, GovernanceIo, cwd_allowed};
+use crate::invocation::{Invocation, InvocationContext, build_invocation_for_provider};
+use crate::process::win_cmd::{Spawnable, to_spawnable};
+use crate::provider::ProviderKind;
+use crate::providers::allowed_roots_for;
+use crate::runner::{has_registered_parser, resolve_runner};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dispatch {
+    pub argv: Vec<String>,
+    pub env: HashMap<String, String>,
+    pub provider: String,
+    pub model: String,
+    pub runner: String,
+    pub parser: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DispatchError {
+    pub message: String,
+    pub code: Option<&'static str>,
+}
+
+impl std::fmt::Display for DispatchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+pub struct DispatchOptions<'a> {
+    pub plugin_root: &'a Path,
+    pub env: &'a HashMap<String, String>,
+    pub schema_path: Option<&'a Path>,
+    pub additional_dirs: &'a [String],
+    pub executable_override: Option<&'a str>,
+    pub governance_io: &'a GovernanceIo<'a>,
+}
+
+/// Port of `validateDispatchPolicy` (`src/dispatch.mjs:25-61`).
+pub fn validate_dispatch_policy(
+    task: &Value,
+    provider: &str,
+    model: &str,
+    cfg: &Value,
+    env: &HashMap<String, String>,
+    governance_io: &GovernanceIo<'_>,
+) -> Result<(), DispatchError> {
+    let problems = ProviderKind::parse(provider)
+        .map(|k| k.validate_task(task, env, None))
+        .unwrap_or_default();
+    if !problems.is_empty() {
+        return Err(DispatchError {
+            message: format!("provider '{provider}' rejected task: {}", problems.join("; ")),
+            code: None,
+        });
+    }
+    let allowed = allowed_roots_for(cfg, provider);
+    let canonical_block = cfg
+        .get("providers")
+        .and_then(|p| p.get(provider))
+        .is_some_and(Value::is_object);
+    let root_gate = provider == "codex"
+        || canonical_block
+        || allowed.roots.as_ref().is_some_and(|r| !r.is_empty());
+    let cwd = task
+        .get("originalCwd")
+        .or_else(|| task.get("cwd"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    if root_gate {
+        let result = match (cwd, allowed.roots.as_deref()) {
+            (Some(c), Some(roots)) => cwd_allowed(c, roots, governance_io),
+            _ => CwdAllowed::OutsideRoots,
+        };
+        match result {
+            CwdAllowed::Allowed => {}
+            CwdAllowed::LookupFailed(err) => {
+                return Err(DispatchError {
+                    message: format!(
+                        "governance: git repo lookup failed for cwd '{}' — {err}",
+                        cwd.unwrap_or("")
+                    ),
+                    code: Some("GOVERNANCE_LOOKUP_FAILED"),
+                });
+            }
+            CwdAllowed::OutsideRoots => {
+                return Err(DispatchError {
+                    message: format!(
+                        "governance: provider '{provider}' model '{model}' cannot dispatch from '{}' — cwd is not under any {} entry",
+                        cwd.unwrap_or(""),
+                        allowed.denied_by
+                    ),
+                    code: None,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Port of `buildDispatch` (`src/dispatch.mjs:68-97`).
+pub fn build_dispatch(
+    task: &Value,
+    prompt: &str,
+    cfg: &Value,
+    opts: &DispatchOptions<'_>,
+) -> Result<Dispatch, DispatchError> {
+    let provider = task
+        .get("provider")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| DispatchError {
+            message: "task is missing resolved provider".to_string(),
+            code: None,
+        })?;
+    let model = task
+        .get("model")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| DispatchError {
+            message: "task is missing resolved model".to_string(),
+            code: None,
+        })?;
+
+    validate_dispatch_policy(task, provider, model, cfg, opts.env, opts.governance_io)?;
+    let runner_id = resolve_runner(provider, None, None).map_err(|message| DispatchError {
+        message,
+        code: None,
+    })?;
+    let ctx = InvocationContext {
+        config: cfg,
+        env: opts.env,
+        plugin_root: opts.plugin_root,
+        schema_path: opts.schema_path,
+        additional_dirs: opts.additional_dirs,
+        executable_override: opts.executable_override,
+    };
+    let Invocation {
+        argv,
+        env,
+        runner,
+        parser,
+    } = build_invocation_for_provider(provider, task, prompt, &ctx).map_err(|message| {
+        DispatchError {
+            message,
+            code: None,
+        }
+    })?;
+    let effective_parser = if parser.is_empty() {
+        runner_id.to_string()
+    } else {
+        parser
+    };
+    if !has_registered_parser(&effective_parser) {
+        return Err(DispatchError {
+            message: format!("runner '{runner}' has no registered parser '{effective_parser}'"),
+            code: None,
+        });
+    }
+    Ok(Dispatch {
+        argv,
+        env,
+        provider: provider.to_string(),
+        model: model.to_string(),
+        runner,
+        parser: effective_parser,
+    })
+}
+
+/// Resolve platform spawnable command + args via 4A's `process::win_cmd::to_spawnable`.
+pub fn dispatch_to_spawnable(
+    dispatch: &Dispatch,
+    node_exe: &str,
+    cache: Option<&mut HashMap<String, String>>,
+) -> Result<Spawnable, String> {
+    to_spawnable(&dispatch.argv, node_exe, cache)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::git::RepoLookup;
+    use crate::invocation::CursorTreeGuard;
+    use serde_json::json;
+    use std::path::PathBuf;
+
+    fn allow_all_io() -> GovernanceIo<'static> {
+        static LOOKUP: fn(&Path) -> RepoLookup = |_| RepoLookup::None("not-a-repo");
+        GovernanceIo {
+            home: PathBuf::from("/tmp/swarm-home"),
+            tree_roots: vec![],
+            repo_lookup: &LOOKUP,
+            retry_delay_ms: 0,
+        }
+    }
+
+    #[test]
+    fn claude_verifier_and_writer_invocations_match_contract() {
+        let cfg = json!({
+            "allowedRoots": ["/repo"],
+            "disable1mContext": false,
+            "providers": { "claude": { "enabled": true } }
+        });
+        let env = HashMap::new();
+        let gov = allow_all_io();
+        let opts = DispatchOptions {
+            plugin_root: Path::new("/plugin"),
+            env: &env,
+            schema_path: None,
+            additional_dirs: &[],
+            executable_override: None,
+            governance_io: &gov,
+        };
+        let task = json!({
+            "id": "v1",
+            "provider": "claude",
+            "model": "claude-sonnet-4-6",
+            "role": "verifier",
+            "cwd": "/repo",
+            "contextWindow": "1m",
+            "allowedTools": "Read,Bash(git log:*)",
+            "mcpOff": ["scout"],
+            "pluginsOff": ["foo"],
+            "returns": { "type": "object", "properties": { "ok": { "type": "boolean" } } }
+        });
+        let d = build_dispatch(&task, "check this", &cfg, &opts).unwrap();
+        assert_eq!(d.runner, "claude");
+        assert_eq!(d.parser, "claude");
+        assert!(d.argv.contains(&"claude-sonnet-4-6[1m]".to_string()));
+        assert!(d.argv.contains(&"--tools".to_string()));
+        assert!(d.argv.contains(&"Read,Bash,StructuredOutput,ToolSearch".to_string()));
+        assert!(d.argv.contains(&"--disable-slash-commands".to_string()));
+        assert!(d.argv.contains(&"--json-schema".to_string()));
+        let settings_idx = d.argv.iter().position(|a| a == "--settings").unwrap() + 1;
+        let settings: Value = serde_json::from_str(&d.argv[settings_idx]).unwrap();
+        assert_eq!(settings["outputStyle"], "default");
+        assert_eq!(settings["deniedMcpServers"][0]["serverName"], "scout");
+        assert_eq!(settings["enabledPlugins"]["foo"], false);
+        assert_eq!(settings["env"]["CLAUDE_CODE_DISABLE_1M_CONTEXT"], "0");
+    }
+
+    #[test]
+    fn codex_and_antigravity_invocations_and_governance_refusal() {
+        let cfg = json!({
+            "allowedRoots": ["/repo"],
+            "providers": {
+                "codex": { "enabled": true, "path": "/bin/codex" },
+                "antigravity": { "enabled": true, "path": "/bin/agy" }
+            }
+        });
+        let env = HashMap::new();
+        let gov = allow_all_io();
+        let schema = PathBuf::from("/tmp/s.json");
+        let opts = DispatchOptions {
+            plugin_root: Path::new("/plugin"),
+            env: &env,
+            schema_path: Some(&schema),
+            additional_dirs: &[],
+            executable_override: None,
+            governance_io: &gov,
+        };
+        let codex_task = json!({
+            "id": "c1",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "cwd": "/repo",
+            "returns": { "type": "object" },
+            "writeRoots": [{ "kind": "directory", "path": "/repo/sub" }]
+        });
+        let d = build_dispatch(&codex_task, "do it", &cfg, &opts).unwrap();
+        assert_eq!(d.argv[0], "/bin/codex");
+        assert!(d.argv.contains(&"--sandbox".to_string()));
+        assert!(d.argv.contains(&"read-only".to_string()));
+        assert!(d.argv.contains(&"--output-schema".to_string()));
+        assert_eq!(d.env.get("SWARM_WRITE_GUARD_ROOTS").map(String::as_str), Some(r#"["/repo/sub"]"#));
+
+        let agy_task = json!({
+            "id": "a1",
+            "provider": "antigravity",
+            "model": "gemini-4-neon-high",
+            "cwd": "/repo/tree",
+            "originalCwd": "/repo",
+            "worktreeName": "wt-1",
+            "allowedTools": "Edit,Read"
+        });
+        let da = build_dispatch(&agy_task, "edit", &cfg, &opts).unwrap();
+        assert_eq!(da.argv[0], "/bin/agy");
+        assert!(da.argv.contains(&"--settings".to_string()));
+
+        // Governance refuses cwd outside allowedRoots
+        let outside = json!({ "id": "x", "provider": "codex", "model": "gpt-6.2-sol", "cwd": "/elsewhere" });
+        let err = build_dispatch(&outside, "hi", &cfg, &opts).unwrap_err();
+        assert!(err.message.contains("cannot dispatch from '/elsewhere'"));
+    }
+
+    #[test]
+    fn cursor_tree_guard_writes_and_restores_cleanly() {
+        let dir = crate::temp_dir::swarm_temp_dir("cursor-guard-test").unwrap();
+        assert!(!dir.join(".cursor").exists());
+        {
+            let _guard = CursorTreeGuard::install(&dir, Path::new("/plugin/bin/swarm-hook.cmd")).unwrap();
+            assert!(dir.join(".cursor/hooks.json").exists());
+            assert!(dir.join(".cursor/cli.json").exists());
+            let cli: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(".cursor/cli.json")).unwrap()).unwrap();
+            assert_eq!(cli["permissions"]["allow"], json!(["Shell(*)"]));
+            assert_eq!(cli["permissions"]["deny"], json!([]));
+        }
+        assert!(!dir.join(".cursor").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

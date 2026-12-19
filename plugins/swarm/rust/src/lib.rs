@@ -25,6 +25,8 @@ pub mod discover;
 #[allow(dead_code)]
 pub mod discovery;
 #[allow(dead_code)]
+pub mod dispatch;
+#[allow(dead_code)]
 pub mod error;
 #[allow(dead_code)]
 pub mod estimate;
@@ -46,6 +48,8 @@ pub mod host;
 #[allow(dead_code)]
 pub mod http;
 #[allow(dead_code)]
+pub mod invocation;
+#[allow(dead_code)]
 pub mod io;
 #[allow(dead_code)]
 pub mod json;
@@ -54,9 +58,15 @@ pub mod jsonl;
 #[allow(dead_code)]
 pub mod leaf_ids;
 #[allow(dead_code)]
+pub mod leaf_list;
+#[allow(dead_code)]
 pub mod leaf_mcp;
 #[allow(dead_code)]
+pub mod leaf_notices;
+#[allow(dead_code)]
 pub mod leaf_plugins;
+#[allow(dead_code)]
+pub mod leaf_records;
 #[allow(dead_code)]
 pub mod manifest;
 #[allow(dead_code)]
@@ -101,6 +111,8 @@ pub mod run_cost;
 #[allow(dead_code)]
 pub mod runlog;
 #[allow(dead_code)]
+pub mod runner;
+#[allow(dead_code)]
 pub mod schema;
 #[allow(dead_code)]
 pub mod scores;
@@ -115,6 +127,8 @@ pub mod sha1;
 pub mod sha256;
 #[allow(dead_code)]
 pub mod stale_lock;
+#[allow(dead_code)]
+pub mod stream;
 #[allow(dead_code)]
 pub mod statusline;
 #[allow(dead_code)]

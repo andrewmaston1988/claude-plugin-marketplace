@@ -58,15 +58,46 @@ pub fn for_each_json_line(path: &Path, mut visit: impl FnMut(Value)) -> std::io:
 pub fn parse_json_lines(content: &str) -> Vec<Value> {
     let mut out = Vec::new();
     for line in content.split('\n') {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || line.len() > MAX_LINE_BYTES {
-            continue;
-        }
-        if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
-            if val.is_object() {
-                out.push(val);
-            }
+        if let Some(val) = parse_json_object_line(line) {
+            out.push(val);
         }
     }
     out
+}
+
+/// Parse a single JSONL line into a JSON object, returning `None` for non-object or oversized/torn lines.
+pub fn parse_json_object_line(line: &str) -> Option<Value> {
+    if line.len() > MAX_LINE_BYTES {
+        return None;
+    }
+    let trimmed = line.trim();
+    if trimmed.is_empty() || !trimmed.starts_with('{') {
+        return None;
+    }
+    let val = serde_json::from_str::<Value>(trimmed).ok()?;
+    val.is_object().then_some(val)
+}
+
+/// Incremental newline-delimited line framer shared across all stream parsers.
+#[derive(Debug, Default)]
+pub struct LineFramer {
+    buf: String,
+}
+
+impl LineFramer {
+    pub fn push(&mut self, chunk: &str, mut on_line: impl FnMut(&str)) {
+        self.buf.push_str(chunk);
+        while let Some(pos) = self.buf.find('\n') {
+            let line = self.buf[..pos].to_string();
+            self.buf.drain(..=pos);
+            on_line(&line);
+        }
+    }
+
+    pub fn finish(&mut self, mut on_line: impl FnMut(&str)) {
+        if !self.buf.is_empty() {
+            let line = std::mem::take(&mut self.buf);
+            on_line(&line);
+        }
+    }
 }
