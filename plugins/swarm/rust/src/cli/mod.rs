@@ -1,17 +1,14 @@
 pub mod compact;
 pub mod config;
 pub mod cost;
-pub mod cursor_usage;
 pub mod grade;
 pub mod install;
 pub mod list;
 pub mod mcp;
 pub mod models;
-pub mod ollama_usage;
 pub mod perf;
 pub mod plugins;
 pub mod prune;
-pub mod quota;
 pub mod report;
 pub mod resolve;
 pub mod run;
@@ -20,7 +17,6 @@ pub mod status;
 pub mod statusline;
 pub mod stop;
 pub mod usage;
-pub mod usage_report;
 pub mod wait;
 
 use std::ffi::OsString;
@@ -44,12 +40,7 @@ enum Route {
     NativeWait,
     NativeReport,
     NativeModels,
-    NativeUsage,
-    NativeQuota,
-    NativeOllamaUsage,
-    NativeCursorUsage,
     NativeCost,
-    NativeRefreshPrices,
     NativeScores,
     NativePerf,
     NativeGrade,
@@ -75,12 +66,7 @@ fn route_for(cmd: &str) -> Option<Route> {
         "wait" => Some(Route::NativeWait),
         "report" => Some(Route::NativeReport),
         "models" => Some(Route::NativeModels),
-        "usage" => Some(Route::NativeUsage),
-        "quota" => Some(Route::NativeQuota),
-        "ollama-usage" => Some(Route::NativeOllamaUsage),
-        "cursor-usage" => Some(Route::NativeCursorUsage),
         "cost" => Some(Route::NativeCost),
-        "refresh-prices" => Some(Route::NativeRefreshPrices),
         "scores" => Some(Route::NativeScores),
         "perf" => Some(Route::NativePerf),
         "grade" => Some(Route::NativeGrade),
@@ -90,7 +76,13 @@ fn route_for(cmd: &str) -> Option<Route> {
         "mcp" => Some(Route::NativeMcp),
         "plugins" => Some(Route::NativePlugins),
         "config" => Some(Route::NativeConfig),
-        "migrate-home" | "service" => Some(Route::Forward),
+        "usage"
+        | "quota"
+        | "ollama-usage"
+        | "cursor-usage"
+        | "refresh-prices"
+        | "migrate-home"
+        | "service" => Some(Route::Forward),
         _ => None,
     }
 }
@@ -326,16 +318,6 @@ pub fn run(argv: Vec<OsString>, plugin_root: PathBuf, state_dir: PathBuf) -> i32
                 crate::trace_impl("rust", "models");
                 models::run(&argv, &plugin_root, &state_dir)
             }
-        }
-        Route::NativeUsage
-        | Route::NativeQuota
-        | Route::NativeOllamaUsage
-        | Route::NativeCursorUsage
-        | Route::NativeRefreshPrices => {
-            // Live provider-scoped queries, exhaustion exit codes, cookie writes, and
-            // price-table fetches stay on the Node live path until HTTP fetchers are ported.
-            crate::trace_impl("node", cmd);
-            forward(&plugin_root, &state_dir, &argv)
         }
         Route::NativeCost => {
             crate::trace_impl("rust", "cost");

@@ -61,7 +61,8 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| state_dir.join("config.json"))
                 .with_extension("json.bak");
-            let _ = crate::fsx::write_text_atomic(&bak, &crate::json::to_pretty_js(&cur));
+            crate::fsx::write_text_atomic(&bak, &crate::json::to_pretty_js(&cur))
+                .map_err(|e| format!("write backup {}: {e}", bak.display()))?;
         }
         Ok(validated)
     })

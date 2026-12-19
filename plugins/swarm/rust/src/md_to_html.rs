@@ -197,24 +197,38 @@ pub fn render_run_pages(
     report_path: Option<&Path>,
 ) -> Result<Vec<std::path::PathBuf>, String> {
     let mut written = Vec::new();
+    let mut errors = Vec::new();
     let digest = results_dir.join("digest.md");
     if digest.exists() {
-        let md = fs::read_to_string(&digest)
-            .map_err(|e| format!("read {}: {e}", digest.display()))?;
-        let html = render_markdown_to_html(&md, "Swarm Digest");
-        let out = results_dir.join("digest.html");
-        fsx::write_text_atomic(&out, &html)
-            .map_err(|e| format!("write digest.html: {e}"))?;
-        written.push(out);
+        match fs::read_to_string(&digest) {
+            Ok(md) => {
+                let html = render_markdown_to_html(&md, "Swarm Digest");
+                let out = results_dir.join("digest.html");
+                match fsx::write_text_atomic(&out, &html) {
+                    Ok(()) => written.push(out),
+                    Err(e) => errors.push(format!("write digest.html: {e}")),
+                }
+            }
+            Err(e) => errors.push(format!("read {}: {e}", digest.display())),
+        }
     }
     let default_report = results_dir.join("report.md");
     let rp = report_path.unwrap_or(&default_report);
     if rp.exists() {
-        let md = fs::read_to_string(rp).map_err(|e| format!("read {}: {e}", rp.display()))?;
-        let html = render_markdown_to_html(&md, "Swarm Report");
-        let out = rp.with_extension("html");
-        fsx::write_text_atomic(&out, &html).map_err(|e| format!("write report.html: {e}"))?;
-        written.push(out);
+        match fs::read_to_string(rp) {
+            Ok(md) => {
+                let html = render_markdown_to_html(&md, "Swarm Report");
+                let out = rp.with_extension("html");
+                match fsx::write_text_atomic(&out, &html) {
+                    Ok(()) => written.push(out),
+                    Err(e) => errors.push(format!("write report.html: {e}")),
+                }
+            }
+            Err(e) => errors.push(format!("read {}: {e}", rp.display())),
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors.join("; "));
     }
     Ok(written)
 }

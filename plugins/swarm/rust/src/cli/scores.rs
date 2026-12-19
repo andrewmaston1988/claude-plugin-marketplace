@@ -1,9 +1,9 @@
 use flate2::read::GzDecoder;
 use serde_json::Value;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 use crate::clock;
@@ -18,12 +18,21 @@ use crate::ui;
 
 const CLAUDE_ALIASES: &[&str] = &["opus", "sonnet", "haiku"];
 
-/// Require exactly one distinct non-alias assistant model in the transcript so
-/// multi-model transcripts are never silently misattributed.
-fn extract_real_model_from_transcript(text: &str) -> Result<String, &'static str> {
+/// Stream a transcript line-by-line and require exactly one distinct non-alias
+/// assistant model so multi-model transcripts are never misattributed and peak
+/// memory stays bounded to a single line.
+fn extract_real_model_from_reader<R: BufRead>(mut reader: R) -> Result<String, &'static str> {
     let mut seen: HashSet<String> = HashSet::new();
-    for line in text.lines() {
-        let Some(evt) = parse_json_object_line(line) else {
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let Ok(n) = reader.read_line(&mut line) else {
+            return Err("transcript unreadable");
+        };
+        if n == 0 {
+            break;
+        }
+        let Some(evt) = parse_json_object_line(&line) else {
             continue;
         };
         if let Some(m) = evt
@@ -34,6 +43,9 @@ fn extract_real_model_from_transcript(text: &str) -> Result<String, &'static str
             .filter(|s| !s.is_empty() && !CLAUDE_ALIASES.contains(s))
         {
             seen.insert(m.to_string());
+            if seen.len() > 1 {
+                return Err("transcript names multiple distinct models — ambiguous");
+            }
         }
     }
     match seen.len() {
@@ -58,20 +70,18 @@ fn resolve_run_dir(raw: &str, state_dir: &Path) -> Option<PathBuf> {
     None
 }
 
-fn read_transcript_text(run_dir: &Path, leaf: &str) -> Option<String> {
+fn extract_real_model_for_leaf(run_dir: &Path, leaf: &str) -> Option<Result<String, &'static str>> {
     let plain = transcript_path(run_dir, leaf);
     if plain.exists() {
-        return fs::read_to_string(&plain).ok();
+        let file = File::open(&plain).ok()?;
+        return Some(extract_real_model_from_reader(BufReader::new(file)));
     }
     let mut gz_name = plain.as_os_str().to_os_string();
     gz_name.push(".gz");
     let gz = PathBuf::from(gz_name);
     if gz.exists() {
         let file = File::open(&gz).ok()?;
-        let mut dec = GzDecoder::new(file);
-        let mut text = String::new();
-        dec.read_to_string(&mut text).ok()?;
-        return Some(text);
+        return Some(extract_real_model_from_reader(BufReader::new(GzDecoder::new(file))));
     }
     None
 }
@@ -112,6 +122,8 @@ pub fn run(argv: &[OsString], _plugin_root: &Path, state_dir: &Path) -> Result<i
     let mut out_lines: Vec<String> = Vec::new();
     let mut mapping: BTreeMap<(String, String), usize> = BTreeMap::new();
     let mut dropped: Vec<(String, String, String, &'static str)> = Vec::new();
+    let mut leaf_cache: HashMap<(String, String), Option<Result<String, &'static str>>> =
+        HashMap::new();
     let mut changed = 0usize;
 
     for raw in before.lines() {
@@ -141,9 +153,15 @@ pub fn run(argv: &[OsString], _plugin_root: &Path, state_dir: &Path) -> Result<i
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
-        let resolved = resolve_run_dir(&rdir, state_dir)
-            .and_then(|d| read_transcript_text(&d, &leaf));
-        match resolved.map(|t| extract_real_model_from_transcript(&t)) {
+        let key = (rdir.clone(), leaf.clone());
+        let resolved = leaf_cache
+            .entry(key)
+            .or_insert_with(|| {
+                resolve_run_dir(&rdir, state_dir)
+                    .and_then(|d| extract_real_model_for_leaf(&d, &leaf))
+            })
+            .clone();
+        match resolved {
             Some(Ok(real)) => {
                 row["model"] = Value::String(real.clone());
                 *mapping.entry((model, real)).or_default() += 1;

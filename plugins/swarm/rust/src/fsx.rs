@@ -151,7 +151,12 @@ pub fn acquire_file_lock(lock_path: &Path, wait_ms: u64) -> io::Result<FileLockG
                 });
             }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                if let Ok(meta) = fs::metadata(lock_path)
+                let owner_alive = fs::read_to_string(lock_path)
+                    .ok()
+                    .and_then(|s| s.trim().parse::<u32>().ok())
+                    .is_some_and(crate::process::is_alive);
+                if !owner_alive
+                    && let Ok(meta) = fs::metadata(lock_path)
                     && let Ok(modified) = meta.modified()
                     && modified.elapsed().is_ok_and(|d| d.as_secs() >= 60)
                 {

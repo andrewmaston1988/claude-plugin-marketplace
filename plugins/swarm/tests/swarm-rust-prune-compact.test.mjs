@@ -139,6 +139,15 @@ test("prune previews with --dry-run, removes clean worktree+branch, and protects
       assert.equal(fRes.status, 1, "foreign-host WSL mirror must be refused");
       assert.match(fRes.stderr, /WSL-hosted/);
     }
+
+    // Live-engine run (fresh heartbeat + no summary) must be refused by prune
+    const liveDir = join(state, "output", "proj", "run-live");
+    mkdirSync(liveDir, { recursive: true });
+    writeFileSync(join(liveDir, "run.log"), `${JSON.stringify({ ts: now, event: "run-start" })}\n`);
+    writeFileSync(join(liveDir, "heartbeat"), `${now} ${process.pid}\n`);
+    const liveRes = runCli(["prune", liveDir], { cwd: repo, state });
+    assert.equal(liveRes.status, 1, "live run must be refused by prune");
+    assert.match(liveRes.stderr, /live — swarm stop it first/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

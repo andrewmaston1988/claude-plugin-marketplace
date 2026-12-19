@@ -60,6 +60,13 @@ test("validate, status, wait, and report work natively", () => {
     assert.equal(existsSync(join(runDir, "engine.lock")), false, "status must be read-only");
     if (USE_RUST) assert.match(st.stderr, /swarm-impl: rust status/);
 
+    const stWatch = runCli(["status", runDir, "--watch", "--interval", "1"], {
+      cwd: repo,
+      state,
+      extraEnv: { SWARM_WATCH_TICKS: "1" },
+    });
+    assert.equal(stWatch.status, 0, stWatch.stderr);
+
     const wt = runCli(["wait", runDir, "--timeout", "5"], { cwd: repo, state });
     assert.equal(wt.status, 0, wt.stderr);
     if (USE_RUST) assert.match(wt.stderr, /swarm-impl: rust wait/);
@@ -151,6 +158,12 @@ test("models, usage/cost, grade/perf, mcp/plugins, and config init execute clean
     writeFileSync(gradesPath, JSON.stringify(badGrades, null, 2));
     const gfBad = runCli(["grade", "--file", gradesPath], { cwd: repo, state });
     assert.equal(gfBad.status, 1, "completed row without grades must be refused");
+
+    // Reject completed row with non-integer float grade
+    badGrades.rows[0].grades = { adherence: 8.5, handoff: 8, truthfulness: 9, depth: 8 };
+    writeFileSync(gradesPath, JSON.stringify(badGrades, null, 2));
+    const gfFloat = runCli(["grade", "--file", gradesPath], { cwd: repo, state });
+    assert.equal(gfFloat.status, 1, "float grades must be refused");
 
     // Accept valid grades, persist assessedBy + effort, and render populated perf values
     badGrades.rows[0].grades = { adherence: 9, handoff: 8, truthfulness: 9, depth: 8 };

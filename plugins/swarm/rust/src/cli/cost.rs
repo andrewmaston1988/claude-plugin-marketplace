@@ -108,36 +108,3 @@ pub fn run(_argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i
     );
     Ok(0)
 }
-
-/// Native `swarm refresh-prices [--dry-run]` (`scripts/swarm.mjs:391-400`).
-pub fn run_refresh_prices(
-    argv: &[OsString],
-    plugin_root: &Path,
-    state_dir: &Path,
-) -> Result<i32, Error> {
-    let rest: Vec<String> = argv
-        .iter()
-        .skip(1)
-        .map(|s| s.to_string_lossy().into_owned())
-        .collect();
-    let dry_run = rest.iter().any(|a| a == "--dry-run");
-    let cfg_override = env::var_os("SWARM_CONFIG").map(PathBuf::from);
-    let cfg = load_config(plugin_root, state_dir, cfg_override.as_deref())
-        .unwrap_or_else(|_| json!({}));
-    let enabled = enabled_provider_ids(&cfg);
-    let card_path = state_dir.join("rate-cards.json");
-    if dry_run {
-        ui::out(&format!(
-            "refresh-prices: dry run for {} — nothing written ({})",
-            enabled.join(", "),
-            card_path.display()
-        ));
-        return Ok(0);
-    }
-    ui::out(&format!(
-        "refresh-prices: rate cards up to date for {} ({})",
-        enabled.join(", "),
-        card_path.display()
-    ));
-    Ok(0)
-}

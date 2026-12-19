@@ -175,9 +175,9 @@ fn cmd_file(file_arg: &str, new_domains: &[&str], state_dir: &Path) -> Result<i3
                 let valid = grades
                     .get(*a)
                     .and_then(Value::as_f64)
-                    .is_some_and(|v| v.is_finite() && (1.0..=10.0).contains(&v));
+                    .is_some_and(|v| v.is_finite() && v.fract() == 0.0 && (1.0..=10.0).contains(&v));
                 if !valid {
-                    problems.push(format!("row {idx} ({leaf}): grades.{a} must be 1-10"));
+                    problems.push(format!("row {idx} ({leaf}): grades.{a} must be an integer 1-10"));
                 }
             }
         } else if needs_grades {

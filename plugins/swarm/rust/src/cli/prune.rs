@@ -120,7 +120,7 @@ fn prune_refusal(dir: &Path, hb_ms: i64) -> Option<String> {
     let live = run_liveness(dir, hb_ms);
     if live.finished_ms.is_none() && live.stopped_ms.is_none() && live.aborted_ms.is_none() {
         return Some(format!(
-            "swarm: {} is still running — stop it first before pruning.",
+            "swarm: {} live — swarm stop it first",
             dir.display()
         ));
     }
