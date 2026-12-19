@@ -64,7 +64,7 @@ test("loadConfig returns shipped defaults when user config is missing", () => {
     equal(cfg.providers.ollama.allowedRoots, undefined);
     equal(cfg.providers.codex.enabled, false);
     equal(cfg.providers.codex.allowedRoots, undefined);
-    equal(cfg.concurrency, 4);
+    equal(cfg.concurrency, 8);
     equal(cfg.timeoutMs, DEFAULT_TIMEOUT_MS);
     equal(cfg.resultInlineCap, 4000);
     equal(cfg.worktreeBranchPrefix, "swarm/");

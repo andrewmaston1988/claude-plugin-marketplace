@@ -104,15 +104,22 @@ pub fn branch_exists(repo: &Path, branch: &str) -> bool {
     git(&["show-ref", "--verify", "--quiet", &ref_name], repo).status == Some(0)
 }
 
+fn canon_key(p: &Path) -> String {
+    let resolved = fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let s = resolved.to_string_lossy();
+    let stripped = s.strip_prefix(r"\\?\").unwrap_or(&s);
+    compare_key(Path::new(stripped))
+}
+
 pub fn is_registered_worktree(tree: &Path, repo: &Path) -> bool {
     let r = git(&["worktree", "list", "--porcelain"], repo);
     if r.status != Some(0) {
         return false;
     }
-    let target = compare_key(tree);
+    let target = canon_key(tree);
     r.stdout.lines().any(|line| {
         line.strip_prefix("worktree ")
-            .is_some_and(|p| compare_key(Path::new(p.trim())) == target)
+            .is_some_and(|p| canon_key(Path::new(p.trim())) == target)
     })
 }
 
