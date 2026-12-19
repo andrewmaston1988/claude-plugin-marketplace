@@ -72,6 +72,54 @@ pub fn parse_read_calls(transcript: &str, base_dir: &Path) -> Vec<ReadSpan> {
                 }
             }
         }
+        // Cursor stream-json tool_call readToolCall
+        if evt.get("type").and_then(Value::as_str) == Some("tool_call")
+            && let Some(args) = evt
+                .get("tool_call")
+                .and_then(|tc| tc.get("readToolCall"))
+                .and_then(|rc| rc.get("args"))
+                .and_then(Value::as_object)
+            && let Some(fp) = args.get("path").and_then(Value::as_str)
+        {
+            let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(1) as usize;
+            let limit = args.get("limit").and_then(Value::as_u64).map(|l| l as usize);
+            let end = limit.map(|l| offset.saturating_add(l).saturating_sub(1));
+            let resolved = if Path::new(fp).is_absolute() {
+                fp.to_string()
+            } else {
+                base_dir.join(fp).to_string_lossy().into_owned()
+            };
+            spans.push(ReadSpan {
+                path: resolved,
+                start: offset.max(1),
+                end,
+            });
+        }
+        // Codex item.completed command_execution reading files via cat/sed/nl/head/tail
+        if evt.get("type").and_then(Value::as_str) == Some("item.completed")
+            && let Some(item) = evt.get("item")
+            && item.get("type").and_then(Value::as_str) == Some("command_execution")
+            && let Some(cmd) = item.get("command").and_then(Value::as_str)
+        {
+            for tok in cmd.split_whitespace() {
+                let cleaned = tok.trim_matches(|c| matches!(c, '\'' | '"' | ';' | ')' | '('));
+                if cleaned.is_empty() || cleaned.starts_with('-') {
+                    continue;
+                }
+                let candidate = if Path::new(cleaned).is_absolute() {
+                    Path::new(cleaned).to_path_buf()
+                } else {
+                    base_dir.join(cleaned)
+                };
+                if candidate.is_file() {
+                    spans.push(ReadSpan {
+                        path: candidate.to_string_lossy().into_owned(),
+                        start: 1,
+                        end: None,
+                    });
+                }
+            }
+        }
         // Antigravity tool step read_file
         if evt.get("event").and_then(Value::as_str) == Some("step_update")
             && let Some(su) = evt.get("step_update")
@@ -141,6 +189,45 @@ fn span_covers(spans: &[&ReadSpan], req_start: usize, req_end: usize) -> bool {
     false
 }
 
+fn expand_must_read_entries(must_read: &[Value], base_dir: &Path) -> Vec<(String, Option<(usize, usize)>)> {
+    let mut out = Vec::new();
+    for entry in must_read {
+        if let Some(idx_path) = entry.get("index").and_then(Value::as_str) {
+            let full_idx = if Path::new(idx_path).is_absolute() {
+                Path::new(idx_path).to_path_buf()
+            } else {
+                base_dir.join(idx_path)
+            };
+            let idx_dir = full_idx.parent().unwrap_or(base_dir);
+            if let Ok(text) = fs::read_to_string(&full_idx)
+                && let Ok(val) = serde_json::from_str::<Value>(&text)
+                && let Some(arr) = val
+                    .get("entries")
+                    .or_else(|| val.get("files"))
+                    .and_then(Value::as_array)
+            {
+                for item in arr {
+                    if let Some((p, r)) = parse_must_read_entry(item) {
+                        let resolved = if Path::new(&p).is_absolute() {
+                            p
+                        } else {
+                            idx_dir.join(&p).to_string_lossy().into_owned()
+                        };
+                        out.push((resolved, r));
+                    }
+                }
+                continue;
+            }
+            out.push((idx_path.to_string(), None));
+            continue;
+        }
+        if let Some(parsed) = parse_must_read_entry(entry) {
+            out.push(parsed);
+        }
+    }
+    out
+}
+
 /// Port of `computeCoverage` (`src/coverage.mjs`).
 pub fn compute_coverage(
     must_read: &[Value],
@@ -160,10 +247,7 @@ pub fn compute_coverage(
     let mut missed = Vec::new();
     let mut uncoverable = Vec::new();
 
-    for entry in must_read {
-        let Some((raw_path, range)) = parse_must_read_entry(entry) else {
-            continue;
-        };
+    for (raw_path, range) in expand_must_read_entries(must_read, base_dir) {
         required += 1;
         let full = if Path::new(&raw_path).is_absolute() {
             Path::new(&raw_path).to_path_buf()
@@ -171,7 +255,8 @@ pub fn compute_coverage(
             base_dir.join(&raw_path)
         };
         if !full.exists() {
-            uncoverable.push(raw_path);
+            uncoverable.push(raw_path.clone());
+            missed.push(raw_path);
             continue;
         }
         let key = normalize_for_compare(&full.to_string_lossy());

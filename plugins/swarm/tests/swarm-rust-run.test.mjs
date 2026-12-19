@@ -48,23 +48,26 @@ function makeFixture() {
   return { root, repo, state };
 }
 
-test("swarm run --confirm executes compute/when/aggregate graph, writes results tree, and resumes cleanly", () => {
+test("swarm run --confirm executes compute/when/deps graph, writes finished summary, invalidates edited task on resume, and validates ask", () => {
   const { root, repo, state } = makeFixture();
   try {
     const resultsDir = join(root, "run-out");
     const manifest = join(repo, "graph.json");
-    writeFileSync(
-      manifest,
-      JSON.stringify({
-        goal: "Stage 4B parity run",
-        resultsDir,
-        tasks: [
-          { id: "a", compute: "1 == 1" },
-          { id: "b", after: ["a"], when: { from: "a", expr: "value == true" }, compute: "2 == 2" },
-          { id: "c", after: ["a"], when: { from: "a", expr: "value == false" }, compute: "1 == 1" },
-        ],
-      }),
-    );
+    const writeManifest = (seedExpr) =>
+      writeFileSync(
+        manifest,
+        JSON.stringify({
+          goal: "Stage 4B parity run",
+          resultsDir,
+          tasks: [
+            { id: "seed", compute: seedExpr },
+            { id: "derived", after: ["seed"], compute: "deps['seed'] == 1" },
+            { id: "guarded", after: ["derived"], when: { from: "derived", expr: "value == true" }, compute: "2 == 2" },
+            { id: "skipped", after: ["derived"], when: { from: "derived", expr: "value == false" }, compute: "1 == 1" },
+          ],
+        }),
+      );
+    writeManifest("1");
 
     const preview = runCli(["run", manifest], { cwd: repo, state });
     assert.equal(preview.status, 0, `preview failed:\n${preview.stdout}\n${preview.stderr}`);
@@ -83,18 +86,63 @@ test("swarm run --confirm executes compute/when/aggregate graph, writes results 
     assert.ok(existsSync(join(resultsDir, "manifest.json")), "manifest.json must exist");
     assert.ok(existsSync(join(resultsDir, "summary.json")), "summary.json must exist");
     assert.ok(existsSync(join(resultsDir, "run.log")), "run.log must exist");
-    assert.ok(existsSync(join(resultsDir, "results", "a.json")), "results/a.json must exist");
+    assert.ok(existsSync(join(resultsDir, "results", "seed.json")), "results/seed.json must exist");
     assert.ok(!existsSync(join(resultsDir, "engine.lock")), "engine.lock must be released after run");
 
     const summary = JSON.parse(readFileSync(join(resultsDir, "summary.json"), "utf8"));
+    assert.ok(typeof summary.finished === "string" && summary.finished.length > 0, "summary.finished must be set");
     const byId = Object.fromEntries(summary.tasks.map((t) => [t.id, t]));
-    assert.equal(byId.a.state, "ok");
-    assert.equal(byId.b.state, "ok");
-    assert.equal(byId.c.state, "skipped");
+    assert.equal(byId.seed.state, "ok");
+    assert.equal(byId.derived.state, "ok");
+    assert.equal(byId.guarded.state, "ok");
+    assert.equal(byId.skipped.state, "skipped");
+    const derivedRes = JSON.parse(readFileSync(join(resultsDir, "results", "derived.json"), "utf8"));
+    assert.equal(derivedRes.outputJson, true);
 
     // Replaying the spent confirm token must refuse
     const replay = runCli(["run", manifest, "--confirm", token], { cwd: repo, state });
     assert.equal(replay.status, 1, "spent token must be refused");
+
+    // Next preview must NOT report a live engine for a finished run
+    const preview2 = runCli(["run", manifest], { cwd: repo, state });
+    assert.equal(preview2.status, 0, `preview2 failed:\n${preview2.stdout}\n${preview2.stderr}`);
+    assert.doesNotMatch(preview2.stdout, /live engine/i, "finished run must not appear live");
+
+    // Editing a finished task's expression must be detected and refused without --redo
+    writeManifest("2");
+    const previewChanged = runCli(["run", manifest], { cwd: repo, state });
+    assert.equal(previewChanged.status, 1, "editing a finished task without --redo must be refused");
+    assert.match(`${previewChanged.stdout}\n${previewChanged.stderr}`, /seed.*different definition|definition changed/i);
+
+    // Reverting to the original definition resumes cleanly with a fresh token and reuses cached results
+    writeManifest("1");
+    const preview3 = runCli(["run", manifest], { cwd: repo, state });
+    assert.equal(preview3.status, 0, `preview3 resume failed:\n${preview3.stdout}\n${preview3.stderr}`);
+    const m3 = preview3.stdout.match(/--confirm ([0-9a-f]{12,})/);
+    assert.ok(m3, `missing fresh confirm token:\n${preview3.stdout}`);
+    const resumed = runCli(["run", manifest, "--confirm", m3[1]], { cwd: repo, state });
+    assert.equal(resumed.status, 0, `resume failed:\n${resumed.stdout}\n${resumed.stderr}`);
+    const seedAfter = JSON.parse(readFileSync(join(resultsDir, "results", "seed.json"), "utf8"));
+    assert.equal(seedAfter.outputJson, 1);
+
+    // --redo seed re-executes seed and its dependents cleanly; --redo unknown fails
+    const previewRedo = runCli(["run", manifest, "--redo", "seed"], { cwd: repo, state });
+    assert.equal(previewRedo.status, 0, `preview --redo failed:\n${previewRedo.stdout}\n${previewRedo.stderr}`);
+    const mRedo = previewRedo.stdout.match(/--confirm ([0-9a-f]{12,})/);
+    assert.ok(mRedo, `missing redo confirm token:\n${previewRedo.stdout}`);
+    const redone = runCli(["run", manifest, "--redo", "seed", "--confirm", mRedo[1]], { cwd: repo, state });
+    assert.equal(redone.status, 0, `run --redo failed:\n${redone.stdout}\n${redone.stderr}`);
+    const seedRedone = JSON.parse(readFileSync(join(resultsDir, "results", "seed.json"), "utf8"));
+    assert.equal(seedRedone.outputJson, 1);
+    const derivedRedone = JSON.parse(readFileSync(join(resultsDir, "results", "derived.json"), "utf8"));
+    assert.equal(derivedRedone.outputJson, true);
+
+    // swarm ask on a compute task with no sessionId must fail cleanly on both engines
+    const askRes = runCli(["ask", resultsDir, "seed", "why?"], { cwd: repo, state });
+    assert.notEqual(askRes.status, 0, "ask without recorded sessionId must fail");
+    if (USE_RUST) {
+      assert.match(askRes.stderr, /swarm-impl: rust ask/);
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
