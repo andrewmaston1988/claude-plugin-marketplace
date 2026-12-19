@@ -174,16 +174,21 @@ fn is_wsl_routed(plugin_root: &Path, state_dir: &Path) -> bool {
                 .filter(|s| !s.is_empty())
                 .map(str::to_string)
         });
-    let Some(distro) = configured_distro else {
+    if configured_distro.is_none() {
         return false;
-    };
-    // Match `src/wsl/route.mjs`: on Windows always forward to the WSL router; inside Linux/WSL
-    // forward when the active WSL_DISTRO_NAME doesn't match the configured distro so Node's
-    // mismatch refusal / routing contract applies identically.
+    }
+    // Match `src/wsl/route.mjs:shouldForward`:
+    // - Windows with wsl.distro configured -> forward to WSL router.
+    // - Linux with WSL_DISTRO_NAME set -> forward (matching distro routes to service;
+    //   mismatched distro raises the canonical mismatch refusal).
+    // - Plain Linux (no WSL_DISTRO_NAME) and macOS -> run natively.
     if cfg!(windows) {
         return true;
     }
-    std::env::var("WSL_DISTRO_NAME").ok().as_deref() != Some(distro.as_str())
+    cfg!(target_os = "linux")
+        && std::env::var("WSL_DISTRO_NAME")
+            .ok()
+            .is_some_and(|s| !s.is_empty())
 }
 
 pub fn run(argv: Vec<OsString>, plugin_root: PathBuf, state_dir: PathBuf) -> i32 {

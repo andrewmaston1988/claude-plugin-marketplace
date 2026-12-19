@@ -217,10 +217,9 @@ fn quarantine_stale_lock(lock_path: &Path, expected: &LockRecord, pid: u32) -> b
     } else {
         if fs::hard_link(&stale, lock_path).is_ok() {
             let _ = fs::remove_file(&stale);
-        } else {
-            // Preserve the displaced claim if hard-link restore fails: rename it back in place.
-            let _ = fs::rename(&stale, lock_path);
         }
+        // On conflict (AlreadyExists or error), NEVER overwrite lock_path with rename —
+        // another live owner may have published it; leave lock_path intact and preserve &stale.
         false
     }
 }
@@ -321,7 +320,7 @@ pub fn with_engine_mutation<T>(
                         now - cur.mtime_ms >= 30_000
                             || incomplete_publication(&cur, now, LOCK_SCRATCH_STALE_MS)
                     } else {
-                        cur.pid.is_none_or(|p| !process::is_alive(p))
+                        cur.pid.is_some_and(|p| !process::is_alive(p))
                             || incomplete_publication(&cur, now, LOCK_SCRATCH_STALE_MS)
                     };
                     if dead && quarantine_stale_lock(&mutex_path, &cur, pid) {

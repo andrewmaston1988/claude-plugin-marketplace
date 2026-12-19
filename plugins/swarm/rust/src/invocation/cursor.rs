@@ -129,30 +129,7 @@ pub fn build_cursor_invocation(
 }
 
 const SWARM_HOOK_MARKER: &str = "PreToolUse deny cursor hooks/leaf-guard.mjs";
-
-fn is_swarm_only_shell_grant(cfg: &Value) -> bool {
-    let Some(obj) = cfg.as_object() else {
-        return false;
-    };
-    if obj.len() != 1 {
-        return false;
-    }
-    let Some(perms) = obj.get("permissions").and_then(Value::as_object) else {
-        return false;
-    };
-    if perms.len() != 2 {
-        return false;
-    }
-    let allow_ok = perms
-        .get("allow")
-        .and_then(Value::as_array)
-        .is_some_and(|a| a.len() == 1 && a[0].as_str() == Some("Shell(*)"));
-    let deny_ok = perms
-        .get("deny")
-        .and_then(Value::as_array)
-        .is_some_and(|a| a.is_empty());
-    allow_ok && deny_ok
-}
+const SWARM_CLI_MARKER: &str = ".swarm-cli-owned";
 
 /// RAII restore guard for `<tree>/.cursor/{hooks.json,cli.json}` (`src/cursor.mjs:16-73`).
 pub struct CursorTreeGuard {
@@ -161,6 +138,7 @@ pub struct CursorTreeGuard {
     restore_hooks: Option<Vec<u8>>,
     cli_file: PathBuf,
     restore_cli: Option<Vec<u8>>,
+    cli_marker: PathBuf,
 }
 
 impl CursorTreeGuard {
@@ -168,8 +146,10 @@ impl CursorTreeGuard {
         let dir = tree.join(".cursor");
         let hooks_file = dir.join("hooks.json");
         let cli_file = dir.join("cli.json");
+        let cli_marker = dir.join(SWARM_CLI_MARKER);
         let orig_hooks = fs::read(&hooks_file).ok();
         let orig_cli = fs::read(&cli_file).ok();
+        let cli_owned_by_swarm = orig_cli.is_none() || cli_marker.exists();
 
         let mut hooks_cfg: Value = orig_hooks
             .as_deref()
@@ -230,11 +210,7 @@ impl CursorTreeGuard {
             .and_then(|b| serde_json::from_slice(b).ok())
             .filter(Value::is_object)
             .unwrap_or_else(|| json!({}));
-        let restore_cli = if orig_cli.is_none() || is_swarm_only_shell_grant(&cli_cfg) {
-            None
-        } else {
-            orig_cli
-        };
+        let restore_cli = if cli_owned_by_swarm { None } else { orig_cli };
         let perms = cli_cfg
             .get("permissions")
             .and_then(Value::as_object)
@@ -257,6 +233,9 @@ impl CursorTreeGuard {
         cli_cfg["permissions"] = json!({ "allow": allow, "deny": deny });
 
         fs::create_dir_all(&dir).map_err(|e| format!("create .cursor dir: {e}"))?;
+        if cli_owned_by_swarm {
+            let _ = fs::write(&cli_marker, b"1");
+        }
         fs::write(&hooks_file, serde_json::to_string_pretty(&hooks_cfg).unwrap())
             .map_err(|e| format!("write .cursor/hooks.json: {e}"))?;
         fs::write(&cli_file, serde_json::to_string_pretty(&cli_cfg).unwrap())
@@ -268,6 +247,7 @@ impl CursorTreeGuard {
             restore_hooks,
             cli_file,
             restore_cli,
+            cli_marker,
         })
     }
 
@@ -282,6 +262,7 @@ impl Drop for CursorTreeGuard {
             let _ = fs::write(&self.cli_file, bytes);
         } else {
             let _ = fs::remove_file(&self.cli_file);
+            let _ = fs::remove_file(&self.cli_marker);
         }
         if let Some(ref bytes) = self.restore_hooks {
             let _ = fs::write(&self.hooks_file, bytes);

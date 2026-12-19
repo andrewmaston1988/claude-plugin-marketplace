@@ -112,6 +112,26 @@ pub fn run_dispatch(
         return Ok(validated.code);
     }
 
+    let force = rest.iter().any(|a| a == "--force");
+    let skip_reclaim = rest.iter().any(|a| a == "--skip-reclaim");
+    let raw_redo = get_flags("redo", &rest);
+    let has_redo_flag = rest.iter().any(|a| a == "--redo" || a.starts_with("--redo="));
+    if has_redo_flag && force {
+        ui::err("--redo cannot be combined with --force");
+        return Ok(1);
+    }
+    let redo: Vec<String> = raw_redo
+        .into_iter()
+        .flat_map(|v| v.split(','))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    if has_redo_flag && redo.is_empty() {
+        ui::err("--redo requires at least one task id");
+        return Ok(1);
+    }
+
     let args_val = validated
         .args
         .as_ref()
@@ -130,6 +150,26 @@ pub fn run_dispatch(
     }
 
     let plan = validated.plan;
+    if !redo.is_empty() {
+        let known: std::collections::HashSet<&str> = plan
+            .get("tasks")
+            .and_then(serde_json::Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|t| t.get("id").and_then(serde_json::Value::as_str))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let unknown: Vec<&str> = redo
+            .iter()
+            .map(String::as_str)
+            .filter(|id| !known.contains(id) && *id != "__digest")
+            .collect();
+        if !unknown.is_empty() {
+            ui::err(&format!("--redo names unknown task id(s): {}", unknown.join(", ")));
+            return Ok(1);
+        }
+    }
     let results_dir_str = plan
         .get("resultsDir")
         .and_then(serde_json::Value::as_str)
@@ -148,36 +188,6 @@ pub fn run_dispatch(
         }
     };
 
-    let force = rest.iter().any(|a| a == "--force");
-    let skip_reclaim = rest.iter().any(|a| a == "--skip-reclaim");
-    let redo: Vec<String> = get_flags("redo", &rest)
-        .into_iter()
-        .flat_map(|v| v.split(','))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .collect();
-    if !redo.is_empty() {
-        let known: std::collections::HashSet<&str> = plan
-            .get("tasks")
-            .and_then(serde_json::Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|t| t.get("id").and_then(serde_json::Value::as_str))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let unknown: Vec<&str> = redo
-            .iter()
-            .map(String::as_str)
-            .filter(|id| !known.contains(id) && *id != "__digest")
-            .collect();
-        if !unknown.is_empty() {
-            release_engine(&claim);
-            ui::err(&format!("--redo names unknown task id(s): {}", unknown.join(", ")));
-            return Ok(1);
-        }
-    }
     let io = Io::live();
     let lookup = |p: &Path| crate::git::repo_lookup(p);
     let gov = GovernanceIo {

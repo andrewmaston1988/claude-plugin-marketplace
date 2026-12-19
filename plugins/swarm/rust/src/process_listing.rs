@@ -39,32 +39,91 @@ pub fn parse_listing(text: &str) -> HashMap<u32, ProcInfo> {
     map
 }
 
-/// Query Windows `Win32_Process` via PowerShell (`src/process-listing.mjs:20-50`).
+#[cfg(unix)]
+fn parse_etime_secs(s: &str) -> Option<i64> {
+    let (days, rest) = match s.split_once('-') {
+        Some((d, r)) => (d.parse::<i64>().ok()?, r),
+        None => (0, s),
+    };
+    let parts: Vec<i64> = rest
+        .split(':')
+        .map(|p| p.parse::<i64>().ok())
+        .collect::<Option<Vec<_>>>()?;
+    let secs = match parts.as_slice() {
+        [m, s] => m * 60 + s,
+        [h, m, s] => h * 3600 + m * 60 + s,
+        _ => return None,
+    };
+    Some(days * 86_400 + secs)
+}
+
+/// Query running processes with `(pid, ppid, created_ms)` (`src/process-listing.mjs:20-50`).
 pub fn list_processes() -> Result<HashMap<u32, ProcInfo>, String> {
-    let deadline = clock::now_ms() + LISTING_TIMEOUT_MS as i64;
-    let mut last_err = "no PowerShell found".to_string();
-    for shell in SHELLS {
-        let rem = deadline - clock::now_ms();
-        if rem <= 0 {
-            break;
+    #[cfg(windows)]
+    {
+        let deadline = clock::now_ms() + LISTING_TIMEOUT_MS as i64;
+        let mut last_err = "no PowerShell found".to_string();
+        for shell in SHELLS {
+            let rem = deadline - clock::now_ms();
+            if rem <= 0 {
+                break;
+            }
+            let r = process::run(
+                shell,
+                &["-NoProfile", "-NonInteractive", "-Command", LISTING_SCRIPT],
+                None,
+                Some(Duration::from_millis(rem as u64)),
+            );
+            if let Some(err) = r.error {
+                last_err = format!("{shell}: {err}");
+                continue;
+            }
+            if r.status != Some(0) {
+                last_err = format!("{shell} exited {:?}", r.status);
+                continue;
+            }
+            return Ok(parse_listing(&r.stdout));
         }
+        Err(last_err)
+    }
+    #[cfg(unix)]
+    {
+        let _ = (SHELLS, LISTING_SCRIPT);
+        let now_ms = clock::now_ms();
         let r = process::run(
-            shell,
-            &["-NoProfile", "-NonInteractive", "-Command", LISTING_SCRIPT],
+            "ps",
+            &["-eo", "pid=,ppid=,etime="],
             None,
-            Some(Duration::from_millis(rem as u64)),
+            Some(Duration::from_millis(LISTING_TIMEOUT_MS)),
         );
         if let Some(err) = r.error {
-            last_err = format!("{shell}: {err}");
-            continue;
+            return Err(format!("ps: {err}"));
         }
         if r.status != Some(0) {
-            last_err = format!("{shell} exited {:?}", r.status);
-            continue;
+            return Err(format!("ps exited {:?}: {}", r.status, r.stderr.trim()));
         }
-        return Ok(parse_listing(&r.stdout));
+        let mut map = HashMap::new();
+        for line in r.stdout.lines() {
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            if parts.len() == 3
+                && let (Ok(pid), Ok(ppid), Some(secs)) = (
+                    parts[0].parse::<u32>(),
+                    parts[1].parse::<u32>(),
+                    parse_etime_secs(parts[2]),
+                )
+            {
+                map.insert(
+                    pid,
+                    ProcInfo {
+                        pid,
+                        ppid,
+                        created_ms: now_ms.saturating_sub(secs * 1_000),
+                    },
+                );
+            }
+        }
+        Ok(map)
     }
-    Err(last_err)
 }
 
 /// Walk live descendants of `root_pid` where parent.created_ms <= child.created_ms (`src/process-listing.mjs:96-110`).
