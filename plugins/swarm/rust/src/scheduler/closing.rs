@@ -17,35 +17,7 @@ use crate::scheduler::run_task::TaskRunResult;
 use crate::scheduler::steps::{expand_child_plan, expand_for_each};
 use crate::task_key::{dependents_closure, reusable, task_key};
 
-pub fn deps_of(task: &Value) -> Vec<String> {
-    let mut out = Vec::new();
-    for key in ["after", "dependsOn"] {
-        if let Some(arr) = task.get(key).and_then(Value::as_array) {
-            for s in arr.iter().filter_map(Value::as_str) {
-                if !out.iter().any(|x| x == s) {
-                    out.push(s.to_string());
-                }
-            }
-        }
-    }
-    if let Some(from) = task
-        .get("when")
-        .and_then(|w| w.get("from"))
-        .and_then(Value::as_str)
-        && !out.iter().any(|x| x == from)
-    {
-        out.push(from.to_string());
-    }
-    if let Some(from) = task
-        .get("forEach")
-        .and_then(|f| f.get("from"))
-        .and_then(Value::as_str)
-        && !out.iter().any(|x| x == from)
-    {
-        out.push(from.to_string());
-    }
-    out
-}
+pub use crate::task_key::deps_of;
 
 /// Seed initial `results` and `states` from cached ok rows, invalidating `--redo` and its
 /// full transitive dependent closure (regardless of task declaration order).
@@ -194,6 +166,7 @@ pub fn finalize_run(
     results_dir: &Path,
     skip_reclaim: bool,
     truncations: &[Value],
+    started_iso: &str,
 ) -> Result<RunPlanSummary, String> {
     if stop_reason.is_some() {
         for t in tasks {
@@ -254,7 +227,7 @@ pub fn finalize_run(
             row.get("branch").and_then(Value::as_str),
             row.get("worktree").and_then(Value::as_str),
         ) {
-            worktrees_kept.push(json!({ "id": id, "branch": branch, "path": path }));
+            worktrees_kept.push(json!({ "id": id, "name": id, "branch": branch, "path": path }));
         }
         summary_tasks.push(row);
     }
@@ -269,6 +242,7 @@ pub fn finalize_run(
     let finished_iso = clock::ms_to_iso(clock::now_ms());
     let mut summary = json!({
         "goal": plan.get("goal").cloned().unwrap_or(json!("")),
+        "started": started_iso,
         "finished": finished_iso,
         "tasks": summary_tasks,
         "totalTokens": total_tokens.to_value(),
@@ -312,8 +286,9 @@ pub fn finalize_run(
         && rpath.exists()
         && let Ok(existing) = std::fs::read_to_string(rpath)
         && !existing.contains("## Run provenance")
+        && !existing.contains("\n*Run: ")
     {
-        let prov = render_provenance_footnote(&summary);
+        let prov = crate::results::render::render_provenance_footnote(&summary);
         let _ = crate::fsx::write_text_atomic(rpath, &format!("{}\n\n{prov}", existing.trim_end()));
     }
     let render_warn = render_run_pages(results_dir, report_md.as_deref()).err();
@@ -361,31 +336,4 @@ pub fn finalize_run(
         closing_text: closing,
         nothing_reexecuted,
     })
-}
-
-fn render_provenance_footnote(summary: &Value) -> String {
-    let mut lines = vec![
-        "---".to_string(),
-        "## Run provenance".to_string(),
-        String::new(),
-    ];
-    if let Some(tasks) = summary.get("tasks").and_then(Value::as_array) {
-        for t in tasks {
-            let id = t.get("id").and_then(Value::as_str).unwrap_or("?");
-            let state = t.get("state").and_then(Value::as_str).unwrap_or("?");
-            let model = t
-                .get("realModel")
-                .or_else(|| t.get("model"))
-                .and_then(Value::as_str)
-                .unwrap_or("compute");
-            let prov = t.get("provider").and_then(Value::as_str).unwrap_or("");
-            let label = if prov.is_empty() {
-                model.to_string()
-            } else {
-                format!("{prov}/{model}")
-            };
-            lines.push(format!("- `{id}` ({state}) — {label}"));
-        }
-    }
-    lines.join("\n")
 }

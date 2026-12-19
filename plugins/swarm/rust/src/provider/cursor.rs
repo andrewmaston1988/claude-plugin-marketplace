@@ -67,30 +67,6 @@ pub fn merge_cursor_shell_grant(existing: Option<&Value>) -> Value {
     Value::Object(cfg)
 }
 
-/// Port of `buildCursorArgs` (`src/cursor.mjs:128-133`).
-pub fn build_cursor_args(task: &Value, prompt: &str, tree: Option<&str>) -> Vec<String> {
-    let model = task.get("model").and_then(Value::as_str).unwrap_or("");
-    let cwd = tree
-        .or_else(|| task.get("cwd").and_then(Value::as_str))
-        .unwrap_or(".");
-    let mut args = vec![
-        "-p".to_string(),
-        prompt.to_string(),
-        "--output-format".to_string(),
-        "stream-json".to_string(),
-        "--model".to_string(),
-        model.to_string(),
-        "--workspace".to_string(),
-        cwd.to_string(),
-        "--trust".to_string(),
-    ];
-    if let Some(sid) = task.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-        args.push("--resume".to_string());
-        args.push(sid.to_string());
-    }
-    args
-}
-
 /// Port of `validateCursorTask` (`src/cursor.mjs:138-169`).
 pub fn validate_cursor_task(task: &Value, home: Option<&Path>) -> Vec<String> {
     let mut problems = Vec::new();

@@ -105,6 +105,28 @@ pub fn reusable(prior: Option<&Value>, task: &Value) -> bool {
     same_definition(prior, task)
 }
 
+/// Collect every declared upstream task ID referenced by `task` (`after`, `dependsOn`, `when.from`, `forEach.from`).
+pub fn deps_of(task: &Value) -> Vec<String> {
+    let mut deps = Vec::new();
+    for key in ["after", "dependsOn"] {
+        if let Some(arr) = task.get(key).and_then(Value::as_array) {
+            for d in arr.iter().filter_map(Value::as_str) {
+                if !deps.iter().any(|x| x == d) {
+                    deps.push(d.to_string());
+                }
+            }
+        }
+    }
+    for key in ["when", "forEach"] {
+        if let Some(d) = task.get(key).and_then(|v| v.get("from")).and_then(Value::as_str)
+            && !deps.iter().any(|x| x == d)
+        {
+            deps.push(d.to_string());
+        }
+    }
+    deps
+}
+
 /// Port of `dependentsClosure(tasks, ids)` (`src/task-key.mjs:87-96`).
 pub fn dependents_closure(tasks: &[Value], ids: &HashSet<String>) -> HashSet<String> {
     let mut out = ids.clone();
@@ -117,20 +139,7 @@ pub fn dependents_closure(tasks: &[Value], ids: &HashSet<String>) -> HashSet<Str
             if out.contains(id) {
                 continue;
             }
-            let dep_hit = ["after", "dependsOn"].iter().any(|k| {
-                t.get(*k)
-                    .and_then(Value::as_array)
-                    .is_some_and(|arr| arr.iter().filter_map(Value::as_str).any(|d| out.contains(d)))
-            }) || t
-                .get("when")
-                .and_then(|w| w.get("from"))
-                .and_then(Value::as_str)
-                .is_some_and(|d| out.contains(d))
-                || t.get("forEach")
-                    .and_then(|f| f.get("from"))
-                    .and_then(Value::as_str)
-                    .is_some_and(|d| out.contains(d));
-            if dep_hit {
+            if deps_of(t).iter().any(|d| out.contains(d)) {
                 out.insert(id.to_string());
                 changed = true;
             }

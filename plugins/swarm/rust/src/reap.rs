@@ -156,129 +156,93 @@ pub fn kill_leaf_process_tree(pid: u32) {
     }
 }
 
+fn kill_pid(pid: u32) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let pid_s = pid.to_string();
+        let r = process::run(
+            "taskkill",
+            &["/PID", &pid_s, "/F"],
+            None,
+            Some(Duration::from_millis(KILL_TIMEOUT_MS)),
+        );
+        if r.status == Some(0) || r.status == Some(TASKKILL_NOT_FOUND) {
+            Ok(())
+        } else {
+            Err(format!(
+                "taskkill pid {pid}: {}",
+                r.error.unwrap_or_else(|| format!("exit {:?}", r.status))
+            ))
+        }
+    }
+    #[cfg(unix)]
+    {
+        let _ = (LISTING_TIMEOUT_MS, TASKKILL_NOT_FOUND);
+        let rc = unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+        if rc == 0 {
+            return Ok(());
+        }
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() == Some(libc::ESRCH) {
+            Ok(())
+        } else {
+            Err(format!("kill pid {pid}: {err}"))
+        }
+    }
+}
+
 /// Port of `reapLeaves` (`src/reap.mjs:163-194`).
 pub fn reap_leaves(records: &[LeafRecord], opts: &ReapOptions) -> ReapResult {
     let active: Vec<&LeafRecord> = records.iter().filter(|r| !r.reaped).collect();
     if active.is_empty() {
         return ReapResult::default();
     }
-    #[cfg(windows)]
-    {
-        let procs = match list_processes() {
-            Ok(p) => p,
-            Err(reason) => {
-                return ReapResult {
-                    killed: Vec::new(),
-                    failure: Some(ReapFailure {
-                        reason,
-                        ids: active.iter().map(|r| r.id.clone()).collect(),
-                    }),
-                };
+    let procs = match list_processes() {
+        Ok(p) => p,
+        Err(reason) => {
+            return ReapResult {
+                killed: Vec::new(),
+                failure: Some(ReapFailure {
+                    reason,
+                    ids: active.iter().map(|r| r.id.clone()).collect(),
+                }),
+            };
+        }
+    };
+    let mut doomed: HashMap<u32, (String, usize)> = HashMap::new();
+    for rec in &active {
+        let end = window_end(rec, opts);
+        for (pid, depth) in kept_for(rec, &procs, end) {
+            if opts.protect.contains(&pid) {
+                continue;
             }
-        };
-        let mut doomed: HashMap<u32, (String, usize)> = HashMap::new();
-        for rec in &active {
-            let end = window_end(rec, opts);
-            for (pid, depth) in kept_for(rec, &procs, end) {
-                if opts.protect.contains(&pid) {
-                    continue;
-                }
-                let replace = doomed.get(&pid).is_none_or(|(_, d)| *d < depth);
-                if replace {
-                    doomed.insert(pid, (rec.id.clone(), depth));
-                }
+            let replace = doomed.get(&pid).is_none_or(|(_, d)| *d < depth);
+            if replace {
+                doomed.insert(pid, (rec.id.clone(), depth));
             }
         }
-        let mut ordered: Vec<(u32, String, usize)> = doomed
-            .into_iter()
-            .map(|(pid, (id, d))| (pid, id, d))
-            .collect();
-        ordered.sort_by(|a, b| b.2.cmp(&a.2));
-
-        let mut killed = Vec::new();
-        let mut survivors: HashMap<String, String> = HashMap::new();
-        for (pid, id, _) in ordered {
-            let pid_s = pid.to_string();
-            let r = process::run(
-                "taskkill",
-                &["/PID", &pid_s, "/F"],
-                None,
-                Some(Duration::from_millis(KILL_TIMEOUT_MS)),
-            );
-            if r.status == Some(0) || r.status == Some(TASKKILL_NOT_FOUND) {
-                killed.push(KilledProc { id, pid });
-            } else {
-                survivors.entry(id).or_insert_with(|| {
-                    format!(
-                        "taskkill pid {pid}: {}",
-                        r.error.unwrap_or_else(|| format!("exit {:?}", r.status))
-                    )
-                });
-            }
-        }
-        let failure = (!survivors.is_empty()).then(|| ReapFailure {
-            reason: survivors.values().cloned().collect::<Vec<_>>().join("; "),
-            ids: survivors.into_keys().collect(),
-        });
-        ReapResult { killed, failure }
     }
-    #[cfg(unix)]
-    {
-        let _ = (LISTING_TIMEOUT_MS, TASKKILL_NOT_FOUND);
-        let procs = match list_processes() {
-            Ok(p) => p,
-            Err(reason) => {
-                return ReapResult {
-                    killed: Vec::new(),
-                    failure: Some(ReapFailure {
-                        reason,
-                        ids: active.iter().map(|r| r.id.clone()).collect(),
-                    }),
-                };
-            }
-        };
-        let mut doomed: HashMap<u32, (String, usize)> = HashMap::new();
-        for rec in &active {
-            let end = window_end(rec, opts);
-            for (pid, depth) in kept_for(rec, &procs, end) {
-                if opts.protect.contains(&pid) {
-                    continue;
-                }
-                let replace = doomed.get(&pid).is_none_or(|(_, d)| *d < depth);
-                if replace {
-                    doomed.insert(pid, (rec.id.clone(), depth));
-                }
-            }
-        }
-        let mut ordered: Vec<(u32, String, usize)> = doomed
-            .into_iter()
-            .map(|(pid, (id, d))| (pid, id, d))
-            .collect();
-        ordered.sort_by(|a, b| b.2.cmp(&a.2));
+    let mut ordered: Vec<(u32, String, usize)> = doomed
+        .into_iter()
+        .map(|(pid, (id, d))| (pid, id, d))
+        .collect();
+    ordered.sort_by(|a, b| b.2.cmp(&a.2));
 
-        let mut killed = Vec::new();
-        let mut survivors: HashMap<String, String> = HashMap::new();
-        for (pid, id, _) in ordered {
-            let rc = unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
-            if rc == 0 {
-                killed.push(KilledProc { id, pid });
-            } else {
-                let err = std::io::Error::last_os_error();
-                if err.raw_os_error() == Some(libc::ESRCH) {
-                    killed.push(KilledProc { id, pid });
-                } else {
-                    survivors
-                        .entry(id)
-                        .or_insert_with(|| format!("kill pid {pid}: {err}"));
-                }
+    let mut killed = Vec::new();
+    let mut survivors: HashMap<String, String> = HashMap::new();
+    for (pid, id, _) in ordered {
+        match kill_pid(pid) {
+            Ok(()) => killed.push(KilledProc { id, pid }),
+            Err(msg) => {
+                survivors.entry(id).or_insert(msg);
             }
         }
-        let failure = (!survivors.is_empty()).then(|| ReapFailure {
-            reason: survivors.values().cloned().collect::<Vec<_>>().join("; "),
-            ids: survivors.into_keys().collect(),
-        });
-        ReapResult { killed, failure }
     }
+    let failure = (!survivors.is_empty()).then(|| ReapFailure {
+        reason: survivors.values().cloned().collect::<Vec<_>>().join("; "),
+        ids: survivors.into_keys().collect(),
+    });
+    ReapResult { killed, failure }
 }
 
 pub fn fallback_warning(ids: &[String], reason: Option<&str>) -> String {

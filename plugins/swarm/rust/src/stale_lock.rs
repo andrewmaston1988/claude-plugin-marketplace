@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::clock;
 use crate::process;
-use crate::results::lock::{MUTATION_LOCK_FILE, read_lock_file};
+use crate::results::lock::{ENGINE_LOCK_FILE, MUTATION_LOCK_FILE, read_lock_file};
 use crate::results::log::read_heartbeat;
 
 const MUTATION_LOCK: &str = MUTATION_LOCK_FILE;
@@ -19,7 +19,7 @@ pub struct LockOwner {
 }
 
 pub fn engine_lock_path(dir: &Path) -> PathBuf {
-    dir.join("engine.lock")
+    dir.join(ENGINE_LOCK_FILE)
 }
 
 /// Port of `readEngineLock(dir)` (`src/engine-lock.mjs:34-36` + `src/lock-file.mjs`).

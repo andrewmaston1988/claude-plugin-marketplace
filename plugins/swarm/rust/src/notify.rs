@@ -1,38 +1,7 @@
 use serde_json::Value;
 use std::process::{Command, Stdio};
 
-/// Split a command template into argv words (double quotes group, whitespace splits;
-/// mirrors `src/notify.mjs:splitCommand`). Tokenizing BEFORE substituting run-derived
-/// placeholders ensures untrusted values are passed as literal argv elements and never
-/// parsed by a shell.
-pub fn split_command(line: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut in_quotes = false;
-    let mut has_token = false;
-    for ch in line.chars() {
-        match ch {
-            '"' => {
-                in_quotes = !in_quotes;
-                has_token = true;
-            }
-            c if c.is_whitespace() && !in_quotes => {
-                if has_token {
-                    out.push(std::mem::take(&mut cur));
-                    has_token = false;
-                }
-            }
-            c => {
-                cur.push(c);
-                has_token = true;
-            }
-        }
-    }
-    if has_token {
-        out.push(cur);
-    }
-    out
-}
+pub use crate::process::split_command;
 
 /// Build the argv vector for `notifyCmd` without shell interpolation: split the template
 /// first, then substitute `{status}`, `{digest}`, `{summary}` (and legacy `{title}`, `{body}`)
@@ -87,8 +56,7 @@ pub fn notify_run_complete(cfg: &Value, status: &str, digest: &str, summary: &st
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        // CREATE_NO_WINDOW | DETACHED_PROCESS so the notifier survives parent exit cleanly
-        cmd.creation_flags(0x0800_0000);
+        cmd.creation_flags(crate::process::CREATE_NO_WINDOW);
     }
     #[cfg(unix)]
     {

@@ -4,6 +4,9 @@ use std::time::Duration;
 use crate::clock;
 use crate::http::{HttpClient, HttpResponse};
 
+/// Default exit drain grace window (ms) after a leaf process exits while descendants hold pipes.
+pub const EXIT_DRAIN_MS: u64 = 2_000;
+
 /// Engine I/O seam mirroring `makeDefaultIo` (`src/scheduler/run-task.mjs:31-56`).
 /// Unit tests swap clock/env/fetch/memory/stdout without spawning real providers.
 pub struct Io {
@@ -28,7 +31,7 @@ impl Io {
             http: HttpClient::new(),
             now_override: None,
             free_mem_mb_override: None,
-            exit_drain_ms: 2_000,
+            exit_drain_ms: EXIT_DRAIN_MS,
             max_lines: None,
         }
     }

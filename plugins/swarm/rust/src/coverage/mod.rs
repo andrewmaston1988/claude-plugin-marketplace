@@ -185,7 +185,7 @@ fn split_codex_statements(payload: &str) -> Vec<String> {
 }
 
 fn parse_codex_read_statement(stmt: &str, base_dir: &Path) -> Option<ReadSpan> {
-    let toks = crate::notify::split_command(&stmt.replace('\'', "\""));
+    let toks = crate::process::split_command(&stmt.replace('\'', "\""));
     if toks.len() < 2 {
         return None;
     }

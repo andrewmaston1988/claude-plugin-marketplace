@@ -1,8 +1,8 @@
 use serde_json::Value;
 use std::path::Path;
 
+use crate::invocation::codex_sandbox;
 use crate::manifest::task_policy::has_write_tools;
-use crate::provider::codex::codex_sandbox;
 use crate::providers::provider_config;
 use crate::roots::is_under_root;
 

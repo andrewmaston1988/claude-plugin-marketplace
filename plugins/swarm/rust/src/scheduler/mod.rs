@@ -72,7 +72,7 @@ pub async fn run_plan(
     if plan.get("digest").is_some_and(Value::is_object)
         && !tasks
             .iter()
-            .any(|t| t.get("id").and_then(Value::as_str) == Some("__digest"))
+            .any(|t| t.get("id").and_then(Value::as_str) == Some(crate::leaf_ids::DIGEST_ID))
     {
         tasks.push(build_digest_task(plan));
     }
@@ -83,18 +83,30 @@ pub async fn run_plan(
     let hb_ms = heartbeat_ms(cfg);
     write_heartbeat(results_dir, pid).map_err(|e| e.to_string())?;
 
-    let task_ids: Vec<String> = tasks
+    let started_iso = clock::ms_to_iso(clock::now_ms());
+    let task_meta: Vec<Value> = tasks
         .iter()
-        .filter_map(|t| t.get("id").and_then(Value::as_str).map(str::to_string))
+        .filter_map(|t| {
+            let id = t.get("id").and_then(Value::as_str)?;
+            let mut m = serde_json::Map::new();
+            m.insert("id".to_string(), json!(id));
+            if let Some(model) = t.get("model").and_then(Value::as_str) {
+                m.insert("model".to_string(), json!(model));
+            }
+            if let Some(provider) = t.get("provider").and_then(Value::as_str) {
+                m.insert("provider".to_string(), json!(provider));
+            }
+            Some(Value::Object(m))
+        })
         .collect();
     append_run_log(
         results_dir,
         &json!({
-            "ts": clock::ms_to_iso(clock::now_ms()),
+            "ts": started_iso,
             "event": "run-start",
             "launcher": "rust",
             "pid": pid,
-            "tasks": task_ids,
+            "tasks": task_meta,
         }),
     )
     .map_err(|e| e.to_string())?;
@@ -474,5 +486,6 @@ pub async fn run_plan(
         results_dir,
         opts.skip_reclaim,
         &truncations,
+        &started_iso,
     )
 }
