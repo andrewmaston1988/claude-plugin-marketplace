@@ -309,9 +309,10 @@ function cursorRunner(options = {}) {
         ? { code: failure.kind, message: failure.message }
         : parsed?.error ? { code: "runner", message: String(parsed.error.message ?? parsed.error) }
         : !answer ? { code: "no-final-message", message: "Cursor run ended without a final assistant message" } : undefined;
-      // A real runner failure (quota, login, …) wins: fallbackModel and quota handling
-      // keep their own codes. Only an otherwise clean run is failed for a refusal.
-      if (!error && parsed?.shellRefused?.length) {
+      // A leaf that recovered from an earlier shell refusal and delivered a complete final
+      // answer succeeds (matching Claude, Codex, and Antigravity). Only promote a missing-answer
+      // finish to `shell-refused` so real runner failures (quota, login, …) still win.
+      if (error?.code === "no-final-message" && parsed?.shellRefused?.length) {
         error = { code: "shell-refused", message: shellRefusedMessage(parsed.shellRefused) };
       }
       return runResult({
