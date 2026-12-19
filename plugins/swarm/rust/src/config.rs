@@ -365,3 +365,53 @@ fn validate_config(cfg: &Value, config_path: &str) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[derive(Debug, Clone)]
+pub struct WslSettings {
+    pub distro: String,
+    pub port: u16,
+    pub clone_root: String,
+    pub tree_root: String,
+    pub overrides: Value,
+}
+
+/// Port of `wslSettings(cfg)` (`src/config.mjs`).
+pub fn wsl_settings(cfg: &Value) -> Option<WslSettings> {
+    let w = cfg.get("wsl")?.as_object()?;
+    let distro = w
+        .get("distro")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_string();
+    let port = w
+        .get("port")
+        .and_then(Value::as_u64)
+        .and_then(|p| u16::try_from(p).ok())
+        .filter(|&p| p > 0)
+        .unwrap_or(47123);
+    let clone_root = w
+        .get("cloneRoot")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("~/.swarm-service/clones")
+        .to_string();
+    let tree_root = w
+        .get("treeRoot")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("~/.swarm/.worktrees")
+        .to_string();
+    let overrides = w
+        .get("overrides")
+        .filter(|v| v.is_object())
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({}));
+    Some(WslSettings {
+        distro,
+        port,
+        clone_root,
+        tree_root,
+        overrides,
+    })
+}

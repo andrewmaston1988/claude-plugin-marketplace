@@ -1,0 +1,218 @@
+use serde_json::Value;
+use std::env;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::config::{heartbeat_ms, load as load_config, wsl_settings};
+use crate::error::Error;
+use crate::ui;
+use crate::wsl::client::{service_base_url, wait_for_health};
+use crate::wsl::distro::read_token;
+use crate::wsl::doctor::{collect_local_probes, run_doctor};
+use crate::wsl::exec::make_default_exec_handler;
+use crate::wsl::lifecycle::{
+    complete_agy_registration, ensure_token, install_unit_in_distro, systemctl_user,
+};
+use crate::wsl::plugin_copy::ensure_plugin_copy;
+use crate::wsl::run_dirs::service_runs_root;
+use crate::wsl::service::{ServiceConfig, start_service};
+
+const VERBS: &[&str] = &[
+    "install",
+    "start",
+    "stop",
+    "restart",
+    "status",
+    "run",
+    "hold",
+    "doctor",
+    "agy-complete",
+    "copy",
+];
+
+fn plugin_version(plugin_root: &Path) -> String {
+    std::fs::read_to_string(plugin_root.join("package.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v.get("version").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_else(|| "0.0.0".to_string())
+}
+
+/// Native `swarm service <verb>` (`scripts/cmd-service.mjs`).
+pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i32, Error> {
+    let rest: Vec<String> = argv
+        .iter()
+        .skip(1)
+        .map(|s| s.to_string_lossy().into_owned())
+        .collect();
+    let Some(verb) = rest.first().map(String::as_str) else {
+        crate::cli::usage::print_usage();
+        return Ok(1);
+    };
+    if !VERBS.contains(&verb) {
+        crate::cli::usage::print_usage();
+        return Ok(1);
+    }
+
+    if verb == "agy-complete" {
+        let (Some(copy), Some(id)) = (rest.get(1), rest.get(2)) else {
+            ui::err("usage: swarm service agy-complete <copyDir> <identity>");
+            return Ok(1);
+        };
+        let done = complete_agy_registration(Path::new(copy), id)
+            .map_err(|e| Error::with_code(e, 1))?;
+        ui::out(if done { "agy-complete: true" } else { "agy-complete: false" });
+        return Ok(0);
+    }
+
+    if verb == "copy" {
+        let (Some(src), Some(dst)) = (rest.get(1), rest.get(2)) else {
+            ui::err("usage: swarm service copy <srcPluginRoot> <copiesRoot>");
+            return Ok(1);
+        };
+        let (id, path, complete) = ensure_plugin_copy(Path::new(src), Path::new(dst), Some(state_dir))
+            .map_err(|e| Error::with_code(e, 1))?;
+        ui::out(&format!("{} {} complete={complete}", id, path.display()));
+        return Ok(0);
+    }
+
+    let cfg_override = env::var_os("SWARM_CONFIG").map(PathBuf::from);
+    let cfg = load_config(plugin_root, state_dir, cfg_override.as_deref())
+        .unwrap_or_else(|_| serde_json::json!({}));
+
+    match verb {
+        "doctor" => {
+            let Some(settings) = wsl_settings(&cfg) else {
+                return Err(Error::with_code(
+                    "swarm: service doctor needs a wsl block — add \"wsl\": {\"distro\": \"<name>\"} to ~/.swarm/config.json",
+                    1,
+                ));
+            };
+            let mut probes = collect_local_probes(&cfg, plugin_root, state_dir);
+            if let Ok(Some(tok)) = read_token(state_dir, true)
+                && !tok.is_empty()
+            {
+                let base = service_base_url(settings.port);
+                let rt = tokio::runtime::Runtime::new()
+                    .map_err(|e| Error::with_code(format!("tokio runtime: {e}"), 1))?;
+                if let Ok(h) = rt.block_on(wait_for_health(&base, &tok, Duration::from_secs(2))) {
+                    probes.health_ok = true;
+                    probes.health_version = h
+                        .get("version")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    probes.live_count = h.get("live").and_then(Value::as_u64).unwrap_or(0) as usize;
+                }
+            }
+            let results = run_doctor(&probes);
+            for r in &results {
+                let tag = if r.ok { "ok  " } else { "FAIL" };
+                ui::out(&format!("{tag}  {:<26} {}", r.name, r.detail));
+            }
+            Ok(if results.iter().all(|r| r.ok) { 0 } else { 1 })
+        }
+        "install" => {
+            let _tok = ensure_token(state_dir).map_err(|e| Error::with_code(e, 1))?;
+            let copy_dir = plugin_root.to_string_lossy().into_owned();
+            let swarm_home = state_dir.to_string_lossy().into_owned();
+            let login_path = env::var("PATH").unwrap_or_default();
+            install_unit_in_distro(&cfg, &copy_dir, &swarm_home, &login_path)
+                .map_err(|e| Error::with_code(e, 1))?;
+            ui::out("swarm service: installed and started.");
+            Ok(0)
+        }
+        "start" | "stop" | "restart" => {
+            let code = systemctl_user(&cfg, verb).map_err(|e| Error::with_code(e, 1))?;
+            Ok(code)
+        }
+        "status" => {
+            let Some(settings) = wsl_settings(&cfg) else {
+                ui::err("swarm: no wsl block in config.json");
+                return Ok(1);
+            };
+            let tok = read_token(state_dir, false)
+                .map_err(|e| Error::with_code(e, 1))?
+                .unwrap_or_default();
+            let base = service_base_url(settings.port);
+            let rt = tokio::runtime::Runtime::new()
+                .map_err(|e| Error::with_code(format!("tokio runtime: {e}"), 1))?;
+            match rt.block_on(wait_for_health(&base, &tok, Duration::from_secs(2))) {
+                Ok(h) => {
+                    ui::out(&format!(
+                        "swarm-service: running on 127.0.0.1:{} (protocol={}, version={}, live={})",
+                        settings.port,
+                        h.get("protocol").and_then(Value::as_str).unwrap_or("?"),
+                        h.get("version").and_then(Value::as_str).unwrap_or("?"),
+                        h.get("live").and_then(Value::as_u64).unwrap_or(0),
+                    ));
+                    Ok(0)
+                }
+                Err(e) => {
+                    ui::err(&format!("swarm-service: stopped ({e})"));
+                    Ok(1)
+                }
+            }
+        }
+        "hold" => {
+            let Some(settings) = wsl_settings(&cfg) else {
+                return Ok(0);
+            };
+            let Ok(Some(tok)) = read_token(state_dir, true) else {
+                return Ok(0);
+            };
+            let base = service_base_url(settings.port);
+            let rt = tokio::runtime::Runtime::new()
+                .map_err(|e| Error::with_code(format!("tokio runtime: {e}"), 1))?;
+            rt.block_on(async {
+                loop {
+                    match wait_for_health(&base, &tok, Duration::from_secs(2)).await {
+                        Ok(h) if h.get("live").and_then(Value::as_u64).unwrap_or(0) > 0 => {
+                            tokio::time::sleep(Duration::from_secs(5)).await;
+                        }
+                        _ => break,
+                    }
+                }
+            });
+            Ok(0)
+        }
+        "run" => {
+            let port = wsl_settings(&cfg).map(|s| s.port).unwrap_or(47123);
+            let state_clone = state_dir.to_path_buf();
+            let read_tok = Arc::new(move || {
+                read_token(&state_clone, false)?
+                    .ok_or_else(|| "missing token".to_string())
+            });
+            let clone_root = wsl_settings(&cfg).map(|s| PathBuf::from(s.clone_root));
+            let runs_root = Some(service_runs_root(state_dir));
+            let svc_cfg = ServiceConfig {
+                port,
+                read_token: read_tok,
+                version: plugin_version(plugin_root),
+                clone_root,
+                runs_root,
+                heartbeat_ms: heartbeat_ms(&cfg),
+                exec_handler: make_default_exec_handler(
+                    plugin_root.to_path_buf(),
+                    state_dir.to_path_buf(),
+                ),
+            };
+            let rt = tokio::runtime::Runtime::new()
+                .map_err(|e| Error::with_code(format!("tokio runtime: {e}"), 1))?;
+            rt.block_on(async {
+                let running = start_service(svc_cfg)
+                    .await
+                    .map_err(|e| Error::with_code(e, 1))?;
+                ui::out(&format!("swarm-service listening on {}", running.addr));
+                let _ = tokio::signal::ctrl_c().await;
+                running.shutdown();
+                Ok(0)
+            })
+        }
+        _ => {
+            crate::cli::usage::print_usage();
+            Ok(1)
+        }
+    }
+}

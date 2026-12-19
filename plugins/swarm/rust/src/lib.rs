@@ -182,6 +182,8 @@ pub mod waves;
 #[allow(dead_code)]
 pub mod worktree;
 #[allow(dead_code)]
+pub mod wsl;
+#[allow(dead_code)]
 pub mod wsl_record;
 
 use std::env;
