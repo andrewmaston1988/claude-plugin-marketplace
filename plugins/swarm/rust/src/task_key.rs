@@ -64,7 +64,11 @@ pub fn task_key(task: &Value) -> String {
 
 /// Port of `sameDefinition(prior, task)` (`src/task-key.mjs:54-58`).
 pub fn same_definition(prior: &Value, task: &Value) -> bool {
-    let Some(prior_key) = prior.get("key").and_then(Value::as_str) else {
+    let Some(prior_key) = prior
+        .get("key")
+        .or_else(|| prior.get("taskKey"))
+        .and_then(Value::as_str)
+    else {
         return false;
     };
     if prior_key == task_key(task) {
@@ -91,7 +95,7 @@ pub fn reusable(prior: Option<&Value>, task: &Value) -> bool {
     if prior.get("ok").and_then(Value::as_bool) != Some(true) {
         return false;
     }
-    if prior.get("key").is_none() {
+    if prior.get("key").or_else(|| prior.get("taskKey")).is_none() {
         let has_check = task
             .get("check")
             .and_then(Value::as_array)
@@ -113,10 +117,19 @@ pub fn dependents_closure(tasks: &[Value], ids: &HashSet<String>) -> HashSet<Str
             if out.contains(id) {
                 continue;
             }
-            let dep_hit = t
-                .get("after")
-                .and_then(Value::as_array)
-                .is_some_and(|arr| arr.iter().filter_map(Value::as_str).any(|d| out.contains(d)));
+            let dep_hit = ["after", "dependsOn"].iter().any(|k| {
+                t.get(*k)
+                    .and_then(Value::as_array)
+                    .is_some_and(|arr| arr.iter().filter_map(Value::as_str).any(|d| out.contains(d)))
+            }) || t
+                .get("when")
+                .and_then(|w| w.get("from"))
+                .and_then(Value::as_str)
+                .is_some_and(|d| out.contains(d))
+                || t.get("forEach")
+                    .and_then(|f| f.get("from"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|d| out.contains(d));
             if dep_hit {
                 out.insert(id.to_string());
                 changed = true;

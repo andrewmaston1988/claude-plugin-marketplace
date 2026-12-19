@@ -20,6 +20,7 @@ enum Route {
     NativeStatusline,
     NativeServe,
     NativeRun,
+    NativeAsk,
     Forward,
 }
 
@@ -30,6 +31,7 @@ fn route_for(cmd: &str) -> Option<Route> {
         "statusline" => Some(Route::NativeStatusline),
         "serve" => Some(Route::NativeServe),
         "run" => Some(Route::NativeRun),
+        "ask" => Some(Route::NativeAsk),
         "models"
         | "validate"
         | "status"
@@ -41,7 +43,6 @@ fn route_for(cmd: &str) -> Option<Route> {
         | "mcp"
         | "plugins"
         | "report"
-        | "ask"
         | "quota"
         | "usage"
         | "ollama-usage"
@@ -161,6 +162,35 @@ pub(crate) fn forward(plugin_root: &Path, state_dir: &Path, argv: &[OsString]) -
     }
 }
 
+fn is_wsl_routed(plugin_root: &Path, state_dir: &Path) -> bool {
+    let cfg_override = std::env::var_os("SWARM_CONFIG").map(PathBuf::from);
+    let configured_distro = crate::config::load(plugin_root, state_dir, cfg_override.as_deref())
+        .ok()
+        .and_then(|c| {
+            c.get("wsl")
+                .and_then(|w| w.get("distro"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        });
+    if configured_distro.is_none() {
+        return false;
+    }
+    // Match `src/wsl/route.mjs:shouldForward`:
+    // - Windows with wsl.distro configured -> forward to WSL router.
+    // - Linux with WSL_DISTRO_NAME set -> forward (matching distro routes to service;
+    //   mismatched distro raises the canonical mismatch refusal).
+    // - Plain Linux (no WSL_DISTRO_NAME) and macOS -> run natively.
+    if cfg!(windows) {
+        return true;
+    }
+    cfg!(target_os = "linux")
+        && std::env::var("WSL_DISTRO_NAME")
+            .ok()
+            .is_some_and(|s| !s.is_empty())
+}
+
 pub fn run(argv: Vec<OsString>, plugin_root: PathBuf, state_dir: PathBuf) -> i32 {
     let Some(cmd) = argv.first().and_then(|s| s.to_str()) else {
         usage::print_usage();
@@ -189,26 +219,25 @@ pub fn run(argv: Vec<OsString>, plugin_root: PathBuf, state_dir: PathBuf) -> i32
         }
         Route::NativeRun => {
             let has_confirm = argv.iter().any(|a| a == "--confirm");
-            let cfg_override = std::env::var_os("SWARM_CONFIG").map(PathBuf::from);
-            let wsl_routed = cfg!(windows)
-                && crate::config::load(&plugin_root, &state_dir, cfg_override.as_deref())
-                    .ok()
-                    .and_then(|c| {
-                        c.get("wsl")
-                            .and_then(|w| w.get("distro"))
-                            .and_then(serde_json::Value::as_str)
-                            .map(|s| !s.is_empty())
-                    })
-                    .unwrap_or(false);
-            if has_confirm {
-                crate::trace_impl("node", "run:dispatch");
+            let wsl_routed = is_wsl_routed(&plugin_root, &state_dir);
+            if wsl_routed {
+                crate::trace_impl("node", if has_confirm { "run:dispatch" } else { "run:preview" });
                 forward(&plugin_root, &state_dir, &argv)
-            } else if wsl_routed {
-                crate::trace_impl("node", "run:preview");
-                forward(&plugin_root, &state_dir, &argv)
+            } else if has_confirm {
+                crate::trace_impl("rust", "run:dispatch");
+                run::run_dispatch(&argv, &plugin_root, &state_dir)
             } else {
                 crate::trace_impl("rust", "run:preview");
                 run::run_preview(&argv, &plugin_root, &state_dir)
+            }
+        }
+        Route::NativeAsk => {
+            if is_wsl_routed(&plugin_root, &state_dir) {
+                crate::trace_impl("node", "ask");
+                forward(&plugin_root, &state_dir, &argv)
+            } else {
+                crate::trace_impl("rust", "ask");
+                run::run_ask(&argv, &plugin_root, &state_dir)
             }
         }
         Route::Forward => {

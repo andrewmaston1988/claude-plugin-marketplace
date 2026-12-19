@@ -1,4 +1,6 @@
 #[allow(dead_code)]
+pub mod ask;
+#[allow(dead_code)]
 pub mod aspects;
 #[allow(dead_code)]
 pub mod citations;
@@ -19,11 +21,15 @@ pub mod cost;
 #[allow(dead_code)]
 pub mod cost_view;
 #[allow(dead_code)]
+pub mod coverage;
+#[allow(dead_code)]
 pub mod digest;
 #[allow(dead_code)]
 pub mod discover;
 #[allow(dead_code)]
 pub mod discovery;
+#[allow(dead_code)]
+pub mod dispatch;
 #[allow(dead_code)]
 pub mod error;
 #[allow(dead_code)]
@@ -46,6 +52,10 @@ pub mod host;
 #[allow(dead_code)]
 pub mod http;
 #[allow(dead_code)]
+pub mod inline_steps;
+#[allow(dead_code)]
+pub mod invocation;
+#[allow(dead_code)]
 pub mod io;
 #[allow(dead_code)]
 pub mod json;
@@ -54,13 +64,23 @@ pub mod jsonl;
 #[allow(dead_code)]
 pub mod leaf_ids;
 #[allow(dead_code)]
+pub mod leaf_list;
+#[allow(dead_code)]
 pub mod leaf_mcp;
 #[allow(dead_code)]
+pub mod leaf_notices;
+#[allow(dead_code)]
 pub mod leaf_plugins;
+#[allow(dead_code)]
+pub mod leaf_records;
+#[allow(dead_code)]
+pub mod log_line_filter;
 #[allow(dead_code)]
 pub mod manifest;
 #[allow(dead_code)]
 pub mod markers;
+#[allow(dead_code)]
+pub mod md_to_html;
 #[allow(dead_code)]
 pub mod model_identity;
 #[allow(dead_code)]
@@ -72,6 +92,8 @@ pub mod native_schema;
 #[allow(dead_code)]
 pub mod net;
 pub mod node;
+#[allow(dead_code)]
+pub mod notify;
 pub mod paths;
 #[allow(dead_code)]
 pub mod port_complete;
@@ -80,6 +102,8 @@ pub mod port_nudge;
 #[allow(dead_code)]
 pub mod process;
 #[allow(dead_code)]
+pub mod process_listing;
+#[allow(dead_code)]
 pub mod provider;
 #[allow(dead_code)]
 pub mod providers;
@@ -87,6 +111,10 @@ pub mod providers;
 pub mod prune;
 #[allow(dead_code)]
 pub mod prune_nudge;
+#[allow(dead_code)]
+pub mod reap;
+#[allow(dead_code)]
+pub mod reclaim;
 #[allow(dead_code)]
 pub mod registry;
 #[allow(dead_code)]
@@ -97,9 +125,15 @@ pub mod roots;
 #[allow(dead_code)]
 pub mod roster;
 #[allow(dead_code)]
+pub mod run_bases;
+#[allow(dead_code)]
 pub mod run_cost;
 #[allow(dead_code)]
 pub mod runlog;
+#[allow(dead_code)]
+pub mod runner;
+#[allow(dead_code)]
+pub mod scheduler;
 #[allow(dead_code)]
 pub mod schema;
 #[allow(dead_code)]
@@ -115,6 +149,8 @@ pub mod sha1;
 pub mod sha256;
 #[allow(dead_code)]
 pub mod stale_lock;
+#[allow(dead_code)]
+pub mod stream;
 #[allow(dead_code)]
 pub mod statusline;
 #[allow(dead_code)]
@@ -141,6 +177,8 @@ pub mod validate_plan;
 pub mod validate_summary;
 #[allow(dead_code)]
 pub mod waves;
+#[allow(dead_code)]
+pub mod worktree;
 #[allow(dead_code)]
 pub mod wsl_record;
 

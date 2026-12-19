@@ -1,4 +1,6 @@
+pub mod lock;
 pub mod log;
+pub mod render;
 pub mod store;
 
 use std::path::Path;

@@ -35,7 +35,7 @@
       "enabled": false
     }
   },
-  "concurrency": 4,
+  "concurrency": 8,
   "timeoutMs": 3600000,
   "minFreeMemMb": 2048,
   "valveFreeMemMb": 1024,

@@ -76,6 +76,7 @@ export default {
             "tests/serve-no-js-modules.test.mjs",
             "tests/swarm-rust-preview.test.mjs",
             "tests/swarm-rust-parity.test.mjs",
+            "tests/swarm-rust-run.test.mjs",
           ],
           timeoutMs: TWENTY_MIN,
         },
@@ -121,7 +122,10 @@ export default {
         {
           label: "parity",
           cwd: "plugins/swarm",
-          globs: ["tests/swarm-rust-parity.test.mjs"],
+          globs: [
+            "tests/swarm-rust-parity.test.mjs",
+            "tests/swarm-rust-run.test.mjs",
+          ],
           timeoutMs: TEN_MIN,
         },
       ],

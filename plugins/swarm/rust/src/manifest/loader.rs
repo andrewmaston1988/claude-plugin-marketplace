@@ -143,7 +143,7 @@ pub fn load_manifest(
         }
     };
 
-    let ceiling = cfg.get("concurrency").and_then(Value::as_i64).unwrap_or(4);
+    let ceiling = cfg.get("concurrency").and_then(Value::as_i64).unwrap_or(8);
     let concurrency = raw.get("concurrency").and_then(Value::as_i64).unwrap_or(ceiling);
     if raw.get("concurrency").is_some_and(|v| v.as_i64().is_none()) || concurrency < 1 {
         errors.push(format!(

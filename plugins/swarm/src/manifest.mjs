@@ -300,7 +300,7 @@ export function loadManifest(path, cfg, cwd = process.cwd(), { args, fromRegistr
 
   // config.concurrency is a ceiling: the machine paying for the sessions sets
   // it, and a manifest may run narrower but never wider.
-  const ceiling = cfg.concurrency ?? 4;
+  const ceiling = cfg.concurrency ?? 8;
   const concurrency = raw.concurrency ?? ceiling;
   if (!Number.isInteger(concurrency) || concurrency < 1) {
     errors.push(`concurrency must be a positive integer (got ${JSON.stringify(raw.concurrency)})`);

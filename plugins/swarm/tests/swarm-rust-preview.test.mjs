@@ -136,14 +136,14 @@ test("Rust preview -> Rust CLI run --confirm forwards to Node dispatch once and 
     assert.ok(m, `missing confirm token:\n${preview.stdout}`);
     const token = m[1];
 
-    // First --confirm via Rust launcher forwards to Node and dispatches
+    // First --confirm via Rust launcher dispatches natively in Rust (Stage 4B)
     const first = spawnSync(
       bin,
       ["--plugin-root", PLUGIN_ROOT, "--state-dir", state, "run", manifest, "--confirm", token],
       { cwd: repo, env: baseEnv, encoding: "utf8", windowsHide: true },
     );
     assert.equal(first.status, 0, `first confirm failed:\n${first.stdout}\n${first.stderr}`);
-    assert.match(first.stderr, /swarm-impl: node run:dispatch/);
+    assert.match(first.stderr, /swarm-impl: rust run:dispatch/);
 
     // Replay with the same token must be refused (exit 1) and reprint a fresh confirm line
     const replay = spawnSync(

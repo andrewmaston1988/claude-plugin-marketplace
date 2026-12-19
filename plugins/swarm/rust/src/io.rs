@@ -75,10 +75,51 @@ fn os_available_mem_mb() -> Option<u64> {
 
 #[cfg(target_os = "windows")]
 fn os_available_mem_mb() -> Option<u64> {
-    None
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+    let ok = unsafe { GlobalMemoryStatusEx(&mut status) };
+    if ok == 0 {
+        return None;
+    }
+    Some(status.ullAvailPhys / (1024 * 1024))
 }
 
 #[cfg(target_os = "macos")]
 fn os_available_mem_mb() -> Option<u64> {
-    None
+    let out = std::process::Command::new("vm_stat").output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut page_size: u64 = 4096;
+    let mut avail_pages: u64 = 0;
+    for line in text.lines() {
+        if let Some(rest) = line.split("page size of ").nth(1) {
+            if let Some(num) = rest.split_whitespace().next() {
+                if let Ok(ps) = num.parse::<u64>() {
+                    page_size = ps;
+                }
+            }
+        }
+        for key in ["Pages free:", "Pages inactive:", "Pages speculative:"] {
+            if let Some(rest) = line.strip_prefix(key) {
+                let n: u64 = rest.trim().trim_end_matches('.').parse().ok().unwrap_or(0);
+                avail_pages = avail_pages.saturating_add(n);
+            }
+        }
+    }
+    (avail_pages > 0).then(|| avail_pages.saturating_mul(page_size) / (1024 * 1024))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn available_mem_mb_reads_real_os_memory() {
+        let io = Io::live();
+        let mb = io.available_mem_mb();
+        assert!(mb > 0 && mb < u64::MAX, "expected real OS memory, got {mb}");
+    }
 }
