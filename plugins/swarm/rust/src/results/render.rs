@@ -119,3 +119,43 @@ pub fn format_closing(summary: &Value, results_dir: &str) -> String {
     lines.push(format!("resultsDir: {results_dir}"));
     lines.join("\n")
 }
+
+/// Format the report provenance footnote (`src/results-render.mjs:renderProvenance`).
+pub fn render_provenance_footnote(summary: &Value) -> String {
+    let mut lines = vec!["---".to_string(), String::new()];
+    if let Some(truncs) = summary.get("truncations").and_then(Value::as_array) {
+        for tr in truncs {
+            let id = tr.get("id").and_then(Value::as_str).unwrap_or("?");
+            let kept = tr
+                .get("kept")
+                .or_else(|| tr.get("selected"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let total = tr.get("total").and_then(Value::as_u64).unwrap_or(0);
+            lines.push(format!("- **Truncated**: `{id}` kept {kept} of {total} items"));
+        }
+        if !truncs.is_empty() {
+            lines.push(String::new());
+        }
+    }
+    let mut parts = Vec::new();
+    if let Some(tasks) = summary.get("tasks").and_then(Value::as_array) {
+        for t in tasks {
+            let id = t.get("id").and_then(Value::as_str).unwrap_or("?");
+            let model = t
+                .get("realModel")
+                .or_else(|| t.get("model"))
+                .and_then(Value::as_str)
+                .unwrap_or("compute");
+            let prov = t.get("provider").and_then(Value::as_str).unwrap_or("");
+            let label = if prov.is_empty() {
+                model.to_string()
+            } else {
+                format!("{prov}/{model}")
+            };
+            parts.push(format!("{id} {label}"));
+        }
+    }
+    lines.push(format!("*Run: {}*", parts.join(" · ")));
+    lines.join("\n")
+}

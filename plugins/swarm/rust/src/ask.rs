@@ -61,13 +61,11 @@ pub async fn ask_leaf(
         task["resume"] = json!(sid);
         if let Some(m) = opts.model_override {
             task["model"] = json!(m);
-            let inferred = crate::contracts::infer_stored_identity(Some(m));
-            if let Some(p) = inferred.provider {
+            let probe = json!({ "model": m });
+            if let Ok(resolved) = crate::provider::resolve_provider_identity(&probe, cfg, true) {
+                task["provider"] = json!(resolved.provider.id());
+            } else if let Some(p) = crate::contracts::infer_stored_identity(Some(m)).provider {
                 task["provider"] = json!(p);
-            } else if m.starts_with("gemini-4-") {
-                task["provider"] = json!("antigravity");
-            } else if m.starts_with("grok-") || m.starts_with("cursor-grok-") || m.starts_with("composer-") {
-                task["provider"] = json!("cursor");
             }
         } else if let Some(m) = prior_result
             .get("realModel")

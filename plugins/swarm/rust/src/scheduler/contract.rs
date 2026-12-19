@@ -16,9 +16,9 @@ use crate::scheduler::reask::parse_json_detailed;
 use crate::scheduler::run_task::{TaskRunResult, run_task};
 use crate::schema::validate_value;
 
+pub use crate::contracts::CONTRACT_CHECK_REASKS;
 pub const CONTRACT_SCHEMA_REASKS: usize = 3;
 pub const CONTRACT_COVERAGE_REASKS: usize = 4;
-pub const CONTRACT_CHECK_REASKS: usize = 3;
 
 #[derive(Debug, Clone)]
 pub struct SchemaEval {

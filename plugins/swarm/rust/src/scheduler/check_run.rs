@@ -105,7 +105,7 @@ pub async fn run_check(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    cmd.creation_flags(crate::process::CREATE_NO_WINDOW);
     #[cfg(unix)]
     {
         cmd.process_group(0);

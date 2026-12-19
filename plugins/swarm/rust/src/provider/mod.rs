@@ -127,26 +127,24 @@ impl ProviderKind {
     }
 
     pub fn build_argv(self, task: &Value, prompt: &str, cfg: &Value) -> Result<Vec<String>, String> {
-        match self {
-            Self::Claude => Ok(claude::build_claude_argv(task, prompt, cfg)),
-            Self::Ollama => claude::build_ollama_argv(task, prompt, cfg),
-            Self::Codex => codex::build_codex_argv(task, prompt, cfg),
-            Self::Cursor => {
-                let mut argv = vec!["cursor-agent".to_string()];
-                argv.extend(cursor::build_cursor_args(task, prompt, None));
-                Ok(argv)
-            }
-            Self::Antigravity => {
-                let exe = provider_config(cfg, "antigravity")
-                    .get("path")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("agy");
-                let mut argv = vec![exe.to_string()];
-                argv.extend(antigravity::build_antigravity_args(task, prompt));
-                Ok(argv)
-            }
-        }
+        let empty_env = HashMap::new();
+        let wrapper = crate::invocation::hook_wrapper_path(Path::new("."));
+        let ctx = crate::invocation::InvocationContext {
+            config: cfg,
+            plugin_root: Path::new("."),
+            env: &empty_env,
+            schema_path: None,
+            additional_dirs: &[],
+            executable_override: None,
+        };
+        let inv = match self {
+            Self::Claude => crate::invocation::build_claude_invocation(task, prompt, cfg, &empty_env, &wrapper),
+            Self::Ollama => crate::invocation::build_ollama_invocation(task, prompt, cfg, &empty_env, &wrapper)?,
+            Self::Codex => crate::invocation::build_codex_invocation(task, prompt, &ctx)?,
+            Self::Cursor => crate::invocation::build_cursor_invocation(task, prompt, &ctx)?,
+            Self::Antigravity => crate::invocation::build_antigravity_invocation(task, prompt, &ctx)?,
+        };
+        Ok(inv.argv)
     }
 }
 

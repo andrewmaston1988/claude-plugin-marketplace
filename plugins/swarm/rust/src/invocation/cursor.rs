@@ -205,32 +205,12 @@ impl CursorTreeGuard {
         before.push(json!({ "command": cmd }));
         hooks_cfg["hooks"]["beforeShellExecution"] = Value::Array(before);
 
-        let mut cli_cfg: Value = orig_cli
+        let existing_cli: Option<Value> = orig_cli
             .as_deref()
             .and_then(|b| serde_json::from_slice(b).ok())
-            .filter(Value::is_object)
-            .unwrap_or_else(|| json!({}));
+            .filter(Value::is_object);
         let restore_cli = if cli_owned_by_swarm { None } else { orig_cli };
-        let perms = cli_cfg
-            .get("permissions")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-        let mut allow: Vec<Value> = perms
-            .get("allow")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|v| v.as_str() != Some("Shell(*)"))
-            .collect();
-        allow.push(json!("Shell(*)"));
-        let deny = perms
-            .get("deny")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        cli_cfg["permissions"] = json!({ "allow": allow, "deny": deny });
+        let cli_cfg = crate::provider::cursor::merge_cursor_shell_grant(existing_cli.as_ref());
 
         fs::create_dir_all(&dir).map_err(|e| format!("create .cursor dir: {e}"))?;
         if cli_owned_by_swarm {

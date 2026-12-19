@@ -27,17 +27,8 @@ fn confirm_key(
 }
 
 fn configured_tree_roots(cfg: &serde_json::Value, state_dir: &Path) -> Vec<PathBuf> {
-    let mut roots = Vec::new();
-    if let Some(tr) = cfg
-        .get("treeRoot")
-        .and_then(serde_json::Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
-        roots.push(PathBuf::from(tr));
-    }
-    roots.push(state_dir.join(".worktrees"));
-    roots.push(state_dir.join("worktrees"));
-    roots
+    let legacy = env::var("SWARM_LEGACY_TREE_ROOTS").ok();
+    crate::tree_records::tree_roots_for(Some(cfg), state_dir, legacy.as_deref())
 }
 
 fn parse_and_validate_redo(rest: &[String], plan: &serde_json::Value) -> Result<Vec<String>, String> {
@@ -70,7 +61,7 @@ fn parse_and_validate_redo(rest: &[String], plan: &serde_json::Value) -> Result<
         let unknown: Vec<&str> = redo
             .iter()
             .map(String::as_str)
-            .filter(|id| !known.contains(id) && *id != "__digest")
+            .filter(|id| !known.contains(id) && *id != crate::leaf_ids::DIGEST_ID)
             .collect();
         if !unknown.is_empty() {
             return Err(format!("--redo names unknown task id(s): {}", unknown.join(", ")));

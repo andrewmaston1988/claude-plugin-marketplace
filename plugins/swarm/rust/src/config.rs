@@ -8,7 +8,15 @@ use crate::config_leaf_checks::{
 };
 use crate::roots::is_windows_path;
 
-pub const DEFAULT_TIMEOUT_MS: u64 = 600_000;
+pub const DEFAULT_TIMEOUT_MS: u64 = 3_600_000;
+pub const DEFAULT_HEARTBEAT_MS: i64 = 15_000;
+pub const DEFAULT_QUOTA_PATTERNS: &[&str] = &[
+    "usage limit reached",
+    "out of extra usage",
+    "hit your limit",
+    "limit will reset",
+];
+pub const DEFAULT_RATE_LIMIT_PATTERNS: &[&str] = &["rate limit", "too many requests", "429"];
 const RECLAIM_DIRS_EXAMPLE: &str = r#""reclaimDirs": ["target", "node_modules"]"#;
 const WSL_EXAMPLE: &str = r#""wsl": {"distro": "my-distro"}"#;
 const WSL_KEYS: &[&str] = &["distro", "port", "cloneRoot", "treeRoot", "overrides"];

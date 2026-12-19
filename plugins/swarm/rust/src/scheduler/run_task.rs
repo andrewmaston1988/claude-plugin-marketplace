@@ -23,7 +23,7 @@ pub use crate::scheduler::reask::substitute_templates;
 use crate::stream::{ShellRefusal, create_runner_parser};
 use crate::tokens::Tokens;
 
-pub const EXIT_DRAIN_MS: u64 = 2_000;
+pub use crate::io::EXIT_DRAIN_MS;
 
 #[derive(Debug, Clone, Default)]
 pub struct TaskRunResult {
@@ -191,7 +191,7 @@ pub async fn run_task(
         .envs(&dispatch.env)
         .env("SWARM_LEAF", "1");
     #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000);
+    cmd.creation_flags(crate::process::CREATE_NO_WINDOW);
     #[cfg(unix)]
     cmd.process_group(0);
 
@@ -235,8 +235,8 @@ pub async fn run_task(
     let log_path_clone = log_path.clone();
     let resumed = task.get("resume").and_then(Value::as_str).is_some();
     let parser_name = dispatch.parser.clone();
-    let quota_pats = config_patterns(cfg, "quotaPatterns", &["usage limit reached", "out of extra usage"]);
-    let rate_pats = config_patterns(cfg, "rateLimitPatterns", &["rate limit", "too many requests", "429"]);
+    let quota_pats = config_patterns(cfg, "quotaPatterns", crate::config::DEFAULT_QUOTA_PATTERNS);
+    let rate_pats = config_patterns(cfg, "rateLimitPatterns", crate::config::DEFAULT_RATE_LIMIT_PATTERNS);
     let quota_pats_c = quota_pats.clone();
     let rate_pats_c = rate_pats.clone();
 

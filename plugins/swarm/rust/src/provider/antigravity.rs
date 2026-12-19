@@ -1,13 +1,9 @@
 use serde_json::Value;
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use super::{check_mcp_overlaps, check_write_roots_unconfined};
-use crate::manifest::task_policy::has_write_tools;
 use crate::paths;
 use crate::roots::normalize_for_compare;
-
-const SHELL_GRANT_SETTINGS: &str = r#"{"permissions":{"allow":["command(*)"]}}"#;
 
 fn is_gemini4_id(id: &str) -> bool {
     let Some(rest) = id.strip_prefix("gemini-4-") else {
@@ -33,41 +29,6 @@ pub fn parse_antigravity_models(text: &str) -> Vec<String> {
         }
     }
     out
-}
-
-/// Port of `buildAntigravityArgs` (`src/antigravity.mjs:55-81`).
-pub fn build_antigravity_args(task: &Value, prompt: &str) -> Vec<String> {
-    let model = task.get("model").and_then(Value::as_str).unwrap_or("");
-    let mut args = vec![
-        "-p".to_string(),
-        prompt.to_string(),
-        "--output-format".to_string(),
-        "stream-json".to_string(),
-        "--model".to_string(),
-        model.to_string(),
-        "--sandbox".to_string(),
-        "--disable-slash-commands".to_string(),
-    ];
-    if has_write_tools(task.get("allowedTools").and_then(Value::as_str)) {
-        args.push("--settings".to_string());
-        args.push(SHELL_GRANT_SETTINGS.to_string());
-    }
-    if let Some(sid) = task.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-        args.push("--resume".to_string());
-        args.push(sid.to_string());
-    }
-    let mut seen: HashSet<String> = HashSet::new();
-    if let Some(cwd) = task.get("cwd").and_then(Value::as_str) {
-        seen.insert(normalize_for_compare(cwd));
-    }
-    if let Some(out_dir) = task.get("outputDir").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
-        let key = normalize_for_compare(out_dir);
-        if seen.insert(key) {
-            args.push("--add-dir".to_string());
-            args.push(out_dir.to_string());
-        }
-    }
-    args
 }
 
 /// Port of `validateAntigravityTask` (`src/antigravity.mjs:86-149`).
