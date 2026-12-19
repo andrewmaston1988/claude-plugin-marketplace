@@ -220,18 +220,19 @@ pub fn try_wsl_forward(
 }
 
 pub fn clone_name_for(logical: &Path) -> String {
-    let raw = logical
-        .file_name()
-        .and_then(|s| s.to_str())
+    let logical_s = logical.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+    let raw = logical_s
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .filter(|s| !s.is_empty())
         .unwrap_or("repo");
     let clean: String = raw
-        .to_ascii_lowercase()
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
         .collect();
     let stem = clean.trim_matches('-');
     let stem = if stem.is_empty() { "repo" } else { stem };
-    let logical_s = logical.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
     let hash = &sha1::hex(logical_s.as_bytes())[..8];
     format!("{stem}-{hash}")
 }
