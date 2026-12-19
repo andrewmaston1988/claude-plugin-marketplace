@@ -5,51 +5,12 @@ import "./helpers/isolate-home.mjs";
 // Node baseline (SWARM_CLI_BIN unset or "node").
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PLUGIN_ROOT, rustBinary } from "./helpers/rust-bin.mjs";
+import { USE_RUST, makeParityFixture, runCli } from "./helpers/rust-parity.mjs";
 
-const NODE_CLI = join(PLUGIN_ROOT, "scripts", "swarm.mjs");
-const USE_RUST = Boolean(process.env.SWARM_CLI_BIN && process.env.SWARM_CLI_BIN !== "node");
-
-function runCli(args, { cwd, state, extraEnv = {} }) {
-  const env = { ...process.env, SWARM_HOME: state, SWARM_IMPL_TRACE: "1", ...extraEnv };
-  if (USE_RUST) {
-    const bin = rustBinary();
-    return spawnSync(
-      bin,
-      ["--plugin-root", PLUGIN_ROOT, "--state-dir", state, ...args],
-      { cwd, env, encoding: "utf8", windowsHide: true },
-    );
-  }
-  return spawnSync(process.execPath, [NODE_CLI, ...args], {
-    cwd,
-    env,
-    encoding: "utf8",
-    windowsHide: true,
-  });
-}
-
-function makeFixture() {
-  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "swarm-parity-")));
-  const repo = join(root, "repo");
-  const state = join(root, "state");
-  mkdirSync(repo, { recursive: true });
-  mkdirSync(state, { recursive: true });
-  const git = spawnSync("git", ["init", "-q"], { cwd: repo, encoding: "utf8" });
-  assert.equal(git.status, 0, git.stderr);
-  writeFileSync(
-    join(state, "config.json"),
-    JSON.stringify({
-      allowedRoots: [repo.replace(/\\/g, "/")],
-      providers: { claude: { enabled: true }, ollama: { enabled: false } },
-    }),
-  );
-  return { root, repo, state };
-}
+const makeFixture = () => makeParityFixture({ prefix: "swarm-parity-" });
 
 test("parity suite imports no plugin internals (../src, ../scripts, ../hooks)", () => {
   const self = readFileSync(fileURLToPath(import.meta.url), "utf8");

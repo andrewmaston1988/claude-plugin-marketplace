@@ -117,3 +117,61 @@ pub fn copy_binary_atomic(src: &Path, dest: &Path) -> io::Result<()> {
     let _ = fs::remove_file(&tmp);
     Err(err)
 }
+
+/// Exclusive lock-file guard using `O_CREAT | O_EXCL` (`create_new(true)`),
+/// automatically unlinking the lock file on drop.
+pub struct FileLockGuard {
+    path: PathBuf,
+}
+
+impl Drop for FileLockGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+/// Acquire an exclusive advisory lock file at `lock_path`, retrying up to `wait_ms`
+/// and clearing stale locks older than 60s.
+pub fn acquire_file_lock(lock_path: &Path, wait_ms: u64) -> io::Result<FileLockGuard> {
+    if let Some(parent) = lock_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(wait_ms);
+    loop {
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(lock_path)
+        {
+            Ok(mut f) => {
+                use std::io::Write;
+                let _ = writeln!(f, "{}", std::process::id());
+                return Ok(FileLockGuard {
+                    path: lock_path.to_path_buf(),
+                });
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                let owner_alive = fs::read_to_string(lock_path)
+                    .ok()
+                    .and_then(|s| s.trim().parse::<u32>().ok())
+                    .is_some_and(crate::process::is_alive);
+                if !owner_alive
+                    && let Ok(meta) = fs::metadata(lock_path)
+                    && let Ok(modified) = meta.modified()
+                    && modified.elapsed().is_ok_and(|d| d.as_secs() >= 60)
+                {
+                    let _ = fs::remove_file(lock_path);
+                    continue;
+                }
+                if std::time::Instant::now() >= deadline {
+                    return Err(io::Error::new(
+                        io::ErrorKind::WouldBlock,
+                        format!("lock busy: {}", lock_path.display()),
+                    ));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}

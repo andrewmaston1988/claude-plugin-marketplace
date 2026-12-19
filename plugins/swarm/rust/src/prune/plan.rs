@@ -35,8 +35,10 @@ pub struct PlanRow {
     pub unlanded: Option<usize>,
     /// `None` means Infinity / unmeasurable.
     pub dirty: Option<usize>,
+    pub missing: bool,
     pub unlinked: bool,
     pub entries: Option<usize>,
+    pub taken: Option<String>,
 }
 
 /// Recursive byte size of a directory tree; missing or unreadable entries count as 0.
@@ -67,17 +69,22 @@ pub struct PlanResult {
     pub stopped: bool,
 }
 
-fn repos_from_manifest(dir: &Path) -> Vec<String> {
+pub fn repos_from_manifest(dir: &Path) -> Vec<String> {
     let Some(m) = fsx::read_json(&dir.join("manifest.json")) else {
         return Vec::new();
     };
     let mut out = Vec::new();
-    if let Some(cwd) = m.get("cwd").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+    let mut seen = HashSet::new();
+    if let Some(cwd) = m.get("cwd").and_then(Value::as_str).filter(|s| !s.is_empty())
+        && seen.insert(cwd.to_string())
+    {
         out.push(cwd.to_string());
     }
     if let Some(tasks) = m.get("tasks").and_then(Value::as_array) {
         for t in tasks {
-            if let Some(cwd) = t.get("cwd").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            if let Some(cwd) = t.get("cwd").and_then(Value::as_str).filter(|s| !s.is_empty())
+                && seen.insert(cwd.to_string())
+            {
                 out.push(cwd.to_string());
             }
         }
@@ -221,8 +228,10 @@ fn measure_row(
                 bytes,
                 unlanded: None,
                 dirty: None,
+                missing,
                 unlinked: true,
                 entries,
+                taken: None,
             };
         };
         let repo_p = Path::new(repo_str);
@@ -241,8 +250,10 @@ fn measure_row(
             bytes,
             unlanded,
             dirty: Some(0),
+            missing,
             unlinked: true,
             entries,
+            taken: None,
         };
     }
     let Some(ref repo_str) = repo else {
@@ -253,8 +264,10 @@ fn measure_row(
             bytes,
             unlanded: None,
             dirty: None,
+            missing,
             unlinked: false,
             entries,
+            taken: None,
         };
     };
     let repo_p = Path::new(repo_str);
@@ -266,8 +279,10 @@ fn measure_row(
             bytes,
             unlanded: None,
             dirty: None,
+            missing,
             unlinked: false,
             entries,
+            taken: None,
         };
     }
     if missing {
@@ -282,8 +297,10 @@ fn measure_row(
             bytes,
             unlanded,
             dirty: Some(0),
+            missing: true,
             unlinked: false,
             entries,
+            taken: None,
         };
     }
     let unlanded = match branch.as_deref() {
@@ -308,8 +325,10 @@ fn measure_row(
         bytes,
         unlanded,
         dirty,
+        missing: false,
         unlinked: false,
         entries,
+        taken: None,
     }
 }
 
@@ -403,8 +422,10 @@ pub fn plan(
                 bytes: measure_bytes.then_some(0),
                 unlanded,
                 dirty: Some(0),
+                missing: false,
                 unlinked: false,
                 entries: None,
+                taken: None,
             }
         } else {
             continue;
@@ -422,6 +443,8 @@ pub fn plan(
                     let verdict = taken_verdict(rec, lane_tip.as_deref(), repo_p, bases);
                     if verdict.landed {
                         row.unlanded = Some(0);
+                    } else {
+                        row.taken = Some(verdict.reason);
                     }
                 }
             }

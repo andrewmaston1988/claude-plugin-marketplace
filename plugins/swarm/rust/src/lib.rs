@@ -11,6 +11,8 @@ pub mod clock;
 pub mod codex_write_preview;
 pub mod command;
 #[allow(dead_code)]
+pub mod compact;
+#[allow(dead_code)]
 pub mod config;
 #[allow(dead_code)]
 pub mod config_leaf_checks;

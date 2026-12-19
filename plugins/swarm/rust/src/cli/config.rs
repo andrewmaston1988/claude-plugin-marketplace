@@ -1,0 +1,84 @@
+use serde_json::{Map, Value};
+use std::ffi::OsString;
+use std::fs;
+use std::path::Path;
+
+use crate::cli::mcp::update_user_config;
+use crate::config::normalize_config_input;
+use crate::error::Error;
+use crate::ui;
+
+fn merge_missing_defaults(target: &mut Value, defaults: &Value) {
+    let (Some(t_obj), Some(d_obj)) = (target.as_object_mut(), defaults.as_object()) else {
+        return;
+    };
+    for (k, dv) in d_obj {
+        match t_obj.get_mut(k) {
+            None => {
+                t_obj.insert(k.clone(), dv.clone());
+            }
+            Some(tv) if tv.is_object() && dv.is_object() => {
+                merge_missing_defaults(tv, dv);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Native `swarm config init` (`scripts/swarm.mjs:320-325` + `src/config.mjs:initConfig`).
+/// Serialized under `config.json.lock`: fills missing shipped defaults, folds legacy
+/// top-level keys into `providers` with a `config.json.bak` backup, and validates.
+pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i32, Error> {
+    let sub = argv.get(1).and_then(|s| s.to_str());
+    if sub != Some("init") {
+        crate::cli::usage::print_usage();
+        return Ok(1);
+    }
+    let default_path = plugin_root.join("config.default.json");
+    let defaults: Value = fs::read_to_string(&default_path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| Value::Object(Map::new()));
+
+    let mut existed = false;
+    let mut legacy_migrated = false;
+    let mut changed = false;
+
+    let (cfg_path, _written) = update_user_config(state_dir, |cur| {
+        existed = cur.as_object().is_some_and(|m| !m.is_empty());
+        let has_legacy = cur
+            .as_object()
+            .is_some_and(|m| m.contains_key("provider") || m.contains_key("codex"));
+        let mut next = normalize_config_input(&cur)?;
+        merge_missing_defaults(&mut next, &defaults);
+        // Re-validate merged config before writing.
+        let validated = normalize_config_input(&next)?;
+        changed = validated != cur;
+        legacy_migrated = has_legacy && changed;
+        if legacy_migrated {
+            let bak = std::env::var_os("SWARM_CONFIG")
+                .filter(|s| !s.is_empty())
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| state_dir.join("config.json"))
+                .with_extension("json.bak");
+            crate::fsx::write_text_atomic(&bak, &crate::json::to_pretty_js(&cur))
+                .map_err(|e| format!("write backup {}: {e}", bak.display()))?;
+        }
+        Ok(validated)
+    })
+    .map_err(|e| Error::with_code(e, 1))?;
+
+    if !existed {
+        ui::out(&format!("config: created {}", cfg_path.display()));
+    } else if legacy_migrated {
+        ui::out(&format!(
+            "config: migrated legacy keys in {} (backup at config.json.bak)",
+            cfg_path.display()
+        ));
+    } else if changed {
+        ui::out(&format!("config: updated defaults in {}", cfg_path.display()));
+    } else {
+        ui::out(&format!("config: already up to date ({})", cfg_path.display()));
+    }
+    Ok(0)
+}

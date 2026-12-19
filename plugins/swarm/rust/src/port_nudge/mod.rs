@@ -110,8 +110,10 @@ fn recorded_wsl_rows(dir: &Path, built: &BuiltRun, existing: &[PlanRow]) -> Vec<
             bytes: None,
             unlanded: None,
             dirty: None,
+            missing: false,
             unlinked: false,
             entries: None,
+            taken: None,
         });
     };
     for wt in &built.worktrees_kept {

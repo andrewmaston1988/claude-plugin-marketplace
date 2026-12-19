@@ -159,3 +159,113 @@ pub fn render_provenance_footnote(summary: &Value) -> String {
     lines.push(format!("*Run: {}*", parts.join(" · ")));
     lines.join("\n")
 }
+
+/// Render a `ReadRun` snapshot for `swarm status` and `swarm wait` — single renderer shared
+/// across status, wait, and closing (`src/results-render.mjs:renderRun`).
+pub fn render_read_run(
+    run: &crate::runlog::ReadRun,
+    results_dir: &std::path::Path,
+    now_ms: i64,
+    quiet_warn_ms: i64,
+) -> String {
+    let name = results_dir
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("run");
+    let elapsed_ms = run
+        .started_ms
+        .map(|s| {
+            let end = run
+                .finished_ms
+                .or(run.stopped_ms)
+                .or(run.aborted_ms)
+                .unwrap_or(now_ms);
+            (end - s).max(0) as u64
+        })
+        .unwrap_or(0);
+    let status_tag = if run.stopped_ms.is_some() {
+        "stopped"
+    } else if run.aborted_ms.is_some() {
+        "aborted"
+    } else if run.finished_ms.is_some() {
+        "finished"
+    } else {
+        "running"
+    };
+    let leaves: Vec<&crate::runlog::TaskRow> = run
+        .tasks
+        .iter()
+        .filter(|t| t.kind != "agentless" || t.last_event_ms.is_some())
+        .collect();
+    let mut lines = vec![format!(
+        "swarm · {name} · {} task(s) · {} · {status_tag}",
+        leaves.len(),
+        format_duration_ms(elapsed_ms),
+    )];
+    let mut ok_n = 0usize;
+    let mut run_n = 0usize;
+    let mut fail_n = 0usize;
+    let mut pend_n = 0usize;
+    let mut total_tok = 0u64;
+    for t in &leaves {
+        let icon = match t.state.as_str() {
+            "ok" => {
+                ok_n += 1;
+                "✓"
+            }
+            "running" | "retrying" => {
+                run_n += 1;
+                "◐"
+            }
+            "failed" | "blocked" => {
+                fail_n += 1;
+                "✗"
+            }
+            "skipped" => "⊘",
+            _ => {
+                pend_n += 1;
+                "·"
+            }
+        };
+        let dur = t
+            .duration_ms
+            .map(|d| format_duration_ms(d.max(0) as u64))
+            .unwrap_or_else(|| "—".to_string());
+        let tok = t
+            .tokens
+            .map(|tk| {
+                total_tok += tk.total();
+                format_tokens(tk.total())
+            })
+            .unwrap_or_else(|| "—".to_string());
+        let quiet = if matches!(t.state.as_str(), "running" | "retrying")
+            && t.quiet_ms.is_some_and(|q| q >= quiet_warn_ms)
+        {
+            format!("  ⚠ quiet {}s", t.quiet_ms.unwrap_or(0) / 1000)
+        } else {
+            String::new()
+        };
+        lines.push(format!("  {icon}  {:<24} {:<20} {:>6} {:>7}{quiet}", t.id, t.model, dur, tok));
+    }
+    let mut counts = Vec::new();
+    if ok_n > 0 {
+        counts.push(format!("{ok_n} ok"));
+    }
+    if run_n > 0 {
+        counts.push(format!("{run_n} running"));
+    }
+    if fail_n > 0 {
+        counts.push(format!("{fail_n} failed"));
+    }
+    if pend_n > 0 {
+        counts.push(format!("{pend_n} pending"));
+    }
+    if total_tok > 0 {
+        counts.push(format!("{} tokens", format_tokens(total_tok)));
+    }
+    if !counts.is_empty() {
+        lines.push(format!("  {}", counts.join(" · ")));
+    }
+    lines.push(format!("results: {}", results_dir.display()));
+    lines.join("\n")
+}
