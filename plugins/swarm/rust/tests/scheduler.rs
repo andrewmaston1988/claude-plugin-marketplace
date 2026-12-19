@@ -228,3 +228,69 @@ async fn scheduler_memory_valve_cancels_and_requeues_newest_leaf() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn run_task_preserves_stderr_rate_limit_when_descendant_holds_pipe_past_drain() {
+    let dir = swarm::temp_dir::swarm_temp_dir("sched-drain-stderr").unwrap();
+    let results_dir = dir.join("run");
+    fs::create_dir_all(&results_dir).unwrap();
+    let js_script = dir.join("rate_limit_leak.mjs");
+    fs::write(
+        &js_script,
+        "import { spawn } from 'node:child_process';\n\
+         process.stderr.write('HTTP 429 too many requests: rate limit exceeded\\n');\n\
+         const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 3000)'], { detached: true, stdio: ['ignore', 'ignore', 'inherit'] });\n\
+         child.unref();\n\
+         process.exit(1);\n",
+    )
+    .unwrap();
+    #[cfg(windows)]
+    let shim_path = {
+        let p = dir.join("rate_limit_leak.cmd");
+        fs::write(&p, format!("@ECHO off\r\nnode \"{}\" %*\r\n", js_script.display())).unwrap();
+        p
+    };
+    #[cfg(unix)]
+    let shim_path = {
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join("rate_limit_leak.sh");
+        fs::write(&p, format!("#!/bin/sh\nexec node \"{}\"\n", js_script.display())).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    };
+    let dir_str = dir.to_string_lossy().replace('\\', "/");
+    let cfg = json!({
+        "allowedRoots": [dir_str],
+        "providers": {
+            "codex": { "enabled": true, "path": shim_path.to_string_lossy(), "allowedRoots": [dir_str] }
+        }
+    });
+    let task = json!({
+        "id": "rl",
+        "cwd": dir_str,
+        "prompt": "hi",
+        "provider": "codex",
+        "model": "gpt-6-luna"
+    });
+    let mut io = Io::live();
+    io.exit_drain_ms = 250;
+    let gov = allow_io();
+
+    let res = swarm::scheduler::run_task::run_task(
+        &task,
+        "hi",
+        &cfg,
+        &io,
+        &dir,
+        &results_dir,
+        &gov,
+        None,
+    )
+    .await;
+
+    assert!(!res.ok);
+    assert!(res.rate_limited, "expected rate_limited=true even when drain aborts stderr reader, got: {res:?}");
+    assert_eq!(res.error_code.as_deref(), Some("rate-limited"));
+
+    let _ = fs::remove_dir_all(&dir);
+}

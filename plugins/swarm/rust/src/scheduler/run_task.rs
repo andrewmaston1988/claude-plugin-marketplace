@@ -258,8 +258,13 @@ pub async fn run_task(
         rate_limited: false,
     }));
     let out_state_c = Arc::clone(&out_state);
-    let stderr_bytes = Arc::new(Mutex::new(Vec::<u8>::new()));
-    let stderr_bytes_c = Arc::clone(&stderr_bytes);
+    #[derive(Default)]
+    struct StderrRing {
+        head: Vec<u8>,
+        tail: Vec<u8>,
+    }
+    let stderr_ring = Arc::new(Mutex::new(StderrRing::default()));
+    let stderr_ring_c = Arc::clone(&stderr_ring);
 
     let out_handle = tokio::spawn(async move {
         const MAX_PLAIN_HEAD_BYTES: usize = 64 * 1024;
@@ -319,34 +324,27 @@ pub async fn run_task(
     let err_handle = tokio::spawn(async move {
         const HEAD_BYTES: usize = 32 * 1024;
         const TAIL_BYTES: usize = 32 * 1024;
-        let mut head = Vec::<u8>::new();
-        let mut tail = Vec::<u8>::new();
         if let Some(mut s) = stderr {
             let mut buf = [0u8; 4096];
             while let Ok(n) = s.read(&mut buf).await {
                 if n == 0 {
                     break;
                 }
+                let mut ring = stderr_ring_c.lock().unwrap();
                 let mut slice = &buf[..n];
-                if head.len() < HEAD_BYTES {
-                    let take = (HEAD_BYTES - head.len()).min(slice.len());
-                    head.extend_from_slice(&slice[..take]);
+                if ring.head.len() < HEAD_BYTES {
+                    let take = (HEAD_BYTES - ring.head.len()).min(slice.len());
+                    ring.head.extend_from_slice(&slice[..take]);
                     slice = &slice[take..];
                 }
                 if !slice.is_empty() {
-                    tail.extend_from_slice(slice);
-                    if tail.len() > TAIL_BYTES {
-                        let drop_n = tail.len() - TAIL_BYTES;
-                        tail.drain(..drop_n);
+                    ring.tail.extend_from_slice(slice);
+                    if ring.tail.len() > TAIL_BYTES {
+                        let drop_n = ring.tail.len() - TAIL_BYTES;
+                        ring.tail.drain(..drop_n);
                     }
                 }
             }
-        }
-        let mut guard = stderr_bytes_c.lock().unwrap();
-        guard.extend_from_slice(&head);
-        if !tail.is_empty() {
-            guard.push(b'\n');
-            guard.extend_from_slice(&tail);
         }
     });
 
@@ -389,7 +387,15 @@ pub async fn run_task(
     if tokio::time::timeout(drain, err_handle).await.is_err() {
         err_abort.abort();
     }
-    let raw_stderr = decode_utf8_capped(&stderr_bytes.lock().unwrap());
+    let raw_stderr = {
+        let ring = stderr_ring.lock().unwrap();
+        let mut combined = ring.head.clone();
+        if !ring.tail.is_empty() {
+            combined.push(b'\n');
+            combined.extend_from_slice(&ring.tail);
+        }
+        decode_utf8_capped(&combined)
+    };
 
     let settled_ms = clock::now_ms();
     let _ = append_run_log(

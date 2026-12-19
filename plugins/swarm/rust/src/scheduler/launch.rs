@@ -40,6 +40,25 @@ fn write_result_or_cancel(
     }
 }
 
+fn persist_leaf_result(
+    results_dir: &Path,
+    task_id: &str,
+    row: &Value,
+    cur: &mut TaskRunResult,
+    cancelled: &Option<Arc<AtomicBool>>,
+) {
+    if let Err((is_claim_lost, err)) = write_result_or_cancel(results_dir, task_id, row, cancelled) {
+        cur.ok = false;
+        if is_claim_lost {
+            cur.claim_lost = Some(err.clone());
+            cur.error_code = Some("claim-lost".to_string());
+        } else {
+            cur.error_code = Some("persist".to_string());
+        }
+        cur.output = format!("failed to persist result for '{task_id}': {err}");
+    }
+}
+
 /// Launch one agent leaf from seat to settle: isolation, notices, retry/fallback ladder,
 /// ordered leaf contract (schema -> citations -> coverage -> check -> commit gate),
 /// worktree collection, and result persistence (`src/scheduler/launch.mjs`).
@@ -89,36 +108,28 @@ pub async fn launch_leaf(
                         prepared_tree = Some((prep.path, prep.branch, prep.base_sha, repo));
                     }
                     Err(e) => {
-                        let res = TaskRunResult {
+                        let mut res = TaskRunResult {
                             ok: false,
                             output: format!("worktree setup failed: {e}"),
                             error_code: Some("worktree".to_string()),
                             ..TaskRunResult::default()
                         };
-                        let _ = write_result_or_cancel(
-                            results_dir,
-                            task_id,
-                            &res.to_json(task_id, "failed"),
-                            &cancelled,
-                        );
+                        let row = res.to_json(task_id, "failed");
+                        persist_leaf_result(results_dir, task_id, &row, &mut res, &cancelled);
                         return res;
                     }
                 }
             }
             Ok(None) => {}
             Err(e) => {
-                let res = TaskRunResult {
+                let mut res = TaskRunResult {
                     ok: false,
                     output: e,
                     error_code: Some("worktree".to_string()),
                     ..TaskRunResult::default()
                 };
-                let _ = write_result_or_cancel(
-                    results_dir,
-                    task_id,
-                    &res.to_json(task_id, "failed"),
-                    &cancelled,
-                );
+                let row = res.to_json(task_id, "failed");
+                persist_leaf_result(results_dir, task_id, &row, &mut res, &cancelled);
                 return res;
             }
         }
@@ -375,15 +386,6 @@ pub async fn launch_leaf(
     let mut row = cur.to_json(task_id, state);
     row["key"] = json!(crate::task_key::task_key(task));
     row["cwd"] = json!(task_cwd.to_string_lossy().replace('\\', "/"));
-    if let Err((is_claim_lost, err)) = write_result_or_cancel(results_dir, task_id, &row, &cancelled) {
-        cur.ok = false;
-        if is_claim_lost {
-            cur.claim_lost = Some(err.clone());
-            cur.error_code = Some("claim-lost".to_string());
-        } else {
-            cur.error_code = Some("persist".to_string());
-        }
-        cur.output = format!("failed to persist result for '{task_id}': {err}");
-    }
+    persist_leaf_result(results_dir, task_id, &row, &mut cur, &cancelled);
     cur
 }

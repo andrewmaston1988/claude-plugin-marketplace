@@ -195,17 +195,8 @@ pub async fn ask_leaf(
             }
         }
         summary["totalTokens"] = total_tokens.to_value();
-        crate::results::lock::with_engine_mutation(results_dir, true, || {
-            let res_path = crate::results::store::result_path(results_dir, task_id);
-            let elided = crate::json::elide_duplicate_output(&prior_result);
-            crate::fsx::write_text_atomic(&res_path, &crate::json::to_pretty_js(&elided))
-                .map_err(|e| crate::results::lock::LockError::Io(e.to_string()))?;
-            let sum_path = results_dir.join("summary.json");
-            crate::fsx::write_text_atomic(&sum_path, &crate::json::to_pretty_js(&summary))
-                .map_err(|e| crate::results::lock::LockError::Io(e.to_string()))?;
-            Ok(())
-        })
-        .map_err(|e| e.to_string())?;
+        commit_ask_update(results_dir, task_id, &prior_result, &summary)
+            .map_err(|e| e.to_string())?;
         let _ = append_run_log(
             results_dir,
             &json!({
@@ -221,4 +212,58 @@ pub async fn ask_leaf(
 
     release_engine(&claim);
     outcome
+}
+
+/// Commit updated task result and summary inside a single engine-mutation fence, rolling back
+/// the task result to its prior bytes if writing `summary.json` fails so the two files never
+/// diverge and retrying an ask cannot double-append.
+pub fn commit_ask_update(
+    results_dir: &Path,
+    task_id: &str,
+    prior_result: &Value,
+    summary: &Value,
+) -> Result<(), crate::results::lock::LockError> {
+    crate::results::lock::with_engine_mutation(results_dir, true, || {
+        let res_path = crate::results::store::result_path(results_dir, task_id);
+        let prev_bytes = std::fs::read(&res_path).ok();
+        let elided = crate::json::elide_duplicate_output(prior_result);
+        crate::fsx::write_text_atomic(&res_path, &crate::json::to_pretty_js(&elided))
+            .map_err(|e| crate::results::lock::LockError::Io(e.to_string()))?;
+        let sum_path = results_dir.join("summary.json");
+        if let Err(e) = crate::fsx::write_text_atomic(&sum_path, &crate::json::to_pretty_js(summary)) {
+            if let Some(orig) = prev_bytes {
+                let _ = crate::fsx::write_bytes_atomic(&res_path, &orig);
+            }
+            return Err(crate::results::lock::LockError::Io(e.to_string()));
+        }
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::results::lock::{claim_engine, release_engine};
+
+    #[test]
+    fn commit_ask_update_rolls_back_task_result_when_summary_write_fails() {
+        let dir = crate::temp_dir::swarm_temp_dir("ask-rollback").unwrap();
+        let results_dir = dir.join("run");
+        std::fs::create_dir_all(results_dir.join("results")).unwrap();
+        let res_path = crate::results::store::result_path(&results_dir, "t1");
+        let original = "{\n  \"id\": \"t1\",\n  \"output\": \"before\"\n}\n";
+        std::fs::write(&res_path, original).unwrap();
+        // Make summary.json a directory so atomic rename over it fails cleanly.
+        std::fs::create_dir_all(results_dir.join("summary.json")).unwrap();
+
+        let claim = claim_engine(&results_dir, 15_000, "ask").unwrap();
+        let updated = json!({ "id": "t1", "output": "after", "asks": [{ "question": "q" }] });
+        let err = commit_ask_update(&results_dir, "t1", &updated, &json!({ "ok": true }));
+        release_engine(&claim);
+
+        assert!(err.is_err(), "expected summary write error");
+        let after = std::fs::read_to_string(&res_path).unwrap();
+        assert_eq!(after, original, "task result must roll back when summary write fails");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

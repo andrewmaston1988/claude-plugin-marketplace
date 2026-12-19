@@ -107,8 +107,14 @@ pub fn format_closing(summary: &Value, results_dir: &str) -> String {
             lines.push(format!("  - {branch} ({path})"));
         }
     }
-    if let Some(digest_failed) = summary.get("digestFailed").and_then(Value::as_str) {
-        lines.push(format!("digest failed: {digest_failed}"));
+    match summary.get("digestFailed") {
+        Some(Value::String(msg)) if !msg.is_empty() => {
+            lines.push(format!("digest failed: {msg}"));
+        }
+        Some(Value::Bool(true)) => {
+            lines.push("digest failed".to_string());
+        }
+        _ => {}
     }
     lines.push(format!("resultsDir: {results_dir}"));
     lines.join("\n")

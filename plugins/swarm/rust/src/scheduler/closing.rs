@@ -119,7 +119,7 @@ pub fn apply_expansion(
     let outcome = match kind {
         InlineKind::ForEach => expand_for_each(t, results).map(|(ids, children, trunc)| {
             if let Some((kept, total)) = trunc {
-                truncations.push(json!({ "id": id, "selected": kept, "total": total }));
+                truncations.push(json!({ "kind": "forEach", "id": id, "kept": kept, "total": total }));
                 let _ = append_run_log(
                     results_dir,
                     &json!({
@@ -323,9 +323,13 @@ pub fn finalize_run(
     let mut closing = format_closing(&summary, &results_dir.to_string_lossy());
     for tr in truncations {
         let tid = tr.get("id").and_then(Value::as_str).unwrap_or("?");
-        let sel = tr.get("selected").and_then(Value::as_u64).unwrap_or(0);
+        let kept = tr
+            .get("kept")
+            .or_else(|| tr.get("selected"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
         let tot = tr.get("total").and_then(Value::as_u64).unwrap_or(0);
-        closing = format!("{closing}\n⚠ {tid}: truncated to {sel} of {tot} items (maxItems cap)");
+        closing = format!("{closing}\n⚠ {tid}: truncated to {kept} of {tot} items (maxItems cap)");
     }
     if let Some(warn) = reap_warning {
         closing = format!("{closing}\n{warn}");
