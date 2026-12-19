@@ -100,7 +100,7 @@ pub async fn run_engine_in_copy(
     code
 }
 
-const ALLOWED_EXEC_CMDS: &[&str] = &[
+pub const ALLOWED_EXEC_CMDS: &[&str] = &[
     "run",
     "status",
     "wait",

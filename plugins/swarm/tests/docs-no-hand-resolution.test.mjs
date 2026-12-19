@@ -73,7 +73,7 @@ test("docs teaching surface has no hand-resolved engine-path instructions", () =
   const markerFileLines = readFileSync(join(root, markerFile), "utf8").split(/\r?\n/);
   const bootstrapLine = markerFileLines[markerLine]; // markerLine is 1-based, so this is the next line
   ok(
-    bootstrapLine && bootstrapLine.includes("node ") && bootstrapLine.includes("scripts/swarm.mjs"),
+    bootstrapLine && bootstrapLine.includes("plugins/swarm/bin/swarm") && bootstrapLine.includes("install"),
     `line after marker must be the one-off bootstrap invocation, got: ${bootstrapLine}`,
   );
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Behavioural proof (Stage 4E): runs the native Rust `swarm` binary with `node` absent from PATH.
+# Behavioural smoke proof: runs the native Rust `swarm` binary with `node` absent from PATH.
 set -eu
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -95,24 +95,45 @@ if [ -z "$TOKEN" ]; then
 fi
 RUN_OUT="$("$BIN" --plugin-root "$PLUGIN_ROOT" run "$TMP/manifest.json" --confirm "$TOKEN" 2>&1)"
 printf '%s\n' "$RUN_OUT" | grep -q "swarm-impl: rust run:dispatch"
-RUN_DIR="$(printf '%s\n' "$RUN_OUT" | sed -n 's/^results:[[:space:]]*//p' | head -n 1)"
-if [ -n "$RUN_DIR" ] && [ -d "$RUN_DIR" ]; then
-  "$BIN" --plugin-root "$PLUGIN_ROOT" status "$RUN_DIR" >/dev/null
-  "$BIN" --plugin-root "$PLUGIN_ROOT" wait "$RUN_DIR" >/dev/null
-  "$BIN" --plugin-root "$PLUGIN_ROOT" report "$RUN_DIR" >/dev/null
+RUN_DIR="$(printf '%s\n' "$RUN_OUT" | sed -n 's/^resultsDir:[[:space:]]*//p' | head -n 1)"
+if [ -z "$RUN_DIR" ] || [ ! -d "$RUN_DIR" ]; then
+  echo "node-free-smoke: expected resultsDir in run output:" >&2
+  printf '%s\n' "$RUN_OUT" >&2
+  exit 1
 fi
+"$BIN" --plugin-root "$PLUGIN_ROOT" status "$RUN_DIR" >/dev/null
+"$BIN" --plugin-root "$PLUGIN_ROOT" wait "$RUN_DIR" >/dev/null || {
+  echo "node-free-smoke: wait failed on $RUN_DIR:" >&2
+  cat "$RUN_DIR/run.log" >&2 || true
+  exit 1
+}
+printf '# node-free smoke report\n' > "$RUN_DIR/report.md"
+"$BIN" --plugin-root "$PLUGIN_ROOT" report "$RUN_DIR" | grep -q "report\.html"
+[ -f "$RUN_DIR/report.html" ]
 
-echo "== 3. hook (native PreToolUse leaf-guard) =="
-HOOK_OUT="$(SWARM_LEAF=1 "$BIN" --plugin-root "$PLUGIN_ROOT" hook --event PreToolUse --host claude --on-missing-node deny hooks/leaf-guard.mjs <<'JSON'
-{"tool_name":"Bash","tool_input":{"command":"git status"}}
+echo "== 3. hook (native PreToolUse leaf-guard via bin/swarm-hook.sh) =="
+mkdir -p "$PLUGIN_ROOT/bin"
+HOOK_BIN_COPIED=0
+if [ ! -x "$PLUGIN_ROOT/bin/swarm" ]; then
+  cp "$BIN" "$PLUGIN_ROOT/bin/swarm"
+  chmod +x "$PLUGIN_ROOT/bin/swarm"
+  HOOK_BIN_COPIED=1
+fi
+HOOK_OUT="$(SWARM_LEAF=1 "$PLUGIN_ROOT/bin/swarm-hook.sh" PreToolUse deny claude hooks/leaf-guard.mjs <<'JSON'
+{"tool_name":"Bash","tool_input":{"command":"git -c alias.x=!id x"}}
 JSON
 )"
-printf '%s\n' "$HOOK_OUT" >/dev/null
+if [ "$HOOK_BIN_COPIED" = "1" ]; then
+  rm -f "$PLUGIN_ROOT/bin/swarm"
+fi
+printf '%s\n' "$HOOK_OUT" | grep -q '"permissionDecision":"deny"' || {
+  echo "node-free-smoke: expected leaf-guard deny JSON from bin/swarm-hook.sh, got:" >&2
+  printf '%s\n' "$HOOK_OUT" >&2
+  exit 1
+}
 
 echo "== 4. prune --dry-run & compact --dry-run =="
-if [ -n "$RUN_DIR" ] && [ -d "$RUN_DIR" ]; then
-  "$BIN" --plugin-root "$PLUGIN_ROOT" prune "$RUN_DIR" --dry-run >/dev/null
-fi
+"$BIN" --plugin-root "$PLUGIN_ROOT" prune "$RUN_DIR" --dry-run >/dev/null
 "$BIN" --plugin-root "$PLUGIN_ROOT" compact "$STATE/output" --dry-run >/dev/null
 
 echo "== 5. service run + /health & dashboard serve =="
@@ -129,8 +150,14 @@ cat > "$STATE/config.json" <<EOF
 EOF
 "$BIN" --plugin-root "$PLUGIN_ROOT" service run >"$TMP/svc.log" 2>&1 &
 SVC_PID=$!
-sleep 1
-HEALTH="$(bash -c 'exec 3<>/dev/tcp/127.0.0.1/'"$SVC_PORT"'; printf "GET /v1/health HTTP/1.1\r\nHost: 127.0.0.1:'"$SVC_PORT"'\r\nAuthorization: Bearer nf-smoke-token-1234567890abcdef\r\nConnection: close\r\n\r\n" >&3; cat <&3')"
+HEALTH=""
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  HEALTH="$(bash -c 'exec 3<>/dev/tcp/127.0.0.1/'"$SVC_PORT"'; printf "GET /v1/health HTTP/1.1\r\nHost: 127.0.0.1:'"$SVC_PORT"'\r\nAuthorization: Bearer nf-smoke-token-1234567890abcdef\r\nConnection: close\r\n\r\n" >&3; cat <&3' 2>/dev/null || true)"
+  if printf '%s\n' "$HEALTH" | grep -q '"protocol":"v1"'; then
+    break
+  fi
+  sleep 0.2
+done
 kill "$SVC_PID" 2>/dev/null || true
 printf '%s\n' "$HEALTH" | grep -q '"protocol":"v1"' || {
   echo "node-free-smoke: service /health failed:" >&2
@@ -142,8 +169,14 @@ printf '%s\n' "$HEALTH" | grep -q '"protocol":"v1"' || {
 DASH_PORT=47392
 "$BIN" --plugin-root "$PLUGIN_ROOT" serve --port "$DASH_PORT" --bind 127.0.0.1 >"$TMP/dash.log" 2>&1 &
 DASH_PID=$!
-sleep 1
-DASH="$(bash -c 'exec 3<>/dev/tcp/127.0.0.1/'"$DASH_PORT"'; printf "GET / HTTP/1.1\r\nHost: 127.0.0.1:'"$DASH_PORT"'\r\nConnection: close\r\n\r\n" >&3; cat <&3')"
+DASH=""
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  DASH="$(bash -c 'exec 3<>/dev/tcp/127.0.0.1/'"$DASH_PORT"'; printf "GET / HTTP/1.1\r\nHost: 127.0.0.1:'"$DASH_PORT"'\r\nConnection: close\r\n\r\n" >&3; cat <&3' 2>/dev/null || true)"
+  if printf '%s\n' "$DASH" | grep -q "200 OK"; then
+    break
+  fi
+  sleep 0.2
+done
 kill "$DASH_PID" 2>/dev/null || true
 printf '%s\n' "$DASH" | grep -q "200 OK" || {
   echo "node-free-smoke: dashboard GET / failed:" >&2

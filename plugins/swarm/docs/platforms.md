@@ -222,7 +222,6 @@ For each `FAIL`, read the detail line, which names the fix when there is one. Th
 | `linger` | linger is enabled, so the unit outlives your login |
 | `port-from-windows` | Windows can reach the service port |
 | `token` | the shared token is in place |
-| `node-22` | the distro has Node 22 or later |
 | `git` | git is installed in the distro |
 | `claude-signed-in` | Claude Code is signed in in the distro |
 | `provider-<id>` | each enabled provider other than Claude can run in the distro |

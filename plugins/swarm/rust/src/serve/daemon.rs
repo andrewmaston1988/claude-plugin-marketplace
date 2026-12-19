@@ -183,7 +183,8 @@ pub fn launcher_state(startup_dir: Option<&Path>, shim_path: &Path) -> (&'static
         return ("missing", "not installed".to_string());
     };
     let shim_s = shim_path.to_string_lossy();
-    if body.contains(shim_s.as_ref()) {
+    let has_cache = body.contains("plugins\\cache") || body.contains("plugins/cache");
+    if body.contains(shim_s.as_ref()) && !has_cache {
         ("ok", lp.display().to_string())
     } else {
         (

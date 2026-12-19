@@ -97,6 +97,43 @@ pub(crate) fn has_mirror_mark(dir: &Path) -> bool {
     dir.join(".wsl-mirror.json").exists() || dir.join("wsl.json").exists()
 }
 
+fn is_win_path_arg(arg: &str) -> bool {
+    let b = arg.as_bytes();
+    (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/'))
+        || arg.starts_with("\\\\")
+}
+
+pub(crate) fn build_wsl_forward_request(
+    cmd: &str,
+    rest: &[String],
+    win_cwd: &str,
+    cfg: &serde_json::Value,
+) -> serde_json::Value {
+    let wsl_cwd = crate::wsl::paths::win_to_wsl(win_cwd, "/mnt");
+    let mut path_map: Vec<[String; 2]> = Vec::new();
+    if !win_cwd.is_empty() && wsl_cwd != win_cwd {
+        path_map.push([win_cwd.to_string(), wsl_cwd.clone()]);
+    }
+    for arg in rest {
+        if is_win_path_arg(arg) {
+            let mapped = crate::wsl::paths::win_to_wsl(arg, "/mnt");
+            if mapped != *arg && !path_map.iter().any(|[from, _]| from.eq_ignore_ascii_case(arg)) {
+                path_map.push([arg.clone(), mapped]);
+            }
+        }
+    }
+    let mut req = serde_json::json!({
+        "cmd": cmd,
+        "argv": rest,
+        "cwd": wsl_cwd,
+        "config": cfg,
+    });
+    if !path_map.is_empty() {
+        req["pathMap"] = serde_json::json!(path_map);
+    }
+    req
+}
+
 fn try_wsl_forward(
     cmd: &str,
     argv: &[OsString],
@@ -134,16 +171,11 @@ fn try_wsl_forward(
         }
     };
     let base = crate::wsl::client::service_base_url(settings.port);
-    let cwd = std::env::current_dir()
+    let win_cwd = std::env::current_dir()
         .ok()
-        .map(|p| crate::wsl::paths::win_to_wsl(&p.to_string_lossy(), "/mnt"))
-        .unwrap_or_else(|| "/".to_string());
-    let req = serde_json::json!({
-        "cmd": cmd,
-        "argv": rest,
-        "cwd": cwd,
-        "config": cfg,
-    });
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let req = build_wsl_forward_request(cmd, &rest, &win_cwd, &cfg);
     let Ok(rt) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -156,10 +188,10 @@ fn try_wsl_forward(
         &token,
         &req,
         |s| {
-            print!("{s}");
+            println!("{s}");
         },
         |s| {
-            eprint!("{s}");
+            eprintln!("{s}");
         },
     ));
     match res {
@@ -309,5 +341,24 @@ pub fn run(argv: Vec<OsString>, plugin_root: PathBuf, state_dir: PathBuf) -> i32
             ui::err(&format!("swarm: {}", e.message));
             e.code
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_wsl_forward_request_maps_windows_paths() {
+        let req = build_wsl_forward_request(
+            "run",
+            &[r"C:\repo\plan.json".to_string(), "--confirm".to_string(), "abc".to_string()],
+            r"C:\repo",
+            &serde_json::json!({}),
+        );
+        assert_eq!(req["cwd"], "/mnt/c/repo");
+        let pairs = req["pathMap"].as_array().unwrap();
+        assert!(pairs.iter().any(|p| p[0] == r"C:\repo" && p[1] == "/mnt/c/repo"));
+        assert!(pairs.iter().any(|p| p[0] == r"C:\repo\plan.json" && p[1] == "/mnt/c/repo/plan.json"));
     }
 }

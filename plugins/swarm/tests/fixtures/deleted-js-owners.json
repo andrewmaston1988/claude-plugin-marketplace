@@ -1,0 +1,858 @@
+[
+  {
+    "deleted": "bin/swarm.mjs",
+    "owner": "rust/src/main.rs"
+  },
+  {
+    "deleted": "scripts/cmd-compact.mjs",
+    "owner": "rust/src/cli/mod.rs"
+  },
+  {
+    "deleted": "scripts/cmd-cost.mjs",
+    "owner": "rust/src/cli/mod.rs"
+  },
+  {
+    "deleted": "scripts/cmd-grade.mjs",
+    "owner": "rust/src/cli/mod.rs"
+  },
+  {
+    "deleted": "scripts/cmd-mcp.mjs",
+    "owner": "rust/src/cli/mod.rs"
+  },
+  {
+    "deleted": "scripts/cmd-perf.mjs",
+    "owner": "rust/src/cli/mod.rs"
+  },
+  {
+    "deleted": "scripts/cmd-plugins.mjs",
+    "owner": "rust/src/cli/mod.rs"
+  },
+  {
+    "deleted": "scripts/cmd-prune.mjs",
+    "owner": "rust/src/cli/mod.rs"
+  },
+  {
+    "deleted": "scripts/cmd-report.mjs",
+    "owner": "rust/src/cli/mod.rs"
+  },
+  {
+    "deleted": "scripts/cmd-scores.mjs",
+    "owner": "rust/src/cli/mod.rs"
+  },
+  {
+    "deleted": "scripts/cmd-serve.mjs",
+    "owner": "rust/src/cli/mod.rs"
+  },
+  {
+    "deleted": "scripts/cmd-service.mjs",
+    "owner": "rust/src/cli/mod.rs"
+  },
+  {
+    "deleted": "scripts/cmd-status.mjs",
+    "owner": "rust/src/cli/mod.rs"
+  },
+  {
+    "deleted": "scripts/cmd-stop.mjs",
+    "owner": "rust/src/cli/mod.rs"
+  },
+  {
+    "deleted": "scripts/cmd-validate.mjs",
+    "owner": "rust/src/cli/mod.rs"
+  },
+  {
+    "deleted": "scripts/lib/cdp.mjs",
+    "owner": "rust/src/cli/mod.rs"
+  },
+  {
+    "deleted": "scripts/probe-desktop-layout.mjs",
+    "owner": "rust/src/cli/mod.rs"
+  },
+  {
+    "deleted": "scripts/probe-rank-align.mjs",
+    "owner": "rust/src/cli/mod.rs"
+  },
+  {
+    "deleted": "scripts/probe-report-width.mjs",
+    "owner": "rust/src/cli/mod.rs"
+  },
+  {
+    "deleted": "scripts/readme-logos.mjs",
+    "owner": "rust/src/cli/mod.rs"
+  },
+  {
+    "deleted": "scripts/render-brand-icons.mjs",
+    "owner": "rust/src/cli/mod.rs"
+  },
+  {
+    "deleted": "scripts/serve-model.mjs",
+    "owner": "rust/src/serve/model.rs"
+  },
+  {
+    "deleted": "scripts/swarm.mjs",
+    "owner": "rust/src/cli/mod.rs"
+  },
+  {
+    "deleted": "scripts/usage.mjs",
+    "owner": "rust/src/cli/mod.rs"
+  },
+  {
+    "deleted": "src/antigravity-stream.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/antigravity-usage.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/antigravity.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/ask.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/aspects.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/citations.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/claude-catalog.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/claude-invocation.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/claude-models.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/claude-usage.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/cli-shim.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/cmd-run.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/codex-app-server.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/codex-usage.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/codex-write-preview.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/codex.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/config-home.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/config-leaf-checks.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/config.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/contracts.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/cost-cursor.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/cost-match.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/cost-rate-cards.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/cost-settings.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/cost-view.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/cost.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/coverage-antigravity.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/coverage-codex.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/coverage-cursor.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/coverage.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/cursor-stream.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/cursor-usage.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/cursor.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/default-providers.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/digest.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/discovery.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/dispatch.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/empty-chain.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/engine-claim-guard.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/engine-lock.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/estimate.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/expr.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/flags.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/governance.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/grade-fields.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/grade-init.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/grade-nudge.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/heartbeat-worker.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/heartbeat.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/host.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/inline-steps.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/jsonl.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/landed.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/leaf-ids.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/leaf-list.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/leaf-mcp.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/leaf-notices.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/leaf-plugins.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/leaf-records.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/legacy-names.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/lock-file.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/log-line-filter.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/manifest-context-fit.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/manifest-dispatch-budget.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/manifest-leaf-guard.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/manifest-model-gates.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/manifest-must-read.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/manifest-normalize.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/manifest-relations.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/manifest-role.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/manifest-task-policy.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/manifest-task-shape.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/manifest-top.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/manifest.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/md_to_html.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/migrate-home-distro.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/migrate-home.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/minidom.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/model-identity.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/model-row.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/models.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/native-schema.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/notify.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/ollama-usage.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/perf-overall.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/perf-tail.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/pid-alive.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/port-complete.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/process-listing.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/provider-host-check.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/providers.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/prune-discover.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/prune-execute.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/prune-nudge.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/prune-wsl.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/prune.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/quota.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/rate-card-cli.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/rate-card-parse.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/rate-card.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/reap.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/reclaim.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/registry.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/results-render.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/results.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/resume-preview.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/roots.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/roster.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/run-bases.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/run-cost.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/runlog-append.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/runlog.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/runners.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/scheduler.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/scheduler/check-run.mjs",
+    "owner": "rust/src/scheduler/mod.rs"
+  },
+  {
+    "deleted": "src/scheduler/commit-gate.mjs",
+    "owner": "rust/src/scheduler/mod.rs"
+  },
+  {
+    "deleted": "src/scheduler/deterministic-steps.mjs",
+    "owner": "rust/src/scheduler/mod.rs"
+  },
+  {
+    "deleted": "src/scheduler/finished-leaf.mjs",
+    "owner": "rust/src/scheduler/mod.rs"
+  },
+  {
+    "deleted": "src/scheduler/heartbeat-tick.mjs",
+    "owner": "rust/src/scheduler/mod.rs"
+  },
+  {
+    "deleted": "src/scheduler/launch.mjs",
+    "owner": "rust/src/scheduler/mod.rs"
+  },
+  {
+    "deleted": "src/scheduler/leaf-contract.mjs",
+    "owner": "rust/src/scheduler/mod.rs"
+  },
+  {
+    "deleted": "src/scheduler/leaf-tree-sampler.mjs",
+    "owner": "rust/src/scheduler/mod.rs"
+  },
+  {
+    "deleted": "src/scheduler/live-paint.mjs",
+    "owner": "rust/src/scheduler/mod.rs"
+  },
+  {
+    "deleted": "src/scheduler/loop-stall.mjs",
+    "owner": "rust/src/scheduler/mod.rs"
+  },
+  {
+    "deleted": "src/scheduler/read-plan.mjs",
+    "owner": "rust/src/scheduler/mod.rs"
+  },
+  {
+    "deleted": "src/scheduler/reask-file.mjs",
+    "owner": "rust/src/scheduler/mod.rs"
+  },
+  {
+    "deleted": "src/scheduler/run-identity.mjs",
+    "owner": "rust/src/scheduler/mod.rs"
+  },
+  {
+    "deleted": "src/scheduler/run-task.mjs",
+    "owner": "rust/src/scheduler/mod.rs"
+  },
+  {
+    "deleted": "src/scheduler/worktree-groups.mjs",
+    "owner": "rust/src/scheduler/mod.rs"
+  },
+  {
+    "deleted": "src/schema.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/scores-backfill.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/scores-prior.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/scores.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/seat-check.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/seats.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/session-dir.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/spent-tokens.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/stale-lock.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/standing.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/stream.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/supersession.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/taken.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/task-key.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/temp-dir.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/tokens.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/ui.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/usage-cache.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/usage-render.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/usage.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/validate-plan.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/validate-summary.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/validated.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/validation-error.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/wait.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/waves.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/worktree-add.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/worktree-collect.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/worktree-record.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/worktree.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/write-guard.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/wsl-record.mjs",
+    "owner": "rust/src/lib.rs"
+  },
+  {
+    "deleted": "src/wsl/capture.mjs",
+    "owner": "rust/src/wsl/mod.rs"
+  },
+  {
+    "deleted": "src/wsl/client.mjs",
+    "owner": "rust/src/wsl/mod.rs"
+  },
+  {
+    "deleted": "src/wsl/derived-config.mjs",
+    "owner": "rust/src/wsl/mod.rs"
+  },
+  {
+    "deleted": "src/wsl/distro.mjs",
+    "owner": "rust/src/wsl/mod.rs"
+  },
+  {
+    "deleted": "src/wsl/doctor.mjs",
+    "owner": "rust/src/wsl/mod.rs"
+  },
+  {
+    "deleted": "src/wsl/exec.mjs",
+    "owner": "rust/src/wsl/mod.rs"
+  },
+  {
+    "deleted": "src/wsl/git-http.mjs",
+    "owner": "rust/src/wsl/mod.rs"
+  },
+  {
+    "deleted": "src/wsl/lifecycle.mjs",
+    "owner": "rust/src/wsl/mod.rs"
+  },
+  {
+    "deleted": "src/wsl/mirror-mark.mjs",
+    "owner": "rust/src/wsl/mod.rs"
+  },
+  {
+    "deleted": "src/wsl/paths.mjs",
+    "owner": "rust/src/wsl/mod.rs"
+  },
+  {
+    "deleted": "src/wsl/plugin-copy-identity.mjs",
+    "owner": "rust/src/wsl/mod.rs"
+  },
+  {
+    "deleted": "src/wsl/plugin-copy-lock.mjs",
+    "owner": "rust/src/wsl/mod.rs"
+  },
+  {
+    "deleted": "src/wsl/plugin-copy.mjs",
+    "owner": "rust/src/wsl/mod.rs"
+  },
+  {
+    "deleted": "src/wsl/push-back.mjs",
+    "owner": "rust/src/wsl/mod.rs"
+  },
+  {
+    "deleted": "src/wsl/remote.mjs",
+    "owner": "rust/src/wsl/mod.rs"
+  },
+  {
+    "deleted": "src/wsl/repos.mjs",
+    "owner": "rust/src/wsl/mod.rs"
+  },
+  {
+    "deleted": "src/wsl/request-repos.mjs",
+    "owner": "rust/src/wsl/mod.rs"
+  },
+  {
+    "deleted": "src/wsl/route.mjs",
+    "owner": "rust/src/wsl/mod.rs"
+  },
+  {
+    "deleted": "src/wsl/run-dir-lookup.mjs",
+    "owner": "rust/src/wsl/mod.rs"
+  },
+  {
+    "deleted": "src/wsl/run-dirs.mjs",
+    "owner": "rust/src/wsl/mod.rs"
+  },
+  {
+    "deleted": "src/wsl/run-mirror.mjs",
+    "owner": "rust/src/wsl/mod.rs"
+  },
+  {
+    "deleted": "src/wsl/run-record.mjs",
+    "owner": "rust/src/wsl/mod.rs"
+  },
+  {
+    "deleted": "src/wsl/service-lookup.mjs",
+    "owner": "rust/src/wsl/mod.rs"
+  },
+  {
+    "deleted": "src/wsl/service.mjs",
+    "owner": "rust/src/wsl/mod.rs"
+  },
+  {
+    "deleted": "src/wsl/stop-sigterm.mjs",
+    "owner": "rust/src/wsl/mod.rs"
+  },
+  {
+    "deleted": "src/wsl/translate.mjs",
+    "owner": "rust/src/wsl/mod.rs"
+  },
+  {
+    "deleted": "src/wsl/worker-handoff.mjs",
+    "owner": "rust/src/wsl/mod.rs"
+  },
+  {
+    "deleted": "statusline/resolver.mjs",
+    "owner": "rust/src/cli/resolve.rs"
+  },
+  {
+    "deleted": "statusline/swarm-statusline.mjs",
+    "owner": "rust/src/statusline.rs"
+  }
+]

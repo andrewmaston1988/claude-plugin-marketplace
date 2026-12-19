@@ -43,14 +43,35 @@ fn save_cookie_file(path: &Path, value: &str) -> Result<(), Error> {
     if trimmed.is_empty() {
         return Err(Error::with_code("cookie value must not be empty", 1));
     }
-    write_json_atomic(path, &json!({ "cookie": trimmed, "savedAt": now_ms() }))
-        .map_err(|e| Error::with_code(e.to_string(), 1))?;
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| Error::with_code(e.to_string(), 1))?;
+        }
+        let payload = serde_json::to_string_pretty(&json!({ "cookie": trimmed, "savedAt": now_ms() }))
+            .map_err(|e| Error::with_code(e.to_string(), 1))?;
+        let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)
+            .map_err(|e| Error::with_code(e.to_string(), 1))?;
+        f.write_all(payload.as_bytes())
+            .and_then(|_| f.write_all(b"\n"))
+            .map_err(|e| Error::with_code(e.to_string(), 1))?;
+        fs::rename(&tmp, path).map_err(|e| Error::with_code(e.to_string(), 1))?;
+        return Ok(());
     }
-    Ok(())
+    #[cfg(not(unix))]
+    {
+        write_json_atomic(path, &json!({ "cookie": trimmed, "savedAt": now_ms() }))
+            .map_err(|e| Error::with_code(e.to_string(), 1))?;
+        Ok(())
+    }
 }
 
 fn load_cookie_value(path: &Path) -> Option<String> {

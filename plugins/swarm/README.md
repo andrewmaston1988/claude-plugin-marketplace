@@ -152,7 +152,7 @@ Install the provider's CLI and sign in. See [Cursor](docs/platforms.md#cursor) a
 ### From a clone of this repo
 
 <!-- swarm-bootstrap-exception: the only sanctioned engine-path instruction in the tree -->
-Run `node plugins/swarm/scripts/swarm.mjs install` instead of `swarm install`.
+Run `plugins/swarm/bin/swarm install` (or `plugins/swarm/bin/swarm.exe install` on Windows) after building or fetching the native binary, instead of `swarm install`.
 
 ## First run
 

@@ -87,6 +87,9 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
     };
     let self_exe = env::current_exe().unwrap_or_else(|_| PathBuf::from("swarm"));
     let user_home = crate::paths::home().unwrap_or_else(|_| state_dir.to_path_buf());
+    let resolver_name = if cfg!(windows) { "swarm-resolver.exe" } else { "swarm-resolver" };
+    let resolver_exe = user_home.join(".local").join("bin").join(resolver_name);
+    let autostart_exe = if resolver_exe.exists() { &resolver_exe } else { &self_exe };
     let installed = installed_version(&user_home);
     let installed_ver = installed.as_ref().map(|(_, v)| v.as_str());
 
@@ -116,7 +119,7 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
                 installed_ver,
                 port,
                 startup_dir.as_deref(),
-                &self_exe,
+                autostart_exe,
             );
             for line in lines {
                 ui::out(&line);
@@ -140,20 +143,25 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
         }
         "install-autostart" | "uninstall-autostart" => {
             let startup_dir = daemon::default_startup_dir();
-            let self_exe = env::current_exe().unwrap_or_else(|_| PathBuf::from("swarm"));
-            let root_arg = format!("\"{}\"", plugin_root.display());
+            if !resolver_exe.exists() {
+                if let Some(parent) = resolver_exe.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = crate::fsx::copy_binary_atomic(&self_exe, &resolver_exe);
+            }
+            let target_exe = if resolver_exe.exists() { &resolver_exe } else { &self_exe };
             let Some(dir) = startup_dir else {
                 ui::out(&format!(
-                    "no Startup folder on this platform — add \"{}\" --plugin-root {root_arg} serve --daemon to your login items by hand",
-                    self_exe.display()
+                    "no Startup folder on this platform — add \"{}\" bin/swarm serve --daemon to your login items by hand",
+                    target_exe.display()
                 ));
                 return Ok(0);
             };
             if verb == "install-autostart" {
                 let (lp, changed) = daemon::install_autostart(
                     &dir,
-                    &self_exe,
-                    &["--plugin-root", &root_arg, "serve", "--daemon"],
+                    target_exe,
+                    &["bin/swarm", "serve", "--daemon"],
                 )?;
                 ui::out(&format!(
                     "autostart: {} → {}",
@@ -176,7 +184,7 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
                 installed_ver,
                 port,
                 &bind,
-                &self_exe,
+                autostart_exe,
             ));
         }
         "start" | "restart" => {}
