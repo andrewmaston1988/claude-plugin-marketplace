@@ -46,15 +46,20 @@ impl HttpClient {
         Self { inner }
     }
 
-    pub async fn get(
+    pub async fn request(
         &self,
+        method: reqwest::Method,
         url: &str,
         headers: &[(String, String)],
+        body: Option<Vec<u8>>,
         timeout: Duration,
     ) -> Result<HttpResponse, String> {
-        let mut req = self.inner.get(url).timeout(timeout);
+        let mut req = self.inner.request(method, url).timeout(timeout);
         for (k, v) in headers {
             req = req.header(k.as_str(), v.as_str());
+        }
+        if let Some(b) = body {
+            req = req.body(b);
         }
         let resp = req.send().await.map_err(|e| e.to_string())?;
         let status = resp.status().as_u16();
@@ -72,6 +77,38 @@ impl HttpClient {
             headers: hdrs,
             body,
         })
+    }
+
+    pub async fn get(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        timeout: Duration,
+    ) -> Result<HttpResponse, String> {
+        self.request(reqwest::Method::GET, url, headers, None, timeout)
+            .await
+    }
+
+    pub async fn post(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        body: Vec<u8>,
+        timeout: Duration,
+    ) -> Result<HttpResponse, String> {
+        self.request(reqwest::Method::POST, url, headers, Some(body), timeout)
+            .await
+    }
+
+    pub async fn put(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        body: Vec<u8>,
+        timeout: Duration,
+    ) -> Result<HttpResponse, String> {
+        self.request(reqwest::Method::PUT, url, headers, Some(body), timeout)
+            .await
     }
 
     /// Blocking convenience wrapper for synchronous preview/probe callers.

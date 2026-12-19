@@ -83,9 +83,9 @@ own commands and paths:
 **Prerequisites in the distro:**
 
 - systemd
-- Node 22 or later: nvm's, or `node` on the login PATH
 - git
 - Claude Code, signed in
+- Node 22 or later (only if using Node-based providers such as `codex`, or remaining Node-forwarded commands like `usage`/`refresh-prices`; `swarm service` itself runs natively via the Rust binary)
 
 A swarm plugin installed in the distro's own Claude is fine. Service leaves load the
 service's copy, which has the same name and takes precedence. Ollama and Codex leaves need

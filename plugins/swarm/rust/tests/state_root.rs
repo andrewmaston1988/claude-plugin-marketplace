@@ -55,7 +55,7 @@ fn forwarded_state(
     command
         .arg("--plugin-root")
         .arg(plugin_arg)
-        .arg("service")
+        .arg("usage")
         .env("PATH", install.0.join("path"))
         .current_dir(cwd);
     for name in ["SWARM_HOME", "HOME", "USERPROFILE", "SWARM_LEAF", "SWARM_LEAF_GUARD"] {

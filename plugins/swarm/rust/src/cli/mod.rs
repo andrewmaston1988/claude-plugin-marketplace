@@ -13,6 +13,7 @@ pub mod report;
 pub mod resolve;
 pub mod run;
 pub mod scores;
+pub mod service;
 pub mod status;
 pub mod statusline;
 pub mod stop;
@@ -50,6 +51,7 @@ enum Route {
     NativeMcp,
     NativePlugins,
     NativeConfig,
+    NativeService,
     Forward,
 }
 
@@ -76,13 +78,13 @@ fn route_for(cmd: &str) -> Option<Route> {
         "mcp" => Some(Route::NativeMcp),
         "plugins" => Some(Route::NativePlugins),
         "config" => Some(Route::NativeConfig),
+        "service" => Some(Route::NativeService),
         "usage"
         | "quota"
         | "ollama-usage"
         | "cursor-usage"
         | "refresh-prices"
-        | "migrate-home"
-        | "service" => Some(Route::Forward),
+        | "migrate-home" => Some(Route::Forward),
         _ => None,
     }
 }
@@ -380,6 +382,10 @@ pub fn run(argv: Vec<OsString>, plugin_root: PathBuf, state_dir: PathBuf) -> i32
         Route::NativeConfig => {
             crate::trace_impl("rust", "config");
             config::run(&argv, &plugin_root, &state_dir)
+        }
+        Route::NativeService => {
+            crate::trace_impl("rust", "service");
+            service::run(&argv, &plugin_root, &state_dir)
         }
         Route::Forward => {
             crate::trace_impl("node", cmd);
