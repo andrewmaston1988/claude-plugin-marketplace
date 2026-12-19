@@ -1,0 +1,151 @@
+use std::env;
+use std::ffi::OsString;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::Duration;
+
+use crate::clock;
+use crate::config::{heartbeat_ms, load as load_config};
+use crate::error::Error;
+use crate::flags::get_flag;
+use crate::git::checkout_toplevel;
+use crate::prune_nudge::project_runs_holding_worktrees;
+use crate::results::render::render_read_run;
+use crate::runlog::read_run_with_quiet;
+use crate::ui;
+
+fn launcher_session() -> Option<String> {
+    for key in ["CODEX_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "SWARM_SESSION_ID"] {
+        if let Ok(v) = env::var(key)
+            && !v.trim().is_empty()
+        {
+            return Some(v.trim().to_string());
+        }
+    }
+    None
+}
+
+fn run_mine(plugin_root: &Path, state_dir: &Path) -> Result<i32, Error> {
+    let Some(session_id) = launcher_session() else {
+        ui::err(
+            "swarm: status --mine needs a session — set CODEX_SESSION_ID or CLAUDE_CODE_SESSION_ID, or name one run dir: swarm status <resultsDir>.",
+        );
+        return Ok(1);
+    };
+    let cwd = env::current_dir()?;
+    let Some(toplevel) = checkout_toplevel(&cwd) else {
+        ui::err(&format!(
+            "swarm: status --mine needs a git repo — {} is not inside one.",
+            cwd.display()
+        ));
+        return Ok(1);
+    };
+    let cfg_override = env::var_os("SWARM_CONFIG").map(PathBuf::from);
+    let cfg = load_config(plugin_root, state_dir, cfg_override.as_deref())
+        .unwrap_or_else(|_| serde_json::json!({}));
+    let hb_ms = heartbeat_ms(&cfg);
+    let extra_legacy = env::var("SWARM_LEGACY_TREE_ROOTS").ok();
+    let runs = project_runs_holding_worktrees(
+        state_dir,
+        &toplevel,
+        &session_id,
+        false,
+        hb_ms,
+        Some(&cfg),
+        extra_legacy.as_deref(),
+    );
+    if runs.mine.is_empty() {
+        ui::out("swarm: no finished runs from this session are holding worktrees.");
+    } else {
+        for r in &runs.mine {
+            ui::out(&format!(
+                "  {} ({} kept worktree{})",
+                r.dir.display(),
+                r.kept,
+                if r.kept == 1 { "" } else { "s" }
+            ));
+        }
+    }
+    if runs.others > 0 {
+        ui::out(&format!(
+            "  ({} kept worktree{} from other sessions)",
+            runs.others,
+            if runs.others == 1 { "" } else { "s" }
+        ));
+    }
+    Ok(0)
+}
+
+fn render_one(dir: &Path, quiet_warn_ms: i64, hb_ms: i64) -> String {
+    let at = clock::now_ms();
+    match read_run_with_quiet(dir, at, quiet_warn_ms, hb_ms) {
+        Some(run) => render_read_run(&run, dir, at, quiet_warn_ms),
+        None if dir.join(".wsl-mirror").exists() || dir.join("wsl.json").exists() => {
+            format!("swarm · {} · starting (WSL mirror)", dir.display())
+        }
+        None => format!(
+            "swarm: no run.log at {} — pass the resultsDir printed at dispatch.",
+            dir.join("run.log").display()
+        ),
+    }
+}
+
+/// Native `swarm status <resultsDir> [--watch [--interval <secs>]]` and `swarm status --mine`
+/// (`scripts/cmd-status.mjs`). Strictly read-only — never claims or modifies `engine.lock`.
+pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i32, Error> {
+    let rest: Vec<String> = argv
+        .iter()
+        .skip(1)
+        .map(|s| s.to_string_lossy().into_owned())
+        .collect();
+    if rest.iter().any(|a| a == "--mine") {
+        return run_mine(plugin_root, state_dir);
+    }
+    let Some(raw_dir) = rest.first().filter(|s| !s.starts_with('-')) else {
+        crate::cli::usage::print_usage();
+        return Ok(1);
+    };
+    let dir = PathBuf::from(raw_dir);
+    let cfg_override = env::var_os("SWARM_CONFIG").map(PathBuf::from);
+    let cfg = load_config(plugin_root, state_dir, cfg_override.as_deref())
+        .unwrap_or_else(|_| serde_json::json!({}));
+    let hb_ms = heartbeat_ms(&cfg);
+    let quiet_warn_ms = cfg
+        .get("quietWarnSecs")
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(60)
+        * 1_000;
+
+    if rest.iter().any(|a| a == "--watch") {
+        let secs = get_flag("interval", &rest)
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(5)
+            .max(1);
+        let max_ticks: Option<usize> = env::var("SWARM_WATCH_TICKS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .filter(|&n| n > 0);
+        let mut tick = 0usize;
+        loop {
+            if let Some(limit) = max_ticks
+                && tick >= limit
+            {
+                break;
+            }
+            let _ = std::io::stdout().write_all(b"\x1b[2J\x1b[H");
+            let _ = std::io::stdout().flush();
+            ui::out(&render_one(&dir, quiet_warn_ms, hb_ms));
+            ui::out(&format!("(watch: refreshing every {secs}s — Ctrl-C to exit)"));
+            tick += 1;
+            if max_ticks.is_some_and(|limit| tick >= limit) {
+                break;
+            }
+            thread::sleep(Duration::from_secs(secs));
+        }
+        return Ok(0);
+    }
+
+    ui::out(&render_one(&dir, quiet_warn_ms, hb_ms));
+    Ok(0)
+}

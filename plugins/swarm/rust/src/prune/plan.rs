@@ -35,8 +35,10 @@ pub struct PlanRow {
     pub unlanded: Option<usize>,
     /// `None` means Infinity / unmeasurable.
     pub dirty: Option<usize>,
+    pub missing: bool,
     pub unlinked: bool,
     pub entries: Option<usize>,
+    pub taken: Option<String>,
 }
 
 /// Recursive byte size of a directory tree; missing or unreadable entries count as 0.
@@ -221,8 +223,10 @@ fn measure_row(
                 bytes,
                 unlanded: None,
                 dirty: None,
+                missing,
                 unlinked: true,
                 entries,
+                taken: None,
             };
         };
         let repo_p = Path::new(repo_str);
@@ -241,8 +245,10 @@ fn measure_row(
             bytes,
             unlanded,
             dirty: Some(0),
+            missing,
             unlinked: true,
             entries,
+            taken: None,
         };
     }
     let Some(ref repo_str) = repo else {
@@ -253,8 +259,10 @@ fn measure_row(
             bytes,
             unlanded: None,
             dirty: None,
+            missing,
             unlinked: false,
             entries,
+            taken: None,
         };
     };
     let repo_p = Path::new(repo_str);
@@ -266,8 +274,10 @@ fn measure_row(
             bytes,
             unlanded: None,
             dirty: None,
+            missing,
             unlinked: false,
             entries,
+            taken: None,
         };
     }
     if missing {
@@ -282,8 +292,10 @@ fn measure_row(
             bytes,
             unlanded,
             dirty: Some(0),
+            missing: true,
             unlinked: false,
             entries,
+            taken: None,
         };
     }
     let unlanded = match branch.as_deref() {
@@ -308,8 +320,10 @@ fn measure_row(
         bytes,
         unlanded,
         dirty,
+        missing: false,
         unlinked: false,
         entries,
+        taken: None,
     }
 }
 
@@ -403,8 +417,10 @@ pub fn plan(
                 bytes: measure_bytes.then_some(0),
                 unlanded,
                 dirty: Some(0),
+                missing: false,
                 unlinked: false,
                 entries: None,
+                taken: None,
             }
         } else {
             continue;
@@ -422,6 +438,8 @@ pub fn plan(
                     let verdict = taken_verdict(rec, lane_tip.as_deref(), repo_p, bases);
                     if verdict.landed {
                         row.unlanded = Some(0);
+                    } else {
+                        row.taken = Some(verdict.reason);
                     }
                 }
             }

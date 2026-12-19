@@ -190,23 +190,32 @@ pub fn render_markdown_to_html(markdown: &str, title: &str) -> String {
     )
 }
 
-/// Render `report.md` / `digest.md` in `results_dir` to sibling `.html` pages atomically.
-pub fn render_run_pages(results_dir: &Path, report_path: Option<&Path>) -> Result<(), String> {
+/// Render `report.md` / `digest.md` in `results_dir` to sibling `.html` pages atomically,
+/// returning the list of written HTML paths (`src/md_to_html.mjs:renderRunPages`).
+pub fn render_run_pages(
+    results_dir: &Path,
+    report_path: Option<&Path>,
+) -> Result<Vec<std::path::PathBuf>, String> {
+    let mut written = Vec::new();
     let digest = results_dir.join("digest.md");
     if digest.exists()
         && let Ok(md) = fs::read_to_string(&digest)
     {
         let html = render_markdown_to_html(&md, "Swarm Digest");
-        fsx::write_text_atomic(&results_dir.join("digest.html"), &html)
+        let out = results_dir.join("digest.html");
+        fsx::write_text_atomic(&out, &html)
             .map_err(|e| format!("write digest.html: {e}"))?;
+        written.push(out);
     }
-    if let Some(rp) = report_path
-        && rp.exists()
+    let default_report = results_dir.join("report.md");
+    let rp = report_path.unwrap_or(&default_report);
+    if rp.exists()
         && let Ok(md) = fs::read_to_string(rp)
     {
         let html = render_markdown_to_html(&md, "Swarm Report");
         let out = rp.with_extension("html");
         fsx::write_text_atomic(&out, &html).map_err(|e| format!("write report.html: {e}"))?;
+        written.push(out);
     }
-    Ok(())
+    Ok(written)
 }

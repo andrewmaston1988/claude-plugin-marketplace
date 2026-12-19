@@ -305,3 +305,18 @@ pub fn run_ask(
         }
     }
 }
+
+/// Native `swarm validate` — retired command matching `scripts/cmd-validate.mjs`.
+pub fn run_validate(
+    argv: &[OsString],
+    _plugin_root: &Path,
+    _state_dir: &Path,
+) -> Result<i32, Error> {
+    let target = argv
+        .get(1)
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("<manifest.json>");
+    ui::err(&format!("swarm: validate is gone — run `swarm run {target}`"));
+    Ok(1)
+}

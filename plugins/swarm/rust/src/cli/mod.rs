@@ -1,9 +1,27 @@
+pub mod compact;
+pub mod config;
+pub mod cost;
+pub mod cursor_usage;
+pub mod grade;
 pub mod install;
 pub mod list;
+pub mod mcp;
+pub mod models;
+pub mod ollama_usage;
+pub mod perf;
+pub mod plugins;
+pub mod prune;
+pub mod quota;
+pub mod report;
 pub mod resolve;
 pub mod run;
+pub mod scores;
+pub mod status;
 pub mod statusline;
+pub mod stop;
 pub mod usage;
+pub mod usage_report;
+pub mod wait;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -21,6 +39,26 @@ enum Route {
     NativeServe,
     NativeRun,
     NativeAsk,
+    NativeValidate,
+    NativeStatus,
+    NativeWait,
+    NativeReport,
+    NativeModels,
+    NativeUsage,
+    NativeQuota,
+    NativeOllamaUsage,
+    NativeCursorUsage,
+    NativeCost,
+    NativeRefreshPrices,
+    NativeScores,
+    NativePerf,
+    NativeGrade,
+    NativePrune,
+    NativeStop,
+    NativeCompact,
+    NativeMcp,
+    NativePlugins,
+    NativeConfig,
     Forward,
 }
 
@@ -32,28 +70,27 @@ fn route_for(cmd: &str) -> Option<Route> {
         "serve" => Some(Route::NativeServe),
         "run" => Some(Route::NativeRun),
         "ask" => Some(Route::NativeAsk),
-        "models"
-        | "validate"
-        | "status"
-        | "wait"
-        | "stop"
-        | "prune"
-        | "migrate-home"
-        | "compact"
-        | "mcp"
-        | "plugins"
-        | "report"
-        | "quota"
-        | "usage"
-        | "ollama-usage"
-        | "cursor-usage"
-        | "grade"
-        | "perf"
-        | "scores"
-        | "cost"
-        | "refresh-prices"
-        | "service"
-        | "config" => Some(Route::Forward),
+        "validate" => Some(Route::NativeValidate),
+        "status" => Some(Route::NativeStatus),
+        "wait" => Some(Route::NativeWait),
+        "report" => Some(Route::NativeReport),
+        "models" => Some(Route::NativeModels),
+        "usage" => Some(Route::NativeUsage),
+        "quota" => Some(Route::NativeQuota),
+        "ollama-usage" => Some(Route::NativeOllamaUsage),
+        "cursor-usage" => Some(Route::NativeCursorUsage),
+        "cost" => Some(Route::NativeCost),
+        "refresh-prices" => Some(Route::NativeRefreshPrices),
+        "scores" => Some(Route::NativeScores),
+        "perf" => Some(Route::NativePerf),
+        "grade" => Some(Route::NativeGrade),
+        "prune" => Some(Route::NativePrune),
+        "stop" => Some(Route::NativeStop),
+        "compact" => Some(Route::NativeCompact),
+        "mcp" => Some(Route::NativeMcp),
+        "plugins" => Some(Route::NativePlugins),
+        "config" => Some(Route::NativeConfig),
+        "migrate-home" | "service" => Some(Route::Forward),
         _ => None,
     }
 }
@@ -177,11 +214,6 @@ fn is_wsl_routed(plugin_root: &Path, state_dir: &Path) -> bool {
     if configured_distro.is_none() {
         return false;
     }
-    // Match `src/wsl/route.mjs:shouldForward`:
-    // - Windows with wsl.distro configured -> forward to WSL router.
-    // - Linux with WSL_DISTRO_NAME set -> forward (matching distro routes to service;
-    //   mismatched distro raises the canonical mismatch refusal).
-    // - Plain Linux (no WSL_DISTRO_NAME) and macOS -> run natively.
     if cfg!(windows) {
         return true;
     }
@@ -189,6 +221,18 @@ fn is_wsl_routed(plugin_root: &Path, state_dir: &Path) -> bool {
         && std::env::var("WSL_DISTRO_NAME")
             .ok()
             .is_some_and(|s| !s.is_empty())
+}
+
+fn target_is_wsl_run(argv: &[OsString]) -> bool {
+    let Some(target) = argv
+        .iter()
+        .skip(1)
+        .filter_map(|a| a.to_str())
+        .find(|s| !s.starts_with("--"))
+    else {
+        return false;
+    };
+    Path::new(target).join("wsl.json").exists()
 }
 
 pub fn run(argv: Vec<OsString>, plugin_root: PathBuf, state_dir: PathBuf) -> i32 {
@@ -219,8 +263,7 @@ pub fn run(argv: Vec<OsString>, plugin_root: PathBuf, state_dir: PathBuf) -> i32
         }
         Route::NativeRun => {
             let has_confirm = argv.iter().any(|a| a == "--confirm");
-            let wsl_routed = is_wsl_routed(&plugin_root, &state_dir);
-            if wsl_routed {
+            if is_wsl_routed(&plugin_root, &state_dir) {
                 crate::trace_impl("node", if has_confirm { "run:dispatch" } else { "run:preview" });
                 forward(&plugin_root, &state_dir, &argv)
             } else if has_confirm {
@@ -239,6 +282,111 @@ pub fn run(argv: Vec<OsString>, plugin_root: PathBuf, state_dir: PathBuf) -> i32
                 crate::trace_impl("rust", "ask");
                 run::run_ask(&argv, &plugin_root, &state_dir)
             }
+        }
+        Route::NativeValidate => {
+            crate::trace_impl("rust", "validate");
+            run::run_validate(&argv, &plugin_root, &state_dir)
+        }
+        Route::NativeStatus => {
+            if target_is_wsl_run(&argv) && is_wsl_routed(&plugin_root, &state_dir) {
+                crate::trace_impl("node", "status");
+                forward(&plugin_root, &state_dir, &argv)
+            } else {
+                crate::trace_impl("rust", "status");
+                status::run(&argv, &plugin_root, &state_dir)
+            }
+        }
+        Route::NativeWait => {
+            if target_is_wsl_run(&argv) && is_wsl_routed(&plugin_root, &state_dir) {
+                crate::trace_impl("node", "wait");
+                forward(&plugin_root, &state_dir, &argv)
+            } else {
+                crate::trace_impl("rust", "wait");
+                wait::run(&argv, &plugin_root, &state_dir)
+            }
+        }
+        Route::NativeReport => {
+            if target_is_wsl_run(&argv) && is_wsl_routed(&plugin_root, &state_dir) {
+                crate::trace_impl("node", "report");
+                forward(&plugin_root, &state_dir, &argv)
+            } else {
+                crate::trace_impl("rust", "report");
+                report::run(&argv)
+            }
+        }
+        Route::NativeModels => {
+            crate::trace_impl("rust", "models");
+            models::run(&argv, &plugin_root, &state_dir)
+        }
+        Route::NativeUsage => {
+            crate::trace_impl("rust", "usage");
+            usage_report::run(&argv, &plugin_root, &state_dir)
+        }
+        Route::NativeQuota => {
+            crate::trace_impl("rust", "quota");
+            quota::run(&argv, &plugin_root, &state_dir)
+        }
+        Route::NativeOllamaUsage => {
+            crate::trace_impl("rust", "ollama-usage");
+            ollama_usage::run(&argv, &plugin_root, &state_dir)
+        }
+        Route::NativeCursorUsage => {
+            crate::trace_impl("rust", "cursor-usage");
+            cursor_usage::run(&argv, &plugin_root, &state_dir)
+        }
+        Route::NativeCost => {
+            crate::trace_impl("rust", "cost");
+            cost::run(&argv, &plugin_root, &state_dir)
+        }
+        Route::NativeRefreshPrices => {
+            crate::trace_impl("rust", "refresh-prices");
+            cost::run_refresh_prices(&argv, &plugin_root, &state_dir)
+        }
+        Route::NativeScores => {
+            crate::trace_impl("rust", "scores");
+            scores::run(&argv, &plugin_root, &state_dir)
+        }
+        Route::NativePerf => {
+            crate::trace_impl("rust", "perf");
+            perf::run(&argv, &plugin_root, &state_dir)
+        }
+        Route::NativeGrade => {
+            crate::trace_impl("rust", "grade");
+            grade::run(&argv, &plugin_root, &state_dir)
+        }
+        Route::NativePrune => {
+            if target_is_wsl_run(&argv) && is_wsl_routed(&plugin_root, &state_dir) {
+                crate::trace_impl("node", "prune");
+                forward(&plugin_root, &state_dir, &argv)
+            } else {
+                crate::trace_impl("rust", "prune");
+                prune::run(&argv, &plugin_root, &state_dir)
+            }
+        }
+        Route::NativeStop => {
+            if target_is_wsl_run(&argv) && is_wsl_routed(&plugin_root, &state_dir) {
+                crate::trace_impl("node", "stop");
+                forward(&plugin_root, &state_dir, &argv)
+            } else {
+                crate::trace_impl("rust", "stop");
+                stop::run(&argv, &plugin_root, &state_dir)
+            }
+        }
+        Route::NativeCompact => {
+            crate::trace_impl("rust", "compact");
+            compact::run(&argv, &plugin_root, &state_dir)
+        }
+        Route::NativeMcp => {
+            crate::trace_impl("rust", "mcp");
+            mcp::run(&argv, &plugin_root, &state_dir)
+        }
+        Route::NativePlugins => {
+            crate::trace_impl("rust", "plugins");
+            plugins::run(&argv, &plugin_root, &state_dir)
+        }
+        Route::NativeConfig => {
+            crate::trace_impl("rust", "config");
+            config::run(&argv, &plugin_root, &state_dir)
         }
         Route::Forward => {
             crate::trace_impl("node", cmd);

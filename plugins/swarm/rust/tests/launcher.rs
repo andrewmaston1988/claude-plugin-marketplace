@@ -42,7 +42,7 @@ fn shared_alias_fixture() {
 fn missing_runtime_host_answers() {
     let install = Install::new();
     let mut cli = install.launcher();
-    cli.arg("--plugin-root").arg(&install.0).arg("status");
+    cli.arg("--plugin-root").arg(&install.0).arg("service");
     let output = run(cli, b"");
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("Node 22 or later"));
@@ -97,13 +97,13 @@ fn forwards_hook_and_cli_byte_for_byte() {
         .arg(&install.0)
         .arg("--state-dir")
         .arg(&state)
-        .args(["status", "--state-dir", "engine flag"])
+        .args(["service", "--state-dir", "engine flag"])
         .current_dir(&install.0);
     for (command, target, args) in [
         (
             cli,
             "scripts/swarm.mjs",
-            "status\n--state-dir\nengine flag",
+            "service\n--state-dir\nengine flag",
         ),
         (
             install.hook("PreToolUse", "antigravity", "deny"),
@@ -200,7 +200,7 @@ fn resolves_home_state_root() {
         .env("PATH", install.0.join("path"))
         .env("HOME", &home)
         .env_remove("SWARM_HOME")
-        .arg("status");
+        .arg("service");
     let output = run(command, b"");
     assert_eq!(output.status.code(), Some(37));
     let stdout = String::from_utf8(output.stdout).unwrap();
@@ -226,7 +226,7 @@ fn resolves_userprofile_state_root() {
         .env("USERPROFILE", &profile)
         .env_remove("HOME")
         .env_remove("SWARM_HOME")
-        .arg("status");
+        .arg("service");
     let output = run(command, b"");
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
@@ -254,7 +254,7 @@ fn resolves_self_location_and_account_home() {
         .env("PATH", install.0.join("path"))
         .env_remove("HOME")
         .env_remove("SWARM_HOME")
-        .arg("status");
+        .arg("service");
     let output = run(command, b"");
     assert_eq!(output.status.code(), Some(37));
     let stdout = String::from_utf8(output.stdout).unwrap();

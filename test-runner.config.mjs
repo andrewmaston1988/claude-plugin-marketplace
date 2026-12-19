@@ -77,6 +77,8 @@ export default {
             "tests/swarm-rust-preview.test.mjs",
             "tests/swarm-rust-parity.test.mjs",
             "tests/swarm-rust-run.test.mjs",
+            "tests/swarm-rust-commands.test.mjs",
+            "tests/swarm-rust-prune-compact.test.mjs",
           ],
           timeoutMs: TWENTY_MIN,
         },
@@ -125,6 +127,8 @@ export default {
           globs: [
             "tests/swarm-rust-parity.test.mjs",
             "tests/swarm-rust-run.test.mjs",
+            "tests/swarm-rust-commands.test.mjs",
+            "tests/swarm-rust-prune-compact.test.mjs",
           ],
           timeoutMs: TEN_MIN,
         },
