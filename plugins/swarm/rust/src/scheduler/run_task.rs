@@ -295,42 +295,49 @@ pub async fn run_task(
 
     let out_handle = tokio::spawn(async move {
         let mut log_file = OpenOptions::new().create(true).append(true).open(&log_path_clone).ok();
-        let mut pending = String::new();
+        let mut pending: Vec<u8> = Vec::new();
         if let Some(mut s) = stdout {
             let mut buf = [0u8; 8192];
             while let Ok(n) = s.read(&mut buf).await {
                 if n == 0 {
                     break;
                 }
-                let chunk = String::from_utf8_lossy(&buf[..n]);
-                stdout_buf_c.lock().unwrap().push_str(&chunk);
-                pending.push_str(&chunk);
-                while let Some(pos) = pending.find('\n') {
-                    let line = pending[..=pos].to_string();
-                    pending.drain(..=pos);
+                pending.extend_from_slice(&buf[..n]);
+                while let Some(pos) = pending.iter().position(|&b| b == b'\n') {
+                    let raw_line: Vec<u8> = pending.drain(..=pos).collect();
+                    let line = String::from_utf8_lossy(&raw_line);
+                    stdout_buf_c.lock().unwrap().push_str(&line);
                     if let (Some(f), Some(filtered)) = (&mut log_file, filter_log_line(&line)) {
                         let _ = f.write_all(filtered.as_bytes());
                     }
                 }
+                if pending.len() > 2 * 1024 * 1024 {
+                    let line = String::from_utf8_lossy(&pending).into_owned();
+                    pending.clear();
+                    stdout_buf_c.lock().unwrap().push_str(&line);
+                }
             }
-            if !pending.is_empty()
-                && let (Some(f), Some(filtered)) = (&mut log_file, filter_log_line(&pending))
-            {
-                let _ = f.write_all(filtered.as_bytes());
+            if !pending.is_empty() {
+                let line = String::from_utf8_lossy(&pending);
+                stdout_buf_c.lock().unwrap().push_str(&line);
+                if let (Some(f), Some(filtered)) = (&mut log_file, filter_log_line(&line)) {
+                    let _ = f.write_all(filtered.as_bytes());
+                }
             }
         }
     });
     let err_handle = tokio::spawn(async move {
+        const MAX_STDERR_BYTES: usize = 64 * 1024;
         if let Some(mut s) = stderr {
             let mut buf = [0u8; 4096];
             while let Ok(n) = s.read(&mut buf).await {
                 if n == 0 {
                     break;
                 }
-                stderr_buf_c
-                    .lock()
-                    .unwrap()
-                    .push_str(&String::from_utf8_lossy(&buf[..n]));
+                let mut guard = stderr_buf_c.lock().unwrap();
+                if guard.len() < MAX_STDERR_BYTES {
+                    guard.push_str(&String::from_utf8_lossy(&buf[..n]));
+                }
             }
         }
     });

@@ -215,8 +215,12 @@ fn quarantine_stale_lock(lock_path: &Path, expected: &LockRecord, pid: u32) -> b
         let _ = fs::remove_file(&stale);
         true
     } else {
-        let _ = fs::hard_link(&stale, lock_path);
-        let _ = fs::remove_file(&stale);
+        if fs::hard_link(&stale, lock_path).is_ok() {
+            let _ = fs::remove_file(&stale);
+        } else {
+            // Preserve the displaced claim if hard-link restore fails: rename it back in place.
+            let _ = fs::rename(&stale, lock_path);
+        }
         false
     }
 }
@@ -313,9 +317,13 @@ pub fn with_engine_mutation<T>(
             None => {
                 if let Some(cur) = read_lock_file(&mutex_path) {
                     let foreign = is_foreign_host(cur.host.as_deref(), &host);
-                    let dead = (!foreign && cur.pid.is_none_or(|p| !process::is_alive(p)))
-                        || (now - cur.mtime_ms >= 30_000)
-                        || incomplete_publication(&cur, now, LOCK_SCRATCH_STALE_MS);
+                    let dead = if foreign {
+                        now - cur.mtime_ms >= 30_000
+                            || incomplete_publication(&cur, now, LOCK_SCRATCH_STALE_MS)
+                    } else {
+                        cur.pid.is_none_or(|p| !process::is_alive(p))
+                            || incomplete_publication(&cur, now, LOCK_SCRATCH_STALE_MS)
+                    };
                     if dead && quarantine_stale_lock(&mutex_path, &cur, pid) {
                         continue;
                     }
@@ -350,8 +358,21 @@ pub fn with_engine_mutation<T>(
 /// Refuse `run`/`ask` while `<SWARM_HOME>/.migrate.lock` is held by a live process (`src/cmd-run.mjs:69-72`).
 pub fn check_migrate_lock(state_dir: &Path) -> Result<(), LockError> {
     let path = state_dir.join(MIGRATE_LOCK_FILE);
+    match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => {
+            return Err(LockError::MigrateActive(format!(
+                "unable to inspect migration lock {}: {e}",
+                path.display()
+            )));
+        }
+        Ok(_) => {}
+    }
     let Some(owner) = read_lock_file(&path) else {
-        return Ok(());
+        return Err(LockError::MigrateActive(format!(
+            "swarm migration lock {} exists but could not be read — retry once migration finishes",
+            path.display()
+        )));
     };
     let host = current_host_id();
     let foreign = is_foreign_host(owner.host.as_deref(), &host);

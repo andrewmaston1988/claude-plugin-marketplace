@@ -27,11 +27,16 @@ fn write_result_or_cancel(
     task_id: &str,
     row: &Value,
     cancelled: &Option<Arc<AtomicBool>>,
-) {
-    if let Err(LockError::ClaimLost(_)) = write_result(results_dir, task_id, row)
-        && let Some(c) = cancelled
-    {
-        c.store(true, Ordering::Relaxed);
+) -> Result<(), String> {
+    match write_result(results_dir, task_id, row) {
+        Ok(_) => Ok(()),
+        Err(LockError::ClaimLost(msg)) => {
+            if let Some(c) = cancelled {
+                c.store(true, Ordering::Relaxed);
+            }
+            Err(msg)
+        }
+        Err(e) => Err(e.to_string()),
     }
 }
 
@@ -90,7 +95,7 @@ pub async fn launch_leaf(
                             error_code: Some("worktree".to_string()),
                             ..TaskRunResult::default()
                         };
-                        write_result_or_cancel(
+                        let _ = write_result_or_cancel(
                             results_dir,
                             task_id,
                             &res.to_json(task_id, "failed"),
@@ -108,7 +113,7 @@ pub async fn launch_leaf(
                     error_code: Some("worktree".to_string()),
                     ..TaskRunResult::default()
                 };
-                write_result_or_cancel(
+                let _ = write_result_or_cancel(
                     results_dir,
                     task_id,
                     &res.to_json(task_id, "failed"),
@@ -369,6 +374,10 @@ pub async fn launch_leaf(
     let state = if cur.ok { "ok" } else { "failed" };
     let mut row = cur.to_json(task_id, state);
     row["key"] = json!(crate::task_key::task_key(task));
-    write_result_or_cancel(results_dir, task_id, &row, &cancelled);
+    if let Err(err) = write_result_or_cancel(results_dir, task_id, &row, &cancelled) {
+        cur.ok = false;
+        cur.error_code = Some("persist".to_string());
+        cur.output = format!("failed to persist result for '{task_id}': {err}");
+    }
     cur
 }

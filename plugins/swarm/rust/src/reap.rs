@@ -224,22 +224,60 @@ pub fn reap_leaves(records: &[LeafRecord], opts: &ReapOptions) -> ReapResult {
     }
     #[cfg(unix)]
     {
-        let _ = (window_end, LISTING_TIMEOUT_MS, list_processes, TASKKILL_NOT_FOUND);
-        let mut killed = Vec::new();
-        for rec in &active {
-            if rec.settled_ms.is_some() || opts.protect.contains(&rec.pid) {
-                continue;
+        let _ = (LISTING_TIMEOUT_MS, TASKKILL_NOT_FOUND);
+        let procs = match list_processes() {
+            Ok(p) => p,
+            Err(reason) => {
+                return ReapResult {
+                    killed: Vec::new(),
+                    failure: Some(ReapFailure {
+                        reason,
+                        ids: active.iter().map(|r| r.id.clone()).collect(),
+                    }),
+                };
             }
-            kill_leaf_process_tree(rec.pid);
-            killed.push(KilledProc {
-                id: rec.id.clone(),
-                pid: rec.pid,
-            });
+        };
+        let mut doomed: HashMap<u32, (String, usize)> = HashMap::new();
+        for rec in &active {
+            let end = window_end(rec, opts);
+            for (pid, depth) in kept_for(rec, &procs, end) {
+                if opts.protect.contains(&pid) {
+                    continue;
+                }
+                let replace = doomed.get(&pid).is_none_or(|(_, d)| *d < depth);
+                if replace {
+                    doomed.insert(pid, (rec.id.clone(), depth));
+                }
+            }
         }
-        ReapResult {
-            killed,
-            failure: None,
+        let mut ordered: Vec<(u32, String, usize)> = doomed
+            .into_iter()
+            .map(|(pid, (id, d))| (pid, id, d))
+            .collect();
+        ordered.sort_by(|a, b| b.2.cmp(&a.2));
+
+        let mut killed = Vec::new();
+        let mut survivors: HashMap<String, String> = HashMap::new();
+        for (pid, id, _) in ordered {
+            let rc = unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+            if rc == 0 {
+                killed.push(KilledProc { id, pid });
+            } else {
+                let err = std::io::Error::last_os_error();
+                if err.raw_os_error() == Some(libc::ESRCH) {
+                    killed.push(KilledProc { id, pid });
+                } else {
+                    survivors
+                        .entry(id)
+                        .or_insert_with(|| format!("kill pid {pid}: {err}"));
+                }
+            }
         }
+        let failure = (!survivors.is_empty()).then(|| ReapFailure {
+            reason: survivors.values().cloned().collect::<Vec<_>>().join("; "),
+            ids: survivors.into_keys().collect(),
+        });
+        ReapResult { killed, failure }
     }
 }
 

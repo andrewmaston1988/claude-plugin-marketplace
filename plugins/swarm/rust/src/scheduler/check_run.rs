@@ -127,12 +127,12 @@ pub async fn run_check(
     let err_sink = Arc::new(Mutex::new(Vec::new()));
     let out_sink_c = Arc::clone(&out_sink);
     let err_sink_c = Arc::clone(&err_sink);
-    let out_task = tokio::spawn(async move {
+    let mut out_task = tokio::spawn(async move {
         if let Some(s) = stdout {
             drain_bounded(s, cap, out_sink_c).await;
         }
     });
-    let err_task = tokio::spawn(async move {
+    let mut err_task = tokio::spawn(async move {
         if let Some(s) = stderr {
             drain_bounded(s, cap, err_sink_c).await;
         }
@@ -195,11 +195,13 @@ pub async fn run_check(
         }
         WaitEnd::Exited(code) => {
             let drain = Duration::from_secs(2);
-            if tokio::time::timeout(drain, &mut std::pin::pin!(out_task)).await.is_err() {
-                // Descendant holding stdout open: keep bytes already drained.
+            if tokio::time::timeout(drain, &mut out_task).await.is_err() {
+                out_task.abort();
+                let _ = out_task.await;
             }
-            if tokio::time::timeout(drain, &mut std::pin::pin!(err_task)).await.is_err() {
-                // Descendant holding stderr open: keep bytes already drained.
+            if tokio::time::timeout(drain, &mut err_task).await.is_err() {
+                err_task.abort();
+                let _ = err_task.await;
             }
             let out = take_sink(&out_sink);
             let err = take_sink(&err_sink);

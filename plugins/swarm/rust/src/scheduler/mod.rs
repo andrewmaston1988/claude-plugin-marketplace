@@ -8,7 +8,7 @@ pub mod run_task;
 pub mod steps;
 
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,16 +24,16 @@ use crate::digest::build_digest_task;
 use crate::results::lock::LockError;
 use crate::results::log::{append_run_log, clear_stop, stop_requested, write_heartbeat};
 use crate::results::store::{
-    init_results_dir, read_result, write_manifest_snapshot, write_result,
+    init_results_dir, write_manifest_snapshot, write_result,
 };
 use crate::run_bases::capture_bases;
-use crate::scheduler::closing::finalize_run;
+use crate::scheduler::closing::{deps_of, finalize_run, seed_initial_states};
 use crate::scheduler::launch::launch_leaf;
 use crate::scheduler::run_task::TaskRunResult;
 use crate::scheduler::steps::{
     eval_when, expand_child_plan, expand_for_each, run_aggregate, run_compute, run_integrate,
 };
-use crate::task_key::{dependents_closure, reusable, task_key};
+use crate::task_key::task_key;
 
 pub struct RunPlanOptions<'a> {
     pub plugin_root: &'a Path,
@@ -53,36 +53,6 @@ pub struct RunPlanSummary {
     pub summary: Value,
     pub closing_text: String,
     pub nothing_reexecuted: bool,
-}
-
-fn deps_of(task: &Value) -> Vec<String> {
-    let mut out = Vec::new();
-    for key in ["after", "dependsOn"] {
-        if let Some(arr) = task.get(key).and_then(Value::as_array) {
-            for s in arr.iter().filter_map(Value::as_str) {
-                if !out.iter().any(|x| x == s) {
-                    out.push(s.to_string());
-                }
-            }
-        }
-    }
-    if let Some(from) = task
-        .get("when")
-        .and_then(|w| w.get("from"))
-        .and_then(Value::as_str)
-        && !out.iter().any(|x| x == from)
-    {
-        out.push(from.to_string());
-    }
-    if let Some(from) = task
-        .get("forEach")
-        .and_then(|f| f.get("from"))
-        .and_then(Value::as_str)
-        && !out.iter().any(|x| x == from)
-    {
-        out.push(from.to_string());
-    }
-    out
 }
 
 /// Execute a normalized plan graph. Caller MUST hold `engine.lock` before calling and
@@ -138,51 +108,10 @@ pub async fn run_plan(
         .unwrap_or(8)
         .max(1) as usize;
     let min_free_mem_mb = cfg.get("minFreeMemMb").and_then(Value::as_u64).unwrap_or(0);
+    let valve_free_mem_mb = cfg.get("valveFreeMemMb").and_then(Value::as_u64).unwrap_or(0);
 
-    let redo_seeds: HashSet<String> = opts.redo.iter().cloned().collect();
-    let redo_closure = dependents_closure(&tasks, &redo_seeds);
-    let mut results: HashMap<String, Value> = HashMap::new();
-    let mut states: HashMap<String, String> = HashMap::new();
+    let (mut results, mut states) = seed_initial_states(&tasks, results_dir, opts.force, opts.redo)?;
     let mut executed_any = false;
-    let mut cold: HashSet<String> = redo_closure;
-
-    for t in &tasks {
-        let Some(id) = t.get("id").and_then(Value::as_str) else {
-            continue;
-        };
-        if !opts.force && !cold.contains(id) {
-            let deps_cold = deps_of(t).iter().any(|d| cold.contains(d));
-            if !deps_cold
-                && let Some(prior) = read_result(results_dir, id)
-            {
-                if reusable(Some(&prior), t) {
-                    results.insert(id.to_string(), prior);
-                    states.insert(id.to_string(), "skipped".to_string());
-                    continue;
-                } else if prior.get("ok").and_then(Value::as_bool) == Some(true) {
-                    append_run_log(
-                        results_dir,
-                        &json!({
-                            "ts": clock::ms_to_iso(clock::now_ms()),
-                            "event": "cache-miss",
-                            "id": id,
-                        }),
-                    )
-                    .map_err(|e| e.to_string())?;
-                }
-            }
-        }
-        cold.insert(id.to_string());
-        states.insert(id.to_string(), "pending".to_string());
-    }
-    // Second pass: ensure any task declared BEFORE a cold dependency is also invalidated.
-    let all_cold = dependents_closure(&tasks, &cold);
-    for id in all_cold {
-        if states.get(&id).map(String::as_str) == Some("skipped") {
-            results.remove(&id);
-            states.insert(id, "pending".to_string());
-        }
-    }
 
     let cancelled = Arc::new(AtomicBool::new(false));
     let mut stop_reason: Option<String> = None;
@@ -190,6 +119,7 @@ pub async fn run_plan(
     let mut join_set: JoinSet<(String, TaskRunResult)> = JoinSet::new();
     let mut last_hb = clock::now_ms();
     let mut mem_parks = 0usize;
+    let mut mem_parked = false;
 
     loop {
         if stop_reason.is_none()
@@ -208,6 +138,7 @@ pub async fn run_plan(
             if let Err(e) = write_heartbeat(results_dir, pid) {
                 if matches!(e, LockError::ClaimLost(_)) {
                     cancelled.store(true, Ordering::Relaxed);
+                    while join_set.join_next().await.is_some() {}
                     return Err(e.to_string());
                 }
             }
@@ -388,15 +319,25 @@ pub async fn run_plan(
                 .cloned()
                 .collect();
 
+            let avail_mb = if !running.is_empty() && (min_free_mem_mb > 0 || valve_free_mem_mb > 0) {
+                Some(opts.io.available_mem_mb())
+            } else {
+                None
+            };
+            let under_valve = valve_free_mem_mb > 0 && avail_mb.is_some_and(|a| a < valve_free_mem_mb);
+            let under_min = min_free_mem_mb > 0 && avail_mb.is_some_and(|a| a < min_free_mem_mb);
+            if !under_min && !under_valve {
+                mem_parked = false;
+            }
             for t in ready {
                 if running.len() >= concurrency {
                     break;
                 }
-                if !running.is_empty()
-                    && min_free_mem_mb > 0
-                    && opts.io.available_mem_mb() < min_free_mem_mb
-                {
-                    mem_parks += 1;
+                if !running.is_empty() && (under_min || under_valve) {
+                    if !mem_parked {
+                        mem_parks += 1;
+                        mem_parked = true;
+                    }
                     break;
                 }
                 let id = t
