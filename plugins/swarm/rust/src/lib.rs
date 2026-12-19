@@ -90,6 +90,8 @@ pub mod port_nudge;
 #[allow(dead_code)]
 pub mod process;
 #[allow(dead_code)]
+pub mod process_listing;
+#[allow(dead_code)]
 pub mod provider;
 #[allow(dead_code)]
 pub mod providers;
@@ -97,6 +99,10 @@ pub mod providers;
 pub mod prune;
 #[allow(dead_code)]
 pub mod prune_nudge;
+#[allow(dead_code)]
+pub mod reap;
+#[allow(dead_code)]
+pub mod reclaim;
 #[allow(dead_code)]
 pub mod registry;
 #[allow(dead_code)]
@@ -106,6 +112,8 @@ pub mod resume_preview;
 pub mod roots;
 #[allow(dead_code)]
 pub mod roster;
+#[allow(dead_code)]
+pub mod run_bases;
 #[allow(dead_code)]
 pub mod run_cost;
 #[allow(dead_code)]
@@ -155,6 +163,8 @@ pub mod validate_plan;
 pub mod validate_summary;
 #[allow(dead_code)]
 pub mod waves;
+#[allow(dead_code)]
+pub mod worktree;
 #[allow(dead_code)]
 pub mod wsl_record;
 

@@ -1,0 +1,226 @@
+pub mod add;
+
+use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::config::worktree_branch_prefix;
+use crate::git::git;
+use crate::roots::compare_key;
+use crate::worktree::add::{WORKTREE_ADD_TIMEOUT_MS, add_worktree};
+
+#[derive(Debug, Clone)]
+pub struct PreparedTree {
+    pub path: PathBuf,
+    pub branch: String,
+    pub base_sha: String,
+    pub reused: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct CollectOutcome {
+    pub path: PathBuf,
+    pub branch: String,
+    pub commits: usize,
+    pub dirty: bool,
+    pub kept: bool,
+    pub head_sha: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct IntegrateOutcome {
+    pub path: PathBuf,
+    pub branch: String,
+    pub merged: Vec<String>,
+    pub conflicts: Vec<String>,
+}
+
+/// Port of `sanitiseRef` (`src/worktree.mjs:35-41`).
+pub fn sanitise_ref(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let chars: Vec<char> = name.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        if matches!(ch, '~' | '^' | ':' | '?' | '*' | '[' | '\\') || ch.is_whitespace() {
+            out.push('-');
+            i += 1;
+        } else if ch == '.' && chars.get(i + 1) == Some(&'.') {
+            out.push('-');
+            while chars.get(i) == Some(&'.') {
+                i += 1;
+            }
+        } else if ch == '@' && chars.get(i + 1) == Some(&'{') {
+            out.push('-');
+            i += 2;
+        } else {
+            out.push(ch);
+            i += 1;
+        }
+    }
+    if let Some(stripped) = out.strip_suffix(".lock") {
+        format!("{stripped}-")
+    } else if let Some(stripped) = out.strip_suffix('.') {
+        format!("{stripped}-")
+    } else {
+        out
+    }
+}
+
+/// Port of `branchNameFor` (`src/worktree.mjs:48-52`).
+pub fn branch_name_for(task: &Value, cfg: &Value) -> String {
+    if let Some(explicit) = task
+        .get("branchName")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        return explicit.to_string();
+    }
+    let raw = task
+        .get("worktreeName")
+        .or_else(|| task.get("id"))
+        .and_then(Value::as_str)
+        .unwrap_or("leaf");
+    let name = sanitise_ref(raw);
+    let prefix = worktree_branch_prefix(Some(cfg));
+    match task
+        .get("branchScope")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        Some(scope) => format!("{prefix}{scope}/{name}"),
+        None => format!("{prefix}{name}"),
+    }
+}
+
+pub fn repo_head(repo: &Path) -> Option<String> {
+    let r = git(&["rev-parse", "HEAD"], repo);
+    let s = r.stdout.trim();
+    (r.status == Some(0) && !s.is_empty()).then(|| s.to_string())
+}
+
+pub fn branch_exists(repo: &Path, branch: &str) -> bool {
+    let ref_name = format!("refs/heads/{branch}");
+    git(&["show-ref", "--verify", "--quiet", &ref_name], repo).status == Some(0)
+}
+
+pub fn is_registered_worktree(tree: &Path, repo: &Path) -> bool {
+    let r = git(&["worktree", "list", "--porcelain"], repo);
+    if r.status != Some(0) {
+        return false;
+    }
+    let target = compare_key(tree);
+    r.stdout.lines().any(|line| {
+        line.strip_prefix("worktree ")
+            .is_some_and(|p| compare_key(Path::new(p.trim())) == target)
+    })
+}
+
+/// Create, reuse, or reset a task's worktree from `base_sha` (`src/worktree.mjs:prepareIsolation`).
+pub fn prepare_isolation(
+    repo: &Path,
+    tree_path: &Path,
+    branch: &str,
+    base_sha: &str,
+    reset: bool,
+) -> Result<PreparedTree, String> {
+    if is_registered_worktree(tree_path, repo) && tree_path.exists() {
+        if reset {
+            let r = git(&["reset", "--hard", base_sha], tree_path);
+            if r.status != Some(0) {
+                return Err(format!("git reset --hard failed: {}", r.stderr.trim()));
+            }
+            let _ = git(&["clean", "-fd"], tree_path);
+        }
+        return Ok(PreparedTree {
+            path: tree_path.to_path_buf(),
+            branch: branch.to_string(),
+            base_sha: base_sha.to_string(),
+            reused: true,
+        });
+    }
+    let exists = branch_exists(repo, branch);
+    if exists && reset {
+        let _ = git(&["branch", "-D", branch], repo);
+        add_worktree(repo, tree_path, branch, base_sha, false, WORKTREE_ADD_TIMEOUT_MS)?;
+    } else {
+        add_worktree(repo, tree_path, branch, base_sha, exists, WORKTREE_ADD_TIMEOUT_MS)?;
+    }
+    Ok(PreparedTree {
+        path: tree_path.to_path_buf(),
+        branch: branch.to_string(),
+        base_sha: base_sha.to_string(),
+        reused: false,
+    })
+}
+
+pub fn count_commits_ahead(tree: &Path, base_sha: &str) -> usize {
+    let range = format!("{base_sha}..HEAD");
+    let r = git(&["rev-list", "--count", &range], tree);
+    if r.status != Some(0) {
+        return 0;
+    }
+    r.stdout.trim().parse::<usize>().unwrap_or(0)
+}
+
+pub fn is_dirty(tree: &Path) -> bool {
+    let r = git(&["status", "--porcelain"], tree);
+    r.status == Some(0) && !r.stdout.trim().is_empty()
+}
+
+/// Inspect a leaf's worktree after completion; remove if clean & no commits (unless `keep_always`).
+pub fn collect(
+    repo: &Path,
+    tree_path: &Path,
+    branch: &str,
+    base_sha: &str,
+    keep_always: bool,
+) -> Result<CollectOutcome, String> {
+    let commits = count_commits_ahead(tree_path, base_sha);
+    let dirty = is_dirty(tree_path);
+    let head_sha = repo_head(tree_path);
+    let keep = keep_always || commits > 0 || dirty;
+    if !keep {
+        let tree_str = tree_path.to_string_lossy().into_owned();
+        let _ = git(&["worktree", "remove", "--force", &tree_str], repo);
+        let _ = fs::remove_dir_all(tree_path);
+        let _ = git(&["worktree", "prune"], repo);
+        let _ = git(&["branch", "-D", branch], repo);
+    }
+    Ok(CollectOutcome {
+        path: tree_path.to_path_buf(),
+        branch: branch.to_string(),
+        commits,
+        dirty,
+        kept: keep,
+        head_sha,
+    })
+}
+
+/// Merge `source_branches` sequentially into the target worktree (`src/worktree.mjs:integrate`).
+pub fn integrate(
+    repo: &Path,
+    into_tree: &Path,
+    into_branch: &str,
+    base_sha: &str,
+    source_branches: &[String],
+) -> Result<IntegrateOutcome, String> {
+    prepare_isolation(repo, into_tree, into_branch, base_sha, false)?;
+    let mut merged = Vec::new();
+    let mut conflicts = Vec::new();
+    for src in source_branches {
+        let r = git(&["merge", "--no-ff", "--no-edit", src], into_tree);
+        if r.status == Some(0) {
+            merged.push(src.clone());
+        } else {
+            let _ = git(&["merge", "--abort"], into_tree);
+            conflicts.push(format!("{src}: {}", r.stderr.trim()));
+        }
+    }
+    Ok(IntegrateOutcome {
+        path: into_tree.to_path_buf(),
+        branch: into_branch.to_string(),
+        merged,
+        conflicts,
+    })
+}
