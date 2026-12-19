@@ -5,12 +5,14 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
+use crate::cli::has_mirror_mark;
 use crate::clock;
 use crate::config::{heartbeat_ms, load as load_config};
 use crate::error::Error;
 use crate::flags::get_flag;
 use crate::git::real_repo_toplevel;
 use crate::prune_nudge::project_runs_holding_worktrees;
+use crate::results::kept_worktrees_on_disk;
 use crate::results::render::render_read_run;
 use crate::runlog::read_run_with_quiet;
 use crate::ui;
@@ -65,6 +67,7 @@ fn run_mine(plugin_root: &Path, state_dir: &Path) -> Result<i32, Error> {
                 r.kept,
                 if r.kept == 1 { "" } else { "s" }
             ));
+            ui::out(&format!("    swarm prune \"{}\"", r.dir.display()));
         }
     }
     if runs.others > 0 {
@@ -80,8 +83,24 @@ fn run_mine(plugin_root: &Path, state_dir: &Path) -> Result<i32, Error> {
 fn render_one(dir: &Path, quiet_warn_ms: i64, hb_ms: i64) -> String {
     let at = clock::now_ms();
     match read_run_with_quiet(dir, at, quiet_warn_ms, hb_ms) {
-        Some(run) => render_read_run(&run, dir, at, quiet_warn_ms),
-        None if dir.join(".wsl-mirror").exists() || dir.join("wsl.json").exists() => {
+        Some(run) => {
+            let mut out = render_read_run(&run, dir, at, quiet_warn_ms);
+            if run.finished_ms.is_some() || run.stopped_ms.is_some() {
+                let kept = kept_worktrees_on_disk(dir, hb_ms);
+                if !kept.is_empty() {
+                    out.push_str(&format!(
+                        "\n\nkept worktrees ({}):\n",
+                        kept.len()
+                    ));
+                    for wt in &kept {
+                        out.push_str(&format!("  {}\n", wt.path));
+                    }
+                    out.push_str(&format!("  prune: swarm prune \"{}\"", dir.display()));
+                }
+            }
+            out
+        }
+        None if has_mirror_mark(dir) => {
             format!("swarm · {} · starting (WSL mirror)", dir.display())
         }
         None => format!(

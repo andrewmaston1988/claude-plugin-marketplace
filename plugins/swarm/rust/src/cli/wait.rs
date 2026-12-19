@@ -19,9 +19,7 @@ pub const EXIT_TIMEOUT: i32 = 3;
 
 const ALIVE_GRACE_MS: i64 = 30_000;
 
-fn has_mirror_mark(dir: &Path) -> bool {
-    dir.join(".wsl-mirror").exists() || dir.join("wsl.json").exists()
-}
+use crate::cli::has_mirror_mark;
 
 pub fn settled_code(run: &ReadRun) -> i32 {
     let any_unsettled = run
@@ -61,14 +59,26 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
         .and_then(serde_json::Value::as_i64)
         .unwrap_or(60)
         * 1_000;
-    let interval_secs = get_flag("interval", &rest)
-        .and_then(|s| s.parse::<f64>().ok())
-        .filter(|v| *v > 0.0)
-        .unwrap_or(5.0);
-    let timeout_ms = get_flag("timeout", &rest)
-        .and_then(|s| s.parse::<f64>().ok())
-        .filter(|v| *v > 0.0)
-        .map(|s| (s * 1_000.0) as i64);
+    let interval_secs = match get_flag("interval", &rest) {
+        Some(raw) => match raw.parse::<f64>() {
+            Ok(v) if v.is_finite() && v > 0.0 => v,
+            _ => {
+                ui::err(&format!("swarm: invalid --interval: {raw}"));
+                return Ok(EXIT_FAILED);
+            }
+        },
+        None => 5.0,
+    };
+    let timeout_ms = match get_flag("timeout", &rest) {
+        Some(raw) => match raw.parse::<f64>() {
+            Ok(v) if v.is_finite() && v > 0.0 => Some((v * 1_000.0) as i64),
+            _ => {
+                ui::err(&format!("swarm: invalid --timeout: {raw}"));
+                return Ok(EXIT_FAILED);
+            }
+        },
+        None => None,
+    };
 
     let start_ms = clock::now_ms();
     loop {
@@ -97,6 +107,11 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
             ));
             return Ok(EXIT_TIMEOUT);
         }
-        thread::sleep(Duration::from_millis((interval_secs * 1_000.0) as u64));
+        let mut sleep_ms = (interval_secs * 1_000.0) as u64;
+        if let Some(limit) = timeout_ms {
+            let remaining = (limit - (at - start_ms)).max(1) as u64;
+            sleep_ms = sleep_ms.min(remaining);
+        }
+        thread::sleep(Duration::from_millis(sleep_ms.max(1)));
     }
 }

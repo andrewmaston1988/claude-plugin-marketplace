@@ -5,7 +5,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use crate::aspects::UNIVERSAL;
+use crate::aspects::{GRADED_OUTCOMES, OUTCOMES, UNIVERSAL};
 use crate::clock;
 use crate::error::Error;
 use crate::flags::{get_flag, get_flags};
@@ -149,7 +149,7 @@ fn cmd_file(file_arg: &str, new_domains: &[&str], state_dir: &Path) -> Result<i3
     let mut problems = Vec::new();
     let mut records = Vec::new();
     let ts = clock::ms_to_iso(clock::now_ms());
-    let _manifest = read_manifest(&dir);
+    let manifest = read_manifest(&dir);
     for (idx, r) in rows.iter().enumerate() {
         let leaf = r.get("leaf").and_then(Value::as_str).unwrap_or("");
         let Some(res) = read_result(&dir, leaf) else {
@@ -162,19 +162,28 @@ fn cmd_file(file_arg: &str, new_domains: &[&str], state_dir: &Path) -> Result<i3
                 "row {idx} ({leaf}): domain '{domain}' is not allowed (pass --new-domain {domain} to confirm)"
             ));
         }
-        let outcome = r.get("outcome").and_then(Value::as_str).unwrap_or("ok");
+        let outcome = r.get("outcome").and_then(Value::as_str).unwrap_or("");
+        if !OUTCOMES.contains(&outcome) {
+            problems.push(format!(
+                "row {idx} ({leaf}): outcome '{outcome}' must be one of {}",
+                OUTCOMES.join(", ")
+            ));
+        }
+        let needs_grades = GRADED_OUTCOMES.contains(&outcome);
         if let Some(grades) = r.get("grades").and_then(Value::as_object) {
             for a in UNIVERSAL {
                 let valid = grades
                     .get(*a)
                     .and_then(Value::as_f64)
-                    .is_some_and(|v| (1.0..=10.0).contains(&v));
+                    .is_some_and(|v| v.is_finite() && (1.0..=10.0).contains(&v));
                 if !valid {
                     problems.push(format!("row {idx} ({leaf}): grades.{a} must be 1-10"));
                 }
             }
-        } else if outcome == "ok" {
-            problems.push(format!("row {idx} ({leaf}): grades required when outcome is 'ok'"));
+        } else if needs_grades {
+            problems.push(format!(
+                "row {idx} ({leaf}): grades required when outcome is '{outcome}'"
+            ));
         }
         let mut rec = Map::new();
         rec.insert("ts".to_string(), json!(ts));
@@ -198,7 +207,22 @@ fn cmd_file(file_arg: &str, new_domains: &[&str], state_dir: &Path) -> Result<i3
         {
             rec.insert("task".to_string(), json!(t));
         }
-        if let Some(eff) = res.get("effort").and_then(Value::as_str) {
+        let manifest_effort = manifest
+            .as_ref()
+            .and_then(|m| m.get("tasks"))
+            .and_then(Value::as_array)
+            .and_then(|tasks| {
+                tasks
+                    .iter()
+                    .find(|t| t.get("id").and_then(Value::as_str) == Some(leaf))
+            })
+            .and_then(|t| t.get("effort"))
+            .and_then(Value::as_str);
+        if let Some(eff) = res
+            .get("effort")
+            .and_then(Value::as_str)
+            .or(manifest_effort)
+        {
             rec.insert("effort".to_string(), json!(eff));
         }
         if let Some(g) = r.get("grades") {
@@ -240,10 +264,15 @@ fn cmd_file(file_arg: &str, new_domains: &[&str], state_dir: &Path) -> Result<i3
     if let Some(parent) = scores_file.parent() {
         fs::create_dir_all(parent)?;
     }
-    let mut f = OpenOptions::new().create(true).append(true).open(&scores_file)?;
+    let lock_path = scores_file.with_extension("jsonl.lock");
+    let _lock = fsx::acquire_file_lock(&lock_path, 5_000)?;
+    let mut batch_buf = String::new();
     for rec in &records {
-        writeln!(f, "{}", crate::json::to_string_js(rec))?;
+        batch_buf.push_str(&crate::json::to_string_js(rec));
+        batch_buf.push('\n');
     }
+    let mut f = OpenOptions::new().create(true).append(true).open(&scores_file)?;
+    f.write_all(batch_buf.as_bytes())?;
     f.flush()?;
     ui::out(&format!(
         "{} row(s) appended to {}",

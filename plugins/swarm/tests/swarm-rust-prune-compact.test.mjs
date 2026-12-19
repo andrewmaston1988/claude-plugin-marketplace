@@ -1,5 +1,5 @@
 import "./helpers/isolate-home.mjs";
-// Black-box parity & safety suite for Stage 4C mutating commands: compact, stop, prune.
+// Black-box parity & safety suite for mutating commands: compact, stop, prune.
 // Zero imports from ../src/, ../scripts/, or ../hooks/.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -128,6 +128,17 @@ test("prune previews with --dry-run, removes clean worktree+branch, and protects
     assert.equal(realRes.status, 0, realRes.stderr);
     assert.match(realRes.stdout, /freed/);
     assert.equal(existsSync(treeDir), false, "clean worktree should be removed");
+
+    // Foreign-host (WSL mirror) run must be refused on native prune
+    const foreignDir = join(state, "output", "proj", "run-foreign");
+    mkdirSync(foreignDir, { recursive: true });
+    writeFileSync(join(foreignDir, "run.log"), `${JSON.stringify({ ts: now, event: "run-start" })}\n`);
+    writeFileSync(join(foreignDir, ".wsl-mirror.json"), JSON.stringify({ distro: "ubuntu" }));
+    if (USE_RUST) {
+      const fRes = runCli(["prune", foreignDir], { cwd: repo, state });
+      assert.equal(fRes.status, 1, "foreign-host WSL mirror must be refused");
+      assert.match(fRes.stderr, /WSL-hosted/);
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

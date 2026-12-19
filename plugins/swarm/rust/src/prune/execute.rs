@@ -290,39 +290,45 @@ pub fn execute_prune(
             continue;
         };
 
-        let repo_exists = row.repo.as_deref().is_some_and(|r| Path::new(r).exists());
-        if !repo_exists {
-            let _ = fs::remove_dir_all(path);
-        } else if let Some(repo) = &row.repo {
-            let repo_p = Path::new(repo);
-            if row.missing {
-                let rm = git(&["worktree", "remove", "-f", "-f", path], repo_p);
-                if rm.status != Some(0) {
-                    failed.push((idx, git_err(&rm)));
-                    continue;
-                }
-            } else {
-                let lock = lock_of(repo, path);
-                let is_init = lock.as_ref().and_then(|o| o.as_deref()) == Some(INITIALIZING_LOCK);
-                let rm = if is_init {
-                    git(&["worktree", "remove", "-f", "-f", path], repo_p)
-                } else {
-                    git(&["worktree", "remove", "--force", path], repo_p)
-                };
-                if rm.status != Some(0) {
-                    let lock_ref = lock.as_ref().map(|o| o.as_deref());
-                    failed.push((idx, with_unlock_hint(git_err(&rm), lock_ref, path)));
-                    continue;
-                }
+        let Some(repo) = row.repo.as_deref().filter(|r| Path::new(r).exists()) else {
+            failed.push((
+                idx,
+                format!("refusing to remove {path}: repository cannot be verified on disk"),
+            ));
+            continue;
+        };
+        let repo_p = Path::new(repo);
+        if row.missing {
+            let rm = git(&["worktree", "remove", "-f", "-f", path], repo_p);
+            if rm.status != Some(0) {
+                failed.push((idx, git_err(&rm)));
+                continue;
             }
-            if let Some(branch) = &row.branch {
-                let del = git(&["branch", "-D", branch], repo_p);
-                if del.status != Some(0) {
-                    failed.push((idx, git_err(&del)));
-                }
+        } else {
+            let lock = lock_of(repo, path);
+            let is_init = lock.as_ref().and_then(|o| o.as_deref()) == Some(INITIALIZING_LOCK);
+            let rm = if is_init {
+                git(&["worktree", "remove", "-f", "-f", path], repo_p)
+            } else {
+                git(&["worktree", "remove", "--force", path], repo_p)
+            };
+            if rm.status != Some(0) {
+                let lock_ref = lock.as_ref().map(|o| o.as_deref());
+                failed.push((idx, with_unlock_hint(git_err(&rm), lock_ref, path)));
+                continue;
             }
         }
-        drop_record(path);
+        let mut branch_ok = true;
+        if let Some(branch) = &row.branch {
+            let del = git(&["branch", "-D", branch], repo_p);
+            if del.status != Some(0) {
+                failed.push((idx, git_err(&del)));
+                branch_ok = false;
+            }
+        }
+        if branch_ok {
+            drop_record(path);
+        }
     }
 
     remove_empty_tree_parents(results_dir, cfg, home, extra_legacy_env);

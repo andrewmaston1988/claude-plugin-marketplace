@@ -1,5 +1,5 @@
 import "./helpers/isolate-home.mjs";
-// Black-box CLI parity suite for Stage 4C operator commands.
+// Black-box CLI parity suite for operator commands.
 // Zero imports from ../src/, ../scripts/, or ../hooks/ so the exact same tests
 // run against both Rust (SWARM_CLI_BIN=auto) and Node (SWARM_CLI_BIN=node).
 import { test } from "node:test";
@@ -106,11 +106,6 @@ test("models, usage/cost, grade/perf, mcp/plugins, and config init execute clean
 
     const rp = runCli(["refresh-prices", "--dry-run"], { cwd: repo, state });
     assert.equal(rp.status, 0, rp.stderr);
-    if (USE_RUST) assert.match(rp.stderr, /swarm-impl: rust refresh-prices/);
-
-    const perf = runCli(["perf"], { cwd: repo, state });
-    assert.equal(perf.status, 0, perf.stderr);
-    if (USE_RUST) assert.match(perf.stderr, /swarm-impl: rust perf/);
 
     const mcp = runCli(["mcp", "list", "--json"], { cwd: repo, state });
     assert.equal(mcp.status, 0, mcp.stderr);
@@ -122,9 +117,13 @@ test("models, usage/cost, grade/perf, mcp/plugins, and config init execute clean
     JSON.parse(plugins.stdout);
     if (USE_RUST) assert.match(plugins.stderr, /swarm-impl: rust plugins/);
 
-    // grade --init and --waive on a finished run
+    // grade --init, --file validation & persistence, perf populated scores, and --waive
     const runDir = join(state, "output", "proj", "run-grade");
     mkdirSync(join(runDir, "results"), { recursive: true });
+    writeFileSync(
+      join(runDir, "manifest.json"),
+      JSON.stringify({ tasks: [{ id: "a", model: "claude-sonnet-4-6", effort: "high" }] }),
+    );
     writeFileSync(
       join(runDir, "results", "a.json"),
       JSON.stringify({ id: "a", provider: "claude", model: "claude-sonnet-4-6", ok: true, output: "done" }),
@@ -139,7 +138,35 @@ test("models, usage/cost, grade/perf, mcp/plugins, and config init execute clean
     );
     const gi = runCli(["grade", "--init", runDir], { cwd: repo, state });
     assert.equal(gi.status, 0, gi.stderr);
-    assert.equal(existsSync(join(runDir, "grades.json")), true);
+    const gradesPath = join(runDir, "grades.json");
+    assert.equal(existsSync(gradesPath), true);
+
+    // Reject completed row with missing grades
+    const badGrades = JSON.parse(readFileSync(gradesPath, "utf8"));
+    badGrades.session = "test-session";
+    badGrades.rows[0].domain = "rust";
+    badGrades.rows[0].task = "review";
+    badGrades.rows[0].outcome = "completed";
+    delete badGrades.rows[0].grades;
+    writeFileSync(gradesPath, JSON.stringify(badGrades, null, 2));
+    const gfBad = runCli(["grade", "--file", gradesPath], { cwd: repo, state });
+    assert.equal(gfBad.status, 1, "completed row without grades must be refused");
+
+    // Accept valid grades, persist assessedBy + effort, and render populated perf values
+    badGrades.rows[0].grades = { adherence: 9, handoff: 8, truthfulness: 9, depth: 8 };
+    badGrades.rows[0].note = "clean run";
+    writeFileSync(gradesPath, JSON.stringify(badGrades, null, 2));
+    const gfOk = runCli(["grade", "--file", gradesPath], { cwd: repo, state });
+    assert.equal(gfOk.status, 0, gfOk.stderr);
+    const stored = JSON.parse(readFileSync(join(state, "model-scores.jsonl"), "utf8").trim().split("\n").pop());
+    assert.equal(stored.assessedBy?.session, "test-session");
+    assert.equal(stored.outcome, "completed");
+
+    const perf = runCli(["perf"], { cwd: repo, state });
+    assert.equal(perf.status, 0, perf.stderr);
+    assert.match(perf.stdout, /claude-sonnet-4-6/);
+    assert.match(perf.stdout, /\b[789]\.\d\d\b/, `expected numeric aspect scores in perf output:\n${perf.stdout}`);
+    if (USE_RUST) assert.match(perf.stderr, /swarm-impl: rust perf/);
 
     const gw = runCli(["grade", "--waive", runDir, "--reason", "smoke test"], { cwd: repo, state });
     assert.equal(gw.status, 0, gw.stderr);

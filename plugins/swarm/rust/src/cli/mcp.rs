@@ -156,6 +156,12 @@ where
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| state_dir.join("config.json"));
+    if let Some(parent) = cfg_path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("mkdir config: {e}"))?;
+    }
+    let lock_path = cfg_path.with_extension("json.lock");
+    let _lock = fsx::acquire_file_lock(&lock_path, 5_000)
+        .map_err(|e| format!("lock config: {e}"))?;
     let cur: Value = if cfg_path.exists() {
         let raw = fs::read_to_string(&cfg_path).map_err(|e| format!("read config: {e}"))?;
         serde_json::from_str(&raw).map_err(|e| format!("parse config: {e}"))?
@@ -163,9 +169,7 @@ where
         Value::Object(Map::new())
     };
     let next = mutate(cur)?;
-    if let Some(parent) = cfg_path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("mkdir config: {e}"))?;
-    }
+    let _validated = crate::config::normalize_config_input(&next)?;
     fsx::write_text_atomic(&cfg_path, &crate::json::to_pretty_js(&next))
         .map_err(|e| format!("write config: {e}"))?;
     Ok((cfg_path, next))

@@ -1,52 +1,81 @@
 use serde_json::{Map, Value};
-use std::env;
 use std::ffi::OsString;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use crate::cli::mcp::update_user_config;
 use crate::config::normalize_config_input;
 use crate::error::Error;
-use crate::fsx;
 use crate::ui;
 
+fn merge_missing_defaults(target: &mut Value, defaults: &Value) {
+    let (Some(t_obj), Some(d_obj)) = (target.as_object_mut(), defaults.as_object()) else {
+        return;
+    };
+    for (k, dv) in d_obj {
+        match t_obj.get_mut(k) {
+            None => {
+                t_obj.insert(k.clone(), dv.clone());
+            }
+            Some(tv) if tv.is_object() && dv.is_object() => {
+                merge_missing_defaults(tv, dv);
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Native `swarm config init` (`scripts/swarm.mjs:320-325` + `src/config.mjs:initConfig`).
-/// Idempotent: writes `config.json` from `config.default.json` when absent, or normalizes
-/// legacy keys and reports any migration performed.
+/// Serialized under `config.json.lock`: fills missing shipped defaults, folds legacy
+/// top-level keys into `providers` with a `config.json.bak` backup, and validates.
 pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i32, Error> {
     let sub = argv.get(1).and_then(|s| s.to_str());
     if sub != Some("init") {
         crate::cli::usage::print_usage();
         return Ok(1);
     }
-    let cfg_path = env::var_os("SWARM_CONFIG")
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| state_dir.join("config.json"));
     let default_path = plugin_root.join("config.default.json");
     let defaults: Value = fs::read_to_string(&default_path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_else(|| Value::Object(Map::new()));
 
-    if !cfg_path.exists() {
-        if let Some(parent) = cfg_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let body = crate::json::to_pretty_js(&defaults);
-        fsx::write_text_atomic(&cfg_path, &body)?;
-        ui::out(&format!("config: created {}", cfg_path.display()));
-        return Ok(0);
-    }
+    let mut existed = false;
+    let mut legacy_migrated = false;
+    let mut changed = false;
 
-    let raw = fs::read_to_string(&cfg_path)?;
-    let parsed: Value = serde_json::from_str(&raw)
-        .map_err(|e| Error::with_code(format!("invalid JSON in {}: {e}", cfg_path.display()), 1))?;
-    let normalized = normalize_config_input(&parsed).map_err(|e| Error::with_code(e, 1))?;
-    let changed = normalized != parsed;
-    if changed {
-        let body = crate::json::to_pretty_js(&normalized);
-        fsx::write_text_atomic(&cfg_path, &body)?;
-        ui::out(&format!("config: migrated legacy keys in {}", cfg_path.display()));
+    let (cfg_path, _written) = update_user_config(state_dir, |cur| {
+        existed = cur.as_object().is_some_and(|m| !m.is_empty());
+        let has_legacy = cur
+            .as_object()
+            .is_some_and(|m| m.contains_key("provider") || m.contains_key("codex"));
+        let mut next = normalize_config_input(&cur)?;
+        merge_missing_defaults(&mut next, &defaults);
+        // Re-validate merged config before writing.
+        let validated = normalize_config_input(&next)?;
+        changed = validated != cur;
+        legacy_migrated = has_legacy && changed;
+        if legacy_migrated {
+            let bak = std::env::var_os("SWARM_CONFIG")
+                .filter(|s| !s.is_empty())
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| state_dir.join("config.json"))
+                .with_extension("json.bak");
+            let _ = crate::fsx::write_text_atomic(&bak, &crate::json::to_pretty_js(&cur));
+        }
+        Ok(validated)
+    })
+    .map_err(|e| Error::with_code(e, 1))?;
+
+    if !existed {
+        ui::out(&format!("config: created {}", cfg_path.display()));
+    } else if legacy_migrated {
+        ui::out(&format!(
+            "config: migrated legacy keys in {} (backup at config.json.bak)",
+            cfg_path.display()
+        ));
+    } else if changed {
+        ui::out(&format!("config: updated defaults in {}", cfg_path.display()));
     } else {
         ui::out(&format!("config: already up to date ({})", cfg_path.display()));
     }

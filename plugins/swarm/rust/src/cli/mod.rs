@@ -223,6 +223,10 @@ fn is_wsl_routed(plugin_root: &Path, state_dir: &Path) -> bool {
             .is_some_and(|s| !s.is_empty())
 }
 
+pub(crate) fn has_mirror_mark(dir: &Path) -> bool {
+    dir.join(".wsl-mirror.json").exists() || dir.join("wsl.json").exists()
+}
+
 fn target_is_wsl_run(argv: &[OsString]) -> bool {
     let Some(target) = argv
         .iter()
@@ -232,7 +236,7 @@ fn target_is_wsl_run(argv: &[OsString]) -> bool {
     else {
         return false;
     };
-    Path::new(target).join("wsl.json").exists()
+    has_mirror_mark(Path::new(target))
 }
 
 pub fn run(argv: Vec<OsString>, plugin_root: PathBuf, state_dir: PathBuf) -> i32 {
@@ -315,57 +319,27 @@ pub fn run(argv: Vec<OsString>, plugin_root: PathBuf, state_dir: PathBuf) -> i32
             }
         }
         Route::NativeModels => {
-            crate::trace_impl("rust", "models");
-            models::run(&argv, &plugin_root, &state_dir)
-        }
-        Route::NativeUsage => {
-            if argv.iter().any(|a| a == "--refresh" || a == "--cookie") {
-                crate::trace_impl("node", "usage");
+            if is_wsl_routed(&plugin_root, &state_dir) {
+                crate::trace_impl("node", "models");
                 forward(&plugin_root, &state_dir, &argv)
             } else {
-                crate::trace_impl("rust", "usage");
-                usage_report::run(&argv, &plugin_root, &state_dir)
+                crate::trace_impl("rust", "models");
+                models::run(&argv, &plugin_root, &state_dir)
             }
         }
-        Route::NativeQuota => {
-            if argv.iter().any(|a| a == "--refresh") {
-                crate::trace_impl("node", "quota");
-                forward(&plugin_root, &state_dir, &argv)
-            } else {
-                crate::trace_impl("rust", "quota");
-                quota::run(&argv, &plugin_root, &state_dir)
-            }
-        }
-        Route::NativeOllamaUsage => {
-            if argv.iter().any(|a| a == "--refresh" || a == "--cookie") {
-                crate::trace_impl("node", "ollama-usage");
-                forward(&plugin_root, &state_dir, &argv)
-            } else {
-                crate::trace_impl("rust", "ollama-usage");
-                ollama_usage::run(&argv, &plugin_root, &state_dir)
-            }
-        }
-        Route::NativeCursorUsage => {
-            if argv.iter().any(|a| a == "--refresh" || a == "--cookie") {
-                crate::trace_impl("node", "cursor-usage");
-                forward(&plugin_root, &state_dir, &argv)
-            } else {
-                crate::trace_impl("rust", "cursor-usage");
-                cursor_usage::run(&argv, &plugin_root, &state_dir)
-            }
+        Route::NativeUsage
+        | Route::NativeQuota
+        | Route::NativeOllamaUsage
+        | Route::NativeCursorUsage
+        | Route::NativeRefreshPrices => {
+            // Live provider-scoped queries, exhaustion exit codes, cookie writes, and
+            // price-table fetches stay on the Node live path until HTTP fetchers are ported.
+            crate::trace_impl("node", cmd);
+            forward(&plugin_root, &state_dir, &argv)
         }
         Route::NativeCost => {
             crate::trace_impl("rust", "cost");
             cost::run(&argv, &plugin_root, &state_dir)
-        }
-        Route::NativeRefreshPrices => {
-            if argv.iter().any(|a| a == "--dry-run") {
-                crate::trace_impl("rust", "refresh-prices");
-                cost::run_refresh_prices(&argv, &plugin_root, &state_dir)
-            } else {
-                crate::trace_impl("node", "refresh-prices");
-                forward(&plugin_root, &state_dir, &argv)
-            }
         }
         Route::NativeScores => {
             crate::trace_impl("rust", "scores");
@@ -402,12 +376,24 @@ pub fn run(argv: Vec<OsString>, plugin_root: PathBuf, state_dir: PathBuf) -> i32
             compact::run(&argv, &plugin_root, &state_dir)
         }
         Route::NativeMcp => {
-            crate::trace_impl("rust", "mcp");
-            mcp::run(&argv, &plugin_root, &state_dir)
+            let is_list = argv.get(1).and_then(|s| s.to_str()) == Some("list");
+            if is_list && is_wsl_routed(&plugin_root, &state_dir) {
+                crate::trace_impl("node", "mcp");
+                forward(&plugin_root, &state_dir, &argv)
+            } else {
+                crate::trace_impl("rust", "mcp");
+                mcp::run(&argv, &plugin_root, &state_dir)
+            }
         }
         Route::NativePlugins => {
-            crate::trace_impl("rust", "plugins");
-            plugins::run(&argv, &plugin_root, &state_dir)
+            let is_list = argv.get(1).and_then(|s| s.to_str()) == Some("list");
+            if is_list && is_wsl_routed(&plugin_root, &state_dir) {
+                crate::trace_impl("node", "plugins");
+                forward(&plugin_root, &state_dir, &argv)
+            } else {
+                crate::trace_impl("rust", "plugins");
+                plugins::run(&argv, &plugin_root, &state_dir)
+            }
         }
         Route::NativeConfig => {
             crate::trace_impl("rust", "config");

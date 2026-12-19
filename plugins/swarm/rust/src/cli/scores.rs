@@ -1,31 +1,77 @@
+use flate2::read::GzDecoder;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
-use std::fs;
-use std::path::Path;
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 use crate::clock;
 use crate::error::Error;
 use crate::fsx;
 use crate::jsonl::parse_json_object_line;
+use crate::results::anchor_path;
 use crate::results::store::transcript_path;
+use crate::runlog::read_roots;
+use crate::scores::scores_path;
 use crate::ui;
 
 const CLAUDE_ALIASES: &[&str] = &["opus", "sonnet", "haiku"];
 
-fn extract_real_model_from_transcript(text: &str) -> Option<String> {
+/// Require exactly one distinct non-alias assistant model in the transcript so
+/// multi-model transcripts are never silently misattributed.
+fn extract_real_model_from_transcript(text: &str) -> Result<String, &'static str> {
+    let mut seen: HashSet<String> = HashSet::new();
     for line in text.lines() {
         let Some(evt) = parse_json_object_line(line) else {
             continue;
         };
         if let Some(m) = evt
-            .get("model")
-            .or_else(|| evt.get("message").and_then(|m| m.get("model")))
+            .get("message")
+            .and_then(|msg| msg.get("model"))
+            .or_else(|| evt.get("model"))
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty() && !CLAUDE_ALIASES.contains(s))
         {
-            return Some(m.to_string());
+            seen.insert(m.to_string());
         }
+    }
+    match seen.len() {
+        0 => Err("transcript names no model"),
+        1 => Ok(seen.into_iter().next().unwrap()),
+        _ => Err("transcript names multiple distinct models — ambiguous"),
+    }
+}
+
+fn resolve_run_dir(raw: &str, state_dir: &Path) -> Option<PathBuf> {
+    let direct = PathBuf::from(raw);
+    if direct.exists() {
+        return Some(direct);
+    }
+    let tail = anchor_path(raw, state_dir)?;
+    for root in read_roots(state_dir) {
+        let candidate = root.join(&tail);
+        if candidate.exists() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn read_transcript_text(run_dir: &Path, leaf: &str) -> Option<String> {
+    let plain = transcript_path(run_dir, leaf);
+    if plain.exists() {
+        return fs::read_to_string(&plain).ok();
+    }
+    let mut gz_name = plain.as_os_str().to_os_string();
+    gz_name.push(".gz");
+    let gz = PathBuf::from(gz_name);
+    if gz.exists() {
+        let file = File::open(&gz).ok()?;
+        let mut dec = GzDecoder::new(file);
+        let mut text = String::new();
+        dec.read_to_string(&mut text).ok()?;
+        return Some(text);
     }
     None
 }
@@ -43,16 +89,26 @@ pub fn run(argv: &[OsString], _plugin_root: &Path, state_dir: &Path) -> Result<i
     }
     let dry_run = rest.iter().any(|a| a == "--dry-run");
     let allow_drops = rest.iter().any(|a| a == "--allow-drops");
-    let scores_path = state_dir.join("model-scores.jsonl");
-    if !scores_path.exists() {
+    let store = scores_path(state_dir);
+    if !store.exists() {
         ui::err(&format!(
             "swarm: no score store at {} — nothing to backfill.",
-            scores_path.display()
+            store.display()
         ));
         return Ok(1);
     }
 
-    let before = fs::read_to_string(&scores_path)?;
+    // Serialize backfill with concurrent `swarm grade --file` writers.
+    let _lock = if dry_run {
+        None
+    } else {
+        Some(fsx::acquire_file_lock(
+            &store.with_extension("jsonl.lock"),
+            5_000,
+        )?)
+    };
+
+    let before = fs::read_to_string(&store)?;
     let mut out_lines: Vec<String> = Vec::new();
     let mut mapping: BTreeMap<(String, String), usize> = BTreeMap::new();
     let mut dropped: Vec<(String, String, String, &'static str)> = Vec::new();
@@ -85,19 +141,20 @@ pub fn run(argv: &[OsString], _plugin_root: &Path, state_dir: &Path) -> Result<i
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
-        let tpath = transcript_path(Path::new(&rdir), &leaf);
-        match fs::read_to_string(&tpath)
-            .ok()
-            .and_then(|t| extract_real_model_from_transcript(&t))
-        {
-            Some(real) => {
+        let resolved = resolve_run_dir(&rdir, state_dir)
+            .and_then(|d| read_transcript_text(&d, &leaf));
+        match resolved.map(|t| extract_real_model_from_transcript(&t)) {
+            Some(Ok(real)) => {
                 row["model"] = Value::String(real.clone());
                 *mapping.entry((model, real)).or_default() += 1;
                 changed += 1;
                 out_lines.push(crate::json::to_string_js(&row));
             }
+            Some(Err(reason)) => {
+                dropped.push((model, leaf, rdir, reason));
+            }
             None => {
-                dropped.push((model, leaf, rdir, "transcript missing or names no model"));
+                dropped.push((model, leaf, rdir, "transcript missing"));
             }
         }
     }
@@ -130,15 +187,15 @@ pub fn run(argv: &[OsString], _plugin_root: &Path, state_dir: &Path) -> Result<i
         return Ok(0);
     }
 
-    let bak = scores_path.with_file_name(format!("model-scores.jsonl.bak-{}", clock::now_ms()));
-    fs::copy(&scores_path, &bak)?;
+    let bak = store.with_file_name(format!("model-scores.jsonl.bak-{}", clock::now_ms()));
+    fs::copy(&store, &bak)?;
     let next_text = if out_lines.is_empty() {
         String::new()
     } else {
         format!("{}\n", out_lines.join("\n"))
     };
-    fsx::write_text_atomic(&scores_path, &next_text)?;
+    fsx::write_text_atomic(&store, &next_text)?;
     ui::out(&format!("backup: {}", bak.display()));
-    ui::out(&format!("rewrote {}", scores_path.display()));
+    ui::out(&format!("rewrote {}", store.display()));
     Ok(0)
 }

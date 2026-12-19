@@ -6,8 +6,11 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::cli::has_mirror_mark;
 use crate::config::{heartbeat_ms, load as load_config, worktree_branch_prefix};
 use crate::error::Error;
+use crate::host::current_host_id;
+use crate::leaf_records::read_leaf_records;
 use crate::paths;
 use crate::prune::execute::{execute_prune, format_prune, gone, work_counts};
 use crate::prune::plan::{
@@ -87,9 +90,32 @@ fn kept_detail(row: &PlanRow) -> String {
     }
 }
 
+fn same_host(a: &str, b: &str) -> bool {
+    a == b || (a.starts_with("wsl:") && b.starts_with("wsl:") && a.eq_ignore_ascii_case(b))
+}
+
 fn prune_refusal(dir: &Path, hb_ms: i64) -> Option<String> {
+    // Refuse foreign-host / WSL-mirrored runs at the native boundary before planning or mutating.
+    if has_mirror_mark(dir) {
+        return Some(format!(
+            "swarm: {} is a WSL-hosted run — prune it via the WSL service or from inside its distro.",
+            dir.display()
+        ));
+    }
     if !dir.join("run.log").exists() {
         return Some(format!("swarm: no run at {} (no run.log)", dir.display()));
+    }
+    let self_host = current_host_id();
+    let recs = read_leaf_records(dir, hb_ms).records;
+    if let Some(foreign) = recs
+        .iter()
+        .find(|r| r.host.as_deref().is_some_and(|h| !same_host(h, &self_host)))
+    {
+        return Some(format!(
+            "swarm: {} — its leaves ran on {}, not {self_host}; prune it from there.",
+            dir.display(),
+            foreign.host.as_deref().unwrap_or("")
+        ));
     }
     let live = run_liveness(dir, hb_ms);
     if live.finished_ms.is_none() && live.stopped_ms.is_none() && live.aborted_ms.is_none() {
@@ -125,80 +151,61 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
         return Ok(1);
     }
 
-    let extra_legacy = env::var("SWARM_LEGACY_TREE_ROOTS").ok();
-    let built = match run_for_prune(&dir, Some(&cfg), state_dir, extra_legacy.as_deref()) {
-        Ok(b) => b,
-        Err(msg) => {
-            ui::err(&format!("swarm: {msg}"));
-            return Ok(1);
-        }
-    };
-
-    let prefix = worktree_branch_prefix(Some(&cfg));
-    let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let mut extra_bases = Vec::new();
-    if let Some(base) = checkout_base(&cwd, &built.repos, prefix) {
-        extra_bases.push(base);
-    }
-    extra_bases.extend(env_bases(env::var("SWARM_LANDED_BASES").ok().as_deref()));
-
-    let mut taken = HashMap::new();
-    for toplevel in &built.repos {
-        for (k, rec) in read_taken(state_dir, toplevel) {
-            taken.insert(k, rec);
-        }
-    }
-
-    let deadline = Instant::now() + Duration::from_secs(3600);
-    let planned = plan_prune(
-        &built,
-        Some(&cfg),
-        state_dir,
-        extra_legacy.as_deref(),
-        &extra_bases,
-        true,
-        false,
-        deadline,
-        &taken,
-    );
-    if planned.rows.is_empty() {
-        ui::out(&format!(
-            "swarm: {} has no kept worktrees or branches — nothing to prune.",
-            dir.display()
-        ));
-        return Ok(0);
-    }
-
-    let held_back: Vec<&PlanRow> = planned.rows.iter().filter(|r| is_held_back(r)).collect();
-    let prunable: Vec<&PlanRow> = planned.rows.iter().filter(|r| !is_held_back(r)).collect();
-    let blocked: Vec<&PlanRow> = prunable.iter().copied().filter(|r| is_blocker(r)).collect();
-    let go: Vec<&PlanRow> = if discard {
-        prunable.clone()
-    } else {
-        prunable
-            .iter()
-            .copied()
-            .filter(|r| !is_blocker(r))
-            .collect()
-    };
-    let mut stay: Vec<&PlanRow> = Vec::new();
-    if !discard {
-        stay.extend(blocked.iter().copied());
-    }
-    stay.extend(held_back.iter().copied());
-
-    let reclaim_names: Vec<String> = cfg
-        .get("reclaimDirs")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
-
     if dry_run {
+        let extra_legacy = env::var("SWARM_LEGACY_TREE_ROOTS").ok();
+        let built = match run_for_prune(&dir, Some(&cfg), state_dir, extra_legacy.as_deref()) {
+            Ok(b) => b,
+            Err(msg) => {
+                ui::err(&format!("swarm: {msg}"));
+                return Ok(1);
+            }
+        };
+        let prefix = worktree_branch_prefix(Some(&cfg));
+        let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let mut extra_bases = Vec::new();
+        if let Some(base) = checkout_base(&cwd, &built.repos, prefix) {
+            extra_bases.push(base);
+        }
+        extra_bases.extend(env_bases(env::var("SWARM_LANDED_BASES").ok().as_deref()));
+        let mut taken = HashMap::new();
+        for toplevel in &built.repos {
+            for (k, rec) in read_taken(state_dir, toplevel) {
+                taken.insert(k, rec);
+            }
+        }
+        let deadline = Instant::now() + Duration::from_secs(3600);
+        let planned = plan_prune(
+            &built,
+            Some(&cfg),
+            state_dir,
+            extra_legacy.as_deref(),
+            &extra_bases,
+            true,
+            false,
+            deadline,
+            &taken,
+        );
+        if planned.rows.is_empty() {
+            ui::out(&format!(
+                "swarm: {} has no kept worktrees or branches — nothing to prune.",
+                dir.display()
+            ));
+            return Ok(0);
+        }
+        let held_back: Vec<&PlanRow> = planned.rows.iter().filter(|r| is_held_back(r)).collect();
+        let prunable: Vec<&PlanRow> = planned.rows.iter().filter(|r| !is_held_back(r)).collect();
+        let blocked: Vec<&PlanRow> = prunable.iter().copied().filter(|r| is_blocker(r)).collect();
+        let go: Vec<&PlanRow> = if discard {
+            prunable.clone()
+        } else {
+            prunable.iter().copied().filter(|r| !is_blocker(r)).collect()
+        };
+        let mut stay: Vec<&PlanRow> = Vec::new();
+        if !discard {
+            stay.extend(blocked.iter().copied());
+        }
+        stay.extend(held_back.iter().copied());
+
         if !go.is_empty() {
             ui::out(&format_prune(&go, true));
         }
@@ -225,6 +232,8 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
         return Ok(0);
     }
 
+    // Live prune: acquire engine claim + re-verify migration lock BEFORE planning and
+    // deleting so ownership, dirtiness, lock state, and branch tips are fresh at deletion time.
     if let Err(e) = check_migrate_lock(state_dir) {
         ui::err(&format!("swarm: {e}"));
         return Ok(1);
@@ -236,7 +245,6 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
             return Ok(1);
         }
     };
-    // Post-claim TOCTOU re-check: release immediately if a migration started in between.
     if let Err(e) = check_migrate_lock(state_dir) {
         release_engine(&claim);
         ui::err(&format!("swarm: {e}"));
@@ -244,6 +252,71 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
     }
 
     let outcome = (|| -> Result<i32, Error> {
+        let extra_legacy = env::var("SWARM_LEGACY_TREE_ROOTS").ok();
+        let built = match run_for_prune(&dir, Some(&cfg), state_dir, extra_legacy.as_deref()) {
+            Ok(b) => b,
+            Err(msg) => {
+                ui::err(&format!("swarm: {msg}"));
+                return Ok(1);
+            }
+        };
+        let prefix = worktree_branch_prefix(Some(&cfg));
+        let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let mut extra_bases = Vec::new();
+        if let Some(base) = checkout_base(&cwd, &built.repos, prefix) {
+            extra_bases.push(base);
+        }
+        extra_bases.extend(env_bases(env::var("SWARM_LANDED_BASES").ok().as_deref()));
+        let mut taken = HashMap::new();
+        for toplevel in &built.repos {
+            for (k, rec) in read_taken(state_dir, toplevel) {
+                taken.insert(k, rec);
+            }
+        }
+        let deadline = Instant::now() + Duration::from_secs(3600);
+        let planned = plan_prune(
+            &built,
+            Some(&cfg),
+            state_dir,
+            extra_legacy.as_deref(),
+            &extra_bases,
+            true,
+            false,
+            deadline,
+            &taken,
+        );
+        if planned.rows.is_empty() {
+            ui::out(&format!(
+                "swarm: {} has no kept worktrees or branches — nothing to prune.",
+                dir.display()
+            ));
+            return Ok(0);
+        }
+
+        let held_back: Vec<&PlanRow> = planned.rows.iter().filter(|r| is_held_back(r)).collect();
+        let prunable: Vec<&PlanRow> = planned.rows.iter().filter(|r| !is_held_back(r)).collect();
+        let blocked: Vec<&PlanRow> = prunable.iter().copied().filter(|r| is_blocker(r)).collect();
+        let go: Vec<&PlanRow> = if discard {
+            prunable.clone()
+        } else {
+            prunable.iter().copied().filter(|r| !is_blocker(r)).collect()
+        };
+        let mut stay: Vec<&PlanRow> = Vec::new();
+        if !discard {
+            stay.extend(blocked.iter().copied());
+        }
+        stay.extend(held_back.iter().copied());
+        let reclaim_names: Vec<String> = cfg
+            .get("reclaimDirs")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+
         let failed_list = execute_prune(&go, &dir, Some(&cfg), state_dir, extra_legacy.as_deref());
         let failure_map: HashMap<usize, String> = failed_list.into_iter().collect();
 
@@ -272,7 +345,8 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
                     obj.insert("worktreesKept".to_string(), Value::Array(survivors));
                 }
             }
-            let _ = write_summary(&dir, &summary);
+            write_summary(&dir, &summary)
+                .map_err(|e| Error::with_code(format!("update summary.json: {e}"), 1))?;
         }
 
         if !reclaim_names.is_empty() {

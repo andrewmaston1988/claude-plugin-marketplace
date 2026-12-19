@@ -1,4 +1,4 @@
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use flate2::read::GzDecoder;
 
+use crate::fsx;
 use crate::log_line_filter::filter_log_line;
 
 pub const RENAME_ATTEMPTS: u32 = 3;
@@ -196,18 +197,32 @@ pub fn compact_file(file: &Path, dry_run: bool) -> CompactOutcome {
         }
     };
 
-    let tmp = {
-        let mut s = target.as_os_str().to_os_string();
-        s.push(".tmp");
-        PathBuf::from(s)
+    // Serialize concurrent compaction per transcript and use a uniquely owned temp file.
+    let _lock = if dry_run {
+        None
+    } else {
+        let mut lock_name = target.as_os_str().to_os_string();
+        lock_name.push(".compact.lock");
+        match fsx::acquire_file_lock(&PathBuf::from(lock_name), 5_000) {
+            Ok(g) => Some(g),
+            Err(e) => {
+                return CompactOutcome::Skipped {
+                    reason: format!("concurrent compaction in progress ({e})"),
+                    failed: true,
+                };
+            }
+        }
     };
+
+    let tmp = fsx::unique_temp(&target);
 
     let res = (|| -> Result<(bool, u64), std::io::Error> {
         let src = File::open(file)?;
         let mut writer = if dry_run {
             None
         } else {
-            Some(BufWriter::new(File::create(&tmp)?))
+            let f = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+            Some(BufWriter::new(f))
         };
         if gz {
             let reader = BufReader::new(GzDecoder::new(src));

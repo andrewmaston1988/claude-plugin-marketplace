@@ -74,6 +74,7 @@ pub fn run(argv: &[OsString], _plugin_root: &Path, state_dir: &Path) -> Result<i
     let domain_filter = get_flag("domain", &rest);
     let task_filter = get_flag("task", &rest);
     let aspect_view = rest.iter().any(|a| a == "--aspects") || aspect_filter.is_some();
+    let show_all = rest.iter().any(|a| a == "--all");
 
     let path = scores_path(state_dir);
     let raw_rows = read_rows(&path);
@@ -136,15 +137,20 @@ pub fn run(argv: &[OsString], _plugin_root: &Path, state_dir: &Path) -> Result<i
         "  {:<30} {:>7} {:>6} {:>6} {:>6} {:>6} {:>4}",
         "model", "overall", "adher", "hando", "truth", "depth", "n"
     ));
+    let mut hidden = 0usize;
     for c in cells {
+        if !show_all && c.get("supersededBy").is_some_and(|v| !v.is_null()) {
+            hidden += 1;
+            continue;
+        }
         let model = display_identity(c);
         let fmt = |v: Option<f64>| {
             v.map(|x| format!("{x:.2}"))
                 .unwrap_or_else(|| "—".to_string())
         };
         let comb = fmt(c.get("combined").and_then(Value::as_f64));
-        let aspects = c.get("aspects");
-        let a = |k: &str| fmt(aspects.and_then(|m| m.get(k)).and_then(Value::as_f64));
+        let wtds = c.get("wtds");
+        let a = |k: &str| fmt(wtds.and_then(|m| m.get(k)).and_then(Value::as_f64));
         let n = c.get("n").and_then(Value::as_u64).unwrap_or(0);
         ui::out(&format!(
             "  {:<30} {:>7} {:>6} {:>6} {:>6} {:>6} {:>4}",
@@ -156,6 +162,9 @@ pub fn run(argv: &[OsString], _plugin_root: &Path, state_dir: &Path) -> Result<i
             a("depth"),
             n
         ));
+    }
+    if hidden > 0 {
+        ui::out(&format!("  ({hidden} superseded hidden — pass --all to show)"));
     }
     render_infra_footer(report["infra"].as_array().map(Vec::as_slice).unwrap_or(&[]));
     ui::out("");
