@@ -3,7 +3,7 @@ pub mod cursor;
 
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::git::git;
 use crate::manifest::task_policy::has_write_tools;
@@ -111,6 +111,26 @@ fn git_path_query(cwd: &str, flag: &str) -> Option<String> {
     let r = git(&["rev-parse", "--path-format=absolute", flag], Path::new(cwd));
     let s = r.stdout.trim();
     (r.status == Some(0) && !s.is_empty()).then(|| s.to_string())
+}
+
+pub fn hook_wrapper_path(plugin_root: &Path) -> PathBuf {
+    plugin_root
+        .join("bin")
+        .join(if cfg!(windows) { "swarm-hook.cmd" } else { "swarm-hook.sh" })
+}
+
+pub(crate) fn merge_env_sources(sources: &[Option<&Value>]) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for src in sources {
+        if let Some(map) = src.and_then(Value::as_object) {
+            for (k, v) in map {
+                if let Some(s) = v.as_str() {
+                    out.insert(k.clone(), s.to_string());
+                }
+            }
+        }
+    }
+    out
 }
 
 pub(crate) fn string_list(v: Option<&Value>) -> Vec<String> {
@@ -237,19 +257,10 @@ pub fn build_codex_invocation(
     }
     args.push(prompt.to_string());
 
-    let mut out_env = HashMap::new();
-    for src in [
+    let mut out_env = merge_env_sources(&[
         codex_cfg.get("env"),
         task.get("settings").and_then(|s| s.get("env")),
-    ] {
-        if let Some(map) = src.and_then(Value::as_object) {
-            for (k, v) in map {
-                if let Some(s) = v.as_str() {
-                    out_env.insert(k.clone(), s.to_string());
-                }
-            }
-        }
-    }
+    ]);
     out_env.insert("SWARM_WRITE_GUARD_ROOTS".to_string(), write_guard_roots_env(task));
 
     let mut argv = Vec::with_capacity(args.len() + 1);
@@ -269,7 +280,7 @@ pub fn build_invocation_for_provider(
     prompt: &str,
     ctx: &InvocationContext<'_>,
 ) -> Result<Invocation, String> {
-    let wrapper_path = ctx.plugin_root.join("bin").join("swarm-hook.cmd");
+    let wrapper_path = hook_wrapper_path(ctx.plugin_root);
     match provider {
         "claude" => Ok(build_claude_invocation(
             task,

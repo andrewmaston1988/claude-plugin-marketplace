@@ -47,11 +47,23 @@ pub async fn ask_leaf(
             .cloned()
             .unwrap_or_else(|| json!({ "id": task_id }));
 
+        // Free-form ask never forces the original task's structured output schema.
+        if let Some(map) = task.as_object_mut() {
+            map.remove("returns");
+        }
         if let Some(sid) = prior_result.get("sessionId").and_then(Value::as_str) {
             task["resume"] = json!(sid);
         }
         if let Some(m) = opts.model_override {
             task["model"] = json!(m);
+            let inferred = crate::contracts::infer_stored_identity(Some(m));
+            if let Some(p) = inferred.provider {
+                task["provider"] = json!(p);
+            } else if m.starts_with("gemini-4-") {
+                task["provider"] = json!("antigravity");
+            } else if m.starts_with("grok-") || m.starts_with("cursor-grok-") || m.starts_with("composer-") {
+                task["provider"] = json!("cursor");
+            }
         } else if let Some(m) = prior_result
             .get("realModel")
             .or_else(|| prior_result.get("model"))
@@ -59,7 +71,9 @@ pub async fn ask_leaf(
         {
             task["model"] = json!(m);
         }
-        if let Some(p) = prior_result.get("provider").and_then(Value::as_str) {
+        if task.get("provider").is_none()
+            && let Some(p) = prior_result.get("provider").and_then(Value::as_str)
+        {
             task["provider"] = json!(p);
         }
         if let Some(wt) = prior_result.get("worktree").and_then(Value::as_str)
@@ -103,22 +117,22 @@ pub async fn ask_leaf(
             "tokens": answer.tokens.to_value(),
         });
 
-        let asks = prior_result
-            .as_object_mut()
-            .unwrap()
-            .entry("asks".to_string())
-            .or_insert_with(|| Value::Array(Vec::new()));
-        if let Some(arr) = asks.as_array_mut() {
-            arr.push(entry.clone());
+        if let Some(obj) = prior_result.as_object_mut() {
+            let asks = obj
+                .entry("asks".to_string())
+                .or_insert_with(|| Value::Array(Vec::new()));
+            if let Some(arr) = asks.as_array_mut() {
+                arr.push(entry.clone());
+            }
         }
         write_result(results_dir, task_id, &prior_result).map_err(|e| e.to_string())?;
 
         if let Some(tasks) = summary.get_mut("tasks").and_then(Value::as_array_mut) {
             for row in tasks.iter_mut() {
-                if row.get("id").and_then(Value::as_str) == Some(task_id) {
-                    let row_asks = row
-                        .as_object_mut()
-                        .unwrap()
+                if row.get("id").and_then(Value::as_str) == Some(task_id)
+                    && let Some(obj) = row.as_object_mut()
+                {
+                    let row_asks = obj
                         .entry("asks".to_string())
                         .or_insert_with(|| Value::Array(Vec::new()));
                     if let Some(arr) = row_asks.as_array_mut() {

@@ -1,10 +1,11 @@
-use std::collections::{HashMap, HashSet};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use crate::clock;
 use crate::fsx;
@@ -68,6 +69,14 @@ impl std::fmt::Display for LockError {
 
 impl std::error::Error for LockError {}
 
+/// Single canonical foreign-host check shared across `results/lock.rs` and `stale_lock.rs`.
+pub fn is_foreign_host(owner_host: Option<&str>, self_host: &str) -> bool {
+    match owner_host {
+        Some(h) => h != self_host,
+        None => self_host.starts_with("wsl:"),
+    }
+}
+
 #[cfg(unix)]
 pub fn file_id_from_file(file: &File) -> Option<FileId> {
     use std::os::unix::fs::MetadataExt;
@@ -96,13 +105,6 @@ pub fn file_id_from_file(file: &File) -> Option<FileId> {
     })
 }
 
-pub fn file_id_of_path(path: &Path) -> Option<FileId> {
-    File::open(path)
-        .ok()
-        .and_then(|f| file_id_from_file(&f))
-        .or_else(|| File::open(path).ok().and_then(|f| file_id_from_file(&f)))
-}
-
 /// Canonical owner line: `<iso> <pid> <host>` (`src/lock-file.mjs:13-15`).
 pub fn format_lock_line(pid: u32, host: &str, now_ms: i64) -> String {
     format!("{} {} {}", clock::ms_to_iso(now_ms), pid, host)
@@ -110,20 +112,27 @@ pub fn format_lock_line(pid: u32, host: &str, now_ms: i64) -> String {
         .to_string()
 }
 
-/// Port of `readLockFile` (`src/lock-file.mjs:27-37`).
+/// Read content, mtime, and file identity from ONE open handle (no torn read across opens).
 pub fn read_lock_file(path: &Path) -> Option<LockRecord> {
-    let raw = fs::read_to_string(path).ok()?;
+    let mut f = File::open(path).ok().or_else(|| File::open(path).ok())?;
+    let file_id = file_id_from_file(&f);
+    let mtime_ms = f
+        .metadata()
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or_else(clock::now_ms);
+    let mut raw = String::new();
+    f.read_to_string(&mut raw).ok()?;
     let line = raw.trim().to_string();
-    let mtime_ms = fsx::mtime_ms(path).unwrap_or_else(clock::now_ms);
-    let file_id = file_id_of_path(path);
     let mut parts = line.split(' ');
     let iso = parts.next().unwrap_or("").to_string();
     let pid = parts
         .next()
         .and_then(|s| s.parse::<u32>().ok())
         .filter(|&p| p > 0);
-    let host_rest: Vec<&str> = parts.collect();
-    let host_str = host_rest.join(" ").trim().to_string();
+    let host_str = parts.collect::<Vec<_>>().join(" ").trim().to_string();
     let host = (!host_str.is_empty()).then_some(host_str);
     Some(LockRecord {
         iso,
@@ -156,12 +165,7 @@ fn publish_lock_file(path: &Path, line: &str) -> Result<Option<FileId>, String> 
     } else {
         format!("{line}\n")
     };
-    let pid = std::process::id();
-    let nonce = clock::now_ms();
-    let tmp = path.with_file_name(format!(
-        "{}.{pid}.{nonce}.tmp",
-        path.file_name().and_then(|s| s.to_str()).unwrap_or("lock")
-    ));
+    let tmp = fsx::unique_temp(path);
     let res = (|| -> Result<Option<FileId>, String> {
         let mut f = OpenOptions::new()
             .write(true)
@@ -176,26 +180,45 @@ fn publish_lock_file(path: &Path, line: &str) -> Result<Option<FileId>, String> 
         match fs::hard_link(&tmp, path) {
             Ok(()) => Ok(Some(fid)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
-            Err(_) => {
-                // Fallback for volumes refusing hard links: exclusive create.
-                match OpenOptions::new().write(true).create_new(true).open(path) {
-                    Ok(mut cf) => {
-                        let cfid = file_id_from_file(&cf)
-                            .ok_or_else(|| format!("cannot prove identity of {}", path.display()))?;
-                        if let Err(we) = cf.write_all(body.as_bytes()) {
-                            let _ = fs::remove_file(path);
-                            return Err(format!("write lock: {we}"));
-                        }
-                        Ok(Some(cfid))
+            Err(_) => match OpenOptions::new().write(true).create_new(true).open(path) {
+                Ok(mut cf) => {
+                    let cfid = file_id_from_file(&cf)
+                        .ok_or_else(|| format!("cannot prove identity of {}", path.display()))?;
+                    if let Err(we) = cf.write_all(body.as_bytes()) {
+                        let _ = fs::remove_file(path);
+                        return Err(format!("write lock: {we}"));
                     }
-                    Err(ce) if ce.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
-                    Err(ce) => Err(format!("publish lock: {ce}")),
+                    Ok(Some(cfid))
                 }
-            }
+                Err(ce) if ce.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
+                Err(ce) => Err(format!("publish lock: {ce}")),
+            },
         }
     })();
     let _ = fs::remove_file(&tmp);
     res
+}
+
+fn quarantine_stale_lock(lock_path: &Path, expected: &LockRecord, pid: u32) -> bool {
+    let name = lock_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("lock");
+    let stale = lock_path.with_file_name(format!("{name}.stale-{pid}"));
+    if fs::rename(lock_path, &stale).is_err() {
+        return false;
+    }
+    if read_lock_file(&stale)
+        .as_ref()
+        .is_some_and(|moved| same_lock_file(expected, moved))
+    {
+        let _ = fs::remove_file(&stale);
+        true
+    } else {
+        let _ = fs::hard_link(&stale, lock_path);
+        let _ = fs::remove_file(&stale);
+        false
+    }
 }
 
 fn bound_claims() -> &'static Mutex<HashMap<String, EngineClaim>> {
@@ -203,17 +226,46 @@ fn bound_claims() -> &'static Mutex<HashMap<String, EngineClaim>> {
     MAP.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn held_mutexes() -> &'static Mutex<HashSet<String>> {
-    static SET: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-    SET.get_or_init(|| Mutex::new(HashSet::new()))
+fn per_dir_locks() -> &'static Mutex<HashMap<String, Arc<Mutex<()>>>> {
+    static MAP: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+thread_local! {
+    static THREAD_DEPTH: RefCell<HashMap<String, usize>> = RefCell::new(HashMap::new());
+}
+
+struct FileMutexGuard {
+    path: PathBuf,
+    fid: FileId,
+    line: String,
+    key: String,
+}
+
+impl Drop for FileMutexGuard {
+    fn drop(&mut self) {
+        THREAD_DEPTH.with(|d| {
+            let mut map = d.borrow_mut();
+            if let Some(cnt) = map.get_mut(&self.key) {
+                if *cnt <= 1 {
+                    map.remove(&self.key);
+                } else {
+                    *cnt -= 1;
+                }
+            }
+        });
+        if read_lock_file(&self.path)
+            .as_ref()
+            .is_some_and(|cur| same_lock_identity(cur, self.fid, &self.line))
+        {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
 }
 
 pub fn assert_claim_held(dir: &Path) -> Result<(), LockError> {
     let key = compare_key(dir);
-    let claim = {
-        let map = bound_claims().lock().unwrap();
-        map.get(&key).cloned()
-    };
+    let claim = bound_claims().lock().unwrap().get(&key).cloned();
     let Some(claim) = claim else {
         return Ok(());
     };
@@ -226,28 +278,33 @@ pub fn assert_claim_held(dir: &Path) -> Result<(), LockError> {
     }
 }
 
-/// Port of `withEngineMutation` (`src/engine-claim-guard.mjs:189-212`).
+/// Thread-safe, re-entrant per-`resultsDir` mutation fence (`src/engine-claim-guard.mjs:189-212`).
 pub fn with_engine_mutation<T>(
     dir: &Path,
     verify: bool,
     f: impl FnOnce() -> Result<T, LockError>,
 ) -> Result<T, LockError> {
     let key = compare_key(dir);
-    let already_held = {
-        let set = held_mutexes().lock().unwrap();
-        set.contains(&key)
-    };
-    if already_held {
+    let reentrant = THREAD_DEPTH.with(|d| d.borrow().get(&key).copied().unwrap_or(0) > 0);
+    if reentrant {
         if verify {
             assert_claim_held(dir)?;
         }
         return f();
     }
+
+    let dir_mutex = {
+        let mut map = per_dir_locks().lock().unwrap();
+        Arc::clone(map.entry(key.clone()).or_insert_with(|| Arc::new(Mutex::new(()))))
+    };
+    let _in_proc_guard = dir_mutex.lock().unwrap_or_else(|e| e.into_inner());
+
     let _ = fs::create_dir_all(dir);
     let mutex_path = dir.join(MUTATION_LOCK_FILE);
     let pid = std::process::id();
     let host = current_host_id();
     let deadline = clock::now_ms() + 5_000;
+
     let (mutex_fid, mutex_line) = loop {
         let now = clock::now_ms();
         let line = format_lock_line(pid, &host, now);
@@ -255,24 +312,12 @@ pub fn with_engine_mutation<T>(
             Some(fid) => break (fid, line),
             None => {
                 if let Some(cur) = read_lock_file(&mutex_path) {
-                    let foreign = cur.host.as_deref().is_some_and(|h| h != host);
+                    let foreign = is_foreign_host(cur.host.as_deref(), &host);
                     let dead = (!foreign && cur.pid.is_none_or(|p| !process::is_alive(p)))
                         || (now - cur.mtime_ms >= 30_000)
                         || incomplete_publication(&cur, now, LOCK_SCRATCH_STALE_MS);
-                    if dead {
-                        let stale = dir.join(format!("{MUTATION_LOCK_FILE}.stale-{pid}"));
-                        if fs::rename(&mutex_path, &stale).is_ok() {
-                            if read_lock_file(&stale)
-                                .as_ref()
-                                .is_some_and(|moved| same_lock_file(&cur, moved))
-                            {
-                                let _ = fs::remove_file(&stale);
-                            } else {
-                                let _ = fs::hard_link(&stale, &mutex_path);
-                                let _ = fs::remove_file(&stale);
-                            }
-                            continue;
-                        }
+                    if dead && quarantine_stale_lock(&mutex_path, &cur, pid) {
+                        continue;
                     }
                 }
                 if clock::now_ms() >= deadline {
@@ -286,27 +331,20 @@ pub fn with_engine_mutation<T>(
         }
     };
 
-    {
-        let mut set = held_mutexes().lock().unwrap();
-        set.insert(key.clone());
+    THREAD_DEPTH.with(|d| {
+        *d.borrow_mut().entry(key.clone()).or_insert(0) += 1;
+    });
+    let _file_guard = FileMutexGuard {
+        path: mutex_path,
+        fid: mutex_fid,
+        line: mutex_line,
+        key,
+    };
+
+    if verify {
+        assert_claim_held(dir)?;
     }
-    let out = (|| {
-        if verify {
-            assert_claim_held(dir)?;
-        }
-        f()
-    })();
-    {
-        let mut set = held_mutexes().lock().unwrap();
-        set.remove(&key);
-    }
-    if read_lock_file(&mutex_path)
-        .as_ref()
-        .is_some_and(|cur| same_lock_identity(cur, mutex_fid, &mutex_line))
-    {
-        let _ = fs::remove_file(&mutex_path);
-    }
-    out
+    f()
 }
 
 /// Refuse `run`/`ask` while `<SWARM_HOME>/.migrate.lock` is held by a live process (`src/cmd-run.mjs:69-72`).
@@ -316,7 +354,7 @@ pub fn check_migrate_lock(state_dir: &Path) -> Result<(), LockError> {
         return Ok(());
     };
     let host = current_host_id();
-    let foreign = owner.host.as_deref().is_some_and(|h| h != host);
+    let foreign = is_foreign_host(owner.host.as_deref(), &host);
     let live = if foreign {
         clock::now_ms() - owner.mtime_ms < 60_000
     } else {
@@ -325,7 +363,10 @@ pub fn check_migrate_lock(state_dir: &Path) -> Result<(), LockError> {
     if live {
         return Err(LockError::MigrateActive(format!(
             "swarm migration in progress (pid {}{}) — retry once it finishes",
-            owner.pid.map(|p| p.to_string()).unwrap_or_else(|| "unknown".to_string()),
+            owner
+                .pid
+                .map(|p| p.to_string())
+                .unwrap_or_else(|| "unknown".to_string()),
             owner
                 .host
                 .as_deref()
@@ -398,18 +439,7 @@ pub fn claim_engine(dir: &Path, heartbeat_ms: i64, verb: &str) -> Result<EngineC
                     ),
                 });
             }
-            let stale_path = dir.join(format!("{ENGINE_LOCK_FILE}.stale-{pid}"));
-            if fs::rename(&lock_path, &stale_path).is_ok() {
-                if read_lock_file(&stale_path)
-                    .as_ref()
-                    .is_some_and(|moved| same_lock_file(&owner, moved))
-                {
-                    let _ = fs::remove_file(&stale_path);
-                } else {
-                    let _ = fs::hard_link(&stale_path, &lock_path);
-                    let _ = fs::remove_file(&stale_path);
-                }
-            }
+            let _ = quarantine_stale_lock(&lock_path, &owner, pid);
         }
         Err(LockError::Io(format!(
             "failed to acquire engine lock in {}",

@@ -362,7 +362,10 @@ impl CodexStreamParser {
                 let err = error_from(&event, "runner_error");
                 self.finish(None, Some(err), emit);
             }
-            _ if event.get("error").is_some_and(|v| !v.is_null()) => {
+            _ if event
+                .get("error")
+                .is_some_and(|v| !v.is_null() && v != &Value::Bool(false) && v.as_str() != Some("")) =>
+            {
                 let err = error_from(&event, "runner_error");
                 self.finish(None, Some(err), emit);
             }
@@ -376,9 +379,7 @@ impl StreamParser for CodexStreamParser {
         if self.ended {
             return;
         }
-        let mut lines = Vec::new();
-        self.framer.push(chunk, |l| lines.push(l.to_string()));
-        for l in lines {
+        for l in self.framer.feed_lines(chunk) {
             self.handle_line(&l, emit);
         }
     }
@@ -387,9 +388,7 @@ impl StreamParser for CodexStreamParser {
         if self.ended {
             return;
         }
-        let mut tail = None;
-        self.framer.finish(|l| tail = Some(l.to_string()));
-        if let Some(l) = tail {
+        if let Some(l) = self.framer.finish_line() {
             self.handle_line(&l, emit);
         }
         self.ended = true;

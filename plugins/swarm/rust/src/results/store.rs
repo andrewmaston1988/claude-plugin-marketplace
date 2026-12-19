@@ -44,7 +44,7 @@ pub fn write_result(dir: &Path, id: &str, obj: &Value) -> Result<PathBuf, LockEr
         }
         let cleaned = crate::json::elide_duplicate_output(obj);
         let body = crate::json::to_pretty_js(&cleaned);
-        fs::write(&p, body).map_err(|e| LockError::Io(e.to_string()))?;
+        fsx::write_text_atomic(&p, &body).map_err(|e| LockError::Io(e.to_string()))?;
         Ok(p)
     })
 }

@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::invocation::{Invocation, InvocationContext, string_list};
+use crate::invocation::{Invocation, InvocationContext, merge_env_sources, string_list};
 use crate::manifest::task_policy::has_write_tools;
 use crate::process::win_cmd::resolve_executable;
 use crate::providers::provider_config;
@@ -318,19 +318,10 @@ pub fn build_antigravity_invocation(
             argv.push(dir);
         }
     }
-    let mut out_env = HashMap::new();
-    for src in [
+    let out_env = merge_env_sources(&[
         agy_cfg.get("env"),
         task.get("settings").and_then(|s| s.get("env")),
-    ] {
-        if let Some(map) = src.and_then(Value::as_object) {
-            for (k, v) in map {
-                if let Some(s) = v.as_str() {
-                    out_env.insert(k.clone(), s.to_string());
-                }
-            }
-        }
-    }
+    ]);
     Ok(Invocation {
         argv,
         env: out_env,

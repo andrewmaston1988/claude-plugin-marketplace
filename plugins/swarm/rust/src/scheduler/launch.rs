@@ -2,44 +2,37 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::clock;
-use crate::coverage::coverage_retry_block;
 use crate::governance::GovernanceIo;
-use crate::invocation::CursorTreeGuard;
+use crate::invocation::{CursorTreeGuard, hook_wrapper_path};
 use crate::io::Io;
 use crate::leaf_notices::with_leaf_notices;
+use crate::results::lock::LockError;
 use crate::results::log::append_run_log;
-use crate::results::store::{transcript_path, write_result};
+use crate::results::store::write_result;
 use crate::run_bases::base_for;
 use crate::runner::runner_of;
-use crate::scheduler::check_run::{CHECK_DEADLINE_MS, CheckOutcome, run_check};
 use crate::scheduler::commit_gate::{
     UNCOMMITTED_WORK, can_edit_files, commit_ask_prompt, uncommitted_failure_message,
 };
-use crate::scheduler::contract::{
-    CONTRACT_CHECK_REASKS, CONTRACT_COVERAGE_REASKS, CONTRACT_SCHEMA_REASKS,
-    build_schema_correction, evaluate_citations, evaluate_coverage, evaluate_schema,
-};
+use crate::scheduler::contract::{reask_leaf, run_leaf_contracts};
 use crate::scheduler::run_task::{TaskRunResult, run_task, substitute_templates};
 use crate::worktree::{branch_name_for, collect, is_dirty, prepare_isolation};
 
-fn merge_reask(cur: &TaskRunResult, next: &TaskRunResult) -> TaskRunResult {
-    let mut combined = cur.clone();
-    combined.duration_ms = cur.duration_ms.saturating_add(next.duration_ms);
-    combined.tokens = cur.tokens.add(next.tokens);
-    if cur.cost_usd.is_some() || next.cost_usd.is_some() {
-        combined.cost_usd = Some(cur.cost_usd.unwrap_or(0.0) + next.cost_usd.unwrap_or(0.0));
+fn write_result_or_cancel(
+    results_dir: &Path,
+    task_id: &str,
+    row: &Value,
+    cancelled: &Option<Arc<AtomicBool>>,
+) {
+    if let Err(LockError::ClaimLost(_)) = write_result(results_dir, task_id, row)
+        && let Some(c) = cancelled
+    {
+        c.store(true, Ordering::Relaxed);
     }
-    if cur.num_turns.is_some() || next.num_turns.is_some() {
-        combined.num_turns = Some(cur.num_turns.unwrap_or(0) + next.num_turns.unwrap_or(0));
-    }
-    if next.session_id.is_some() {
-        combined.session_id = next.session_id.clone();
-    }
-    combined
 }
 
 /// Launch one agent leaf from seat to settle: isolation, notices, retry/fallback ladder,
@@ -58,7 +51,7 @@ pub async fn launch_leaf(
     cancelled: Option<Arc<AtomicBool>>,
 ) -> TaskRunResult {
     let task_id = task.get("id").and_then(Value::as_str).unwrap_or("leaf");
-    let runner = runner_of(task, cfg);
+    let mut runner = runner_of(task, cfg);
     let mut effective_task = task.clone();
 
     // 1. Prepare worktree isolation if the task owns a worktree
@@ -77,22 +70,29 @@ pub async fn launch_leaf(
         let branch = branch_name_for(task, cfg);
         let tree_path = results_dir.join("trees").join(wt_name);
         match base_for(bases, &repo, Some(results_dir)) {
-            Ok(Some(base_sha)) => match prepare_isolation(&repo, &tree_path, &branch, &base_sha, false) {
-                Ok(prep) => {
-                    effective_task["cwd"] = json!(prep.path.to_string_lossy().into_owned());
-                    prepared_tree = Some((prep.path, prep.branch, prep.base_sha, repo));
+            Ok(Some(base_sha)) => {
+                match prepare_isolation(&repo, &tree_path, &branch, &base_sha, false) {
+                    Ok(prep) => {
+                        effective_task["cwd"] = json!(prep.path.to_string_lossy().into_owned());
+                        prepared_tree = Some((prep.path, prep.branch, prep.base_sha, repo));
+                    }
+                    Err(e) => {
+                        let res = TaskRunResult {
+                            ok: false,
+                            output: format!("worktree setup failed: {e}"),
+                            error_code: Some("worktree".to_string()),
+                            ..TaskRunResult::default()
+                        };
+                        write_result_or_cancel(
+                            results_dir,
+                            task_id,
+                            &res.to_json(task_id, "failed"),
+                            &cancelled,
+                        );
+                        return res;
+                    }
                 }
-                Err(e) => {
-                    let res = TaskRunResult {
-                        ok: false,
-                        output: format!("worktree setup failed: {e}"),
-                        error_code: Some("worktree".to_string()),
-                        ..TaskRunResult::default()
-                    };
-                    let _ = write_result(results_dir, task_id, &res.to_json(task_id, "failed"));
-                    return res;
-                }
-            },
+            }
             Ok(None) => {}
             Err(e) => {
                 let res = TaskRunResult {
@@ -101,20 +101,24 @@ pub async fn launch_leaf(
                     error_code: Some("worktree".to_string()),
                     ..TaskRunResult::default()
                 };
-                let _ = write_result(results_dir, task_id, &res.to_json(task_id, "failed"));
+                write_result_or_cancel(
+                    results_dir,
+                    task_id,
+                    &res.to_json(task_id, "failed"),
+                    &cancelled,
+                );
                 return res;
             }
         }
     }
 
-    // Install Cursor tree guard if running on cursor in a tree
     let _cursor_guard = if runner == "cursor" {
         let tree = effective_task
             .get("cwd")
             .and_then(Value::as_str)
             .map(Path::new)
             .unwrap_or_else(|| Path::new("."));
-        CursorTreeGuard::install(tree, &plugin_root.join("bin").join("swarm-hook.cmd")).ok()
+        CursorTreeGuard::install(tree, &hook_wrapper_path(plugin_root)).ok()
     } else {
         None
     };
@@ -124,7 +128,7 @@ pub async fn launch_leaf(
         .and_then(Value::as_str)
         .unwrap_or("");
     let expanded = substitute_templates(raw_prompt, dep_results);
-    let prompt = with_leaf_notices(&expanded, &effective_task, cfg, &runner, &[], 0);
+    let mut prompt = with_leaf_notices(&expanded, &effective_task, cfg, &runner, &[], 0);
 
     // 2. Run + retry/fallback ladder
     let max_spawn_retries = cfg
@@ -158,6 +162,12 @@ pub async fn launch_leaf(
     let mut spawn_tries = 0usize;
     let mut rl_tries = 0usize;
     while !cur.ok {
+        if cancelled
+            .as_ref()
+            .is_some_and(|c| c.load(Ordering::Relaxed))
+        {
+            break;
+        }
         if cur.error_code.as_deref() == Some("spawn") && spawn_tries < max_spawn_retries {
             spawn_tries += 1;
             cur = run_task(
@@ -175,7 +185,24 @@ pub async fn launch_leaf(
         }
         if cur.rate_limited && rl_tries < max_rl_retries {
             rl_tries += 1;
-            tokio::time::sleep(Duration::from_millis(rl_backoff_ms.min(5_000))).await;
+            let sleep = tokio::time::sleep(Duration::from_millis(rl_backoff_ms));
+            tokio::pin!(sleep);
+            loop {
+                tokio::select! {
+                    _ = &mut sleep => break,
+                    _ = tokio::time::sleep(Duration::from_millis(100)) => {
+                        if cancelled.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
+                            break;
+                        }
+                    }
+                }
+            }
+            if cancelled
+                .as_ref()
+                .is_some_and(|c| c.load(Ordering::Relaxed))
+            {
+                break;
+            }
             cur = run_task(
                 &effective_task,
                 &prompt,
@@ -197,7 +224,20 @@ pub async fn launch_leaf(
                 .map(str::to_string)
         {
             effective_task["model"] = json!(fb);
-            effective_task.as_object_mut().map(|m| m.remove("fallbackModel"));
+            if let Some(fb_prov) = effective_task
+                .get("fallbackProvider")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+            {
+                effective_task["provider"] = json!(fb_prov);
+            }
+            if let Some(map) = effective_task.as_object_mut() {
+                map.remove("fallbackModel");
+                map.remove("fallbackProvider");
+            }
+            runner = runner_of(&effective_task, cfg);
+            prompt = with_leaf_notices(&expanded, &effective_task, cfg, &runner, &[], 0);
             let _ = append_run_log(
                 results_dir,
                 &json!({
@@ -231,175 +271,29 @@ pub async fn launch_leaf(
     );
 
     // 3. Ordered leaf contract: schema -> citations -> coverage -> check -> commit gate
-    if cur.ok
-        && let Some(schema) = effective_task.get("returns").filter(|v| !v.is_null()).cloned()
-    {
-        let mut eval = evaluate_schema(&cur.output, &schema);
-        let mut attempts = 0usize;
-        while !eval.valid && attempts < CONTRACT_SCHEMA_REASKS && cur.session_id.is_some() {
-            attempts += 1;
-            let corr = build_schema_correction(&eval.errors);
-            let mut reask_task = effective_task.clone();
-            reask_task["resume"] = json!(cur.session_id.as_deref().unwrap_or(""));
-            let next = run_task(
-                &reask_task,
-                &corr,
-                cfg,
-                io,
-                plugin_root,
-                results_dir,
-                governance_io,
-                cancelled.clone(),
-            )
-            .await;
-            cur = merge_reask(&cur, &next);
-            if next.ok {
-                cur.output = next.output;
-                eval = evaluate_schema(&cur.output, &schema);
-            } else {
-                break;
-            }
-        }
-        if eval.valid {
-            cur.output_json = eval.parsed;
-        } else {
-            cur.ok = false;
-            cur.raw_output = Some(cur.output.clone());
-            cur.error_code = Some("schema".to_string());
-            cur.output = format!("schema validation failed: {}", eval.errors.join("; "));
-        }
-    }
-
-    if cur.ok
-        && let Some(ref oj) = cur.output_json
-    {
-        let cites = evaluate_citations(oj, &task_cwd);
-        if !cites.refuted.is_empty() {
-            let _ = append_run_log(
-                results_dir,
-                &json!({
-                    "ts": clock::ms_to_iso(clock::now_ms()),
-                    "event": "citations",
-                    "id": task_id,
-                    "verified": cites.verified,
-                    "refuted": cites.refuted,
-                }),
-            );
-        }
-    }
-
-    if cur.ok
-        && let Some(must_read) = effective_task.get("mustRead").and_then(Value::as_array)
-        && !must_read.is_empty()
-    {
-        let mut attempts = 0usize;
-        loop {
-            let tx = std::fs::read_to_string(transcript_path(results_dir, task_id)).unwrap_or_default();
-            let cov = evaluate_coverage(must_read, &tx, &task_cwd);
-            if cov.missed_items == 0 || attempts >= CONTRACT_COVERAGE_REASKS || cur.session_id.is_none() {
-                let _ = append_run_log(
-                    results_dir,
-                    &json!({
-                        "ts": clock::ms_to_iso(clock::now_ms()),
-                        "event": "coverage",
-                        "id": task_id,
-                        "coverage": cov.to_stamp(),
-                    }),
-                );
-                break;
-            }
-            attempts += 1;
-            let retry_msg = coverage_retry_block(&cov);
-            let mut reask_task = effective_task.clone();
-            reask_task["resume"] = json!(cur.session_id.as_deref().unwrap_or(""));
-            let next = run_task(
-                &reask_task,
-                &retry_msg,
-                cfg,
-                io,
-                plugin_root,
-                results_dir,
-                governance_io,
-                cancelled.clone(),
-            )
-            .await;
-            cur = merge_reask(&cur, &next);
-            if next.ok {
-                cur.output = next.output;
-            } else {
-                break;
-            }
-        }
-    }
-
-    if cur.ok
-        && let Some(check_arr) = effective_task.get("check").and_then(Value::as_array)
-    {
-        let check_argv: Vec<String> = check_arr
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_string)
-            .collect();
-        if !check_argv.is_empty() {
-            let cap = cfg.get("resultInlineCap").and_then(Value::as_u64).unwrap_or(4000) as usize;
-            let mut attempts = 0usize;
-            loop {
-                let chk = run_check(
-                    task_id,
-                    &check_argv,
-                    &cur.output,
-                    &task_cwd,
-                    results_dir,
-                    cap,
-                    CHECK_DEADLINE_MS,
-                    cancelled.clone(),
-                )
-                .await;
-                match chk.outcome {
-                    CheckOutcome::Pass => break,
-                    CheckOutcome::Reject if attempts < CONTRACT_CHECK_REASKS && cur.session_id.is_some() => {
-                        attempts += 1;
-                        let mut reask_task = effective_task.clone();
-                        reask_task["resume"] = json!(cur.session_id.as_deref().unwrap_or(""));
-                        let next = run_task(
-                            &reask_task,
-                            &chk.text,
-                            cfg,
-                            io,
-                            plugin_root,
-                            results_dir,
-                            governance_io,
-                            cancelled.clone(),
-                        )
-                        .await;
-                        cur = merge_reask(&cur, &next);
-                        if next.ok {
-                            cur.output = next.output;
-                        } else {
-                            break;
-                        }
-                    }
-                    CheckOutcome::Reject | CheckOutcome::Broken | CheckOutcome::Cancelled => {
-                        cur.ok = false;
-                        cur.error_code = Some("check".to_string());
-                        cur.output = chk.text;
-                        break;
-                    }
-                }
-            }
-        }
-    }
+    run_leaf_contracts(
+        &mut cur,
+        task_id,
+        &effective_task,
+        &task_cwd,
+        cfg,
+        io,
+        plugin_root,
+        results_dir,
+        governance_io,
+        &cancelled,
+    )
+    .await;
 
     // 4. Commit gate & worktree collection
     if let Some((tree_path, branch, base_sha, repo)) = prepared_tree {
         if cur.ok && can_edit_files(&effective_task, &runner, cfg) && is_dirty(&tree_path) {
             let had_session = cur.session_id.is_some();
-            if let Some(ref sid) = cur.session_id.clone() {
-                let mut reask_task = effective_task.clone();
-                reask_task["resume"] = json!(sid);
+            if cur.session_id.is_some() {
                 let ask = commit_ask_prompt(Some(1), &[task_id.to_string()]);
-                let next = run_task(
-                    &reask_task,
+                let (_next, combined) = reask_leaf(
+                    &effective_task,
+                    &cur,
                     &ask,
                     cfg,
                     io,
@@ -409,7 +303,7 @@ pub async fn launch_leaf(
                     cancelled.clone(),
                 )
                 .await;
-                cur = merge_reask(&cur, &next);
+                cur = combined;
             }
             if is_dirty(&tree_path) {
                 cur.ok = false;
@@ -438,6 +332,6 @@ pub async fn launch_leaf(
     let state = if cur.ok { "ok" } else { "failed" };
     let mut row = cur.to_json(task_id, state);
     row["taskKey"] = json!(crate::task_key::task_key(task));
-    let _ = write_result(results_dir, task_id, &row);
+    write_result_or_cancel(results_dir, task_id, &row, &cancelled);
     cur
 }

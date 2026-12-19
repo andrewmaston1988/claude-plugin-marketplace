@@ -161,7 +161,9 @@ impl AntigravityStreamParser {
         self.result_seen = true;
         self.set_session(res.get("conversation_id").and_then(Value::as_str), emit);
         if res.get("status").and_then(Value::as_str) == Some("ERROR")
-            || res.get("error").is_some_and(|v| !v.is_null())
+            || res
+                .get("error")
+                .is_some_and(|v| !v.is_null() && v != &Value::Bool(false) && v.as_str() != Some(""))
         {
             let raw = res
                 .get("error")
@@ -222,9 +224,7 @@ impl StreamParser for AntigravityStreamParser {
         if self.ended {
             return;
         }
-        let mut lines = Vec::new();
-        self.framer.push(chunk, |l| lines.push(l.to_string()));
-        for l in lines {
+        for l in self.framer.feed_lines(chunk) {
             self.handle_line(&l, emit);
         }
     }
@@ -233,9 +233,7 @@ impl StreamParser for AntigravityStreamParser {
         if self.ended {
             return;
         }
-        let mut tail = None;
-        self.framer.finish(|l| tail = Some(l.to_string()));
-        if let Some(l) = tail {
+        if let Some(l) = self.framer.finish_line() {
             self.handle_line(&l, emit);
         }
         self.ended = true;

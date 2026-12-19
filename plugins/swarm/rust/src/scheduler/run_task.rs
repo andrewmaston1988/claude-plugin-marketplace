@@ -4,8 +4,8 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
 use std::process::Stdio;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
@@ -238,6 +238,7 @@ pub async fn run_task(
     #[cfg(unix)]
     cmd.process_group(0);
 
+    let spawn_ms = clock::now_ms();
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
@@ -258,11 +259,11 @@ pub async fn run_task(
     let _ = append_run_log(
         results_dir,
         &json!({
-            "ts": clock::ms_to_iso(clock::now_ms()),
+            "ts": clock::ms_to_iso(spawn_ms),
             "event": "leaf-spawn",
             "id": task_id,
             "pid": pid,
-            "startedMs": start_ms,
+            "startedMs": spawn_ms,
             "host": crate::host::current_host_id(),
         }),
     );
@@ -275,8 +276,12 @@ pub async fn run_task(
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let log_path_clone = log_path.clone();
+    let stdout_buf = Arc::new(Mutex::new(String::new()));
+    let stderr_buf = Arc::new(Mutex::new(String::new()));
+    let stdout_buf_c = Arc::clone(&stdout_buf);
+    let stderr_buf_c = Arc::clone(&stderr_buf);
+
     let out_handle = tokio::spawn(async move {
-        let mut raw = String::new();
         let mut log_file = OpenOptions::new().create(true).append(true).open(&log_path_clone).ok();
         let mut pending = String::new();
         if let Some(mut s) = stdout {
@@ -286,7 +291,7 @@ pub async fn run_task(
                     break;
                 }
                 let chunk = String::from_utf8_lossy(&buf[..n]);
-                raw.push_str(&chunk);
+                stdout_buf_c.lock().unwrap().push_str(&chunk);
                 pending.push_str(&chunk);
                 while let Some(pos) = pending.find('\n') {
                     let line = pending[..=pos].to_string();
@@ -302,20 +307,20 @@ pub async fn run_task(
                 let _ = f.write_all(filtered.as_bytes());
             }
         }
-        raw
     });
     let err_handle = tokio::spawn(async move {
-        let mut raw = String::new();
         if let Some(mut s) = stderr {
             let mut buf = [0u8; 4096];
             while let Ok(n) = s.read(&mut buf).await {
                 if n == 0 {
                     break;
                 }
-                raw.push_str(&String::from_utf8_lossy(&buf[..n]));
+                stderr_buf_c
+                    .lock()
+                    .unwrap()
+                    .push_str(&String::from_utf8_lossy(&buf[..n]));
             }
         }
-        raw
     });
 
     let timeout_ms = task
@@ -348,17 +353,17 @@ pub async fn run_task(
         }
     };
 
-    let drain = Duration::from_millis(io.exit_drain_ms.max(EXIT_DRAIN_MS));
-    let raw_stdout = tokio::time::timeout(drain, out_handle)
-        .await
-        .ok()
-        .and_then(|r| r.ok())
-        .unwrap_or_default();
-    let raw_stderr = tokio::time::timeout(drain, err_handle)
-        .await
-        .ok()
-        .and_then(|r| r.ok())
-        .unwrap_or_default();
+    let drain = Duration::from_millis(io.exit_drain_ms);
+    let out_abort = out_handle.abort_handle();
+    if tokio::time::timeout(drain, out_handle).await.is_err() {
+        out_abort.abort();
+    }
+    let err_abort = err_handle.abort_handle();
+    if tokio::time::timeout(drain, err_handle).await.is_err() {
+        err_abort.abort();
+    }
+    let raw_stdout = stdout_buf.lock().unwrap().clone();
+    let raw_stderr = stderr_buf.lock().unwrap().clone();
 
     let settled_ms = clock::now_ms();
     let _ = append_run_log(

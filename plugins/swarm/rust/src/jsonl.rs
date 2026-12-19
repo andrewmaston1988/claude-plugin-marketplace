@@ -94,10 +94,20 @@ impl LineFramer {
         }
     }
 
+    pub fn feed_lines(&mut self, chunk: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        self.push(chunk, |l| out.push(l.to_string()));
+        out
+    }
+
     pub fn finish(&mut self, mut on_line: impl FnMut(&str)) {
         if !self.buf.is_empty() {
             let line = std::mem::take(&mut self.buf);
             on_line(&line);
         }
+    }
+
+    pub fn finish_line(&mut self) -> Option<String> {
+        (!self.buf.is_empty()).then(|| std::mem::take(&mut self.buf))
     }
 }

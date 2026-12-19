@@ -227,7 +227,7 @@ pub fn reap_leaves(records: &[LeafRecord], opts: &ReapOptions) -> ReapResult {
         let _ = (window_end, LISTING_TIMEOUT_MS, list_processes, TASKKILL_NOT_FOUND);
         let mut killed = Vec::new();
         for rec in &active {
-            if opts.protect.contains(&rec.pid) {
+            if rec.settled_ms.is_some() || opts.protect.contains(&rec.pid) {
                 continue;
             }
             kill_leaf_process_tree(rec.pid);

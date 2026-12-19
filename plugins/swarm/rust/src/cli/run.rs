@@ -15,6 +15,31 @@ use crate::ui;
 use crate::validate_plan::validate_plan;
 use crate::validated::{confirm_line, consume_token, issue_token, validation_key};
 
+fn confirm_key(
+    env_map: &HashMap<String, String>,
+    manifest_files: &[PathBuf],
+    args_val: Option<&serde_json::Value>,
+) -> Result<String, Error> {
+    if let Some(k) = env_map.get("SWARM_CONFIRM_KEY").filter(|s| !s.is_empty()) {
+        return Ok(k.clone());
+    }
+    Ok(validation_key(manifest_files, args_val)?)
+}
+
+fn configured_tree_roots(cfg: &serde_json::Value, state_dir: &Path) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(tr) = cfg
+        .get("treeRoot")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        roots.push(PathBuf::from(tr));
+    }
+    roots.push(state_dir.join(".worktrees"));
+    roots.push(state_dir.join("worktrees"));
+    roots
+}
+
 /// Native `swarm run <ref> [--args …] [--resolved]` preview (without `--confirm`).
 pub fn run_preview(
     argv: &[OsString],
@@ -48,14 +73,7 @@ pub fn run_preview(
         .args
         .as_ref()
         .map(|m| serde_json::Value::Object(m.clone()));
-    let key = match env_map
-        .get("SWARM_CONFIRM_KEY")
-        .filter(|s| !s.is_empty())
-        .cloned()
-    {
-        Some(k) => k,
-        None => validation_key(&validated.manifest_files, args_val.as_ref())?,
-    };
+    let key = confirm_key(&env_map, &validated.manifest_files, args_val.as_ref())?;
     let token = issue_token(state_dir, &key)?;
     ui::out(&confirm_line(&rest[0], args_val.as_ref(), &token));
     Ok(0)
@@ -98,14 +116,7 @@ pub fn run_dispatch(
         .args
         .as_ref()
         .map(|m| serde_json::Value::Object(m.clone()));
-    let key = match env_map
-        .get("SWARM_CONFIRM_KEY")
-        .filter(|s| !s.is_empty())
-        .cloned()
-    {
-        Some(k) => k,
-        None => validation_key(&validated.manifest_files, args_val.as_ref())?,
-    };
+    let key = confirm_key(&env_map, &validated.manifest_files, args_val.as_ref())?;
 
     let preconfirmed = env_map.get("SWARM_CONFIRMED").map(String::as_str) == Some("1");
     if !preconfirmed {
@@ -147,7 +158,7 @@ pub fn run_dispatch(
     let lookup = |p: &Path| crate::git::repo_lookup(p);
     let gov = GovernanceIo {
         home: state_dir.to_path_buf(),
-        tree_roots: vec![],
+        tree_roots: configured_tree_roots(&cfg, state_dir),
         repo_lookup: &lookup,
         retry_delay_ms: 1_000,
     };
@@ -220,7 +231,7 @@ pub fn run_ask(
     let lookup = |p: &Path| crate::git::repo_lookup(p);
     let gov = GovernanceIo {
         home: state_dir.to_path_buf(),
-        tree_roots: vec![],
+        tree_roots: configured_tree_roots(&cfg, state_dir),
         repo_lookup: &lookup,
         retry_delay_ms: 1_000,
     };

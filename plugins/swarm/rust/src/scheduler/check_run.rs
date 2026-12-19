@@ -1,8 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
@@ -44,13 +44,17 @@ pub fn check_argv(check: &[String], output_path: &Path) -> Vec<String> {
         .collect()
 }
 
-async fn read_bounded(mut reader: impl tokio::io::AsyncRead + Unpin, cap: usize) -> String {
-    let mut kept = Vec::new();
+async fn drain_bounded(
+    mut reader: impl tokio::io::AsyncRead + Unpin,
+    cap: usize,
+    sink: Arc<Mutex<Vec<u8>>>,
+) {
     let mut buf = [0u8; 4096];
     loop {
         match reader.read(&mut buf).await {
             Ok(0) | Err(_) => break,
             Ok(n) => {
+                let mut kept = sink.lock().unwrap();
                 if kept.len() < cap {
                     let take = (cap - kept.len()).min(n);
                     kept.extend_from_slice(&buf[..take]);
@@ -58,7 +62,11 @@ async fn read_bounded(mut reader: impl tokio::io::AsyncRead + Unpin, cap: usize)
             }
         }
     }
-    String::from_utf8_lossy(&kept).into_owned()
+}
+
+fn take_sink(sink: &Arc<Mutex<Vec<u8>>>) -> String {
+    let bytes = sink.lock().unwrap();
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// Port of `runCheck` (`src/scheduler/check-run.mjs:60-144`).
@@ -115,16 +123,18 @@ pub async fn run_check(
     let pid = child.id().unwrap_or(0);
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
+    let out_sink = Arc::new(Mutex::new(Vec::new()));
+    let err_sink = Arc::new(Mutex::new(Vec::new()));
+    let out_sink_c = Arc::clone(&out_sink);
+    let err_sink_c = Arc::clone(&err_sink);
     let out_task = tokio::spawn(async move {
-        match stdout {
-            Some(s) => read_bounded(s, cap).await,
-            None => String::new(),
+        if let Some(s) = stdout {
+            drain_bounded(s, cap, out_sink_c).await;
         }
     });
     let err_task = tokio::spawn(async move {
-        match stderr {
-            Some(s) => read_bounded(s, cap).await,
-            None => String::new(),
+        if let Some(s) = stderr {
+            drain_bounded(s, cap, err_sink_c).await;
         }
     });
 
@@ -158,16 +168,10 @@ pub async fn run_check(
             kill_leaf_process_tree(pid);
             let _ = child.kill().await;
             let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
-            let out = tokio::time::timeout(Duration::from_millis(500), out_task)
-                .await
-                .ok()
-                .and_then(|r| r.ok())
-                .unwrap_or_default();
-            let err = tokio::time::timeout(Duration::from_millis(500), err_task)
-                .await
-                .ok()
-                .and_then(|r| r.ok())
-                .unwrap_or_default();
+            let _ = tokio::time::timeout(Duration::from_millis(500), out_task).await;
+            let _ = tokio::time::timeout(Duration::from_millis(500), err_task).await;
+            let out = take_sink(&out_sink);
+            let err = take_sink(&err_sink);
             let combined = [out.trim(), err.trim()]
                 .into_iter()
                 .filter(|s| !s.is_empty())
@@ -182,14 +186,23 @@ pub async fn run_check(
         WaitEnd::Cancelled => {
             kill_leaf_process_tree(pid);
             let _ = child.kill().await;
+            out_task.abort();
+            err_task.abort();
             CheckResult {
                 outcome: CheckOutcome::Cancelled,
                 text: "output check stopped: the run was stopped".to_string(),
             }
         }
         WaitEnd::Exited(code) => {
-            let out = out_task.await.unwrap_or_default();
-            let err = err_task.await.unwrap_or_default();
+            let drain = Duration::from_secs(2);
+            if tokio::time::timeout(drain, &mut std::pin::pin!(out_task)).await.is_err() {
+                // Descendant holding stdout open: keep bytes already drained.
+            }
+            if tokio::time::timeout(drain, &mut std::pin::pin!(err_task)).await.is_err() {
+                // Descendant holding stderr open: keep bytes already drained.
+            }
+            let out = take_sink(&out_sink);
+            let err = take_sink(&err_sink);
             let combined = [out.trim(), err.trim()]
                 .into_iter()
                 .filter(|s| !s.is_empty())

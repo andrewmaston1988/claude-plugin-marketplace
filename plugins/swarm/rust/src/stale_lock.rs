@@ -54,10 +54,7 @@ pub fn engine_claim_stale_at(
     let Some(pid) = owner.pid else {
         return now - owner.mtime_ms >= bound;
     };
-    let foreign = match owner.host.as_deref() {
-        Some(h) => h != self_host,
-        None => self_host.starts_with("wsl:"),
-    };
+    let foreign = crate::results::lock::is_foreign_host(owner.host.as_deref(), self_host);
     if !foreign && process::is_alive(pid) {
         return false;
     }
