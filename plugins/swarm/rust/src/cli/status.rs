@@ -104,7 +104,7 @@ fn render_one(dir: &Path, quiet_warn_ms: i64, hb_ms: i64) -> String {
             format!("swarm · {} · starting (WSL mirror)", dir.display())
         }
         None => format!(
-            "swarm: no run.log at {} — pass the resultsDir printed at dispatch.",
+            "no run.log at {} (absolute) — either the run has not started or this is not the run's resultsDir; pass the absolute path printed at dispatch.",
             dir.join("run.log").display()
         ),
     }
@@ -125,7 +125,7 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
         crate::cli::usage::print_usage();
         return Ok(1);
     };
-    let dir = PathBuf::from(raw_dir);
+    let dir = crate::paths::clean_absolute(Path::new(raw_dir));
     let cfg_override = env::var_os("SWARM_CONFIG").map(PathBuf::from);
     let cfg = load_config(plugin_root, state_dir, cfg_override.as_deref())
         .unwrap_or_else(|_| serde_json::json!({}));

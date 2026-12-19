@@ -4,7 +4,7 @@ import "./helpers/isolate-home.mjs";
 // run against both Rust (SWARM_CLI_BIN=auto) and Node (SWARM_CLI_BIN=node).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { USE_RUST, makeParityFixture, runCli } from "./helpers/rust-parity.mjs";
@@ -113,6 +113,28 @@ test("models, usage/cost, grade/perf, mcp/plugins, and config init execute clean
 
     const rp = runCli(["refresh-prices", "--dry-run"], { cwd: repo, state });
     assert.equal(rp.status, 0, rp.stderr);
+
+    // Provide a portable fake claude CLI so mcp/plugins list works in CI without claude installed
+    const fakeBinDir = join(root, "fake-bin");
+    mkdirSync(fakeBinDir, { recursive: true });
+    const fakeJs = join(fakeBinDir, "fake-claude.mjs");
+    writeFileSync(
+      fakeJs,
+      `const args = process.argv.slice(2);\n` +
+        `if (args[0] === "mcp") console.log("demo: http://localhost:1 - connected");\n` +
+        `else console.log("[]");\n`,
+    );
+    const fakeClaude = join(fakeBinDir, process.platform === "win32" ? "claude.cmd" : "claude");
+    if (process.platform === "win32") {
+      writeFileSync(fakeClaude, `@ECHO off\r\nnode "%~dp0\\fake-claude.mjs" %*\r\n`);
+    } else {
+      writeFileSync(fakeClaude, `#!/bin/sh\nexec "${process.execPath}" "${fakeJs}" "$@"\n`);
+      chmodSync(fakeClaude, 0o755);
+    }
+    const cfgPath = join(state, "config.json");
+    const cfgObj = JSON.parse(readFileSync(cfgPath, "utf8"));
+    cfgObj.claudePath = fakeClaude;
+    writeFileSync(cfgPath, JSON.stringify(cfgObj));
 
     const mcp = runCli(["mcp", "list", "--json"], { cwd: repo, state });
     assert.equal(mcp.status, 0, mcp.stderr);
