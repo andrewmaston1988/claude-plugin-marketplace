@@ -1,4 +1,5 @@
 use serde_json::Value;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -80,4 +81,83 @@ fn strip_markdown_fence(s: &str) -> &str {
         Some(inner) => inner.trim(),
         None => s,
     }
+}
+
+/// Expand `{{result:<id>}}`, `{{resultPath:<id>}}`, `{{dep.<id>.output}}`, `{{dep.<id>.json.<path>}}`,
+/// `{{dep.<id>.branch}}`, and `{{dep.<id>.ok}}` in a single pass so substituted text is never
+/// re-interpolated (`src/scheduler/run-task.mjs:59`).
+pub fn substitute_templates(
+    template: &str,
+    dep_results: &HashMap<String, Value>,
+    results_dir: Option<&Path>,
+) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(open) = rest.find("{{") {
+        out.push_str(&rest[..open]);
+        let after_open = &rest[open + 2..];
+        let Some(close) = after_open.find("}}") else {
+            out.push_str(&rest[open..]);
+            return out;
+        };
+        let token = &after_open[..close];
+        if let Some(val) = resolve_template_token(token, dep_results, results_dir) {
+            out.push_str(&val);
+        } else {
+            out.push_str("{{");
+            out.push_str(token);
+            out.push_str("}}");
+        }
+        rest = &after_open[close + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn resolve_template_token(
+    token: &str,
+    dep_results: &HashMap<String, Value>,
+    results_dir: Option<&Path>,
+) -> Option<String> {
+    if let Some(id) = token.strip_prefix("result:").or_else(|| token.strip_prefix("result.")) {
+        return dep_results.get(id)?.get("output").and_then(Value::as_str).map(str::to_string);
+    }
+    if let Some(id) = token.strip_prefix("resultPath:") {
+        let rdir = results_dir?;
+        if dep_results.contains_key(id) {
+            return Some(
+                crate::results::store::result_path(rdir, id)
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+            );
+        }
+        return None;
+    }
+    let dep = token.strip_prefix("dep.")?;
+    let (id, field) = dep.split_once('.')?;
+    let res = dep_results.get(id)?;
+    match field {
+        "output" => res.get("output").and_then(Value::as_str).map(str::to_string),
+        "branch" => res.get("branch").and_then(Value::as_str).map(str::to_string),
+        "ok" => res.get("ok").and_then(Value::as_bool).map(|b| b.to_string()),
+        _ => {
+            let key = field.strip_prefix("json.")?;
+            let v = res.get("outputJson")?.get(key)?;
+            Some(match v {
+                Value::String(s) => s.clone(),
+                other => crate::json::to_string_js(other),
+            })
+        }
+    }
+}
+
+pub fn decode_utf8_capped(bytes: &[u8]) -> String {
+    let mut end = bytes.len();
+    for back in 0..=3.min(end) {
+        if std::str::from_utf8(&bytes[..end - back]).is_ok() {
+            end -= back;
+            break;
+        }
+    }
+    String::from_utf8_lossy(&bytes[..end]).into_owned()
 }

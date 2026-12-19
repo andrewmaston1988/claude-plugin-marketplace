@@ -40,6 +40,45 @@ fn configured_tree_roots(cfg: &serde_json::Value, state_dir: &Path) -> Vec<PathB
     roots
 }
 
+fn parse_and_validate_redo(rest: &[String], plan: &serde_json::Value) -> Result<Vec<String>, String> {
+    let force = rest.iter().any(|a| a == "--force");
+    let raw_redo = get_flags("redo", rest);
+    let has_redo_flag = rest.iter().any(|a| a == "--redo" || a.starts_with("--redo="));
+    if has_redo_flag && force {
+        return Err("--redo cannot be combined with --force".to_string());
+    }
+    let redo: Vec<String> = raw_redo
+        .into_iter()
+        .flat_map(|v| v.split(','))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    if has_redo_flag && redo.is_empty() {
+        return Err("--redo requires at least one task id".to_string());
+    }
+    if !redo.is_empty() {
+        let known: std::collections::HashSet<&str> = plan
+            .get("tasks")
+            .and_then(serde_json::Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|t| t.get("id").and_then(serde_json::Value::as_str))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let unknown: Vec<&str> = redo
+            .iter()
+            .map(String::as_str)
+            .filter(|id| !known.contains(id) && *id != "__digest")
+            .collect();
+        if !unknown.is_empty() {
+            return Err(format!("--redo names unknown task id(s): {}", unknown.join(", ")));
+        }
+    }
+    Ok(redo)
+}
+
 /// Native `swarm run <ref> [--args …] [--resolved]` preview (without `--confirm`).
 pub fn run_preview(
     argv: &[OsString],
@@ -67,6 +106,10 @@ pub fn run_preview(
     };
     if validated.code != 0 {
         return Ok(validated.code);
+    }
+    if let Err(msg) = parse_and_validate_redo(&rest, &validated.plan) {
+        ui::err(&msg);
+        return Ok(1);
     }
 
     let args_val = validated
@@ -114,23 +157,13 @@ pub fn run_dispatch(
 
     let force = rest.iter().any(|a| a == "--force");
     let skip_reclaim = rest.iter().any(|a| a == "--skip-reclaim");
-    let raw_redo = get_flags("redo", &rest);
-    let has_redo_flag = rest.iter().any(|a| a == "--redo" || a.starts_with("--redo="));
-    if has_redo_flag && force {
-        ui::err("--redo cannot be combined with --force");
-        return Ok(1);
-    }
-    let redo: Vec<String> = raw_redo
-        .into_iter()
-        .flat_map(|v| v.split(','))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .collect();
-    if has_redo_flag && redo.is_empty() {
-        ui::err("--redo requires at least one task id");
-        return Ok(1);
-    }
+    let redo = match parse_and_validate_redo(&rest, &validated.plan) {
+        Ok(r) => r,
+        Err(msg) => {
+            ui::err(&msg);
+            return Ok(1);
+        }
+    };
 
     let args_val = validated
         .args
@@ -150,26 +183,6 @@ pub fn run_dispatch(
     }
 
     let plan = validated.plan;
-    if !redo.is_empty() {
-        let known: std::collections::HashSet<&str> = plan
-            .get("tasks")
-            .and_then(serde_json::Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|t| t.get("id").and_then(serde_json::Value::as_str))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let unknown: Vec<&str> = redo
-            .iter()
-            .map(String::as_str)
-            .filter(|id| !known.contains(id) && *id != "__digest")
-            .collect();
-        if !unknown.is_empty() {
-            ui::err(&format!("--redo names unknown task id(s): {}", unknown.join(", ")));
-            return Ok(1);
-        }
-    }
     let results_dir_str = plan
         .get("resultsDir")
         .and_then(serde_json::Value::as_str)

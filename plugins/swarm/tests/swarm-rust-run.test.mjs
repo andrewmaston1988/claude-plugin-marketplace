@@ -116,6 +116,14 @@ test("swarm run --confirm executes compute/when/deps graph, writes finished summ
 
     // Reverting to the original definition resumes cleanly with a fresh token and reuses cached results
     writeManifest("1");
+    const stampMarker = (id, marker) => {
+      const p = join(resultsDir, "results", `${id}.json`);
+      const obj = JSON.parse(readFileSync(p, "utf8"));
+      obj._parityMarker = marker;
+      writeFileSync(p, JSON.stringify(obj, null, 2));
+    };
+    stampMarker("seed", "cached");
+    stampMarker("derived", "cached");
     const preview3 = runCli(["run", manifest], { cwd: repo, state });
     assert.equal(preview3.status, 0, `preview3 resume failed:\n${preview3.stdout}\n${preview3.stderr}`);
     const m3 = preview3.stdout.match(/--confirm ([0-9a-f]{12,})/);
@@ -124,8 +132,11 @@ test("swarm run --confirm executes compute/when/deps graph, writes finished summ
     assert.equal(resumed.status, 0, `resume failed:\n${resumed.stdout}\n${resumed.stderr}`);
     const seedAfter = JSON.parse(readFileSync(join(resultsDir, "results", "seed.json"), "utf8"));
     assert.equal(seedAfter.outputJson, 1);
+    assert.equal(seedAfter._parityMarker, "cached", "plain resume must reuse cached seed.json");
+    const derivedAfter = JSON.parse(readFileSync(join(resultsDir, "results", "derived.json"), "utf8"));
+    assert.equal(derivedAfter._parityMarker, "cached", "plain resume must reuse cached derived.json");
 
-    // --redo seed re-executes seed and its dependents cleanly; --redo unknown fails
+    // --redo seed must freshly re-execute seed and its dependents (overwriting cached rows)
     const previewRedo = runCli(["run", manifest, "--redo", "seed"], { cwd: repo, state });
     assert.equal(previewRedo.status, 0, `preview --redo failed:\n${previewRedo.stdout}\n${previewRedo.stderr}`);
     const mRedo = previewRedo.stdout.match(/--confirm ([0-9a-f]{12,})/);
@@ -134,8 +145,27 @@ test("swarm run --confirm executes compute/when/deps graph, writes finished summ
     assert.equal(redone.status, 0, `run --redo failed:\n${redone.stdout}\n${redone.stderr}`);
     const seedRedone = JSON.parse(readFileSync(join(resultsDir, "results", "seed.json"), "utf8"));
     assert.equal(seedRedone.outputJson, 1);
+    assert.equal(seedRedone._parityMarker, undefined, "--redo seed must rewrite seed.json");
     const derivedRedone = JSON.parse(readFileSync(join(resultsDir, "results", "derived.json"), "utf8"));
     assert.equal(derivedRedone.outputJson, true);
+    assert.equal(derivedRedone._parityMarker, undefined, "--redo seed must also re-execute and rewrite derived.json");
+
+    // --redo with an unknown ID must fail cleanly on dispatch
+    const unknownRedo = runCli(["run", manifest, "--redo", "nonexistent", "--confirm", "test"], {
+      cwd: repo,
+      state,
+      extraEnv: { SWARM_CONFIRMED: "1" },
+    });
+    assert.notEqual(unknownRedo.status, 0, "--redo with unknown task id must fail");
+    assert.match(`${unknownRedo.stdout}\n${unknownRedo.stderr}`, /unknown|nonexistent/i);
+
+    // --redo combined with --force must be refused on dispatch
+    const redoForce = runCli(["run", manifest, "--redo", "seed", "--force", "--confirm", "test"], {
+      cwd: repo,
+      state,
+      extraEnv: { SWARM_CONFIRMED: "1" },
+    });
+    assert.notEqual(redoForce.status, 0, "--redo combined with --force must be refused");
 
     // swarm ask on a compute task with no sessionId must fail cleanly on both engines
     const askRes = runCli(["ask", resultsDir, "seed", "why?"], { cwd: repo, state });

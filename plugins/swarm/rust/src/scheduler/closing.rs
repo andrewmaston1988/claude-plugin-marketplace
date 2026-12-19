@@ -308,7 +308,19 @@ pub fn finalize_run(
     if nothing_reexecuted {
         closing = format!("NOTHING RE-EXECUTED — all tasks reused prior ok results.\n{closing}");
     }
-    notify_run_complete(cfg, if all_ok { "ok" } else { "failed" }, &closing);
+    let digest_path = results_dir.join("digest.md");
+    let digest_str = digest_path
+        .exists()
+        .then(|| digest_path.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let summary_str = results_dir.join("summary.json").to_string_lossy().into_owned();
+    notify_run_complete(
+        cfg,
+        if all_ok { "ok" } else { "failed" },
+        &digest_str,
+        &summary_str,
+        &closing,
+    );
 
     Ok(RunPlanSummary {
         ok: all_ok,

@@ -95,30 +95,14 @@ pub fn parse_read_calls(transcript: &str, base_dir: &Path) -> Vec<ReadSpan> {
                 end,
             });
         }
-        // Codex item.completed command_execution reading files via cat/sed/nl/head/tail
+        // Codex item.completed command_execution reading files via known read commands (exit_code == 0 only)
         if evt.get("type").and_then(Value::as_str) == Some("item.completed")
             && let Some(item) = evt.get("item")
             && item.get("type").and_then(Value::as_str) == Some("command_execution")
+            && item.get("exit_code").and_then(Value::as_i64) == Some(0)
             && let Some(cmd) = item.get("command").and_then(Value::as_str)
         {
-            for tok in cmd.split_whitespace() {
-                let cleaned = tok.trim_matches(|c| matches!(c, '\'' | '"' | ';' | ')' | '('));
-                if cleaned.is_empty() || cleaned.starts_with('-') {
-                    continue;
-                }
-                let candidate = if Path::new(cleaned).is_absolute() {
-                    Path::new(cleaned).to_path_buf()
-                } else {
-                    base_dir.join(cleaned)
-                };
-                if candidate.is_file() {
-                    spans.push(ReadSpan {
-                        path: candidate.to_string_lossy().into_owned(),
-                        start: 1,
-                        end: None,
-                    });
-                }
-            }
+            extract_codex_read_spans(cmd, base_dir, &mut spans);
         }
         // Antigravity tool step read_file
         if evt.get("event").and_then(Value::as_str) == Some("step_update")
@@ -152,12 +136,93 @@ pub fn parse_read_calls(transcript: &str, base_dir: &Path) -> Vec<ReadSpan> {
     spans
 }
 
-fn parse_must_read_entry(entry: &Value) -> Option<(String, Option<(usize, usize)>)> {
-    if let Some(s) = entry.as_str() {
-        return Some((s.to_string(), None));
+const CODEX_READ_COMMANDS: &[&str] = &[
+    "cat", "sed", "nl", "head", "tail", "rg", "bat", "less", "more", "awk", "grep",
+];
+
+fn extract_codex_read_spans(cmd: &str, base_dir: &Path, spans: &mut Vec<ReadSpan>) {
+    // Strip outer shell wrapper like `bash -lc "..."` or `sh -c '...'` if present.
+    let inner = strip_shell_wrapper(cmd.trim());
+    for segment in inner.split([';', '|']).flat_map(|s| s.split("&&")).flat_map(|s| s.split("||")) {
+        let mut tokens = segment.split_whitespace().peekable();
+        // Skip leading env assignments (FOO=bar)
+        while let Some(t) = tokens.peek() {
+            if t.contains('=') && !t.starts_with('-') && !t.starts_with('/') {
+                tokens.next();
+            } else {
+                break;
+            }
+        }
+        let Some(first) = tokens.next() else {
+            continue;
+        };
+        let bin = Path::new(first.trim_matches(|c| matches!(c, '\'' | '"')))
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(first);
+        if !CODEX_READ_COMMANDS.contains(&bin) {
+            continue;
+        }
+        for tok in tokens {
+            let cleaned = tok.trim_matches(|c| matches!(c, '\'' | '"' | ';' | ')' | '('));
+            if cleaned.is_empty() || cleaned.starts_with('-') {
+                continue;
+            }
+            let candidate = if Path::new(cleaned).is_absolute() {
+                Path::new(cleaned).to_path_buf()
+            } else {
+                base_dir.join(cleaned)
+            };
+            if candidate.is_file() {
+                spans.push(ReadSpan {
+                    path: candidate.to_string_lossy().into_owned(),
+                    start: 1,
+                    end: None,
+                });
+            }
+        }
     }
-    let obj = entry.as_object()?;
-    let path = obj.get("path").and_then(Value::as_str)?.to_string();
+}
+
+fn strip_shell_wrapper(cmd: &str) -> &str {
+    for prefix in ["bash -lc ", "bash -c ", "sh -lc ", "sh -c ", "/bin/bash -lc ", "/bin/sh -c "] {
+        if let Some(rest) = cmd.strip_prefix(prefix) {
+            let trimmed = rest.trim();
+            if (trimmed.starts_with('"') && trimmed.ends_with('"'))
+                || (trimmed.starts_with('\'') && trimmed.ends_with('\''))
+            {
+                return &trimmed[1..trimmed.len().saturating_sub(1)];
+            }
+            return trimmed;
+        }
+    }
+    cmd
+}
+
+fn parse_must_read_entries(entry: &Value) -> Vec<(String, Option<(usize, usize)>)> {
+    if let Some(s) = entry.as_str() {
+        return vec![(s.to_string(), None)];
+    }
+    let Some(obj) = entry.as_object() else {
+        return Vec::new();
+    };
+    let Some(path) = obj.get("path").and_then(Value::as_str) else {
+        return Vec::new();
+    };
+    if let Some(lines) = obj.get("lines").and_then(Value::as_array) {
+        let mut out = Vec::new();
+        for pair in lines {
+            if let Some(arr) = pair.as_array()
+                && arr.len() >= 2
+                && let (Some(a), Some(b)) = (arr[0].as_u64(), arr[1].as_u64())
+            {
+                out.push((path.to_string(), Some((a as usize, b as usize))));
+            }
+        }
+        if !out.is_empty() {
+            return out;
+        }
+    }
     let range = match (
         obj.get("start").and_then(Value::as_u64),
         obj.get("end").and_then(Value::as_u64),
@@ -165,7 +230,7 @@ fn parse_must_read_entry(entry: &Value) -> Option<(String, Option<(usize, usize)
         (Some(s), Some(e)) => Some((s as usize, e as usize)),
         _ => None,
     };
-    Some((path, range))
+    vec![(path.to_string(), range)]
 }
 
 fn span_covers(spans: &[&ReadSpan], req_start: usize, req_end: usize) -> bool {
@@ -193,6 +258,7 @@ fn expand_must_read_entries(must_read: &[Value], base_dir: &Path) -> Vec<(String
     let mut out = Vec::new();
     for entry in must_read {
         if let Some(idx_path) = entry.get("index").and_then(Value::as_str) {
+            let lane = entry.get("lane").and_then(Value::as_u64).map(|l| l as usize);
             let full_idx = if Path::new(idx_path).is_absolute() {
                 Path::new(idx_path).to_path_buf()
             } else {
@@ -206,8 +272,30 @@ fn expand_must_read_entries(must_read: &[Value], base_dir: &Path) -> Vec<(String
                     .or_else(|| val.get("files"))
                     .and_then(Value::as_array)
             {
-                for item in arr {
-                    if let Some((p, r)) = parse_must_read_entry(item) {
+                let subset: Vec<&Value> = if let Some(lane_idx) = lane {
+                    let Some(lane_indices) = val
+                        .get("lanes")
+                        .and_then(Value::as_array)
+                        .and_then(|ls| ls.get(lane_idx))
+                        .and_then(Value::as_array)
+                    else {
+                        out.push((format!("{idx_path} (lane {lane_idx} out of range)"), None));
+                        continue;
+                    };
+                    lane_indices
+                        .iter()
+                        .filter_map(|i| i.as_u64().and_then(|idx| arr.get(idx as usize)))
+                        .collect()
+                } else {
+                    arr.iter().collect()
+                };
+                for item in subset {
+                    if item.get("index").is_some() {
+                        let nested = item.get("index").and_then(Value::as_str).unwrap_or("nested");
+                        out.push((format!("{nested} (nested index)"), None));
+                        continue;
+                    }
+                    for (p, r) in parse_must_read_entries(item) {
                         let resolved = if Path::new(&p).is_absolute() {
                             p
                         } else {
@@ -221,9 +309,7 @@ fn expand_must_read_entries(must_read: &[Value], base_dir: &Path) -> Vec<(String
             out.push((idx_path.to_string(), None));
             continue;
         }
-        if let Some(parsed) = parse_must_read_entry(entry) {
-            out.push(parsed);
-        }
+        out.extend(parse_must_read_entries(entry));
     }
     out
 }

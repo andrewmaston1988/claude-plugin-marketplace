@@ -150,7 +150,6 @@ pub fn run_end_cleanup(results_dir: &Path, cfg: &Value, skip_reclaim: bool) {
                     }),
                 );
             }
-            _ => {}
         }
     }
 }

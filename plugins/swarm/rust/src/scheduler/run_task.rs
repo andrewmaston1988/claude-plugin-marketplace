@@ -1,5 +1,4 @@
 use serde_json::{Map, Value, json};
-use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
@@ -17,7 +16,8 @@ use crate::io::Io;
 use crate::log_line_filter::filter_log_line;
 use crate::reap::kill_leaf_process_tree;
 use crate::results::log::append_run_log;
-use crate::scheduler::reask::write_schema_file;
+use crate::scheduler::reask::{decode_utf8_capped, write_schema_file};
+pub use crate::scheduler::reask::substitute_templates;
 use crate::stream::{ShellRefusal, create_runner_parser};
 use crate::tokens::Tokens;
 
@@ -104,45 +104,6 @@ impl TaskRunResult {
         }
         Value::Object(map)
     }
-}
-
-/// Expand `{{result:<id>}}`, `{{resultPath:<id>}}`, `{{dep.<id>.output}}`, `{{dep.<id>.json.<path>}}`,
-/// `{{dep.<id>.branch}}`, and `{{dep.<id>.ok}}` (`src/scheduler/run-task.mjs:59`).
-pub fn substitute_templates(
-    template: &str,
-    dep_results: &HashMap<String, Value>,
-    results_dir: Option<&Path>,
-) -> String {
-    let mut out = template.to_string();
-    for (id, res) in dep_results {
-        if let Some(text) = res.get("output").and_then(Value::as_str) {
-            out = out.replace(&format!("{{{{result:{id}}}}}"), text);
-            out = out.replace(&format!("{{{{dep.{id}.output}}}}"), text);
-            out = out.replace(&format!("{{{{result.{id}}}}}"), text);
-        }
-        if let Some(rdir) = results_dir {
-            let rp = crate::results::store::result_path(rdir, id)
-                .to_string_lossy()
-                .replace('\\', "/");
-            out = out.replace(&format!("{{{{resultPath:{id}}}}}"), &rp);
-        }
-        if let Some(branch) = res.get("branch").and_then(Value::as_str) {
-            out = out.replace(&format!("{{{{dep.{id}.branch}}}}"), branch);
-        }
-        if let Some(ok) = res.get("ok").and_then(Value::as_bool) {
-            out = out.replace(&format!("{{{{dep.{id}.ok}}}}"), if ok { "true" } else { "false" });
-        }
-        if let Some(obj) = res.get("outputJson").and_then(Value::as_object) {
-            for (k, v) in obj {
-                let s = match v {
-                    Value::String(s) => s.clone(),
-                    other => crate::json::to_string_js(other),
-                };
-                out = out.replace(&format!("{{{{dep.{id}.json.{k}}}}}"), &s);
-            }
-        }
-    }
-    out
 }
 
 fn matches_any_pattern(text: &str, patterns: &[String]) -> bool {
@@ -288,14 +249,64 @@ pub async fn run_task(
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let log_path_clone = log_path.clone();
-    let stdout_buf = Arc::new(Mutex::new(String::new()));
-    let stderr_buf = Arc::new(Mutex::new(String::new()));
-    let stdout_buf_c = Arc::clone(&stdout_buf);
-    let stderr_buf_c = Arc::clone(&stderr_buf);
+    let resumed = task.get("resume").and_then(Value::as_str).is_some();
+    let parser_name = dispatch.parser.clone();
+    let quota_pats = config_patterns(cfg, "quotaPatterns", &["usage limit reached", "out of extra usage"]);
+    let rate_pats = config_patterns(cfg, "rateLimitPatterns", &["rate limit", "too many requests", "429"]);
+    let quota_pats_c = quota_pats.clone();
+    let rate_pats_c = rate_pats.clone();
+
+    struct OutState {
+        parser: Box<dyn crate::stream::StreamParser>,
+        plain_head: String,
+        saw_non_ws: bool,
+        starts_with_brace: bool,
+        quota_hit: bool,
+        rate_limited: bool,
+    }
+    let out_state = Arc::new(Mutex::new(OutState {
+        parser: create_runner_parser(&parser_name, resumed)
+            .unwrap_or_else(|_| create_runner_parser("claude", resumed).unwrap()),
+        plain_head: String::new(),
+        saw_non_ws: false,
+        starts_with_brace: false,
+        quota_hit: false,
+        rate_limited: false,
+    }));
+    let out_state_c = Arc::clone(&out_state);
+    let stderr_bytes = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let stderr_bytes_c = Arc::clone(&stderr_bytes);
 
     let out_handle = tokio::spawn(async move {
+        const MAX_PLAIN_HEAD_BYTES: usize = 64 * 1024;
         let mut log_file = OpenOptions::new().create(true).append(true).open(&log_path_clone).ok();
         let mut pending: Vec<u8> = Vec::new();
+        let mut process_line = |line: &str| {
+            let mut st = out_state_c.lock().unwrap();
+            if !st.saw_non_ws {
+                let trimmed = line.trim_start();
+                if !trimmed.is_empty() {
+                    st.saw_non_ws = true;
+                    st.starts_with_brace = trimmed.starts_with('{');
+                }
+            }
+            if !st.starts_with_brace && st.plain_head.len() < MAX_PLAIN_HEAD_BYTES {
+                let rem = MAX_PLAIN_HEAD_BYTES - st.plain_head.len();
+                let slice: String = line.chars().take(rem).collect();
+                st.plain_head.push_str(&slice);
+            }
+            if !st.quota_hit && matches_any_pattern(line, &quota_pats_c) {
+                st.quota_hit = true;
+            }
+            if !st.rate_limited && matches_any_pattern(line, &rate_pats_c) {
+                st.rate_limited = true;
+            }
+            st.parser.feed(line, &mut |_| {});
+            drop(st);
+            if let (Some(f), Some(filtered)) = (&mut log_file, filter_log_line(line)) {
+                let _ = f.write_all(filtered.as_bytes());
+            }
+        };
         if let Some(mut s) = stdout {
             let mut buf = [0u8; 8192];
             while let Ok(n) = s.read(&mut buf).await {
@@ -305,24 +316,16 @@ pub async fn run_task(
                 pending.extend_from_slice(&buf[..n]);
                 while let Some(pos) = pending.iter().position(|&b| b == b'\n') {
                     let raw_line: Vec<u8> = pending.drain(..=pos).collect();
-                    let line = String::from_utf8_lossy(&raw_line);
-                    stdout_buf_c.lock().unwrap().push_str(&line);
-                    if let (Some(f), Some(filtered)) = (&mut log_file, filter_log_line(&line)) {
-                        let _ = f.write_all(filtered.as_bytes());
-                    }
+                    process_line(&String::from_utf8_lossy(&raw_line));
                 }
                 if pending.len() > 2 * 1024 * 1024 {
-                    let line = String::from_utf8_lossy(&pending).into_owned();
+                    let line = decode_utf8_capped(&pending);
                     pending.clear();
-                    stdout_buf_c.lock().unwrap().push_str(&line);
+                    process_line(&line);
                 }
             }
             if !pending.is_empty() {
-                let line = String::from_utf8_lossy(&pending);
-                stdout_buf_c.lock().unwrap().push_str(&line);
-                if let (Some(f), Some(filtered)) = (&mut log_file, filter_log_line(&line)) {
-                    let _ = f.write_all(filtered.as_bytes());
-                }
+                process_line(&String::from_utf8_lossy(&pending));
             }
         }
     });
@@ -334,9 +337,10 @@ pub async fn run_task(
                 if n == 0 {
                     break;
                 }
-                let mut guard = stderr_buf_c.lock().unwrap();
+                let mut guard = stderr_bytes_c.lock().unwrap();
                 if guard.len() < MAX_STDERR_BYTES {
-                    guard.push_str(&String::from_utf8_lossy(&buf[..n]));
+                    let take = (MAX_STDERR_BYTES - guard.len()).min(n);
+                    guard.extend_from_slice(&buf[..take]);
                 }
             }
         }
@@ -381,8 +385,7 @@ pub async fn run_task(
     if tokio::time::timeout(drain, err_handle).await.is_err() {
         err_abort.abort();
     }
-    let raw_stdout = stdout_buf.lock().unwrap().clone();
-    let raw_stderr = stderr_buf.lock().unwrap().clone();
+    let raw_stderr = decode_utf8_capped(&stderr_bytes.lock().unwrap());
 
     let settled_ms = clock::now_ms();
     let _ = append_run_log(
@@ -395,18 +398,21 @@ pub async fn run_task(
         }),
     );
 
-    let resumed = task.get("resume").and_then(Value::as_str).is_some();
-    let mut parser = create_runner_parser(&dispatch.parser, resumed)
-        .unwrap_or_else(|_| create_runner_parser("claude", resumed).unwrap());
-    parser.feed(&raw_stdout, &mut |_| {});
-    parser.end(&mut |_| {});
-    let parsed = parser.result();
+    let (parsed, plain_head, starts_with_brace, out_quota_hit, out_rate_limited) = {
+        let mut st = out_state.lock().unwrap();
+        st.parser.end(&mut |_| {});
+        (
+            st.parser.result(),
+            std::mem::take(&mut st.plain_head),
+            st.starts_with_brace,
+            st.quota_hit,
+            st.rate_limited,
+        )
+    };
 
-    let combined_text = format!("{raw_stdout}\n{raw_stderr}\n{}", parsed.output);
-    let quota_pats = config_patterns(cfg, "quotaPatterns", &["usage limit reached", "out of extra usage"]);
-    let rate_pats = config_patterns(cfg, "rateLimitPatterns", &["rate limit", "too many requests", "429"]);
-    let quota_hit = matches_any_pattern(&combined_text, &quota_pats);
-    let rate_limited = !quota_hit && matches_any_pattern(&combined_text, &rate_pats);
+    let err_and_out = format!("{raw_stderr}\n{}", parsed.output);
+    let quota_hit = out_quota_hit || matches_any_pattern(&err_and_out, &quota_pats);
+    let rate_limited = !quota_hit && (out_rate_limited || matches_any_pattern(&err_and_out, &rate_pats));
 
     // Claude legacy plain-text escape hatch: exit 0 with non-JSON stdout succeeds as plain text.
     let claude_plain_text = dispatch.parser == "claude"
@@ -415,8 +421,8 @@ pub async fn run_task(
             .error
             .as_ref()
             .is_some_and(|e| e.code == "missing_terminal")
-        && !raw_stdout.trim().is_empty()
-        && !raw_stdout.trim_start().starts_with('{');
+        && !starts_with_brace
+        && !plain_head.trim().is_empty();
 
     let (ok, output, error_code) = if stopped {
         (false, "stopped".to_string(), Some("stopped".to_string()))
@@ -427,7 +433,7 @@ pub async fn run_task(
             Some("timeout".to_string()),
         )
     } else if claude_plain_text {
-        (true, raw_stdout.trim().to_string(), None)
+        (true, plain_head.trim().to_string(), None)
     } else if exit_code == Some(0) && parsed.error.is_none() && parsed.terminal {
         (true, parsed.output.clone(), None)
     } else {
