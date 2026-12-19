@@ -51,9 +51,14 @@ pub async fn ask_leaf(
         if let Some(map) = task.as_object_mut() {
             map.remove("returns");
         }
-        if let Some(sid) = prior_result.get("sessionId").and_then(Value::as_str) {
-            task["resume"] = json!(sid);
-        }
+        let sid = prior_result
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                format!("task '{task_id}' has no recorded sessionId — cannot ask without a session to resume")
+            })?;
+        task["resume"] = json!(sid);
         if let Some(m) = opts.model_override {
             task["model"] = json!(m);
             let inferred = crate::contracts::infer_stored_identity(Some(m));
@@ -76,10 +81,29 @@ pub async fn ask_leaf(
         {
             task["provider"] = json!(p);
         }
-        if let Some(wt) = prior_result.get("worktree").and_then(Value::as_str)
-            && Path::new(wt).exists()
+        if let Some(wt) = prior_result
+            .get("worktree")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
         {
+            if !Path::new(wt).exists() {
+                return Err(format!(
+                    "recorded worktree for task '{task_id}' is missing: {wt}"
+                ));
+            }
             task["cwd"] = json!(wt);
+        } else {
+            let cwd = prior_result
+                .get("cwd")
+                .or_else(|| task.get("cwd"))
+                .or_else(|| manifest.get("cwd"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| format!("task '{task_id}' has no recorded cwd"))?;
+            if !Path::new(cwd).exists() {
+                return Err(format!("recorded cwd for task '{task_id}' is missing: {cwd}"));
+            }
+            task["cwd"] = json!(cwd);
         }
 
         let pid = std::process::id();
@@ -124,22 +148,37 @@ pub async fn ask_leaf(
             if let Some(arr) = asks.as_array_mut() {
                 arr.push(entry.clone());
             }
+            let prev_tok = obj
+                .get("tokens")
+                .and_then(crate::tokens::Tokens::from_value)
+                .unwrap_or_default();
+            obj.insert("tokens".to_string(), prev_tok.add(answer.tokens).to_value());
         }
         write_result(results_dir, task_id, &prior_result).map_err(|e| e.to_string())?;
 
+        // Derive summary row asks & tokens directly from committed prior_result.
+        let committed_asks = prior_result.get("asks").cloned();
+        let committed_tokens = prior_result.get("tokens").cloned();
         if let Some(tasks) = summary.get_mut("tasks").and_then(Value::as_array_mut) {
             for row in tasks.iter_mut() {
                 if row.get("id").and_then(Value::as_str) == Some(task_id)
                     && let Some(obj) = row.as_object_mut()
                 {
-                    let row_asks = obj
-                        .entry("asks".to_string())
-                        .or_insert_with(|| Value::Array(Vec::new()));
-                    if let Some(arr) = row_asks.as_array_mut() {
-                        arr.push(entry.clone());
+                    if let Some(ref a) = committed_asks {
+                        obj.insert("asks".to_string(), a.clone());
+                    }
+                    if let Some(ref t) = committed_tokens {
+                        obj.insert("tokens".to_string(), t.clone());
                     }
                 }
             }
+        }
+        if summary.get("tokens").is_some() {
+            let prev_sum = summary
+                .get("tokens")
+                .and_then(crate::tokens::Tokens::from_value)
+                .unwrap_or_default();
+            summary["tokens"] = prev_sum.add(answer.tokens).to_value();
         }
         write_summary(results_dir, &summary).map_err(|e| e.to_string())?;
         let _ = append_run_log(

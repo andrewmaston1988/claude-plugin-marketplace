@@ -163,19 +163,27 @@ pub(crate) fn forward(plugin_root: &Path, state_dir: &Path, argv: &[OsString]) -
 }
 
 fn is_wsl_routed(plugin_root: &Path, state_dir: &Path) -> bool {
-    if !cfg!(windows) {
-        return false;
-    }
     let cfg_override = std::env::var_os("SWARM_CONFIG").map(PathBuf::from);
-    crate::config::load(plugin_root, state_dir, cfg_override.as_deref())
+    let configured_distro = crate::config::load(plugin_root, state_dir, cfg_override.as_deref())
         .ok()
         .and_then(|c| {
             c.get("wsl")
                 .and_then(|w| w.get("distro"))
                 .and_then(serde_json::Value::as_str)
-                .map(|s| !s.is_empty())
-        })
-        .unwrap_or(false)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        });
+    let Some(distro) = configured_distro else {
+        return false;
+    };
+    // Match `src/wsl/route.mjs`: on Windows always forward to the WSL router; inside Linux/WSL
+    // forward when the active WSL_DISTRO_NAME doesn't match the configured distro so Node's
+    // mismatch refusal / routing contract applies identically.
+    if cfg!(windows) {
+        return true;
+    }
+    std::env::var("WSL_DISTRO_NAME").ok().as_deref() != Some(distro.as_str())
 }
 
 pub fn run(argv: Vec<OsString>, plugin_root: PathBuf, state_dir: PathBuf) -> i32 {
@@ -205,8 +213,7 @@ pub fn run(argv: Vec<OsString>, plugin_root: PathBuf, state_dir: PathBuf) -> i32
             crate::serve::run(&argv, &plugin_root, &state_dir)
         }
         Route::NativeRun => {
-            let has_confirm = argv.iter().any(|a| a == "--confirm")
-                || std::env::var("SWARM_CONFIRMED").as_deref() == Ok("1");
+            let has_confirm = argv.iter().any(|a| a == "--confirm");
             let wsl_routed = is_wsl_routed(&plugin_root, &state_dir);
             if wsl_routed {
                 crate::trace_impl("node", if has_confirm { "run:dispatch" } else { "run:preview" });
