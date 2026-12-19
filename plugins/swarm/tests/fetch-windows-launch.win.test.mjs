@@ -9,8 +9,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpat
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { fetchStateDir } from "../src/config-home.mjs";
-import { swarmTempDir } from "../src/temp-dir.mjs";
+import { fetchStateDir, swarmTempDir } from "./helpers/isolate-home.mjs";
 
 const winOnly = { skip: process.platform !== "win32" && "needs cmd.exe" };
 const BIN = fileURLToPath(new URL("../bin/", import.meta.url));

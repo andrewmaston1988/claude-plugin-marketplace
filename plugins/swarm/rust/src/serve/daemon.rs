@@ -281,27 +281,15 @@ pub fn host_trust_hint(ca_path: &Path) -> String {
     }
 }
 
-pub fn ensure_shim(home: &Path, plugin_root: &Path) -> std::io::Result<PathBuf> {
-    fs::create_dir_all(home)?;
-    let dst = home.join("serve.mjs");
-    let src = plugin_root.join("statusline").join("resolver.mjs");
-    if src.exists() {
-        fs::copy(src, &dst)?;
-    }
-    Ok(dst)
-}
-
 pub fn install_autostart(
     startup_dir: &Path,
-    node_path: &Path,
-    shim_path: &Path,
+    exe_path: &Path,
     args: &[&str],
 ) -> std::io::Result<(PathBuf, bool)> {
     fs::create_dir_all(startup_dir)?;
     let body = format!(
-        "@echo off\r\nstart \"\" /min \"{}\" \"{}\" {}\r\n",
-        node_path.display(),
-        shim_path.display(),
+        "@echo off\r\nstart \"\" /min \"{}\" {}\r\n",
+        exe_path.display(),
         args.join(" ")
     );
     let lp = launcher_path(startup_dir);

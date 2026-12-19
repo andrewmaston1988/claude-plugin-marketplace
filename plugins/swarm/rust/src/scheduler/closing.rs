@@ -10,6 +10,23 @@ use crate::notify::notify_run_complete;
 use crate::reap::{ReapOptions, fallback_warning, reap_and_log};
 use crate::reclaim::run_end_cleanup;
 use crate::results::log::append_run_log;
+
+pub(crate) fn log_task_state(results_dir: &Path, id: &str, st: &str, res: Option<&TaskRunResult>) {
+    let mut ev = json!({ "ts": clock::ms_to_iso(clock::now_ms()), "id": id, "state": st });
+    if let Some(r) = res {
+        ev["durationMs"] = json!(r.duration_ms);
+        ev["tokens"] = json!({
+            "input": r.tokens.input,
+            "output": r.tokens.output,
+            "cacheCreation": r.tokens.cache_creation,
+            "cacheRead": r.tokens.cache_read,
+        });
+        if let Some(turns) = r.num_turns {
+            ev["numTurns"] = json!(turns);
+        }
+    }
+    let _ = append_run_log(results_dir, &ev);
+}
 use crate::results::render::format_closing;
 use crate::results::store::{read_result, write_result, write_summary};
 use crate::scheduler::RunPlanSummary;

@@ -167,3 +167,7 @@ pub fn current_host_id() -> String {
     let env: std::collections::HashMap<String, String> = std::env::vars().collect();
     host_id(&env)
 }
+
+pub fn same_host(a: &str, b: &str) -> bool {
+    a == b || (a.starts_with("wsl:") && b.starts_with("wsl:") && a.eq_ignore_ascii_case(b))
+}

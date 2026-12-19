@@ -9,7 +9,7 @@ use crate::stale_lock::read_engine_lock;
 use crate::wsl_record::read_wsl_record;
 
 pub const FORWARDED: &[&str] = &[
-    "validate", "run", "ask", "prune", "wait", "models", "quota", "usage", "mcp", "plugins",
+    "validate", "run", "ask", "prune", "wait", "models", "mcp", "plugins",
 ];
 
 pub const STAYS_PUT: &str = "its trees and leaf sessions stay where they were made";
@@ -187,4 +187,19 @@ pub fn read_manifest_host(
         .filter(|h| matches!(*h, "windows" | "wsl"))
         .map(str::to_string);
     Ok(host)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forwarded_commands_are_all_in_exec_allowlist() {
+        for cmd in FORWARDED {
+            assert!(
+                crate::wsl::exec::ALLOWED_EXEC_CMDS.contains(cmd),
+                "FORWARDED command {cmd:?} missing from ALLOWED_EXEC_CMDS"
+            );
+        }
+    }
 }

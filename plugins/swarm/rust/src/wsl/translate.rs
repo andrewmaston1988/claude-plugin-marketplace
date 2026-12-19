@@ -198,7 +198,11 @@ impl PathTranslator {
             if let Some(spelling) = self
                 .spellings
                 .values()
-                .find(|item| item.len() >= 2 && item[..2].eq_ignore_ascii_case(&windows[..2]))
+                .find(|item| {
+                    item.is_char_boundary(2)
+                        && windows.is_char_boundary(2)
+                        && item[..2].eq_ignore_ascii_case(&windows[..2])
+                })
             {
                 let rest = if spelling.contains('\\') {
                     windows[2..].to_string()

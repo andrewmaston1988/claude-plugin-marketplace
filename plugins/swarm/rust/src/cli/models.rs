@@ -50,7 +50,7 @@ fn is_denied(cfg: &Value, provider: &str, model: &str) -> bool {
         .any(|pat| matches_pattern(model, pat) || matches_pattern(&format!("{provider}/{model}"), pat))
 }
 
-/// Native `swarm models [--all]` (`scripts/swarm.mjs:96-175`).
+/// Native `swarm models [--all]`.
 pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i32, Error> {
     let rest: Vec<String> = argv
         .iter()

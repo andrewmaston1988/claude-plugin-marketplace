@@ -1,15 +1,11 @@
 use serde_json::{Value, json};
 use std::ffi::OsString;
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 use crate::hook::ctx::Ctx;
 use crate::hook::input;
 use crate::hook::native;
 use crate::hook::output::Outcome;
-use crate::node;
-use crate::paths;
 
 pub fn translate_output(event: &str, raw_stdout: &str) -> Value {
     let trimmed = raw_stdout.trim();
@@ -106,38 +102,13 @@ pub fn run_with_stdin(ctx: &Ctx, args: &[OsString], stdin_opt: Option<&str>) -> 
         let out = native::invoke_guarded(entry, &inner_ctx, &args[1..], Some(&translated_json));
         (out.stdout.unwrap_or_default(), out.after_write)
     } else {
-        (
-            forward_inner_node(&inner_ctx, target_rel, &translated_json).unwrap_or_default(),
-            None,
-        )
+        (String::new(), None)
     };
 
     let out = translate_output(event, &child_stdout);
     let mut outcome = Outcome::json_line(&out, 0);
     outcome.after_write = after_write;
     outcome
-}
-
-fn forward_inner_node(ctx: &Ctx, target_rel: &str, stdin_json: &str) -> Option<String> {
-    let state_env = paths::state_env(&ctx.state_dir);
-    let node_bin = node::resolve(&ctx.plugin_root, &ctx.state_dir, &state_env)?;
-    let target_abs = ctx.plugin_root.join(target_rel);
-    let mut cmd = Command::new(node_bin);
-    cmd.arg(target_abs)
-        .current_dir(&ctx.plugin_root)
-        .env("SWARM_HOME", state_env)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    if let Some(ep) = ctx.env_var("CLAUDE_CODE_ENTRYPOINT") {
-        cmd.env("CLAUDE_CODE_ENTRYPOINT", ep);
-    }
-    let mut child = cmd.spawn().ok()?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(stdin_json.as_bytes());
-    }
-    let output = child.wait_with_output().ok()?;
-    Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 pub fn crash_outcome() -> Outcome {

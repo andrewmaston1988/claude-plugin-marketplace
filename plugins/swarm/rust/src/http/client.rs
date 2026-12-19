@@ -46,6 +46,24 @@ impl HttpClient {
         Self { inner }
     }
 
+    pub async fn send_raw(
+        &self,
+        method: reqwest::Method,
+        url: &str,
+        headers: &[(String, String)],
+        body: Option<Vec<u8>>,
+        timeout: Duration,
+    ) -> Result<reqwest::Response, String> {
+        let mut req = self.inner.request(method, url).timeout(timeout);
+        for (k, v) in headers {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        if let Some(b) = body {
+            req = req.body(b);
+        }
+        req.send().await.map_err(|e| e.to_string())
+    }
+
     pub async fn request(
         &self,
         method: reqwest::Method,
@@ -54,14 +72,7 @@ impl HttpClient {
         body: Option<Vec<u8>>,
         timeout: Duration,
     ) -> Result<HttpResponse, String> {
-        let mut req = self.inner.request(method, url).timeout(timeout);
-        for (k, v) in headers {
-            req = req.header(k.as_str(), v.as_str());
-        }
-        if let Some(b) = body {
-            req = req.body(b);
-        }
-        let resp = req.send().await.map_err(|e| e.to_string())?;
+        let resp = self.send_raw(method, url, headers, body, timeout).await?;
         let status = resp.status().as_u16();
         let ok = resp.status().is_success();
         let mut hdrs = HashMap::new();

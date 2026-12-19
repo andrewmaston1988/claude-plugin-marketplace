@@ -2,7 +2,6 @@ pub mod assets;
 pub mod daemon;
 pub mod doctor;
 pub mod estate;
-pub mod eval;
 pub mod grouping;
 pub mod log;
 pub mod model;
@@ -27,7 +26,6 @@ use crate::flags::get_flag;
 use crate::http;
 use crate::markers::now_ms;
 use crate::net;
-use crate::node;
 use crate::process;
 use crate::serve::daemon::{
     BindFailureAction, PidRecord, config_file_path, installed_version, print_tls_hints, print_urls,
@@ -49,16 +47,7 @@ pub fn serve_now_ms() -> i64 {
     serve_clock_override().unwrap_or_else(now_ms)
 }
 
-fn cloud_suffix_of(cfg: &Value) -> String {
-    cfg.get("providers")
-        .and_then(|p| p.get("ollama"))
-        .and_then(|o| o.get("cloud"))
-        .and_then(|c| c.get("suffix"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(":cloud")
-        .to_string()
-}
+use crate::cost::cloud_suffix_of;
 
 fn load_merged_config(plugin_root: &Path, state_dir: &Path) -> Value {
     let user_path = config_file_path(state_dir);
@@ -96,8 +85,11 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
     } else {
         "http"
     };
-    let shim_path = state_dir.join("serve.mjs");
+    let self_exe = env::current_exe().unwrap_or_else(|_| PathBuf::from("swarm"));
     let user_home = crate::paths::home().unwrap_or_else(|_| state_dir.to_path_buf());
+    let resolver_name = if cfg!(windows) { "swarm-resolver.exe" } else { "swarm-resolver" };
+    let resolver_exe = user_home.join(".local").join("bin").join(resolver_name);
+    let autostart_exe = if resolver_exe.exists() { &resolver_exe } else { &self_exe };
     let installed = installed_version(&user_home);
     let installed_ver = installed.as_ref().map(|(_, v)| v.as_str());
 
@@ -127,7 +119,7 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
                 installed_ver,
                 port,
                 startup_dir.as_deref(),
-                &shim_path,
+                autostart_exe,
             );
             for line in lines {
                 ui::out(&line);
@@ -151,37 +143,41 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
         }
         "install-autostart" | "uninstall-autostart" => {
             let startup_dir = daemon::default_startup_dir();
-            let shim = daemon::ensure_shim(state_dir, plugin_root)?;
-            let state_env = crate::paths::state_env(state_dir);
-            let node_exe = node::resolve(plugin_root, state_dir, &state_env)
-                .unwrap_or_else(|| PathBuf::from("node"));
-            let Some(dir) = startup_dir else {
-                ui::out(&format!(
-                    "no Startup folder on this platform — add \"{}\" \"{}\" bin/swarm.mjs serve --daemon to your login items by hand",
-                    node_exe.display(),
-                    shim.display()
-                ));
-                return Ok(0);
-            };
-            if verb == "install-autostart" {
-                let (lp, changed) = daemon::install_autostart(
-                    &dir,
-                    &node_exe,
-                    &shim,
-                    &["bin/swarm.mjs", "serve", "--daemon"],
-                )?;
-                ui::out(&format!(
-                    "autostart: {} → {}",
-                    if changed { "installed" } else { "already installed" },
-                    lp.display()
-                ));
-            } else {
+            if verb == "uninstall-autostart" {
+                let Some(dir) = startup_dir else {
+                    ui::out("autostart: no Startup folder on this platform");
+                    return Ok(0);
+                };
                 let (_, removed) = daemon::uninstall_autostart(&dir)?;
                 ui::out(&format!(
                     "autostart: {}",
                     if removed { "removed" } else { "was not installed" }
                 ));
+                return Ok(0);
             }
+            if !resolver_exe.exists() {
+                if let Some(parent) = resolver_exe.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                crate::fsx::copy_binary_atomic(&self_exe, &resolver_exe)?;
+            }
+            let Some(dir) = startup_dir else {
+                ui::out(&format!(
+                    "no Startup folder on this platform — add \"{}\" bin/swarm serve --daemon to your login items by hand",
+                    resolver_exe.display()
+                ));
+                return Ok(0);
+            };
+            let (lp, changed) = daemon::install_autostart(
+                &dir,
+                &resolver_exe,
+                &["bin/swarm", "serve", "--daemon"],
+            )?;
+            ui::out(&format!(
+                "autostart: {} → {}",
+                if changed { "installed" } else { "already installed" },
+                lp.display()
+            ));
             return Ok(0);
         }
         "doctor" => {
@@ -191,7 +187,7 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
                 installed_ver,
                 port,
                 &bind,
-                &shim_path,
+                autostart_exe,
             ));
         }
         "start" | "restart" => {}
@@ -204,7 +200,7 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
     if dash.get("enabled").and_then(Value::as_bool) == Some(false) {
         ui::out("dashboard: disabled (dashboard.enabled=false in ~/.swarm/config.json)");
         let tray_on = dash.get("tray").and_then(Value::as_bool).unwrap_or(true);
-        if let Err(e) = tray::launch_tray(state_dir, plugin_root, port, &shim_path, tray_on, true) {
+        if let Err(e) = tray::launch_tray(state_dir, plugin_root, port, tray_on, true) {
             ui::err(&format!("dashboard: {e}"));
         }
         return Ok(0);
@@ -234,7 +230,6 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
     }
 
     let spawn_detached_serve = |is_takeover: bool| -> Result<u32, Error> {
-        let _ = daemon::ensure_shim(state_dir, plugin_root);
         let exe = env::current_exe()?;
         let args = vec![
             OsString::from("--plugin-root"),
@@ -266,7 +261,7 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
         }
         print_tls_hints(cfg_scheme, port, state_dir);
         let tray_on = dash.get("tray").and_then(Value::as_bool).unwrap_or(true);
-        if let Err(e) = tray::launch_tray(state_dir, plugin_root, port, &shim_path, tray_on, false) {
+        if let Err(e) = tray::launch_tray(state_dir, plugin_root, port, tray_on, false) {
             ui::err(&format!("dashboard: {e}"));
         }
         Ok(pid)

@@ -3,14 +3,11 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::leaf_ids::{DIGEST_ID, child_id, parse_clone_id};
+use crate::leaf_ids::{DIGEST_ID, child_id, is_sentinel_model as is_core_sentinel, parse_clone_id};
 use crate::results::store::read_result;
 
 fn is_sentinel_model(model: &str) -> bool {
-    matches!(
-        model,
-        "compute" | "integrate" | "forEach" | "manifest" | "aggregate" | "skipped"
-    )
+    model == "skipped" || is_core_sentinel(model)
 }
 
 #[derive(Debug, Clone)]

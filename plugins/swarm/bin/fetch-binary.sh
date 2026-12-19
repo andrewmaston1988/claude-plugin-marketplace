@@ -1,6 +1,6 @@
 #!/bin/sh
 # POSIX fetcher for the swarm native launcher. Every path is explicit (fetch-dir,
-# state-root, manifest, publish-primary, publish-fallback, then copy/identity/node-path
+# state-root, manifest, publish-primary, publish-fallback, then copy/identity
 # for a WSL copy). The staged .part-* is verified, chmod'd and renamed within its
 # directory, so the final path is a valid readiness signal for the wrapper.
 
@@ -20,7 +20,6 @@ publish_primary=${4:-}
 publish_fallback=${5:-}
 copy_dir=${6:-}
 identity=${7:-}
-node_path=${8:-}
 
 [ -n "$fetch_dir" ] && [ -n "$state_root" ] && [ -n "$manifest_path" ] &&
   [ -n "$publish_primary" ] && [ -n "$publish_fallback" ] || exit 2
@@ -203,8 +202,7 @@ expected_digest() {
 }
 
 # ---------------------------------------------------------------------------
-# Publish, then (for an in-distro copy) mark the copy complete and refresh the
-# vendored Antigravity registration through the resolved Node 22 executable.
+# Publish, then (for an in-distro copy) mark the copy complete.
 # ---------------------------------------------------------------------------
 finish_distro_copy() {
   [ -n "$copy_dir" ] || return 0
@@ -225,16 +223,6 @@ finish_distro_copy() {
     log_outcome failed '"error":"completion-marker-write-failed",'
     return 0
   fi
-
-  [ -f "$copy_dir/.swarm-agy-pending" ] || return 0
-  [ -n "$node_path" ] && [ -x "$node_path" ] || return 0
-  SWARM_COPY="$copy_dir" SWARM_IDENTITY="$identity" "$node_path" --input-type=module -e '
-    const { pathToFileURL } = await import("node:url");
-    const mod = await import(pathToFileURL(process.env.SWARM_COPY + "/src/wsl/lifecycle.mjs").href);
-    if (typeof mod.completeAgyRegistration === "function") {
-      await mod.completeAgyRegistration(process.env.SWARM_COPY, process.env.SWARM_IDENTITY);
-    }
-  ' >/dev/null 2>&1 || log_outcome failed "\"error\":\"agy-completion-failed\","
 }
 
 main() {

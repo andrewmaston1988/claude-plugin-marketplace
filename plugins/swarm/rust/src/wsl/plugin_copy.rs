@@ -9,7 +9,7 @@ use crate::fsx;
 use crate::sha256::hex as sha256_hex;
 
 const SKIPPED: &[&str] = &[".git", "node_modules"];
-const GENERATED: &[&str] = &["bin/swarm", "bin/swarm.exe", "bin/.node-version"];
+const GENERATED: &[&str] = &["bin/swarm", "bin/swarm.exe"];
 
 pub const COMPLETE_MARKER: &str = ".swarm-copy-complete";
 pub const PENDING_MARKER: &str = ".swarm-copy-pending";

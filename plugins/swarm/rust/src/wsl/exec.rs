@@ -100,7 +100,7 @@ pub async fn run_engine_in_copy(
     code
 }
 
-const ALLOWED_EXEC_CMDS: &[&str] = &[
+pub const ALLOWED_EXEC_CMDS: &[&str] = &[
     "run",
     "status",
     "wait",
@@ -214,29 +214,38 @@ pub fn make_default_exec_handler(plugin_root: PathBuf, state_dir: PathBuf) -> cr
                 .map(PathBuf::from)
                 .filter(|p| p.exists())
                 .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-            let mut env_pairs = vec![("SWARM_HOME".to_string(), state.to_string_lossy().into_owned())];
+            let mut env_pairs = Vec::new();
+            const BLOCKED_ENV: &[&str] = &[
+                "SWARM_HOME",
+                "SWARM_CONFIG",
+                "SWARM_CONFIRMED",
+                "SWARM_CONFIRM_KEY",
+                "PATH",
+                "LD_PRELOAD",
+                "LD_LIBRARY_PATH",
+            ];
+            if let Some(obj) = req.get("env").and_then(Value::as_object) {
+                for (k, v) in obj {
+                    if BLOCKED_ENV.iter().any(|b| b.eq_ignore_ascii_case(k)) {
+                        continue;
+                    }
+                    if let Some(s) = v.as_str() {
+                        env_pairs.push((k.clone(), s.to_string()));
+                    }
+                }
+            }
+            env_pairs.push(("SWARM_HOME".to_string(), state.to_string_lossy().into_owned()));
             let mut temp_cfg: Option<PathBuf> = None;
             if let Some(win_cfg) = req.get("config").filter(|v| v.is_object()) {
                 let home_str = std::env::var("HOME").unwrap_or_else(|_| "/root".to_string());
                 if let Ok(derived) = crate::wsl::derived_config::derive_config(win_cfg, &home_str, "/mnt") {
-                    let cfg_path = std::env::temp_dir().join(format!(
-                        "swarm-exec-cfg-{}-{}.json",
-                        std::process::id(),
-                        crate::clock::now_ms()
-                    ));
-                    if crate::fsx::write_json_atomic(&cfg_path, &derived).is_ok() {
+                    let cfg_path = crate::fsx::unique_temp(&state.join("exec-cfg.json"));
+                    if crate::wsl::derived_config::write_derived_config(&derived, &cfg_path).is_ok() {
                         env_pairs.push((
                             "SWARM_CONFIG".to_string(),
                             cfg_path.to_string_lossy().into_owned(),
                         ));
                         temp_cfg = Some(cfg_path);
-                    }
-                }
-            }
-            if let Some(obj) = req.get("env").and_then(Value::as_object) {
-                for (k, v) in obj {
-                    if let Some(s) = v.as_str() {
-                        env_pairs.push((k.clone(), s.to_string()));
                     }
                 }
             }

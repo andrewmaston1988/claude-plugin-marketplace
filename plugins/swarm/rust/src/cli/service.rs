@@ -249,7 +249,20 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
                     .await
                     .map_err(|e| Error::with_code(e, 1))?;
                 ui::out(&format!("swarm-service listening on {}", running.addr));
-                let _ = tokio::signal::ctrl_c().await;
+                #[cfg(unix)]
+                {
+                    let mut sigterm =
+                        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                            .map_err(|e| Error::with_code(format!("sigterm handler: {e}"), 1))?;
+                    tokio::select! {
+                        _ = tokio::signal::ctrl_c() => {}
+                        _ = sigterm.recv() => {}
+                    }
+                }
+                #[cfg(not(unix))]
+                {
+                    let _ = tokio::signal::ctrl_c().await;
+                }
                 running.shutdown();
                 Ok(0)
             })

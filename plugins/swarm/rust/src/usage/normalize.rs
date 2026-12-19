@@ -1,8 +1,10 @@
+use serde::Serialize;
 use serde_json::Value;
 
 use crate::markers::{ms_to_iso, parse_iso_ms};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UsageLimit {
     pub kind: String,
     pub percent: f64,
@@ -11,7 +13,8 @@ pub struct UsageLimit {
     pub window: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UsageSnapshot {
     pub provider: String,
     pub state: String,

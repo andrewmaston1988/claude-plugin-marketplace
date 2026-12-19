@@ -27,7 +27,7 @@ use crate::results::store::{
     init_results_dir, write_manifest_snapshot, write_result,
 };
 use crate::run_bases::capture_bases;
-use crate::scheduler::closing::{apply_expansion, deps_of, finalize_run, seed_initial_states};
+use crate::scheduler::closing::{apply_expansion, deps_of, finalize_run, log_task_state, seed_initial_states};
 use crate::scheduler::launch::launch_leaf;
 use crate::scheduler::run_task::TaskRunResult;
 use crate::scheduler::steps::{eval_when, run_aggregate, run_compute, run_integrate};
@@ -393,6 +393,7 @@ pub async fn run_plan(
                 }
                 let leaf_cancel = Arc::new(AtomicBool::new(false));
                 states.insert(id.clone(), "running".to_string());
+                log_task_state(results_dir, &id, "running", None);
                 running.insert(id.clone());
                 running_order.push((id.clone(), Arc::clone(&leaf_cancel)));
                 executed_any = true;
@@ -461,9 +462,11 @@ pub async fn run_plan(
                     }
                     if valve_requeued.remove(&id) && !res.ok {
                         let _ = std::fs::remove_file(crate::results::store::result_path(results_dir, &id));
+                        log_task_state(results_dir, &id, "pending", None);
                         states.insert(id, "pending".to_string());
                     } else {
                         let st = if res.ok { "ok" } else { "failed" };
+                        log_task_state(results_dir, &id, st, Some(&res));
                         results.insert(id.clone(), res.to_json(&id, st));
                         states.insert(id, st.to_string());
                     }

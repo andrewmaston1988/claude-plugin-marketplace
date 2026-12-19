@@ -1,4 +1,4 @@
-usage: swarm.mjs <command>
+usage: swarm <command>
   models [--all]             list launchable models from enabled providers (+ Claude aliases)
   list                       saved manifests (<cwd>/.swarm/manifests + ~/.swarm/manifests)
   validate <manifest.json | name> [--args '<json>'] [--resolved]   lint; exit 1 with readable errors

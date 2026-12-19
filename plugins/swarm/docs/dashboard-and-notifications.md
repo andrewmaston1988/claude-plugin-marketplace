@@ -14,7 +14,7 @@ shows:
 - a finished run's digest
 - a Performance page that ranks models by their scores
 
-It refreshes itself while a run is live. The dashboard is served natively by the Rust `swarm` binary and still uses Node 22 for the temporary model-host engine seam until Stage 4 completes.
+It refreshes itself while a run is live. The dashboard is served natively by the single Rust `swarm` binary with no Node.js runtime dependency.
 
 ```bash
 swarm serve --daemon            # start in the background; prints the URL to open

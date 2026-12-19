@@ -2,8 +2,6 @@ mod common;
 
 use common::{Install, run};
 use serde_json::{Value, json};
-use std::fs;
-use std::process::Command;
 
 fn decision(host: &str, stdout: &[u8]) -> Value {
     if stdout.is_empty() {
@@ -39,14 +37,29 @@ fn shared_alias_fixture() {
 }
 
 #[test]
-fn missing_runtime_host_answers() {
+fn missing_runtime_host_answers_and_native_cli_runs_without_node() {
     let install = Install::new();
-    let mut cli = install.launcher();
-    cli.arg("--plugin-root").arg(&install.0).arg("usage");
-    let output = run(cli, b"");
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("Node 22 or later"));
 
+    // Native CLI (`usage`) runs directly in Rust even with an empty PATH (no node).
+    let mut cli = install.launcher();
+    cli.arg("--plugin-root")
+        .arg(&install.0)
+        .arg("--state-dir")
+        .arg(install.0.join("state"))
+        .arg("usage")
+        .env("HOME", &install.0)
+        .env("USERPROFILE", &install.0)
+        .env("SWARM_CREDENTIALS", install.0.join("missing-credentials.json"))
+        .env("SWARM_IMPL_TRACE", "1");
+    let output = run(cli, b"");
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("swarm-impl: rust usage"));
+
+    // Unknown hook target falls back to the host's posture with the missing-binary message (never Node 22).
     for (event, expected) in [
         ("PreToolUse", json!({"decision": "allow"})),
         ("PostToolUse", json!({})),
@@ -61,7 +74,8 @@ fn missing_runtime_host_answers() {
         );
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert_eq!(stderr.lines().count(), 1);
-        assert!(stderr.contains("Node 22 or later"));
+        assert!(stderr.contains("native binary is required"));
+        assert!(!stderr.contains("Node 22"));
     }
 
     for (leaf, guard) in [(false, Some("guard")), (true, None), (true, Some("guard"))] {
@@ -79,191 +93,10 @@ fn missing_runtime_host_answers() {
             assert_eq!(deny["hookEventName"], "PreToolUse");
             assert_eq!(deny["permissionDecision"], "deny");
             let reason = deny["permissionDecisionReason"].as_str().unwrap();
-            assert!(reason.contains("Node 22 or later") && reason.contains("guard"));
+            assert!(reason.contains("native binary is required") && reason.contains("guard"));
+            assert!(!reason.contains("Node 22"));
         } else {
             assert!(output.stdout.is_empty());
         }
     }
-}
-
-#[cfg(unix)]
-#[test]
-fn forwards_hook_and_cli_byte_for_byte() {
-    let install = Install::new();
-    install.node("v22.0.0");
-    let state = install.0.join("state");
-    let mut cli = install.launcher();
-    cli.arg("--plugin-root")
-        .arg(&install.0)
-        .arg("--state-dir")
-        .arg(&state)
-        .args(["usage", "--state-dir", "engine flag"])
-        .current_dir(&install.0);
-    for (command, target, args) in [
-        (
-            cli,
-            "scripts/swarm.mjs",
-            "usage\n--state-dir\nengine flag",
-        ),
-        (
-            install.hook("PreToolUse", "antigravity", "deny"),
-            "hooks/unported-hook.mjs",
-            "./hooks/inner.mjs",
-        ),
-    ] {
-        let output = run(command, b"\0\xff\r\n");
-        assert_eq!(output.status.code(), Some(37));
-        assert_eq!(output.stderr, b"\xfferr");
-        let mut expected = format!(
-            "{}\n{}\n{}\n{args}\n",
-            install.0.canonicalize().unwrap().display(),
-            state.display(),
-            install.0.join(target).display()
-        )
-        .into_bytes();
-        expected.extend(b"\0\xff\r\n");
-        assert_eq!(output.stdout, expected);
-    }
-    assert_eq!(fs::read(state.join("probes")).unwrap(), b"x");
-}
-
-#[cfg(unix)]
-#[test]
-fn corrupt_and_concurrent_stamps_reprobe() {
-    let install = Install::new();
-    install.node("v22.0.0");
-    let stamp = install.0.join("bin/.node-version");
-    let probe_log = install.0.join("state/probes");
-    let hook = || install.hook("PostToolUse", "claude", "allow");
-    for bad in [
-        "",
-        "{",
-        "null",
-        "{\"path\":\"wrong\",\"mtime\":0,\"version\":\"v20.0.0\"}",
-    ] {
-        fs::write(&stamp, bad).unwrap();
-        assert_eq!(run(hook(), b"").status.code(), Some(37));
-    }
-    assert_eq!(fs::read(&probe_log).unwrap(), b"xxxx");
-    fs::remove_file(&stamp).unwrap();
-    std::thread::scope(|scope| {
-        let calls: Vec<_> = (0..12)
-            .map(|_| scope.spawn(|| run(hook(), b"").status.code()))
-            .collect();
-        for call in calls {
-            assert_eq!(call.join().unwrap(), Some(37));
-        }
-    });
-    let before = fs::read(&probe_log).unwrap();
-    assert_eq!(run(hook(), b"").status.code(), Some(37));
-    assert_eq!(fs::read(&probe_log).unwrap(), before);
-    assert_eq!(fs::read_dir(stamp.parent().unwrap()).unwrap().count(), 1);
-    install.node("v20.9.0");
-    let output = run(hook(), b"");
-    assert!(output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("Node 22 or later"));
-}
-
-#[cfg(unix)]
-#[test]
-fn uses_state_stamp_when_plugin_bin_cannot_hold_one() {
-    let install = Install::new();
-    install.node("v22.0.0");
-    fs::remove_dir(install.0.join("bin")).unwrap();
-    fs::write(install.0.join("bin"), b"unwritable stamp parent").unwrap();
-    for _ in 0..2 {
-        let output = run(install.hook("PreToolUse", "claude", "deny"), b"");
-        assert_eq!(output.status.code(), Some(37));
-    }
-    assert_eq!(fs::read(install.0.join("state/probes")).unwrap(), b"x");
-    let mut stamp_dir = fs::read_dir(install.0.join("state/node")).unwrap();
-    let stamp = stamp_dir.next().unwrap().unwrap();
-    let name = stamp.file_name();
-    let name = name.to_str().unwrap();
-    assert_eq!(name.len(), 12);
-    assert!(name.bytes().all(|b| b.is_ascii_hexdigit()));
-    assert!(stamp_dir.next().is_none());
-}
-
-#[cfg(not(windows))]
-#[test]
-fn resolves_home_state_root() {
-    let install = Install::new();
-    install.node("v22.0.0");
-    let launcher = install.0.join("bin/swarm");
-    fs::copy(env!("CARGO_BIN_EXE_swarm"), &launcher).unwrap();
-    let home = install.0.join("profile");
-    fs::create_dir_all(&home).unwrap();
-
-    let mut command = Command::new(launcher);
-    command
-        .env("PATH", install.0.join("path"))
-        .env("HOME", &home)
-        .env_remove("SWARM_HOME")
-        .arg("usage");
-    let output = run(command, b"");
-    assert_eq!(output.status.code(), Some(37));
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(
-        stdout.lines().nth(1).unwrap(),
-        format!("{}/.swarm", home.display())
-    );
-}
-
-#[cfg(windows)]
-#[test]
-fn resolves_userprofile_state_root() {
-    let install = Install::new();
-    install.node("v22.0.0");
-    let launcher = install.0.join("bin/swarm.exe");
-    fs::copy(env!("CARGO_BIN_EXE_swarm"), &launcher).unwrap();
-    let profile = install.0.join("profile");
-    fs::create_dir_all(&profile).unwrap();
-
-    let mut command = Command::new(launcher);
-    command
-        .env("PATH", install.0.join("path"))
-        .env("USERPROFILE", &profile)
-        .env_remove("HOME")
-        .env_remove("SWARM_HOME")
-        .arg("usage");
-    let output = run(command, b"");
-    assert!(output.status.success(), "{output:?}");
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    let expected = format!("{}/.swarm", profile.display()).replace('\\', "/");
-    assert_eq!(stdout.lines().next().unwrap(), expected);
-}
-
-#[cfg(unix)]
-#[test]
-fn resolves_self_location_and_account_home() {
-    let install = Install::new();
-    install.node("v22.0.0");
-    let launcher = install.0.join("bin/swarm");
-    fs::copy(env!("CARGO_BIN_EXE_swarm"), &launcher).unwrap();
-    let expected_home = Command::new("/bin/bash")
-        .args(["--noprofile", "--norc", "-c", "printf %s ~"])
-        .env_remove("HOME")
-        .output()
-        .unwrap();
-    let expected_home = std::str::from_utf8(&expected_home.stdout).unwrap();
-    assert!(expected_home.starts_with('/'));
-
-    let mut command = Command::new(launcher);
-    command
-        .env("PATH", install.0.join("path"))
-        .env_remove("HOME")
-        .env_remove("SWARM_HOME")
-        .arg("usage");
-    let output = run(command, b"");
-    assert_eq!(output.status.code(), Some(37));
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(
-        stdout.lines().nth(1).unwrap(),
-        format!("{expected_home}/.swarm")
-    );
-    assert_eq!(
-        stdout.lines().nth(2).unwrap(),
-        install.0.join("scripts/swarm.mjs").to_str().unwrap()
-    );
 }
