@@ -72,3 +72,40 @@ test("surviving tests import no deleted product JS modules", () => {
   }
   assert.deepEqual(bad, []);
 });
+
+// Deleted-module-to-owner manifest (plan item 4, test-plan:36):
+// proves every retired JS subsystem has a live native Rust owner on disk.
+const DELETED_OWNERS = [
+  ["bin/swarm.mjs", "rust/src/main.rs"],
+  ["scripts/swarm.mjs", "rust/src/cli/mod.rs"],
+  ["scripts/serve-model.mjs", "rust/src/serve/model.rs"],
+  ["hooks/leaf-guard.mjs", "rust/src/hook/leaf_guard.rs"],
+  ["hooks/leaf-write-guard.mjs", "rust/src/hook/leaf_write_guard.rs"],
+  ["hooks/agy-hook.mjs", "rust/src/hook/agy.rs"],
+  ["hooks/cursor-hook.mjs", "rust/src/hook/cursor.rs"],
+  ["statusline/swarm-statusline.mjs", "rust/src/statusline.rs"],
+  ["statusline/resolver.mjs", "rust/src/cli/resolve.rs"],
+  ["src/scheduler.mjs", "rust/src/scheduler/mod.rs"],
+  ["src/dispatch.mjs", "rust/src/dispatch.rs"],
+  ["src/manifest.mjs", "rust/src/manifest/mod.rs"],
+  ["src/results.mjs", "rust/src/results/mod.rs"],
+  ["src/worktree.mjs", "rust/src/worktree/mod.rs"],
+  ["src/prune.mjs", "rust/src/prune/mod.rs"],
+  ["src/cost.mjs", "rust/src/cost/mod.rs"],
+  ["src/scores.mjs", "rust/src/scores/mod.rs"],
+  ["src/usage.mjs", "rust/src/usage/mod.rs"],
+  ["src/config.mjs", "rust/src/config.rs"],
+  ["src/migrate-home.mjs", "rust/src/cli/migrate_home.rs"],
+  ["src/wsl/service.mjs", "rust/src/wsl/service.rs"],
+  ["src/wsl/client.mjs", "rust/src/wsl/client.rs"],
+  ["src/wsl/lifecycle.mjs", "rust/src/wsl/lifecycle.rs"],
+  ["src/wsl/doctor.mjs", "rust/src/wsl/doctor.rs"],
+  ["src/serve/server.mjs", "rust/src/serve/server.rs"],
+];
+
+test("every deleted JS subsystem maps to an existing Rust owner and is itself absent", () => {
+  for (const [deletedRel, ownerRel] of DELETED_OWNERS) {
+    assert.equal(existsSync(join(PLUGIN_ROOT, deletedRel)), false, `deleted file still exists: ${deletedRel}`);
+    assert.equal(existsSync(join(PLUGIN_ROOT, ownerRel)), true, `missing Rust owner for ${deletedRel}: ${ownerRel}`);
+  }
+});

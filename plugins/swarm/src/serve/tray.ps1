@@ -6,7 +6,7 @@
 param(
   [string]$PidFile,
   [string]$NodeExe,
-  [string]$ShimPath,
+  [string]$ShimPath = "",
   [int]$Port = 7331,
   [string]$IconPath = "",
   # Not -Home: $HOME is a read-only automatic variable, and binding to it fails the
@@ -26,7 +26,7 @@ Add-Type -AssemblyName System.Drawing
 # below calls every tick.
 . (Join-Path $PSScriptRoot 'tray-decide.ps1')
 
-if (-not $PidFile -or -not $NodeExe -or -not $ShimPath) { exit 1 }
+if (-not $PidFile -or -not $NodeExe) { exit 1 }
 
 # One tray at a time: a re-exec spawns no new tray (the daemon polls the pid FILE,
 # so the same icon follows the new pid), but `serve restart` re-runs the --daemon
@@ -107,7 +107,7 @@ $menu.Items.Add($script:itemOpen) | Out-Null
 # menu's own Restart click and the poll's auto-restart (D4c).
 function Start-SwarmDaemonRestart {
   Start-Process -FilePath $script:NodeExe -WindowStyle Hidden `
-    -ArgumentList @($script:ShimPath, 'bin/swarm.mjs', 'serve', 'restart')
+    -ArgumentList @('serve', 'restart')
 }
 
 $script:itemRestart = New-Object System.Windows.Forms.ToolStripMenuItem
@@ -120,10 +120,10 @@ $menu.Items.Add($script:itemRestart) | Out-Null
 # refused enable is not followed by a start that cannot work.
 function Start-SwarmEnable {
   $enable = Start-Process -FilePath $script:NodeExe -WindowStyle Hidden -Wait -PassThru `
-    -ArgumentList @($script:ShimPath, 'bin/swarm.mjs', 'serve', 'enable')
+    -ArgumentList @('serve', 'enable')
   if ($enable.ExitCode -ne 0) { return }
   Start-Process -FilePath $script:NodeExe -WindowStyle Hidden `
-    -ArgumentList @($script:ShimPath, 'bin/swarm.mjs', 'serve')
+    -ArgumentList @('serve')
   $script:disabled = $false
   Set-TrayDisabledUi
 }
@@ -154,7 +154,7 @@ $script:itemStop.add_Click({
     return
   }
   Start-Process -FilePath $script:NodeExe -WindowStyle Hidden `
-    -ArgumentList @($script:ShimPath, 'bin/swarm.mjs', 'serve', 'stop')
+    -ArgumentList @('serve', 'stop')
 })
 $menu.Items.Add($script:itemStop) | Out-Null
 

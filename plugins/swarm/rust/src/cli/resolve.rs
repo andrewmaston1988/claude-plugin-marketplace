@@ -50,14 +50,22 @@ pub fn run(argv: Vec<OsString>) -> i32 {
         Err(why) => return fail(&why, statusline_mode),
     };
 
-    let cmd = if !statusline_mode && rel == "bin/swarm.mjs" {
-        if let Some(launcher) = launcher_for(&install_path) {
+    let cmd = if statusline_mode {
+        launcher_for(&install_path).map(|launcher| {
+            let mut c = Command::new(launcher);
+            c.arg("--plugin-root")
+                .arg(&install_path)
+                .arg("statusline")
+                .arg("render")
+                .args(pass_args);
+            c
+        })
+    } else if rel == "bin/swarm.mjs" || rel == "bin/swarm" || rel == "bin/swarm.exe" {
+        launcher_for(&install_path).map(|launcher| {
             let mut c = Command::new(launcher);
             c.arg("--plugin-root").arg(&install_path).args(pass_args);
-            Some(c)
-        } else {
-            None
-        }
+            c
+        })
     } else {
         None
     };

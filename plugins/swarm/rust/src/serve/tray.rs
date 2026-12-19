@@ -11,7 +11,6 @@ pub fn launch_tray(
     home: &Path,
     plugin_root: &Path,
     port: u16,
-    shim_path: &Path,
     tray_enabled: bool,
     disabled: bool,
 ) -> Result<(), String> {
@@ -25,7 +24,6 @@ pub fn launch_tray(
     if !cfg!(windows) && !(test_ctx.is_some() && recorder.is_some()) {
         return Ok(());
     }
-    daemon::ensure_shim(home, plugin_root).map_err(|e| format!("tray not started: {e}"))?;
     let icon_path = home.join("dashboard-icon.png");
     if let Some(bytes) = assets::brand_bytes("swarm-32.png") {
         fsx::write_bytes_atomic(&icon_path, bytes).map_err(|e| format!("tray not started: {e}"))?;
@@ -49,8 +47,6 @@ pub fn launch_tray(
         daemon::pid_path(home).to_string_lossy().into_owned(),
         "-NodeExe".into(),
         self_exe,
-        "-ShimPath".into(),
-        shim_path.to_string_lossy().into_owned(),
         "-Port".into(),
         port.to_string(),
         "-IconPath".into(),

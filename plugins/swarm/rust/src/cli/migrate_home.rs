@@ -45,14 +45,15 @@ fn prune_empty(dir: &Path) {
     let _ = fs::remove_dir(dir);
 }
 
-fn move_dir_tree(src: &Path, dest: &Path) -> Result<&'static str, Error> {
+fn move_dir_tree(src: &Path, dest: &Path) -> Result<String, Error> {
     if !src.exists() {
-        return Ok("already migrated");
+        return Ok("already migrated".to_string());
     }
     if !dest.exists() {
         rename_retry(src, dest)?;
-        return Ok("renamed");
+        return Ok("renamed".to_string());
     }
+    let mut skipped = Vec::new();
     if let Ok(projects) = fs::read_dir(src) {
         for project in projects.flatten() {
             let from = project.path();
@@ -73,6 +74,8 @@ fn move_dir_tree(src: &Path, dest: &Path) -> Result<&'static str, Error> {
                     let dest_run = to.join(run.file_name());
                     if !dest_run.exists() {
                         rename_retry(&src_run, &dest_run)?;
+                    } else {
+                        skipped.push(src_run.display().to_string());
                     }
                 }
             }
@@ -80,10 +83,14 @@ fn move_dir_tree(src: &Path, dest: &Path) -> Result<&'static str, Error> {
         }
     }
     prune_empty(src);
-    Ok("merged")
+    if skipped.is_empty() {
+        Ok("merged".to_string())
+    } else {
+        Ok(format!("merged ({} colliding dir(s) kept in legacy root: {})", skipped.len(), skipped.join(", ")))
+    }
 }
 
-/// Native `swarm migrate-home` (`src/migrate-home.mjs`).
+/// Native `swarm migrate-home`.
 /// Moves legacy `<home>/runs/` -> `<home>/output/` and `<home>/worktrees/` -> `<home>/.worktrees/`
 /// under `<home>/.migrate.lock`.
 pub fn run(_argv: &[OsString], _plugin_root: &Path, state_dir: &Path) -> Result<i32, Error> {

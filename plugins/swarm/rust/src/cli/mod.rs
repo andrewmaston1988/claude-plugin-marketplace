@@ -97,6 +97,80 @@ pub(crate) fn has_mirror_mark(dir: &Path) -> bool {
     dir.join(".wsl-mirror.json").exists() || dir.join("wsl.json").exists()
 }
 
+fn try_wsl_forward(
+    cmd: &str,
+    argv: &[OsString],
+    plugin_root: &Path,
+    state_dir: &Path,
+) -> Option<i32> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let cfg_override = std::env::var_os("SWARM_CONFIG").map(PathBuf::from);
+    let cfg = crate::config::load(plugin_root, state_dir, cfg_override.as_deref()).ok()?;
+    let settings = crate::config::wsl_settings(&cfg)?;
+    let rest: Vec<String> = argv
+        .iter()
+        .skip(1)
+        .map(|s| s.to_string_lossy().into_owned())
+        .collect();
+    let env_map: std::collections::HashMap<String, String> = std::env::vars().collect();
+    if !matches!(
+        crate::wsl::route::should_forward(cmd, &cfg, "win32", &env_map, None),
+        Ok(true)
+    ) {
+        return None;
+    }
+    crate::trace_impl("rust", &format!("wsl-forward:{cmd}"));
+    let token = match crate::wsl::distro::read_token(state_dir, false) {
+        Ok(Some(t)) if !t.is_empty() => t,
+        Ok(_) => {
+            ui::err("swarm: WSL service token missing — run `swarm service install`");
+            return Some(1);
+        }
+        Err(e) => {
+            ui::err(&format!("swarm: {e}"));
+            return Some(1);
+        }
+    };
+    let base = crate::wsl::client::service_base_url(settings.port);
+    let cwd = std::env::current_dir()
+        .ok()
+        .map(|p| crate::wsl::paths::win_to_wsl(&p.to_string_lossy(), "/mnt"))
+        .unwrap_or_else(|| "/".to_string());
+    let req = serde_json::json!({
+        "cmd": cmd,
+        "argv": rest,
+        "cwd": cwd,
+        "config": cfg,
+    });
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        ui::err("swarm: failed to start runtime for WSL forward");
+        return Some(1);
+    };
+    let res = rt.block_on(crate::wsl::client::forward_exec(
+        &base,
+        &token,
+        &req,
+        |s| {
+            print!("{s}");
+        },
+        |s| {
+            eprint!("{s}");
+        },
+    ));
+    match res {
+        Ok(code) => Some(code),
+        Err(e) => {
+            ui::err(&format!("swarm: WSL service forward failed: {e}"));
+            Some(1)
+        }
+    }
+}
+
 pub fn run(argv: Vec<OsString>, plugin_root: PathBuf, state_dir: PathBuf) -> i32 {
     let Some(cmd) = argv.first().and_then(|s| s.to_str()) else {
         usage::print_usage();
@@ -106,6 +180,9 @@ pub fn run(argv: Vec<OsString>, plugin_root: PathBuf, state_dir: PathBuf) -> i32
         usage::print_usage();
         return 1;
     };
+    if let Some(code) = try_wsl_forward(cmd, &argv, &plugin_root, &state_dir) {
+        return code;
+    }
     let result = match route {
         Route::NativeList => {
             crate::trace_impl("rust", "list");

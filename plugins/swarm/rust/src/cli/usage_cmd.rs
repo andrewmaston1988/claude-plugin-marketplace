@@ -179,6 +179,31 @@ fn ollama_cookie_path(cfg: &Value, state_dir: &Path) -> PathBuf {
         .unwrap_or_else(|| state_dir.join("ollama-cookie.json"))
 }
 
+fn parse_ollama_settings_html(html: &str) -> Option<Value> {
+    let re = regex::Regex::new(r"(?i)(session|weekly)[^%]{0,80}?(\d{1,3}(?:\.\d+)?)\s*%").ok()?;
+    let mut session_pct: Option<f64> = None;
+    let mut weekly_pct: Option<f64> = None;
+    for cap in re.captures_iter(html) {
+        let kind = cap[1].to_ascii_lowercase();
+        let Ok(pct) = cap[2].parse::<f64>() else {
+            continue;
+        };
+        if kind == "session" && session_pct.is_none() {
+            session_pct = Some(pct);
+        } else if kind == "weekly" && weekly_pct.is_none() {
+            weekly_pct = Some(pct);
+        }
+    }
+    if session_pct.is_none() && weekly_pct.is_none() {
+        return None;
+    }
+    Some(json!({
+        "provider": "ollama",
+        "sessionPctUsed": session_pct,
+        "weeklyPctUsed": weekly_pct,
+    }))
+}
+
 fn fetch_ollama_live(cfg: &Value, state_dir: &Path) -> UsageSnapshot {
     let now = now_ms();
     let cookie_path = ollama_cookie_path(cfg, state_dir);
@@ -190,7 +215,7 @@ fn fetch_ollama_live(cfg: &Value, state_dir: &Path) -> UsageSnapshot {
         }));
     };
     let headers = vec![("cookie".to_string(), cookie)];
-    let Some((status, _)) = http_get_sync(
+    let Some((status, body)) = http_get_sync(
         "https://ollama.com/settings",
         &headers,
         Duration::from_secs(10),
@@ -201,6 +226,25 @@ fn fetch_ollama_live(cfg: &Value, state_dir: &Path) -> UsageSnapshot {
         return normalize_ollama(&json!({
             "provenance": "none",
             "reason": "expired-cookie",
+            "cookiePath": cookie_path.to_string_lossy(),
+        }));
+    }
+    if status == 200 {
+        let html = String::from_utf8_lossy(&body);
+        if let Some(mut parsed) = parse_ollama_settings_html(&html) {
+            let _ = write_json_atomic(
+                &usage_cache_path("ollama", state_dir),
+                &json!({ "fetchedAt": now, "result": parsed }),
+            );
+            if let Some(obj) = parsed.as_object_mut() {
+                obj.insert("provenance".into(), json!("live"));
+                obj.insert("fetchedAt".into(), json!(now));
+            }
+            return normalize_ollama(&parsed);
+        }
+        return normalize_ollama(&json!({
+            "provenance": "none",
+            "reason": "unparseable",
             "cookiePath": cookie_path.to_string_lossy(),
         }));
     }
@@ -229,15 +273,39 @@ fn fetch_cursor_live(state_dir: &Path) -> UsageSnapshot {
     };
     if status == 200 {
         if let Ok(raw) = serde_json::from_slice::<Value>(&body) {
-            let result = json!({ "provider": "cursor", "summary": raw });
-            let _ = write_json_atomic(
-                &usage_cache_path("cursor", state_dir),
-                &json!({ "fetchedAt": now, "result": result }),
-            );
+            let plan = raw
+                .get("individualUsage")
+                .and_then(|u| u.get("plan"));
+            let used = plan.and_then(|p| p.get("used")).and_then(Value::as_f64);
+            let limit = plan.and_then(|p| p.get("limit")).and_then(Value::as_f64);
+            let resets_at = raw
+                .get("billingCycleEnd")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            if let (Some(u), Some(l)) = (used, limit)
+                && l > 0.0
+            {
+                let pct = ((u / l) * 100.0).round().clamp(0.0, 100.0);
+                let result = json!({ "provider": "cursor", "summary": raw, "pctUsed": pct, "resetsAt": resets_at });
+                let _ = write_json_atomic(
+                    &usage_cache_path("cursor", state_dir),
+                    &json!({ "fetchedAt": now, "result": result }),
+                );
+                let mut snap = none_snapshot("cursor", "cursor-usage-summary");
+                snap.state = if pct >= 100.0 { "exhausted" } else { "ok" }.to_string();
+                snap.provenance = "live".to_string();
+                snap.fetched_at = Some(now);
+                snap.limits.push(crate::usage::normalize::UsageLimit {
+                    kind: "weekly".to_string(),
+                    percent: pct,
+                    resets_at,
+                    scope: Some("account-wide".to_string()),
+                    window: None,
+                });
+                return snap;
+            }
             let mut snap = none_snapshot("cursor", "cursor-usage-summary");
-            snap.state = "ok".to_string();
-            snap.provenance = "live".to_string();
-            snap.fetched_at = Some(now);
+            snap.reason = Some("unparseable".to_string());
             return snap;
         }
     }
