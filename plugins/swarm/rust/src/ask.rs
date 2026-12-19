@@ -7,7 +7,7 @@ use crate::governance::GovernanceIo;
 use crate::io::Io;
 use crate::results::lock::{check_migrate_lock, claim_engine, release_engine};
 use crate::results::log::{append_run_log, write_heartbeat};
-use crate::results::store::{read_manifest, read_result, read_summary, write_result, write_summary};
+use crate::results::store::{read_manifest, read_result, read_summary};
 use crate::scheduler::run_task::run_task;
 
 pub struct AskOptions<'a> {
@@ -172,9 +172,8 @@ pub async fn ask_leaf(
                 .unwrap_or_default();
             obj.insert("tokens".to_string(), prev_tok.add(answer.tokens).to_value());
         }
-        write_result(results_dir, task_id, &prior_result).map_err(|e| e.to_string())?;
-
-        // Derive summary row asks, tokens, and totalTokens directly from committed rows.
+        // Derive summary row asks, tokens, and totalTokens directly from committed rows,
+        // and commit both task result and summary inside one engine-mutation fence.
         let committed_asks = prior_result.get("asks").cloned();
         let committed_tokens = prior_result.get("tokens").cloned();
         let mut total_tokens = crate::tokens::Tokens::default();
@@ -196,7 +195,17 @@ pub async fn ask_leaf(
             }
         }
         summary["totalTokens"] = total_tokens.to_value();
-        write_summary(results_dir, &summary).map_err(|e| e.to_string())?;
+        crate::results::lock::with_engine_mutation(results_dir, true, || {
+            let res_path = crate::results::store::result_path(results_dir, task_id);
+            let elided = crate::json::elide_duplicate_output(&prior_result);
+            crate::fsx::write_text_atomic(&res_path, &crate::json::to_pretty_js(&elided))
+                .map_err(|e| crate::results::lock::LockError::Io(e.to_string()))?;
+            let sum_path = results_dir.join("summary.json");
+            crate::fsx::write_text_atomic(&sum_path, &crate::json::to_pretty_js(&summary))
+                .map_err(|e| crate::results::lock::LockError::Io(e.to_string()))?;
+            Ok(())
+        })
+        .map_err(|e| e.to_string())?;
         let _ = append_run_log(
             results_dir,
             &json!({

@@ -131,3 +131,100 @@ async fn scheduler_sweeps_blocked_dependents_on_failed_step() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn scheduler_memory_valve_cancels_and_requeues_newest_leaf() {
+    let dir = swarm::temp_dir::swarm_temp_dir("sched-valve").unwrap();
+    let results_dir = dir.join("run");
+    // Injected low free memory (100 MB) below valveFreeMemMb (512 MB) triggers active-leaf valve
+    // when >1 leaf is running. We seat two leaves that sleep briefly via a real shell command or
+    // fail-fast dispatch, and verify the memory-valve event is logged and memParks >= 1.
+    let mut io = Io::live();
+    io.free_mem_mb_override = Some(100);
+    let gov = allow_io();
+
+    // Create a cross-platform shim script that sleeps 600ms then emits a valid Codex JSONL terminal event.
+    let js_script = dir.join("slow_leaf.mjs");
+    fs::write(
+        &js_script,
+        "setTimeout(() => {\n\
+         console.log(JSON.stringify({ type: 'thread.started', thread_id: 'th1' }));\n\
+         console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'done' } }));\n\
+         console.log(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } }));\n\
+         }, 600);\n",
+    )
+    .unwrap();
+    #[cfg(windows)]
+    let shim_path = {
+        let p = dir.join("slow_leaf.cmd");
+        fs::write(&p, format!("@ECHO off\r\nnode \"{}\" %*\r\n", js_script.display())).unwrap();
+        p
+    };
+    #[cfg(unix)]
+    let shim_path = {
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join("slow_leaf.sh");
+        fs::write(&p, format!("#!/bin/sh\nexec node \"{}\"\n", js_script.display())).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    };
+    let dir_str = dir.to_string_lossy().replace('\\', "/");
+    let cfg = json!({
+        "concurrency": 2,
+        "valveFreeMemMb": 512,
+        "allowedRoots": [dir_str],
+        "providers": {
+            "codex": { "enabled": true, "path": shim_path.to_string_lossy(), "allowedRoots": [dir_str] }
+        }
+    });
+    let plan = json!({
+        "goal": "Memory valve test",
+        "concurrency": 2,
+        "tasks": [
+            { "id": "leaf-a", "cwd": dir_str, "prompt": "first", "provider": "codex", "model": "gpt-6-luna" },
+            { "id": "leaf-b", "cwd": dir_str, "prompt": "second", "provider": "codex", "model": "gpt-6-luna" }
+        ]
+    });
+
+    let claim = claim_engine(&results_dir, 15_000, "run").unwrap();
+    let out = run_plan(
+        &plan,
+        &cfg,
+        &RunPlanOptions {
+            plugin_root: &dir,
+            results_dir: &results_dir,
+            dispatch_cwd: &dir,
+            force: false,
+            redo: &[],
+            skip_reclaim: true,
+            io: &io,
+            governance_io: &gov,
+        },
+    )
+    .await
+    .unwrap();
+    release_engine(&claim);
+
+    let log_text = fs::read_to_string(results_dir.join("run.log")).unwrap_or_default();
+    assert!(
+        out.summary["memParks"].as_u64().unwrap_or(0) >= 1,
+        "expected memParks >= 1 under valve pressure, got summary: {}",
+        out.summary
+    );
+    assert!(
+        log_text.contains("\"event\":\"memory-valve\"") || log_text.contains("\"event\": \"memory-valve\""),
+        "expected memory-valve event in run.log:\n{log_text}"
+    );
+    assert!(
+        !results_dir.join("results").join("leaf-b.json").exists()
+            || fs::read_to_string(results_dir.join("results").join("leaf-b.json"))
+                .unwrap_or_default()
+                .contains("\"ok\": true")
+            || fs::read_to_string(results_dir.join("results").join("leaf-b.json"))
+                .unwrap_or_default()
+                .contains("\"ok\":true"),
+        "requeued leaf must not be left with stale failed disk state"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}

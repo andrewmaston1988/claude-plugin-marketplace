@@ -121,6 +121,7 @@ pub async fn run_plan(
     let mut last_hb = clock::now_ms();
     let mut mem_parks = 0usize;
     let mut mem_parked = false;
+    let mut truncations: Vec<Value> = Vec::new();
 
     loop {
         if claim_lost_err.is_none()
@@ -252,6 +253,7 @@ pub async fn run_plan(
                                 &mut results,
                                 &mut states,
                                 &mut newly_expanded,
+                                &mut truncations,
                             ) {
                                 claim_lost_err = Some(e);
                                 break;
@@ -441,7 +443,12 @@ pub async fn run_plan(
                 if let Ok((id, res)) = joined {
                     running.remove(&id);
                     running_order.retain(|(rid, _)| rid != &id);
+                    if let Some(msg) = res.claim_lost {
+                        claim_lost_err = Some(msg);
+                        continue;
+                    }
                     if valve_requeued.remove(&id) && !res.ok {
+                        let _ = std::fs::remove_file(crate::results::store::result_path(results_dir, &id));
                         states.insert(id, "pending".to_string());
                     } else {
                         let st = if res.ok { "ok" } else { "failed" };
@@ -466,5 +473,6 @@ pub async fn run_plan(
         cfg,
         results_dir,
         opts.skip_reclaim,
+        &truncations,
     )
 }

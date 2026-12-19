@@ -79,18 +79,48 @@ pub fn parse_json_object_line(line: &str) -> Option<Value> {
 }
 
 /// Incremental newline-delimited line framer shared across all stream parsers.
+/// Bounds in-flight line memory to `MAX_LINE_BYTES`: an oversized unterminated line is
+/// discarded until the next newline rather than growing memory unboundedly.
 #[derive(Debug, Default)]
 pub struct LineFramer {
     buf: String,
+    dropping_oversized: bool,
 }
 
 impl LineFramer {
-    pub fn push(&mut self, chunk: &str, mut on_line: impl FnMut(&str)) {
-        self.buf.push_str(chunk);
-        while let Some(pos) = self.buf.find('\n') {
-            let line = self.buf[..pos].to_string();
-            self.buf.drain(..=pos);
-            on_line(&line);
+    pub fn push(&mut self, mut chunk: &str, mut on_line: impl FnMut(&str)) {
+        while !chunk.is_empty() {
+            if self.dropping_oversized {
+                if let Some(pos) = chunk.find('\n') {
+                    self.dropping_oversized = false;
+                    chunk = &chunk[pos + 1..];
+                    continue;
+                }
+                return;
+            }
+            if let Some(pos) = chunk.find('\n') {
+                let piece = &chunk[..pos];
+                if self.buf.len() + piece.len() <= MAX_LINE_BYTES {
+                    if self.buf.is_empty() {
+                        on_line(piece);
+                    } else {
+                        self.buf.push_str(piece);
+                        let line = std::mem::take(&mut self.buf);
+                        on_line(&line);
+                    }
+                } else {
+                    self.buf.clear();
+                }
+                chunk = &chunk[pos + 1..];
+            } else {
+                if self.buf.len() + chunk.len() > MAX_LINE_BYTES {
+                    self.buf.clear();
+                    self.dropping_oversized = true;
+                } else {
+                    self.buf.push_str(chunk);
+                }
+                return;
+            }
         }
     }
 
@@ -101,6 +131,7 @@ impl LineFramer {
     }
 
     pub fn finish(&mut self, mut on_line: impl FnMut(&str)) {
+        self.dropping_oversized = false;
         if !self.buf.is_empty() {
             let line = std::mem::take(&mut self.buf);
             on_line(&line);
@@ -108,6 +139,7 @@ impl LineFramer {
     }
 
     pub fn finish_line(&mut self) -> Option<String> {
+        self.dropping_oversized = false;
         (!self.buf.is_empty()).then(|| std::mem::take(&mut self.buf))
     }
 }

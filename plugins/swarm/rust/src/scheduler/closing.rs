@@ -109,6 +109,7 @@ pub fn apply_expansion(
     results: &mut HashMap<String, Value>,
     states: &mut HashMap<String, String>,
     newly_expanded: &mut Vec<Value>,
+    truncations: &mut Vec<Value>,
 ) -> Result<(), String> {
     let orig_key = t
         .get("_originalKey")
@@ -118,6 +119,7 @@ pub fn apply_expansion(
     let outcome = match kind {
         InlineKind::ForEach => expand_for_each(t, results).map(|(ids, children, trunc)| {
             if let Some((kept, total)) = trunc {
+                truncations.push(json!({ "id": id, "selected": kept, "total": total }));
                 let _ = append_run_log(
                     results_dir,
                     &json!({
@@ -191,6 +193,7 @@ pub fn finalize_run(
     cfg: &Value,
     results_dir: &Path,
     skip_reclaim: bool,
+    truncations: &[Value],
 ) -> Result<RunPlanSummary, String> {
     if stop_reason.is_some() {
         for t in tasks {
@@ -224,6 +227,7 @@ pub fn finalize_run(
     let mut summary_tasks = Vec::new();
     let mut worktrees_kept = Vec::new();
     let mut all_ok = stop_reason.is_none();
+    let mut digest_failed = false;
     let mut total_tokens = crate::tokens::Tokens::default();
     for t in tasks {
         let Some(id) = t.get("id").and_then(Value::as_str) else {
@@ -240,7 +244,11 @@ pub fn finalize_run(
             row.get("state").and_then(Value::as_str),
             Some("failed" | "blocked")
         ) {
-            all_ok = false;
+            if id == crate::leaf_ids::DIGEST_ID {
+                digest_failed = true;
+            } else {
+                all_ok = false;
+            }
         }
         if let (Some(branch), Some(path)) = (
             row.get("branch").and_then(Value::as_str),
@@ -269,6 +277,12 @@ pub fn finalize_run(
         "stopped": stop_reason.is_some(),
         "memParks": mem_parks,
     });
+    if digest_failed {
+        summary["digestFailed"] = json!(true);
+    }
+    if !truncations.is_empty() {
+        summary["truncations"] = Value::Array(truncations.to_vec());
+    }
     if let Some(reason) = stop_reason {
         summary["stopReason"] = json!(reason);
     }
@@ -294,11 +308,25 @@ pub fn finalize_run(
         .and_then(|d| d.get("report"))
         .is_some_and(|v| v.as_bool() == Some(true) || v.as_str().is_some_and(|s| !s.is_empty()));
     let report_md = wants_report.then(|| results_dir.join("report.md"));
+    if let Some(ref rpath) = report_md
+        && rpath.exists()
+        && let Ok(existing) = std::fs::read_to_string(rpath)
+        && !existing.contains("## Run provenance")
+    {
+        let prov = render_provenance_footnote(&summary);
+        let _ = crate::fsx::write_text_atomic(rpath, &format!("{}\n\n{prov}", existing.trim_end()));
+    }
     let render_warn = render_run_pages(results_dir, report_md.as_deref()).err();
     run_end_cleanup(results_dir, cfg, skip_reclaim);
 
     let nothing_reexecuted = !executed_any && !tasks.is_empty();
     let mut closing = format_closing(&summary, &results_dir.to_string_lossy());
+    for tr in truncations {
+        let tid = tr.get("id").and_then(Value::as_str).unwrap_or("?");
+        let sel = tr.get("selected").and_then(Value::as_u64).unwrap_or(0);
+        let tot = tr.get("total").and_then(Value::as_u64).unwrap_or(0);
+        closing = format!("{closing}\n⚠ {tid}: truncated to {sel} of {tot} items (maxItems cap)");
+    }
     if let Some(warn) = reap_warning {
         closing = format!("{closing}\n{warn}");
     }
@@ -329,4 +357,31 @@ pub fn finalize_run(
         closing_text: closing,
         nothing_reexecuted,
     })
+}
+
+fn render_provenance_footnote(summary: &Value) -> String {
+    let mut lines = vec![
+        "---".to_string(),
+        "## Run provenance".to_string(),
+        String::new(),
+    ];
+    if let Some(tasks) = summary.get("tasks").and_then(Value::as_array) {
+        for t in tasks {
+            let id = t.get("id").and_then(Value::as_str).unwrap_or("?");
+            let state = t.get("state").and_then(Value::as_str).unwrap_or("?");
+            let model = t
+                .get("realModel")
+                .or_else(|| t.get("model"))
+                .and_then(Value::as_str)
+                .unwrap_or("compute");
+            let prov = t.get("provider").and_then(Value::as_str).unwrap_or("");
+            let label = if prov.is_empty() {
+                model.to_string()
+            } else {
+                format!("{prov}/{model}")
+            };
+            lines.push(format!("- `{id}` ({state}) — {label}"));
+        }
+    }
+    lines.join("\n")
 }

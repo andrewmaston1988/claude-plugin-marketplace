@@ -89,13 +89,13 @@ pub fn list_processes() -> Result<HashMap<u32, ProcInfo>, String> {
     #[cfg(unix)]
     {
         let _ = (SHELLS, LISTING_SCRIPT);
-        let now_ms = clock::now_ms();
         let r = process::run(
             "ps",
             &["-eo", "pid=,ppid=,etime="],
             None,
             Some(Duration::from_millis(LISTING_TIMEOUT_MS)),
         );
+        let now_ms = clock::now_ms();
         if let Some(err) = r.error {
             return Err(format!("ps: {err}"));
         }

@@ -27,16 +27,16 @@ fn write_result_or_cancel(
     task_id: &str,
     row: &Value,
     cancelled: &Option<Arc<AtomicBool>>,
-) -> Result<(), String> {
+) -> Result<(), (bool, String)> {
     match write_result(results_dir, task_id, row) {
         Ok(_) => Ok(()),
         Err(LockError::ClaimLost(msg)) => {
             if let Some(c) = cancelled {
                 c.store(true, Ordering::Relaxed);
             }
-            Err(msg)
+            Err((true, msg))
         }
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err((false, e.to_string())),
     }
 }
 
@@ -375,9 +375,14 @@ pub async fn launch_leaf(
     let mut row = cur.to_json(task_id, state);
     row["key"] = json!(crate::task_key::task_key(task));
     row["cwd"] = json!(task_cwd.to_string_lossy().replace('\\', "/"));
-    if let Err(err) = write_result_or_cancel(results_dir, task_id, &row, &cancelled) {
+    if let Err((is_claim_lost, err)) = write_result_or_cancel(results_dir, task_id, &row, &cancelled) {
         cur.ok = false;
-        cur.error_code = Some("persist".to_string());
+        if is_claim_lost {
+            cur.claim_lost = Some(err.clone());
+            cur.error_code = Some("claim-lost".to_string());
+        } else {
+            cur.error_code = Some("persist".to_string());
+        }
         cur.output = format!("failed to persist result for '{task_id}': {err}");
     }
     cur

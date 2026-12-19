@@ -16,7 +16,9 @@ use crate::io::Io;
 use crate::log_line_filter::filter_log_line;
 use crate::reap::kill_leaf_process_tree;
 use crate::results::log::append_run_log;
-use crate::scheduler::reask::{decode_utf8_capped, write_schema_file};
+use crate::scheduler::reask::{
+    config_patterns, decode_utf8_capped, matches_any_pattern, write_schema_file,
+};
 pub use crate::scheduler::reask::substitute_templates;
 use crate::stream::{ShellRefusal, create_runner_parser};
 use crate::tokens::Tokens;
@@ -47,6 +49,7 @@ pub struct TaskRunResult {
     pub branch: Option<String>,
     pub worktree: Option<String>,
     pub commits: usize,
+    pub claim_lost: Option<String>,
 }
 
 impl TaskRunResult {
@@ -104,25 +107,6 @@ impl TaskRunResult {
         }
         Value::Object(map)
     }
-}
-
-fn matches_any_pattern(text: &str, patterns: &[String]) -> bool {
-    let lower = text.to_ascii_lowercase();
-    patterns
-        .iter()
-        .any(|p| !p.is_empty() && lower.contains(&p.to_ascii_lowercase()))
-}
-
-fn config_patterns(cfg: &Value, key: &str, defaults: &[&str]) -> Vec<String> {
-    cfg.get(key)
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_else(|| defaults.iter().map(|s| (*s).to_string()).collect())
 }
 
 /// Spawn one provider CLI leaf, stream stdout through the runner parser and filtered leaf log,
@@ -291,9 +275,12 @@ pub async fn run_task(
                 }
             }
             if !st.starts_with_brace && st.plain_head.len() < MAX_PLAIN_HEAD_BYTES {
-                let rem = MAX_PLAIN_HEAD_BYTES - st.plain_head.len();
-                let slice: String = line.chars().take(rem).collect();
-                st.plain_head.push_str(&slice);
+                for ch in line.chars() {
+                    if st.plain_head.len() + ch.len_utf8() > MAX_PLAIN_HEAD_BYTES {
+                        break;
+                    }
+                    st.plain_head.push(ch);
+                }
             }
             if !st.quota_hit && matches_any_pattern(line, &quota_pats_c) {
                 st.quota_hit = true;
@@ -330,19 +317,36 @@ pub async fn run_task(
         }
     });
     let err_handle = tokio::spawn(async move {
-        const MAX_STDERR_BYTES: usize = 64 * 1024;
+        const HEAD_BYTES: usize = 32 * 1024;
+        const TAIL_BYTES: usize = 32 * 1024;
+        let mut head = Vec::<u8>::new();
+        let mut tail = Vec::<u8>::new();
         if let Some(mut s) = stderr {
             let mut buf = [0u8; 4096];
             while let Ok(n) = s.read(&mut buf).await {
                 if n == 0 {
                     break;
                 }
-                let mut guard = stderr_bytes_c.lock().unwrap();
-                if guard.len() < MAX_STDERR_BYTES {
-                    let take = (MAX_STDERR_BYTES - guard.len()).min(n);
-                    guard.extend_from_slice(&buf[..take]);
+                let mut slice = &buf[..n];
+                if head.len() < HEAD_BYTES {
+                    let take = (HEAD_BYTES - head.len()).min(slice.len());
+                    head.extend_from_slice(&slice[..take]);
+                    slice = &slice[take..];
+                }
+                if !slice.is_empty() {
+                    tail.extend_from_slice(slice);
+                    if tail.len() > TAIL_BYTES {
+                        let drop_n = tail.len() - TAIL_BYTES;
+                        tail.drain(..drop_n);
+                    }
                 }
             }
+        }
+        let mut guard = stderr_bytes_c.lock().unwrap();
+        guard.extend_from_slice(&head);
+        if !tail.is_empty() {
+            guard.push(b'\n');
+            guard.extend_from_slice(&tail);
         }
     });
 
@@ -484,5 +488,6 @@ pub async fn run_task(
         branch: None,
         worktree: None,
         commits: 0,
+        claim_lost: None,
     }
 }

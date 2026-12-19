@@ -161,3 +161,22 @@ pub fn decode_utf8_capped(bytes: &[u8]) -> String {
     }
     String::from_utf8_lossy(&bytes[..end]).into_owned()
 }
+
+pub fn matches_any_pattern(text: &str, patterns: &[String]) -> bool {
+    let lower = text.to_ascii_lowercase();
+    patterns
+        .iter()
+        .any(|p| !p.is_empty() && lower.contains(&p.to_ascii_lowercase()))
+}
+
+pub fn config_patterns(cfg: &Value, key: &str, defaults: &[&str]) -> Vec<String> {
+    cfg.get(key)
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_else(|| defaults.iter().map(|s| (*s).to_string()).collect())
+}
