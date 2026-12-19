@@ -12,6 +12,7 @@ use crate::tree_records::list_tree_records;
 pub struct ReclaimResult {
     pub removed: Vec<(PathBuf, u64)>,
     pub bytes: u64,
+    pub failures: Vec<String>,
     pub skipped: Option<&'static str>,
 }
 
@@ -73,12 +74,10 @@ pub fn reclaim_tree(tree_path: &Path, names: &[String]) -> Result<ReclaimResult,
             Err(e) => failures.push(format!("{}: {e}", full.display())),
         }
     }
-    if !failures.is_empty() && removed.is_empty() {
-        return Err(format!("reclaim removal failed: {}", failures.join("; ")));
-    }
     Ok(ReclaimResult {
         removed,
         bytes: total,
+        failures,
         skipped: None,
     })
 }
@@ -107,23 +106,37 @@ pub fn run_end_cleanup(results_dir: &Path, cfg: &Value, skip_reclaim: bool) {
             continue;
         }
         match reclaim_tree(tree_path, &names) {
-            Ok(res) if !res.removed.is_empty() => {
-                let paths: Vec<String> = res
-                    .removed
-                    .iter()
-                    .map(|(p, _)| p.to_string_lossy().into_owned())
-                    .collect();
-                let _ = append_run_log(
-                    results_dir,
-                    &json!({
-                        "ts": clock::ms_to_iso(clock::now_ms()),
-                        "event": "reclaimed",
-                        "name": rec.name,
-                        "path": rec.path,
-                        "bytes": res.bytes,
-                        "removed": paths,
-                    }),
-                );
+            Ok(res) => {
+                if !res.removed.is_empty() {
+                    let paths: Vec<String> = res
+                        .removed
+                        .iter()
+                        .map(|(p, _)| p.to_string_lossy().into_owned())
+                        .collect();
+                    let _ = append_run_log(
+                        results_dir,
+                        &json!({
+                            "ts": clock::ms_to_iso(clock::now_ms()),
+                            "event": "reclaimed",
+                            "name": rec.name,
+                            "path": rec.path,
+                            "bytes": res.bytes,
+                            "removed": paths,
+                        }),
+                    );
+                }
+                if !res.failures.is_empty() {
+                    let _ = append_run_log(
+                        results_dir,
+                        &json!({
+                            "ts": clock::ms_to_iso(clock::now_ms()),
+                            "event": "reclaim-failed",
+                            "name": rec.name,
+                            "path": rec.path,
+                            "reason": res.failures.join("; "),
+                        }),
+                    );
+                }
             }
             Err(reason) => {
                 let _ = append_run_log(

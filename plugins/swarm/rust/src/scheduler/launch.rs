@@ -374,6 +374,7 @@ pub async fn launch_leaf(
     let state = if cur.ok { "ok" } else { "failed" };
     let mut row = cur.to_json(task_id, state);
     row["key"] = json!(crate::task_key::task_key(task));
+    row["cwd"] = json!(task_cwd.to_string_lossy().replace('\\', "/"));
     if let Err(err) = write_result_or_cancel(results_dir, task_id, &row, &cancelled) {
         cur.ok = false;
         cur.error_code = Some("persist".to_string());

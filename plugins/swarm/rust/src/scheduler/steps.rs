@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use crate::expr::eval::eval_expr;
-use crate::leaf_ids::clone_id;
+use crate::leaf_ids::{child_id, clone_id};
 use crate::run_bases::base_for;
 use crate::scheduler::run_task::TaskRunResult;
 use crate::worktree::integrate;
@@ -132,24 +132,38 @@ pub fn run_compute(task: &Value, dep_results: &HashMap<String, Value>) -> TaskRu
 }
 
 /// Execute an `aggregate` step collecting dependency outputs.
+/// When `_sinkMap` is set (child-plan parent), emits an object keyed by local sink ID;
+/// otherwise emits an array of dependency outputs in order.
 pub fn run_aggregate(task: &Value, dep_results: &HashMap<String, Value>) -> TaskRunResult {
-    let mut deps: Vec<String> = Vec::new();
-    for key in ["after", "dependsOn"] {
-        if let Some(arr) = task.get(key).and_then(Value::as_array) {
-            for s in arr.iter().filter_map(Value::as_str) {
-                if !deps.iter().any(|x| x == s) {
-                    deps.push(s.to_string());
+    let val = if let Some(sink_map) = task.get("_sinkMap").and_then(Value::as_object) {
+        let mut obj = Map::new();
+        for (local, full) in sink_map {
+            if let Some(full_id) = full.as_str()
+                && let Some(r) = dep_results.get(full_id)
+            {
+                obj.insert(local.clone(), value_of(r));
+            }
+        }
+        Value::Object(obj)
+    } else {
+        let mut deps: Vec<String> = Vec::new();
+        for key in ["after", "dependsOn"] {
+            if let Some(arr) = task.get(key).and_then(Value::as_array) {
+                for s in arr.iter().filter_map(Value::as_str) {
+                    if !deps.iter().any(|x| x == s) {
+                        deps.push(s.to_string());
+                    }
                 }
             }
         }
-    }
-    let mut items = Vec::new();
-    for id in deps {
-        if let Some(r) = dep_results.get(&id) {
-            items.push(value_of(r));
+        let mut items = Vec::new();
+        for id in deps {
+            if let Some(r) = dep_results.get(&id) {
+                items.push(value_of(r));
+            }
         }
-    }
-    let val = Value::Array(items);
+        Value::Array(items)
+    };
     TaskRunResult {
         ok: true,
         exit_code: Some(0),
@@ -160,12 +174,12 @@ pub fn run_aggregate(task: &Value, dep_results: &HashMap<String, Value>) -> Task
     }
 }
 
-/// Expand a `forEach` task into concrete clone tasks and return `(clone_ids, clones)`.
+/// Expand a `forEach` task into concrete clone tasks and return `(clone_ids, clones, truncation)`.
 /// Supports both normalized object form `{ from, path?, maxItems? }` and string expr form.
 pub fn expand_for_each(
     task: &Value,
     dep_results: &HashMap<String, Value>,
-) -> Result<(Vec<String>, Vec<Value>), String> {
+) -> Result<(Vec<String>, Vec<Value>, Option<(usize, usize)>), String> {
     let id = task.get("id").and_then(Value::as_str).unwrap_or("forEach");
     let fe = task
         .get("forEach")
@@ -199,6 +213,7 @@ pub fn expand_for_each(
         .as_array()
         .ok_or_else(|| "forEach expression must evaluate to an array".to_string())?;
     let bounded = &items[..items.len().min(max_items)];
+    let truncated = (items.len() > bounded.len()).then_some((bounded.len(), items.len()));
 
     let mut clones = Vec::with_capacity(bounded.len());
     let mut clone_ids = Vec::with_capacity(bounded.len());
@@ -209,6 +224,14 @@ pub fn expand_for_each(
         cloned.remove("forEach");
         cloned.remove("maxItems");
         cloned.insert("id".to_string(), json!(cid));
+        if let Some(wt) = cloned
+            .get("worktreeName")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+        {
+            cloned.insert("worktreeName".to_string(), json!(format!("{wt}-{idx}")));
+        }
         let item_str = match item {
             Value::String(s) => s.clone(),
             other => crate::json::to_string_js(other),
@@ -221,11 +244,12 @@ pub fn expand_for_each(
         }
         clones.push(Value::Object(cloned));
     }
-    Ok((clone_ids, clones))
+    Ok((clone_ids, clones, truncated))
 }
 
-/// Splice a `childPlan` / `manifest` task into namespaced child tasks and return `(child_ids, children)`.
-pub fn expand_child_plan(task: &Value) -> Result<(Vec<String>, Vec<Value>), String> {
+/// Splice a `childPlan` / `manifest` task into namespaced child tasks using `child_id` (`parent~child`),
+/// remapping child-local references and worktree names, and returning `(sink_map, children)`.
+pub fn expand_child_plan(task: &Value) -> Result<(Map<String, Value>, Vec<Value>), String> {
     let parent_id = task.get("id").and_then(Value::as_str).unwrap_or("child");
     let child_plan = task
         .get("childPlan")
@@ -243,22 +267,58 @@ pub fn expand_child_plan(task: &Value) -> Result<(Vec<String>, Vec<Value>), Stri
         .unwrap_or_default();
 
     let mut id_map: HashMap<String, String> = HashMap::new();
+    let mut referenced_locals: std::collections::HashSet<String> = std::collections::HashSet::new();
     for ct in raw_tasks {
         if let Some(cid) = ct.get("id").and_then(Value::as_str) {
-            id_map.insert(cid.to_string(), format!("{parent_id}/{cid}"));
+            id_map.insert(cid.to_string(), child_id(parent_id, cid));
+        }
+        if let Some(arr) = ct.get("after").and_then(Value::as_array) {
+            for d in arr.iter().filter_map(Value::as_str) {
+                referenced_locals.insert(d.to_string());
+            }
         }
     }
 
     let mut children = Vec::with_capacity(raw_tasks.len());
-    let mut child_ids = Vec::with_capacity(raw_tasks.len());
+    let mut sink_map = Map::new();
     for ct in raw_tasks {
         let Some(cid) = ct.get("id").and_then(Value::as_str) else {
             continue;
         };
         let full_id = id_map[cid].clone();
-        child_ids.push(full_id.clone());
+        if !referenced_locals.contains(cid) {
+            sink_map.insert(cid.to_string(), json!(full_id));
+        }
         let mut obj = ct.as_object().cloned().unwrap_or_default();
         obj.insert("id".to_string(), json!(full_id));
+        if let Some(wt) = obj
+            .get("worktreeName")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+        {
+            obj.insert("worktreeName".to_string(), json!(child_id(parent_id, &wt)));
+        }
+        if let Some(mut p) = obj.get("prompt").and_then(Value::as_str).map(str::to_string) {
+            for (local, full) in &id_map {
+                p = p.replace(&format!("{{{{result:{local}}}}}"), &format!("{{{{result:{full}}}}}"));
+                p = p.replace(&format!("{{{{resultPath:{local}}}}}"), &format!("{{{{resultPath:{full}}}}}"));
+                p = p.replace(&format!("{{{{dep.{local}."), &format!("{{{{dep.{full}."));
+            }
+            obj.insert("prompt".to_string(), json!(p));
+        }
+        if let Some(w) = obj.get_mut("when").and_then(Value::as_object_mut)
+            && let Some(from) = w.get("from").and_then(Value::as_str).map(str::to_string)
+            && let Some(mapped) = id_map.get(&from)
+        {
+            w.insert("from".to_string(), json!(mapped));
+        }
+        if let Some(fe) = obj.get_mut("forEach").and_then(Value::as_object_mut)
+            && let Some(from) = fe.get("from").and_then(Value::as_str).map(str::to_string)
+            && let Some(mapped) = id_map.get(&from)
+        {
+            fe.insert("from".to_string(), json!(mapped));
+        }
 
         let mut aliases = Map::new();
         let mut new_after = Vec::new();
@@ -284,7 +344,7 @@ pub fn expand_child_plan(task: &Value) -> Result<(Vec<String>, Vec<Value>), Stri
         }
         children.push(Value::Object(obj));
     }
-    Ok((child_ids, children))
+    Ok((sink_map, children))
 }
 
 /// Execute an `integrate` step merging source branches into `integrate.into`.

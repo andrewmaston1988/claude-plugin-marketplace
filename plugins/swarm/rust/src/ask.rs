@@ -92,10 +92,28 @@ pub async fn ask_leaf(
                 ));
             }
             task["cwd"] = json!(wt);
+        } else if let Some(recorded_cwd) = prior_result
+            .get("cwd")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            if !Path::new(recorded_cwd).exists() {
+                return Err(format!(
+                    "recorded invocation cwd for task '{task_id}' no longer exists: {recorded_cwd}"
+                ));
+            }
+            task["cwd"] = json!(recorded_cwd);
+        } else if task
+            .get("worktreeName")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty())
+        {
+            return Err(format!(
+                "task '{task_id}' ran in an isolated worktree that is no longer retained — cannot resume in manifest checkout"
+            ));
         } else {
-            let cwd = prior_result
+            let cwd = task
                 .get("cwd")
-                .or_else(|| task.get("cwd"))
                 .or_else(|| manifest.get("cwd"))
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
@@ -156,9 +174,10 @@ pub async fn ask_leaf(
         }
         write_result(results_dir, task_id, &prior_result).map_err(|e| e.to_string())?;
 
-        // Derive summary row asks & tokens directly from committed prior_result.
+        // Derive summary row asks, tokens, and totalTokens directly from committed rows.
         let committed_asks = prior_result.get("asks").cloned();
         let committed_tokens = prior_result.get("tokens").cloned();
+        let mut total_tokens = crate::tokens::Tokens::default();
         if let Some(tasks) = summary.get_mut("tasks").and_then(Value::as_array_mut) {
             for row in tasks.iter_mut() {
                 if row.get("id").and_then(Value::as_str) == Some(task_id)
@@ -171,15 +190,12 @@ pub async fn ask_leaf(
                         obj.insert("tokens".to_string(), t.clone());
                     }
                 }
+                if let Some(tok) = row.get("tokens").and_then(crate::tokens::Tokens::from_value) {
+                    total_tokens = total_tokens.add(tok);
+                }
             }
         }
-        if summary.get("tokens").is_some() {
-            let prev_sum = summary
-                .get("tokens")
-                .and_then(crate::tokens::Tokens::from_value)
-                .unwrap_or_default();
-            summary["tokens"] = prev_sum.add(answer.tokens).to_value();
-        }
+        summary["totalTokens"] = total_tokens.to_value();
         write_summary(results_dir, &summary).map_err(|e| e.to_string())?;
         let _ = append_run_log(
             results_dir,

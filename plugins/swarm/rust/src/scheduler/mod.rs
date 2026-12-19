@@ -27,12 +27,10 @@ use crate::results::store::{
     init_results_dir, write_manifest_snapshot, write_result,
 };
 use crate::run_bases::capture_bases;
-use crate::scheduler::closing::{deps_of, finalize_run, seed_initial_states};
+use crate::scheduler::closing::{apply_expansion, deps_of, finalize_run, seed_initial_states};
 use crate::scheduler::launch::launch_leaf;
 use crate::scheduler::run_task::TaskRunResult;
-use crate::scheduler::steps::{
-    eval_when, expand_child_plan, expand_for_each, run_aggregate, run_compute, run_integrate,
-};
+use crate::scheduler::steps::{eval_when, run_aggregate, run_compute, run_integrate};
 use crate::task_key::task_key;
 
 pub struct RunPlanOptions<'a> {
@@ -115,13 +113,31 @@ pub async fn run_plan(
 
     let cancelled = Arc::new(AtomicBool::new(false));
     let mut stop_reason: Option<String> = None;
+    let mut claim_lost_err: Option<String> = None;
     let mut running: HashSet<String> = HashSet::new();
+    let mut running_order: Vec<(String, Arc<AtomicBool>)> = Vec::new();
+    let mut valve_requeued: HashSet<String> = HashSet::new();
     let mut join_set: JoinSet<(String, TaskRunResult)> = JoinSet::new();
     let mut last_hb = clock::now_ms();
     let mut mem_parks = 0usize;
     let mut mem_parked = false;
 
     loop {
+        if claim_lost_err.is_none()
+            && cancelled.load(Ordering::Relaxed)
+            && stop_reason.is_none()
+        {
+            claim_lost_err = Some("engine claim lost".to_string());
+        }
+        if let Some(err) = claim_lost_err.take() {
+            cancelled.store(true, Ordering::Relaxed);
+            for (_, leaf_cancel) in &running_order {
+                leaf_cancel.store(true, Ordering::Relaxed);
+            }
+            while join_set.join_next().await.is_some() {}
+            return Err(err);
+        }
+
         if stop_reason.is_none()
             && let Some(reason) = stop_requested(results_dir)
         {
@@ -131,22 +147,24 @@ pub async fn run_plan(
                 reason
             });
             cancelled.store(true, Ordering::Relaxed);
+            for (_, leaf_cancel) in &running_order {
+                leaf_cancel.store(true, Ordering::Relaxed);
+            }
         }
 
         let now = clock::now_ms();
         if now - last_hb >= hb_ms {
             if let Err(e) = write_heartbeat(results_dir, pid) {
                 if matches!(e, LockError::ClaimLost(_)) {
-                    cancelled.store(true, Ordering::Relaxed);
-                    while join_set.join_next().await.is_some() {}
-                    return Err(e.to_string());
+                    claim_lost_err = Some(e.to_string());
+                    continue;
                 }
             }
             last_hb = now;
         }
 
         let mut progressed = true;
-        while progressed {
+        while progressed && claim_lost_err.is_none() {
             progressed = false;
             let mut newly_expanded: Vec<Value> = Vec::new();
             for t in &tasks {
@@ -169,7 +187,10 @@ pub async fn run_plan(
                         ..TaskRunResult::default()
                     };
                     let val = r.to_json(id, "blocked");
-                    write_result(results_dir, id, &val).map_err(|e| e.to_string())?;
+                    if let Err(e) = write_result(results_dir, id, &val) {
+                        claim_lost_err = Some(e.to_string());
+                        break;
+                    }
                     results.insert(id.to_string(), val);
                     progressed = true;
                     continue;
@@ -191,7 +212,10 @@ pub async fn run_plan(
                             ..TaskRunResult::default()
                         };
                         let val = r.to_json(id, "skipped");
-                        write_result(results_dir, id, &val).map_err(|e| e.to_string())?;
+                        if let Err(e) = write_result(results_dir, id, &val) {
+                            claim_lost_err = Some(e.to_string());
+                            break;
+                        }
                         results.insert(id.to_string(), val);
                         progressed = true;
                         continue;
@@ -205,7 +229,10 @@ pub async fn run_plan(
                             ..TaskRunResult::default()
                         };
                         let val = r.to_json(id, "failed");
-                        write_result(results_dir, id, &val).map_err(|e| e.to_string())?;
+                        if let Err(e) = write_result(results_dir, id, &val) {
+                            claim_lost_err = Some(e.to_string());
+                            break;
+                        }
                         results.insert(id.to_string(), val);
                         progressed = true;
                         continue;
@@ -217,50 +244,19 @@ pub async fn run_plan(
                     executed_any = true;
                     match kind {
                         InlineKind::ForEach | InlineKind::Manifest => {
-                            let expanded = if kind == InlineKind::ForEach {
-                                expand_for_each(t, &results)
-                            } else {
-                                expand_child_plan(t)
-                            };
-                            match expanded {
-                                Ok((child_ids, children)) => {
-                                    // Morph parent into an aggregate over its expanded children
-                                    // so dependents wait for all children to settle first.
-                                    let mut morphed = t.as_object().cloned().unwrap_or_default();
-                                    morphed.remove("forEach");
-                                    morphed.remove("maxItems");
-                                    morphed.remove("childPlan");
-                                    morphed.remove("manifest");
-                                    morphed.insert("aggregate".to_string(), json!(true));
-                                    morphed.insert("after".to_string(), json!(child_ids));
-                                    morphed.remove("dependsOn");
-                                    newly_expanded.push(Value::Object(morphed));
-                                    newly_expanded.extend(children);
-                                    states.insert(id.to_string(), "morphed".to_string());
-                                    progressed = true;
-                                }
-                                Err(e) => {
-                                    let r = TaskRunResult {
-                                        ok: false,
-                                        output: e,
-                                        model: Some(
-                                            if kind == InlineKind::ForEach { "forEach" } else { "manifest" }
-                                                .to_string(),
-                                        ),
-                                        error_code: Some(
-                                            if kind == InlineKind::ForEach { "forEach" } else { "manifest" }
-                                                .to_string(),
-                                        ),
-                                        ..TaskRunResult::default()
-                                    };
-                                    let mut val = r.to_json(id, "failed");
-                                    val["key"] = json!(task_key(t));
-                                    write_result(results_dir, id, &val).map_err(|e| e.to_string())?;
-                                    results.insert(id.to_string(), val);
-                                    states.insert(id.to_string(), "failed".to_string());
-                                    progressed = true;
-                                }
+                            if let Err(e) = apply_expansion(
+                                kind,
+                                id,
+                                t,
+                                results_dir,
+                                &mut results,
+                                &mut states,
+                                &mut newly_expanded,
+                            ) {
+                                claim_lost_err = Some(e);
+                                break;
                             }
+                            progressed = true;
                         }
                         InlineKind::Compute | InlineKind::Aggregate | InlineKind::Integrate => {
                             let r = match kind {
@@ -273,8 +269,16 @@ pub async fn run_plan(
                             };
                             let st = if r.ok { "ok" } else { "failed" };
                             let mut val = r.to_json(id, st);
-                            val["key"] = json!(task_key(t));
-                            write_result(results_dir, id, &val).map_err(|e| e.to_string())?;
+                            let k = t
+                                .get("_originalKey")
+                                .and_then(Value::as_str)
+                                .map(str::to_string)
+                                .unwrap_or_else(|| task_key(t));
+                            val["key"] = json!(k);
+                            if let Err(e) = write_result(results_dir, id, &val) {
+                                claim_lost_err = Some(e.to_string());
+                                break;
+                            }
                             results.insert(id.to_string(), val);
                             states.insert(id.to_string(), st.to_string());
                             progressed = true;
@@ -282,10 +286,12 @@ pub async fn run_plan(
                     }
                 }
             }
+            if claim_lost_err.is_some() {
+                break;
+            }
             for c in newly_expanded {
                 if let Some(cid) = c.get("id").and_then(Value::as_str).map(str::to_string) {
                     if states.get(&cid).map(String::as_str) == Some("morphed") {
-                        // Replace the original parent task in-place with the morphed aggregate.
                         if let Some(slot) = tasks
                             .iter_mut()
                             .find(|existing| existing.get("id").and_then(Value::as_str) == Some(cid.as_str()))
@@ -301,6 +307,9 @@ pub async fn run_plan(
                 tasks.push(c);
                 progressed = true;
             }
+        }
+        if claim_lost_err.is_some() {
+            continue;
         }
 
         if stop_reason.is_none() {
@@ -326,6 +335,24 @@ pub async fn run_plan(
             };
             let under_valve = valve_free_mem_mb > 0 && avail_mb.is_some_and(|a| a < valve_free_mem_mb);
             let under_min = min_free_mem_mb > 0 && avail_mb.is_some_and(|a| a < min_free_mem_mb);
+            if under_valve && running_order.len() > 1
+                && let Some((victim_id, victim_cancel)) = running_order.last()
+                && !valve_requeued.contains(victim_id)
+            {
+                victim_cancel.store(true, Ordering::Relaxed);
+                valve_requeued.insert(victim_id.clone());
+                mem_parks += 1;
+                mem_parked = true;
+                let _ = append_run_log(
+                    results_dir,
+                    &json!({
+                        "ts": clock::ms_to_iso(clock::now_ms()),
+                        "event": "memory-valve",
+                        "id": victim_id,
+                        "freeMemMb": avail_mb.unwrap_or(0),
+                    }),
+                );
+            }
             if !under_min && !under_valve {
                 mem_parked = false;
             }
@@ -345,8 +372,15 @@ pub async fn run_plan(
                     .and_then(Value::as_str)
                     .unwrap_or("leaf")
                     .to_string();
+                if id == crate::leaf_ids::DIGEST_ID
+                    && let Some(dir) = t.get("cwd").and_then(Value::as_str)
+                {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                let leaf_cancel = Arc::new(AtomicBool::new(false));
                 states.insert(id.clone(), "running".to_string());
                 running.insert(id.clone());
+                running_order.push((id.clone(), Arc::clone(&leaf_cancel)));
                 executed_any = true;
 
                 let dep_snap = results.clone();
@@ -362,7 +396,6 @@ pub async fn run_plan(
                 };
                 let plugin_root = opts.plugin_root.to_path_buf();
                 let results_dir_buf = results_dir.to_path_buf();
-                let cancel_flag = Arc::clone(&cancelled);
                 let home = opts.governance_io.home.clone();
                 let tree_roots = opts.governance_io.tree_roots.clone();
                 let retry_delay_ms = opts.governance_io.retry_delay_ms;
@@ -384,7 +417,7 @@ pub async fn run_plan(
                         &plugin_root,
                         &results_dir_buf,
                         &gov,
-                        Some(cancel_flag),
+                        Some(leaf_cancel),
                     )
                     .await;
                     (id, res)
@@ -393,7 +426,6 @@ pub async fn run_plan(
         }
 
         if join_set.is_empty() {
-            // If any task panicked earlier, clear any leftover running entries so we never hang.
             for id in running.drain() {
                 states.insert(id.clone(), "failed".to_string());
                 results.insert(
@@ -408,9 +440,14 @@ pub async fn run_plan(
             Some(joined) = join_set.join_next() => {
                 if let Ok((id, res)) = joined {
                     running.remove(&id);
-                    let st = if res.ok { "ok" } else { "failed" };
-                    results.insert(id.clone(), res.to_json(&id, st));
-                    states.insert(id, st.to_string());
+                    running_order.retain(|(rid, _)| rid != &id);
+                    if valve_requeued.remove(&id) && !res.ok {
+                        states.insert(id, "pending".to_string());
+                    } else {
+                        let st = if res.ok { "ok" } else { "failed" };
+                        results.insert(id.clone(), res.to_json(&id, st));
+                        states.insert(id, st.to_string());
+                    }
                 }
             }
             _ = tokio::time::sleep(Duration::from_millis(250)) => {}
