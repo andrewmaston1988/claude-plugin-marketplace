@@ -268,31 +268,33 @@ test("with no reader wired, preflight dispatches and reads nothing", async () =>
 const REFUSED = [{ program: "cargo", command: "cargo build" }, { program: "npm", command: "npm test" }];
 const runner = () => createCursorProviderAdapter({ executable: { node: "node", script: "agent.js" } }).runner;
 
-test("a shell program that never ran fails an otherwise clean leaf as shell-refused, keeping the answer", () => {
+test("a leaf that recovers from a shell refusal and delivers a final answer succeeds", () => {
   const result = runner().classifyExit({ code: 0 }, { output: "the leaf's answer", shellRefused: REFUSED },
     { model: "composer-2.5" }, { stdout: read("refused", "stdout"), stderr: "" });
-  equal(result.error.code, "shell-refused");
-  equal(result.output, "the leaf's answer", "the runner error must not replace the answer");
-  equal(result.terminal, false);
+  equal(result.error, undefined, "recovered leaf must not be retroactively failed");
+  equal(result.output, "the leaf's answer");
+  equal(result.terminal, true);
 });
 
-test("the shell-refused message names each program, an example command and points at the deny rules", () => {
-  const { error } = runner().classifyExit({ code: 0 }, { output: "x", shellRefused: REFUSED },
+test("a shell refusal with no final answer fails as shell-refused and names each program and deny rules", () => {
+  const { error, terminal } = runner().classifyExit({ code: 0 }, { output: "", shellRefused: REFUSED },
     { model: "composer-2.5" }, { stdout: read("refused", "stdout") });
+  equal(error.code, "shell-refused");
+  equal(terminal, false);
   match(error.message, /refused shell programs that never ran: cargo, npm/);
   match(error.message, /check the effective Cursor deny rules for these commands/);
   match(error.message, /refused: "cargo build"/);
 });
 
 test("the shell-refused message uses the singular when one program was refused", () => {
-  const { error } = runner().classifyExit({ code: 0 }, { output: "x", shellRefused: [{ program: "cargo", command: "cargo build" }] },
+  const { error } = runner().classifyExit({ code: 0 }, { output: "", shellRefused: [{ program: "cargo", command: "cargo build" }] },
     { model: "composer-2.5" }, { stdout: read("refused", "stdout") });
   match(error.message, /deny rules for this command\b/);
 });
 
 test("the refused example command is truncated to 120 characters", () => {
   const long = "cargo build " + "x".repeat(300);
-  const { error } = runner().classifyExit({ code: 0 }, { output: "x", shellRefused: [{ program: "cargo", command: long }] },
+  const { error } = runner().classifyExit({ code: 0 }, { output: "", shellRefused: [{ program: "cargo", command: long }] },
     { model: "composer-2.5" }, { stdout: read("refused", "stdout") });
   equal(/refused: "([^"]*)"/.exec(error.message)[1].length, 120);
 });
