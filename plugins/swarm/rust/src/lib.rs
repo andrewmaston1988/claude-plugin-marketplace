@@ -19,6 +19,8 @@ pub mod cost;
 #[allow(dead_code)]
 pub mod cost_view;
 #[allow(dead_code)]
+pub mod coverage;
+#[allow(dead_code)]
 pub mod digest;
 #[allow(dead_code)]
 pub mod discover;
@@ -48,6 +50,8 @@ pub mod host;
 #[allow(dead_code)]
 pub mod http;
 #[allow(dead_code)]
+pub mod inline_steps;
+#[allow(dead_code)]
 pub mod invocation;
 #[allow(dead_code)]
 pub mod io;
@@ -68,9 +72,13 @@ pub mod leaf_plugins;
 #[allow(dead_code)]
 pub mod leaf_records;
 #[allow(dead_code)]
+pub mod log_line_filter;
+#[allow(dead_code)]
 pub mod manifest;
 #[allow(dead_code)]
 pub mod markers;
+#[allow(dead_code)]
+pub mod md_to_html;
 #[allow(dead_code)]
 pub mod model_identity;
 #[allow(dead_code)]
@@ -82,6 +90,8 @@ pub mod native_schema;
 #[allow(dead_code)]
 pub mod net;
 pub mod node;
+#[allow(dead_code)]
+pub mod notify;
 pub mod paths;
 #[allow(dead_code)]
 pub mod port_complete;
@@ -120,6 +130,8 @@ pub mod run_cost;
 pub mod runlog;
 #[allow(dead_code)]
 pub mod runner;
+#[allow(dead_code)]
+pub mod scheduler;
 #[allow(dead_code)]
 pub mod schema;
 #[allow(dead_code)]

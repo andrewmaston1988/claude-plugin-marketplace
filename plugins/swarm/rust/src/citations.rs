@@ -1,4 +1,59 @@
+use regex::Regex;
 use serde_json::Value;
+use std::sync::OnceLock;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CitationRef {
+    pub path: String,
+    pub line: usize,
+}
+
+fn cite_ref_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"\b([\w./-]+\.[A-Za-z]{1,5}):(\d+)\b").unwrap())
+}
+
+fn collect_citations(val: &Value, out: &mut Vec<CitationRef>) {
+    match val {
+        Value::String(s) => {
+            for caps in cite_ref_re().captures_iter(s) {
+                if let Ok(line) = caps[2].parse::<usize>() {
+                    out.push(CitationRef {
+                        path: caps[1].to_string(),
+                        line,
+                    });
+                }
+            }
+        }
+        Value::Array(arr) => {
+            for item in arr {
+                collect_citations(item, out);
+            }
+        }
+        Value::Object(map) => {
+            if let (Some(f), Some(l)) = (
+                map.get("file").and_then(Value::as_str),
+                map.get("line").and_then(Value::as_u64),
+            ) {
+                out.push(CitationRef {
+                    path: f.to_string(),
+                    line: l as usize,
+                });
+                return;
+            }
+            for v in map.values() {
+                collect_citations(v, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn extract_citations(val: &Value) -> Vec<CitationRef> {
+    let mut out = Vec::new();
+    collect_citations(val, &mut out);
+    out
+}
 
 /// Port of `isCitationSchema(schema)` (`src/citations.mjs:22-30`).
 pub fn is_citation_schema(schema: &Value) -> bool {
