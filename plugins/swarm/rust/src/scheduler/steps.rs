@@ -355,6 +355,13 @@ pub fn run_integrate(
 
     match integrate(repo, &into_tree, &into_branch, &base_sha, &sources) {
         Ok(out) => {
+            let _ = crate::tree_records::write_tree_record(
+                results_dir,
+                into_name,
+                &out.path,
+                &out.branch,
+                repo,
+            );
             let mut m = Map::new();
             m.insert("branch".to_string(), json!(out.branch));
             m.insert("merged".to_string(), json!(out.merged));

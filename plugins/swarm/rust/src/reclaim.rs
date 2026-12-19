@@ -51,6 +51,7 @@ pub fn reclaim_tree(tree_path: &Path, names: &[String]) -> Result<ReclaimResult,
     }
     let mut removed = Vec::new();
     let mut total = 0u64;
+    let mut failures = Vec::new();
     for entry in listing.stdout.split('\0') {
         let Some(rel) = entry.strip_suffix('/') else {
             continue;
@@ -64,9 +65,16 @@ pub fn reclaim_tree(tree_path: &Path, names: &[String]) -> Result<ReclaimResult,
             continue;
         }
         let bytes = dir_size(&full);
-        let _ = fs::remove_dir_all(&full);
-        total = total.saturating_add(bytes);
-        removed.push((full, bytes));
+        match fs::remove_dir_all(&full) {
+            Ok(()) => {
+                total = total.saturating_add(bytes);
+                removed.push((full, bytes));
+            }
+            Err(e) => failures.push(format!("{}: {e}", full.display())),
+        }
+    }
+    if !failures.is_empty() && removed.is_empty() {
+        return Err(format!("reclaim removal failed: {}", failures.join("; ")));
     }
     Ok(ReclaimResult {
         removed,

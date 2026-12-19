@@ -73,6 +73,13 @@ pub async fn launch_leaf(
             Ok(Some(base_sha)) => {
                 match prepare_isolation(&repo, &tree_path, &branch, &base_sha, false) {
                     Ok(prep) => {
+                        let _ = crate::tree_records::write_tree_record(
+                            results_dir,
+                            wt_name,
+                            &prep.path,
+                            &prep.branch,
+                            &repo,
+                        );
                         effective_task["cwd"] = json!(prep.path.to_string_lossy().into_owned());
                         prepared_tree = Some((prep.path, prep.branch, prep.base_sha, repo));
                     }
@@ -112,7 +119,7 @@ pub async fn launch_leaf(
         }
     }
 
-    let _cursor_guard = if runner == "cursor" {
+    let mut cursor_guard = if runner == "cursor" {
         let tree = effective_task
             .get("cwd")
             .and_then(Value::as_str)
@@ -285,46 +292,76 @@ pub async fn launch_leaf(
     )
     .await;
 
+    // Drop Cursor's temporary `.cursor/{hooks,cli}.json` BEFORE the commit gate probes git status.
+    drop(cursor_guard.take());
+
     // 4. Commit gate & worktree collection
     if let Some((tree_path, branch, base_sha, repo)) = prepared_tree {
-        if cur.ok && can_edit_files(&effective_task, &runner, cfg) && is_dirty(&tree_path) {
-            let had_session = cur.session_id.is_some();
-            if cur.session_id.is_some() {
-                let ask = commit_ask_prompt(Some(1), &[task_id.to_string()]);
-                let (_next, combined) = reask_leaf(
-                    &effective_task,
-                    &cur,
-                    &ask,
-                    cfg,
-                    io,
-                    plugin_root,
-                    results_dir,
-                    governance_io,
-                    cancelled.clone(),
-                )
-                .await;
-                cur = combined;
-            }
-            if is_dirty(&tree_path) {
-                cur.ok = false;
-                cur.raw_output = Some(cur.output.clone());
-                cur.error_code = Some(UNCOMMITTED_WORK.to_string());
-                cur.output = uncommitted_failure_message(
-                    &branch,
-                    Some(1),
-                    0,
-                    false,
-                    false,
-                    had_session,
-                    &[task_id.to_string()],
-                );
+        if cur.ok && can_edit_files(&effective_task, &runner, cfg) {
+            match is_dirty(&tree_path) {
+                Ok(true) => {
+                    let had_session = cur.session_id.is_some();
+                    if cur.session_id.is_some() {
+                        let _reask_guard = if runner == "cursor" {
+                            CursorTreeGuard::install(&tree_path, &hook_wrapper_path(plugin_root)).ok()
+                        } else {
+                            None
+                        };
+                        let ask = commit_ask_prompt(Some(1), &[task_id.to_string()]);
+                        let (_next, combined) = reask_leaf(
+                            &effective_task,
+                            &cur,
+                            &ask,
+                            cfg,
+                            io,
+                            plugin_root,
+                            results_dir,
+                            governance_io,
+                            cancelled.clone(),
+                        )
+                        .await;
+                        cur = combined;
+                    }
+                    if is_dirty(&tree_path).unwrap_or(true) {
+                        cur.ok = false;
+                        cur.raw_output = Some(cur.output.clone());
+                        cur.error_code = Some(UNCOMMITTED_WORK.to_string());
+                        cur.output = uncommitted_failure_message(
+                            &branch,
+                            Some(1),
+                            0,
+                            false,
+                            false,
+                            had_session,
+                            &[task_id.to_string()],
+                        );
+                    }
+                }
+                Ok(false) => {}
+                Err(e) => {
+                    cur.ok = false;
+                    cur.error_code = Some("worktree".to_string());
+                    cur.output = e;
+                }
             }
         }
-        if let Ok(collected) = collect(&repo, &tree_path, &branch, &base_sha, !cur.ok) {
-            cur.commits = collected.commits;
-            if collected.kept {
-                cur.branch = Some(collected.branch);
-                cur.worktree = Some(collected.path.to_string_lossy().into_owned());
+        match collect(&repo, &tree_path, &branch, &base_sha, !cur.ok) {
+            Ok(collected) => {
+                cur.commits = collected.commits;
+                if collected.kept {
+                    cur.branch = Some(collected.branch);
+                    cur.worktree = Some(collected.path.to_string_lossy().into_owned());
+                }
+            }
+            Err(e) => {
+                // Preserve the tree when git probes fail and surface the error.
+                cur.branch = Some(branch);
+                cur.worktree = Some(tree_path.to_string_lossy().into_owned());
+                if cur.ok {
+                    cur.ok = false;
+                    cur.error_code = Some("worktree".to_string());
+                    cur.output = e;
+                }
             }
         }
     }

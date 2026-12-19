@@ -3,7 +3,6 @@ use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
-use crate::clock;
 use crate::process;
 
 pub const WORKTREE_ADD_TIMEOUT_MS: u64 = 180_000;
@@ -16,8 +15,20 @@ pub fn timeout_message(tree_path: &Path, timeout_ms: u64) -> String {
     )
 }
 
+fn is_recoverable_add_error(msg: &str, timed_out: bool) -> bool {
+    if timed_out {
+        return true;
+    }
+    let lower = msg.to_ascii_lowercase();
+    lower.contains("index.lock")
+        || lower.contains("cannot lock ref")
+        || lower.contains("unable to create")
+        || lower.contains("resource temporarily unavailable")
+}
+
 /// Port of `addWorktree` (`src/worktree-add.mjs`): retries once on transient lock/timeout
-/// after clearing an empty stale lock or half-made directory.
+/// after cleaning only a directory created by this attempt (never touching pre-existing
+/// directories or shared git locks).
 pub fn add_worktree(
     repo: &Path,
     tree_path: &Path,
@@ -29,6 +40,7 @@ pub fn add_worktree(
     if let Some(parent) = tree_path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("mkdir worktree parent: {e}"))?;
     }
+    let existed_before = tree_path.exists();
     let tree_str = tree_path.to_string_lossy().into_owned();
     let args: Vec<&str> = if existing_branch {
         vec!["worktree", "add", &tree_str, branch]
@@ -47,7 +59,11 @@ pub fn add_worktree(
         if out.status == Some(0) {
             return Ok(());
         }
-        if out.error.as_deref().is_some_and(|e| e.contains("ETIMEDOUT") || e.contains("timed out")) {
+        let timed_out = out
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("ETIMEDOUT") || e.contains("timed out"));
+        if timed_out {
             last_err = timeout_message(tree_path, timeout_ms);
         } else {
             let msg = out.stderr.trim();
@@ -57,30 +73,26 @@ pub fn add_worktree(
                 msg.to_string()
             };
         }
-        if attempt == 0 {
-            // Clear a half-made directory and any 0-byte index.lock before the single retry.
-            let _ = process::run(
-                "git",
-                &["worktree", "remove", "--force", &tree_str],
-                Some(repo),
-                Some(Duration::from_secs(30)),
-            );
-            let _ = fs::remove_dir_all(tree_path);
-            let _ = process::run(
-                "git",
-                &["worktree", "prune"],
-                Some(repo),
-                Some(Duration::from_secs(30)),
-            );
-            let lock = repo.join(".git").join("index.lock");
-            if let Ok(meta) = fs::metadata(&lock)
-                && meta.len() == 0
-                && crate::fsx::mtime_ms(&lock).is_some_and(|m| clock::now_ms() - m >= 5_000)
-            {
-                let _ = fs::remove_file(&lock);
+        if attempt == 0 && is_recoverable_add_error(&last_err, timed_out) {
+            if !existed_before && tree_path.exists() {
+                let _ = process::run(
+                    "git",
+                    &["worktree", "remove", "--force", &tree_str],
+                    Some(repo),
+                    Some(Duration::from_secs(30)),
+                );
+                let _ = fs::remove_dir_all(tree_path);
+                let _ = process::run(
+                    "git",
+                    &["worktree", "prune"],
+                    Some(repo),
+                    Some(Duration::from_secs(30)),
+                );
             }
             thread::sleep(Duration::from_millis(200));
+            continue;
         }
+        break;
     }
     Err(last_err)
 }

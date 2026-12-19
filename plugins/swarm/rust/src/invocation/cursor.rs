@@ -128,20 +128,44 @@ pub fn build_cursor_invocation(
     })
 }
 
+const SWARM_HOOK_MARKER: &str = "PreToolUse deny cursor hooks/leaf-guard.mjs";
+
+fn is_swarm_only_shell_grant(cfg: &Value) -> bool {
+    let Some(obj) = cfg.as_object() else {
+        return false;
+    };
+    if obj.len() != 1 {
+        return false;
+    }
+    let Some(perms) = obj.get("permissions").and_then(Value::as_object) else {
+        return false;
+    };
+    if perms.len() != 2 {
+        return false;
+    }
+    let allow_ok = perms
+        .get("allow")
+        .and_then(Value::as_array)
+        .is_some_and(|a| a.len() == 1 && a[0].as_str() == Some("Shell(*)"));
+    let deny_ok = perms
+        .get("deny")
+        .and_then(Value::as_array)
+        .is_some_and(|a| a.is_empty());
+    allow_ok && deny_ok
+}
+
 /// RAII restore guard for `<tree>/.cursor/{hooks.json,cli.json}` (`src/cursor.mjs:16-73`).
 pub struct CursorTreeGuard {
     dir: PathBuf,
-    had_dir: bool,
     hooks_file: PathBuf,
-    orig_hooks: Option<Vec<u8>>,
+    restore_hooks: Option<Vec<u8>>,
     cli_file: PathBuf,
-    orig_cli: Option<Vec<u8>>,
+    restore_cli: Option<Vec<u8>>,
 }
 
 impl CursorTreeGuard {
     pub fn install(tree: &Path, wrapper_path: &Path) -> Result<Self, String> {
         let dir = tree.join(".cursor");
-        let had_dir = dir.exists();
         let hooks_file = dir.join("hooks.json");
         let cli_file = dir.join("cli.json");
         let orig_hooks = fs::read(&hooks_file).ok();
@@ -154,7 +178,7 @@ impl CursorTreeGuard {
             .unwrap_or_else(|| json!({ "version": 1, "hooks": {} }));
         let call = if cfg!(windows) { "& " } else { "" };
         let cmd = format!(
-            "{call}\"{}\" PreToolUse deny cursor hooks/leaf-guard.mjs",
+            "{call}\"{}\" {SWARM_HOOK_MARKER}",
             wrapper_path.to_string_lossy().replace('\\', "/")
         );
         if !hooks_cfg.get("version").is_some_and(|v| !v.is_null()) {
@@ -163,11 +187,41 @@ impl CursorTreeGuard {
         if !hooks_cfg.get("hooks").is_some_and(Value::is_object) {
             hooks_cfg["hooks"] = json!({});
         }
-        let mut before = hooks_cfg["hooks"]
+        let existing = hooks_cfg["hooks"]
             .get("beforeShellExecution")
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
+        let user_existing: Vec<Value> = existing
+            .iter()
+            .filter(|e| {
+                !e.get("command")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| s.contains(SWARM_HOOK_MARKER))
+            })
+            .cloned()
+            .collect();
+        let had_stale_swarm = user_existing.len() != existing.len();
+        let has_other_hooks = hooks_cfg["hooks"]
+            .as_object()
+            .is_some_and(|m| {
+                m.iter().any(|(k, v)| {
+                    k != "beforeShellExecution" && v.as_array().is_some_and(|a| !a.is_empty())
+                })
+            });
+        let restore_hooks = if orig_hooks.is_none() {
+            None
+        } else if had_stale_swarm && user_existing.is_empty() && !has_other_hooks {
+            None
+        } else if had_stale_swarm {
+            let mut clean = hooks_cfg.clone();
+            clean["hooks"]["beforeShellExecution"] = Value::Array(user_existing.clone());
+            Some(serde_json::to_string_pretty(&clean).unwrap().into_bytes())
+        } else {
+            orig_hooks
+        };
+
+        let mut before = user_existing;
         before.push(json!({ "command": cmd }));
         hooks_cfg["hooks"]["beforeShellExecution"] = Value::Array(before);
 
@@ -176,6 +230,11 @@ impl CursorTreeGuard {
             .and_then(|b| serde_json::from_slice(b).ok())
             .filter(Value::is_object)
             .unwrap_or_else(|| json!({}));
+        let restore_cli = if orig_cli.is_none() || is_swarm_only_shell_grant(&cli_cfg) {
+            None
+        } else {
+            orig_cli
+        };
         let perms = cli_cfg
             .get("permissions")
             .and_then(Value::as_object)
@@ -205,11 +264,10 @@ impl CursorTreeGuard {
 
         Ok(Self {
             dir,
-            had_dir,
             hooks_file,
-            orig_hooks,
+            restore_hooks,
             cli_file,
-            orig_cli,
+            restore_cli,
         })
     }
 
@@ -220,18 +278,18 @@ impl CursorTreeGuard {
 
 impl Drop for CursorTreeGuard {
     fn drop(&mut self) {
-        if let Some(ref bytes) = self.orig_cli {
+        if let Some(ref bytes) = self.restore_cli {
             let _ = fs::write(&self.cli_file, bytes);
         } else {
             let _ = fs::remove_file(&self.cli_file);
         }
-        if let Some(ref bytes) = self.orig_hooks {
+        if let Some(ref bytes) = self.restore_hooks {
             let _ = fs::write(&self.hooks_file, bytes);
         } else {
             let _ = fs::remove_file(&self.hooks_file);
         }
-        if !self.had_dir && self.orig_cli.is_none() && self.orig_hooks.is_none() {
-            let _ = fs::remove_dir_all(&self.dir);
+        if fs::read_dir(&self.dir).is_ok_and(|mut it| it.next().is_none()) {
+            let _ = fs::remove_dir(&self.dir);
         }
     }
 }

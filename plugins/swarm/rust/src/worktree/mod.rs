@@ -154,21 +154,36 @@ pub fn prepare_isolation(
     })
 }
 
-pub fn count_commits_ahead(tree: &Path, base_sha: &str) -> usize {
+pub fn count_commits_ahead(tree: &Path, base_sha: &str) -> Result<usize, String> {
     let range = format!("{base_sha}..HEAD");
     let r = git(&["rev-list", "--count", &range], tree);
     if r.status != Some(0) {
-        return 0;
+        return Err(format!(
+            "git rev-list --count {range} failed in {}: {}",
+            tree.display(),
+            r.stderr.trim()
+        ));
     }
-    r.stdout.trim().parse::<usize>().unwrap_or(0)
+    r.stdout
+        .trim()
+        .parse::<usize>()
+        .map_err(|e| format!("invalid commit count '{}': {e}", r.stdout.trim()))
 }
 
-pub fn is_dirty(tree: &Path) -> bool {
+pub fn is_dirty(tree: &Path) -> Result<bool, String> {
     let r = git(&["status", "--porcelain"], tree);
-    r.status == Some(0) && !r.stdout.trim().is_empty()
+    if r.status != Some(0) {
+        return Err(format!(
+            "git status --porcelain failed in {}: {}",
+            tree.display(),
+            r.stderr.trim()
+        ));
+    }
+    Ok(!r.stdout.trim().is_empty())
 }
 
-/// Inspect a leaf's worktree after completion; remove if clean & no commits (unless `keep_always`).
+/// Inspect a leaf's worktree after completion; remove ONLY when probes succeed and prove
+/// the tree is clean with zero commits (unless `keep_always`). Probe failures preserve the tree.
 pub fn collect(
     repo: &Path,
     tree_path: &Path,
@@ -176,8 +191,8 @@ pub fn collect(
     base_sha: &str,
     keep_always: bool,
 ) -> Result<CollectOutcome, String> {
-    let commits = count_commits_ahead(tree_path, base_sha);
-    let dirty = is_dirty(tree_path);
+    let commits = count_commits_ahead(tree_path, base_sha)?;
+    let dirty = is_dirty(tree_path)?;
     let head_sha = repo_head(tree_path);
     let keep = keep_always || commits > 0 || dirty;
     if !keep {

@@ -80,6 +80,32 @@ pub fn read_tree_record(file: &Path) -> Option<TreeRecord> {
     })
 }
 
+pub fn write_tree_record(
+    results_dir: &Path,
+    name: &str,
+    path: &Path,
+    branch: &str,
+    repo: &Path,
+) -> Result<(), String> {
+    let dir = results_dir.join("trees");
+    fs::create_dir_all(&dir).map_err(|e| format!("mkdir trees dir: {e}"))?;
+    let canon_path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let canon_repo = fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf());
+    let strip = |p: &Path| {
+        let s = p.to_string_lossy();
+        s.strip_prefix(r"\\?\").unwrap_or(&s).replace('\\', "/")
+    };
+    let rec = serde_json::json!({
+        "name": name,
+        "path": strip(&canon_path),
+        "branch": branch,
+        "repo": strip(&canon_repo),
+    });
+    let file = dir.join(format!("{name}.json"));
+    crate::fsx::write_text_atomic(&file, &crate::json::to_pretty_js(&rec))
+        .map_err(|e| format!("write tree record {}: {e}", file.display()))
+}
+
 pub fn list_tree_records(results_dir: &Path) -> Vec<TreeRecord> {
     let Ok(entries) = fs::read_dir(results_dir.join("trees")) else {
         return Vec::new();
