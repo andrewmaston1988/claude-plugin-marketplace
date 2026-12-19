@@ -10,41 +10,10 @@ pub(crate) struct ParsedRequest {
     pub body: Vec<u8>,
 }
 
-pub(crate) fn percent_decode(s: &str) -> Result<String, ()> {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            if i + 2 >= bytes.len() {
-                return Err(());
-            }
-            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).map_err(|_| ())?;
-            let val = u8::from_str_radix(hex, 16).map_err(|_| ())?;
-            out.push(val);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).map_err(|_| ())
-}
+use crate::http::server::{percent_decode as http_percent_decode, reason_phrase};
 
-fn status_reason(code: u16) -> &'static str {
-    match code {
-        200 => "OK",
-        204 => "No Content",
-        400 => "Bad Request",
-        401 => "Unauthorized",
-        403 => "Forbidden",
-        404 => "Not Found",
-        409 => "Conflict",
-        413 => "Payload Too Large",
-        426 => "Upgrade Required",
-        500 => "Internal Server Error",
-        _ => "Error",
-    }
+pub(crate) fn percent_decode(s: &str) -> Result<String, ()> {
+    http_percent_decode(s).ok_or(())
 }
 
 pub(crate) async fn write_response(
@@ -54,7 +23,7 @@ pub(crate) async fn write_response(
     extra_headers: &[(String, String)],
     body: &[u8],
 ) {
-    let mut head = format!("HTTP/1.1 {status} {}\r\n", status_reason(status));
+    let mut head = format!("HTTP/1.1 {status} {}\r\n", reason_phrase(status));
     if let Some(ct) = content_type {
         head.push_str(&format!("Content-Type: {ct}\r\n"));
     }

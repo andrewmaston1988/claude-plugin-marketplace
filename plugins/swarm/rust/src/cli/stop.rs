@@ -23,9 +23,7 @@ use crate::runlog::{read_run, run_liveness};
 use crate::tokens::Tokens;
 use crate::ui;
 
-fn same_host(a: &str, b: &str) -> bool {
-    a == b || (a.starts_with("wsl:") && b.starts_with("wsl:") && a.eq_ignore_ascii_case(b))
-}
+use crate::host::same_host;
 
 fn is_alive_state(state: &str) -> bool {
     matches!(state, "running" | "pending" | "retrying" | "queued")

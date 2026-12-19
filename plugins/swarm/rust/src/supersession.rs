@@ -3,8 +3,7 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{Value, json};
 
 use crate::discovery::{collapse_families, visible_models};
-
-pub const PROVISIONAL_N: u64 = 5;
+pub use crate::scores::aggregate::PROVISIONAL_N;
 
 pub fn supersession_key(provider: &str, model: &str) -> String {
     serde_json::to_string(&json!([provider, model])).unwrap_or_default()

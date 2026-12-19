@@ -14,7 +14,6 @@ use crate::config::worktree_branch_prefix;
 use crate::git::git;
 use crate::paths;
 use crate::roots::normalize_for_compare;
-use crate::sha256;
 use crate::tree_records::{
     TreeRecord, legacy_tree_dirs, list_tree_records, run_tail, tree_roots_for,
 };
@@ -94,8 +93,7 @@ pub fn held_trees(
 }
 
 fn run_scope_key(results_dir: &Path) -> String {
-    let norm = normalize_for_compare(&paths::clean_absolute(results_dir).to_string_lossy());
-    sha256::prefix(norm.as_bytes())
+    paths::run_scope_key(results_dir)
 }
 
 pub fn discovered_lanes(

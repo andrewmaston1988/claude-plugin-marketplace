@@ -19,7 +19,7 @@ trap 'rm -rf "$TMP"' EXIT
 # Build a clean PATH with standard POSIX tools + git, explicitly excluding node.
 CLEAN_BIN="$TMP/bin"
 mkdir -p "$CLEAN_BIN"
-for tool in sh bash git env mktemp rm mkdir cat printf grep sed tr cp mv ls chmod; do
+for tool in sh bash git env mktemp rm mkdir cat printf grep sed tr cp mv ls chmod head; do
   found="$(command -v "$tool" 2>/dev/null || true)"
   if [ -n "$found" ] && [ -x "$found" ]; then
     ln -sf "$found" "$CLEAN_BIN/$tool"
@@ -54,20 +54,22 @@ git -C "$REPO" commit -q -m "init"
 cat > "$STATE/config.json" <<EOF
 {
   "allowedRoots": ["$TMP"],
-  "providers": { "claude": { "enabled": true, "command": ["$CLEAN_BIN/claude"] } }
+  "claudePath": "$CLEAN_BIN/claude",
+  "providers": { "claude": { "enabled": true } }
 }
 EOF
 
 cat > "$TMP/manifest.json" <<EOF
 {
-  "name": "node-free-smoke",
   "goal": "prove swarm runs without node",
-  "project": "$REPO",
+  "cwd": "$REPO",
   "tasks": [
-    { "id": "t1", "role": "worker", "provider": "claude", "model": "haiku", "prompt": "say ok" }
+    { "id": "t1", "provider": "claude", "model": "claude-haiku-4-5-20251001", "prompt": "say ok" }
   ]
 }
 EOF
+
+cd "$REPO"
 
 export SWARM_HOME="$STATE"
 export SWARM_IMPL_TRACE=1
@@ -77,10 +79,26 @@ echo "== 1. list & models & usage & config =="
 "$BIN" --plugin-root "$PLUGIN_ROOT" usage >/dev/null
 "$BIN" --plugin-root "$PLUGIN_ROOT" config init >/dev/null
 
-echo "== 2. validate & run preview =="
-"$BIN" --plugin-root "$PLUGIN_ROOT" validate "$TMP/manifest.json" >/dev/null
-PREVIEW="$("$BIN" --plugin-root "$PLUGIN_ROOT" run "$TMP/manifest.json" 2>&1)"
+echo "== 2. run preview & run --confirm (with non-Node claude shim) =="
+PREVIEW="$("$BIN" --plugin-root "$PLUGIN_ROOT" run "$TMP/manifest.json" 2>&1)" || {
+  echo "node-free-smoke: preview failed:" >&2
+  printf '%s\n' "$PREVIEW" >&2
+  exit 1
+}
 printf '%s\n' "$PREVIEW" | grep -q "swarm-impl: rust run:preview"
+TOKEN="$(printf '%s\n' "$PREVIEW" | sed -n 's/.*--confirm \([^[:space:]]*\).*/\1/p' | head -n 1)"
+if [ -z "$TOKEN" ]; then
+  echo "node-free-smoke: no confirm token in preview output:" >&2
+  printf '%s\n' "$PREVIEW" >&2
+  exit 1
+fi
+RUN_OUT="$("$BIN" --plugin-root "$PLUGIN_ROOT" run "$TMP/manifest.json" --confirm "$TOKEN" 2>&1)"
+printf '%s\n' "$RUN_OUT" | grep -q "swarm-impl: rust run:dispatch"
+RUN_DIR="$(printf '%s\n' "$RUN_OUT" | sed -n 's/^results:[[:space:]]*//p' | head -n 1)"
+if [ -n "$RUN_DIR" ] && [ -d "$RUN_DIR" ]; then
+  "$BIN" --plugin-root "$PLUGIN_ROOT" status "$RUN_DIR" >/dev/null
+  "$BIN" --plugin-root "$PLUGIN_ROOT" report "$RUN_DIR" >/dev/null
+fi
 
 echo "== 3. hook (native PreToolUse leaf-guard) =="
 HOOK_OUT="$(SWARM_LEAF=1 "$BIN" --plugin-root "$PLUGIN_ROOT" hook --event PreToolUse --host claude --on-missing-node deny hooks/leaf-guard.mjs <<'JSON'
@@ -90,7 +108,9 @@ JSON
 printf '%s\n' "$HOOK_OUT" >/dev/null
 
 echo "== 4. prune --dry-run & compact --dry-run =="
-"$BIN" --plugin-root "$PLUGIN_ROOT" prune --dry-run >/dev/null
-"$BIN" --plugin-root "$PLUGIN_ROOT" compact --dry-run >/dev/null
+if [ -n "$RUN_DIR" ] && [ -d "$RUN_DIR" ]; then
+  "$BIN" --plugin-root "$PLUGIN_ROOT" prune "$RUN_DIR" --dry-run >/dev/null
+fi
+"$BIN" --plugin-root "$PLUGIN_ROOT" compact "$STATE/output" --dry-run >/dev/null
 
 echo "node-free-smoke: ALL PASSED with zero node on PATH"

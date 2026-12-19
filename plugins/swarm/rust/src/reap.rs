@@ -1,10 +1,12 @@
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+#[cfg(windows)]
 use std::time::Duration;
 
 use crate::clock;
 use crate::leaf_records::LeafRecord;
+#[cfg(windows)]
 use crate::process;
 use crate::process_listing::{LISTING_TIMEOUT_MS, ProcInfo, list_processes};
 use crate::results::log::append_run_log;

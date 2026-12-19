@@ -2,7 +2,6 @@ pub mod assets;
 pub mod daemon;
 pub mod doctor;
 pub mod estate;
-pub mod eval;
 pub mod grouping;
 pub mod log;
 pub mod model;
@@ -48,16 +47,7 @@ pub fn serve_now_ms() -> i64 {
     serve_clock_override().unwrap_or_else(now_ms)
 }
 
-fn cloud_suffix_of(cfg: &Value) -> String {
-    cfg.get("providers")
-        .and_then(|p| p.get("ollama"))
-        .and_then(|o| o.get("cloud"))
-        .and_then(|c| c.get("suffix"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(":cloud")
-        .to_string()
-}
+use crate::cost::cloud_suffix_of;
 
 fn load_merged_config(plugin_root: &Path, state_dir: &Path) -> Value {
     let user_path = config_file_path(state_dir);
