@@ -99,7 +99,7 @@ pub fn build_snapshot(
 }
 
 /// Test-bridge variant of `build_snapshot` that accepts a serialized `{ dir: { key, row } }`
-/// cache map and returns `(rows, version, next_cache, read_dirs)` so `serve-eval` callers
+/// cache map and returns `(rows, version, next_cache, read_dirs)` so dashboard callers
 /// preserve cross-call cache hits and can observe which dirs were actually re-read.
 pub fn build_snapshot_with_cache(
     home: &Path,

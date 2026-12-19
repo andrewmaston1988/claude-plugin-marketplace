@@ -47,6 +47,8 @@ pub fn launch_tray(
         daemon::pid_path(home).to_string_lossy().into_owned(),
         "-NodeExe".into(),
         self_exe,
+        "-PluginRoot".into(),
+        plugin_root.to_string_lossy().into_owned(),
         "-Port".into(),
         port.to_string(),
         "-IconPath".into(),

@@ -34,7 +34,7 @@ fn parse_dollar_rates(html: &str) -> BTreeMap<String, Value> {
         if inp.is_finite() && out.is_finite() && inp > 0.0 && out > 0.0 {
             prices
                 .entry(model)
-                .or_insert_with(|| json!({ "inputPerM": inp, "outputPerM": out }));
+                .or_insert_with(|| json!({ "input": inp, "output": out }));
         }
     }
     prices
@@ -119,4 +119,21 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
         .map_err(|e| Error::with_code(format!("refresh-prices write failed: {e}"), 1))?;
     ui::out(&format!("refresh-prices: updated {}", store_path.display()));
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::run_cost::RateCard;
+
+    #[test]
+    fn parsed_rates_deserialize_into_rate_card() {
+        let html = "<tr><td>claude-sonnet-5</td><td>$3.00 / MTok</td><td>$15.00 / MTok</td></tr>";
+        let prices = parse_dollar_rates(html);
+        assert!(prices.contains_key("claude-sonnet-5"));
+        let card: RateCard = serde_json::from_value(json!({ "prices": prices })).unwrap();
+        let p = card.prices.get("claude-sonnet-5").unwrap();
+        assert_eq!(p.input, 3.0);
+        assert_eq!(p.output, 15.0);
+    }
 }

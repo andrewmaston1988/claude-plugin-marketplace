@@ -92,7 +92,7 @@ fn grade_nudge_reason(runs: &[&UngradedRun], cli: &Path) -> String {
     ];
     for r in runs {
         lines.push(format!(
-            "  node {} grade --init {}",
+            "  \"{}\" grade --init {}",
             cli.display(),
             r.dir.display()
         ));

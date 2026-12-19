@@ -49,6 +49,7 @@ test("Rust crate has no node.rs, no Command::new(\"node\"), and no scripts/swarm
     const text = readFileSync(file, "utf8");
     if (/Command::new\s*\(\s*"node"/.test(text)) violations.push(`${rel}: Command::new("node")`);
     if (/scripts\/swarm\.mjs|serve-model\.mjs/.test(text)) violations.push(`${rel}: JS entrypoint ref`);
+    if (/node \{\} (?:status|grade|prune)/.test(text)) violations.push(`${rel}: node CLI nudge`);
     if (/Swarm requires Node 22/.test(text)) violations.push(`${rel}: Node 22 message`);
   }
   assert.deepEqual(violations, []);

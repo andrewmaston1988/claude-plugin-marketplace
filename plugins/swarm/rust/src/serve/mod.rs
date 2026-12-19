@@ -141,9 +141,10 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
         "install-autostart" | "uninstall-autostart" => {
             let startup_dir = daemon::default_startup_dir();
             let self_exe = env::current_exe().unwrap_or_else(|_| PathBuf::from("swarm"));
+            let root_arg = format!("\"{}\"", plugin_root.display());
             let Some(dir) = startup_dir else {
                 ui::out(&format!(
-                    "no Startup folder on this platform — add \"{}\" serve --daemon to your login items by hand",
+                    "no Startup folder on this platform — add \"{}\" --plugin-root {root_arg} serve --daemon to your login items by hand",
                     self_exe.display()
                 ));
                 return Ok(0);
@@ -152,7 +153,7 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
                 let (lp, changed) = daemon::install_autostart(
                     &dir,
                     &self_exe,
-                    &["serve", "--daemon"],
+                    &["--plugin-root", &root_arg, "serve", "--daemon"],
                 )?;
                 ui::out(&format!(
                     "autostart: {} → {}",

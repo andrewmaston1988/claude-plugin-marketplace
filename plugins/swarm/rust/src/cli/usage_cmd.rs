@@ -114,6 +114,27 @@ fn read_cached_or_none(provider: &str, cfg: &Value, state_dir: &Path, now: i64) 
     none_snapshot(provider, "usage")
 }
 
+fn parse_claude_usage(raw: &Value) -> Value {
+    let mut limits = Vec::new();
+    let mut exhausted = false;
+    for (key, kind) in [("five_hour", "session"), ("seven_day", "weekly")] {
+        if let Some(entry) = raw.get(key).and_then(Value::as_object) {
+            if let Some(pct) = entry.get("utilization").and_then(Value::as_f64) {
+                let rounded = pct.round();
+                if rounded >= 100.0 {
+                    exhausted = true;
+                }
+                limits.push(json!({
+                    "kind": kind,
+                    "percent": rounded,
+                    "resetsAt": entry.get("resets_at").cloned().unwrap_or(Value::Null),
+                }));
+            }
+        }
+    }
+    json!({ "provider": "claude", "limits": limits, "exhausted": exhausted })
+}
+
 fn fetch_claude_live(cfg: &Value, state_dir: &Path, force: bool) -> UsageSnapshot {
     let now = now_ms();
     let ttl = quota_ttl_ms(cfg);
@@ -147,19 +168,7 @@ fn fetch_claude_live(cfg: &Value, state_dir: &Path, force: bool) -> UsageSnapsho
     let Ok(raw) = serde_json::from_slice::<Value>(&body) else {
         return read_cached_or_none("claude", cfg, state_dir, now);
     };
-    let mut limits = Vec::new();
-    for (key, kind) in [("five_hour", "session"), ("seven_day", "weekly")] {
-        if let Some(entry) = raw.get(key).and_then(Value::as_object) {
-            if let Some(pct) = entry.get("utilization").and_then(Value::as_f64) {
-                limits.push(json!({
-                    "kind": kind,
-                    "pctUsed": pct.round(),
-                    "resetsAt": entry.get("resets_at").cloned().unwrap_or(Value::Null),
-                }));
-            }
-        }
-    }
-    let result = json!({ "provider": "claude", "limits": limits });
+    let result = parse_claude_usage(&raw);
     let _ = write_json_atomic(
         &usage_cache_path("claude", state_dir),
         &json!({ "fetchedAt": now, "result": result }),
@@ -197,8 +206,11 @@ fn parse_ollama_settings_html(html: &str) -> Option<Value> {
     if session_pct.is_none() && weekly_pct.is_none() {
         return None;
     }
+    let exhausted = session_pct.is_some_and(|p| p >= 100.0)
+        || weekly_pct.is_some_and(|p| p >= 100.0);
     Some(json!({
         "provider": "ollama",
+        "state": if exhausted { "exhausted" } else { "ok" },
         "sessionPctUsed": session_pct,
         "weeklyPctUsed": weekly_pct,
     }))
@@ -422,4 +434,39 @@ pub fn run_cursor_usage(argv: &[OsString], _plugin_root: &Path, state_dir: &Path
         ui::out(&line);
     }
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claude_live_parse_normalizes_ok_and_exhausted() {
+        let ok_raw = json!({
+            "five_hour": { "utilization": 42.4, "resets_at": "2026-12-20T00:00:00Z" },
+            "seven_day": { "utilization": 15.0, "resets_at": "2026-12-26T00:00:00Z" }
+        });
+        let snap = normalize_claude(&parse_claude_usage(&ok_raw), "live", None, Some(1000), None, None);
+        assert_eq!(snap.state, "ok");
+        assert_eq!(snap.limits.len(), 2);
+        assert_eq!(snap.limits[0].percent, 42.0);
+
+        let ex_raw = json!({ "five_hour": { "utilization": 100.0 } });
+        let ex = normalize_claude(&parse_claude_usage(&ex_raw), "live", None, Some(1000), None, None);
+        assert_eq!(ex.state, "exhausted");
+        assert_eq!(ex.limits.len(), 1);
+    }
+
+    #[test]
+    fn ollama_settings_parse_normalizes_ok_and_exhausted() {
+        let parsed = parse_ollama_settings_html("<div>Session usage: 25%</div><div>Weekly usage: 60%</div>").unwrap();
+        let snap = normalize_ollama(&parsed);
+        assert_eq!(snap.state, "ok");
+        assert_eq!(snap.limits.len(), 2);
+
+        let ex_parsed = parse_ollama_settings_html("<div>Session usage: 100%</div>").unwrap();
+        let ex = normalize_ollama(&ex_parsed);
+        assert_eq!(ex.state, "exhausted");
+        assert_eq!(ex.limits.len(), 1);
+    }
 }

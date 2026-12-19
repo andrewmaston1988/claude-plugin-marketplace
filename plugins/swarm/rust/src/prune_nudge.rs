@@ -113,7 +113,7 @@ pub fn prune_reason(cli: &Path, worktrees: usize, others: usize) -> String {
         String::new()
     };
     format!(
-        "{mine}{and_others} — run `node {} status --mine`, take what you still need, then prune each run once its work has landed or been taken — do not ask the operator.",
+        "{mine}{and_others} — run `\"{}\" status --mine`, take what you still need, then prune each run once its work has landed or been taken — do not ask the operator.",
         cli.display()
     )
 }

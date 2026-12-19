@@ -1,12 +1,12 @@
 ﻿# Windows tray icon for the swarm dashboard daemon. Spawned by `swarm serve --daemon`
-# (cmd /c start shape — see cmdServe) with every path a named parameter:
+# (cmd /c start shape — see serve::tray::launch_tray) with every path a named parameter:
 #   powershell -WindowStyle Hidden -NonInteractive -File tray.ps1 `
-#     -PidFile <dashboard.pid> -NodeExe <node.exe> -ShimPath <~/.swarm/serve.mjs> `
+#     -PidFile <dashboard.pid> -NodeExe <swarm.exe> -PluginRoot <plugin_root> `
 #     -Port <n> -IconPath <dashboard-icon.png> -SwarmHome <~/.swarm> [-Disabled]
 param(
   [string]$PidFile,
   [string]$NodeExe,
-  [string]$ShimPath = "",
+  [string]$PluginRoot = "",
   [int]$Port = 7331,
   [string]$IconPath = "",
   # Not -Home: $HOME is a read-only automatic variable, and binding to it fails the
@@ -101,13 +101,17 @@ $script:itemOpen.add_Click({
 })
 $menu.Items.Add($script:itemOpen) | Out-Null
 
-# Through the stable shim, never a baked plugin-cache path — the menu must
-# survive every `claude plugin update`. Start-Process keeps the menu
-# responsive; the poll shows the new daemon as it comes up. Shared by the
-# menu's own Restart click and the poll's auto-restart (D4c).
+function Get-SwarmBaseArgs {
+  if ($script:PluginRoot) { return @('--plugin-root', $script:PluginRoot) }
+  return @()
+}
+
+# Start-Process keeps the menu responsive; the poll shows the new daemon as it
+# comes up. Shared by the menu's own Restart click and the poll's auto-restart (D4c).
 function Start-SwarmDaemonRestart {
+  $argsList = (Get-SwarmBaseArgs) + @('serve', 'restart')
   Start-Process -FilePath $script:NodeExe -WindowStyle Hidden `
-    -ArgumentList @('serve', 'restart')
+    -ArgumentList $argsList
 }
 
 $script:itemRestart = New-Object System.Windows.Forms.ToolStripMenuItem
@@ -119,11 +123,13 @@ $menu.Items.Add($script:itemRestart) | Out-Null
 # message if it refuses — then start the daemon. The write is waited on so a
 # refused enable is not followed by a start that cannot work.
 function Start-SwarmEnable {
+  $enableArgs = (Get-SwarmBaseArgs) + @('serve', 'enable')
   $enable = Start-Process -FilePath $script:NodeExe -WindowStyle Hidden -Wait -PassThru `
-    -ArgumentList @('serve', 'enable')
+    -ArgumentList $enableArgs
   if ($enable.ExitCode -ne 0) { return }
+  $startArgs = (Get-SwarmBaseArgs) + @('serve')
   Start-Process -FilePath $script:NodeExe -WindowStyle Hidden `
-    -ArgumentList @('serve')
+    -ArgumentList $startArgs
   $script:disabled = $false
   Set-TrayDisabledUi
 }
@@ -153,8 +159,9 @@ $script:itemStop.add_Click({
     Start-SwarmEnable
     return
   }
+  $stopArgs = (Get-SwarmBaseArgs) + @('serve', 'stop')
   Start-Process -FilePath $script:NodeExe -WindowStyle Hidden `
-    -ArgumentList @('serve', 'stop')
+    -ArgumentList $stopArgs
 })
 $menu.Items.Add($script:itemStop) | Out-Null
 

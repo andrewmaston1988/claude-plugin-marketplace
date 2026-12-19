@@ -17,11 +17,13 @@ pub struct RunCost {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RatePrice {
+    #[serde(alias = "inputPerM")]
     pub input: f64,
     #[serde(default)]
     pub cached_input: Option<f64>,
     #[serde(default)]
     pub cache_write: Option<f64>,
+    #[serde(alias = "outputPerM")]
     pub output: f64,
 }
 
