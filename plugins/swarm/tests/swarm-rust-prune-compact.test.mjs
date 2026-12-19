@@ -3,60 +3,13 @@ import "./helpers/isolate-home.mjs";
 // Zero imports from ../src/, ../scripts/, or ../hooks/.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
-import { PLUGIN_ROOT, rustBinary } from "./helpers/rust-bin.mjs";
+import { USE_RUST, makeParityFixture, runCli } from "./helpers/rust-parity.mjs";
 
-const NODE_CLI = join(PLUGIN_ROOT, "scripts", "swarm.mjs");
-const USE_RUST = Boolean(process.env.SWARM_CLI_BIN && process.env.SWARM_CLI_BIN !== "node");
-
-function runCli(args, { cwd, state, extraEnv = {} }) {
-  const env = { ...process.env, SWARM_HOME: state, SWARM_IMPL_TRACE: "1", ...extraEnv };
-  if (USE_RUST) {
-    return spawnSync(
-      rustBinary(),
-      ["--plugin-root", PLUGIN_ROOT, "--state-dir", state, ...args],
-      { cwd, env, encoding: "utf8", windowsHide: true },
-    );
-  }
-  return spawnSync(process.execPath, [NODE_CLI, ...args], {
-    cwd,
-    env,
-    encoding: "utf8",
-    windowsHide: true,
-  });
-}
-
-function makeGitRepo() {
-  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "swarm-4c-mut-")));
-  const repo = join(root, "repo");
-  const state = join(root, "state");
-  mkdirSync(repo, { recursive: true });
-  mkdirSync(state, { recursive: true });
-  const git = (...args) => {
-    const r = spawnSync("git", args, { cwd: repo, encoding: "utf8" });
-    assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
-    return r.stdout.trim();
-  };
-  git("init", "-q");
-  git("config", "user.email", "test@example.com");
-  git("config", "user.name", "Test");
-  writeFileSync(join(repo, "README.md"), "hello\n");
-  git("add", ".");
-  git("commit", "-q", "-m", "init");
-  writeFileSync(
-    join(state, "config.json"),
-    JSON.stringify({
-      allowedRoots: [repo.replace(/\\/g, "/")],
-      providers: { claude: { enabled: true }, ollama: { enabled: false } },
-    }),
-  );
-  return { root, repo, state, git };
-}
+const makeGitRepo = () => makeParityFixture({ prefix: "swarm-4c-mut-", commit: true });
 
 test("4C mutate suite imports no plugin internals", () => {
   const self = readFileSync(fileURLToPath(import.meta.url), "utf8");

@@ -9,7 +9,7 @@ use crate::clock;
 use crate::config::{heartbeat_ms, load as load_config};
 use crate::error::Error;
 use crate::flags::get_flag;
-use crate::git::checkout_toplevel;
+use crate::git::real_repo_toplevel;
 use crate::prune_nudge::project_runs_holding_worktrees;
 use crate::results::render::render_read_run;
 use crate::runlog::read_run_with_quiet;
@@ -34,7 +34,7 @@ fn run_mine(plugin_root: &Path, state_dir: &Path) -> Result<i32, Error> {
         return Ok(1);
     };
     let cwd = env::current_dir()?;
-    let Some(toplevel) = checkout_toplevel(&cwd) else {
+    let Some(toplevel) = real_repo_toplevel(&cwd) else {
         ui::err(&format!(
             "swarm: status --mine needs a git repo — {} is not inside one.",
             cwd.display()

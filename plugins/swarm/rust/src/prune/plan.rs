@@ -69,17 +69,22 @@ pub struct PlanResult {
     pub stopped: bool,
 }
 
-fn repos_from_manifest(dir: &Path) -> Vec<String> {
+pub fn repos_from_manifest(dir: &Path) -> Vec<String> {
     let Some(m) = fsx::read_json(&dir.join("manifest.json")) else {
         return Vec::new();
     };
     let mut out = Vec::new();
-    if let Some(cwd) = m.get("cwd").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+    let mut seen = HashSet::new();
+    if let Some(cwd) = m.get("cwd").and_then(Value::as_str).filter(|s| !s.is_empty())
+        && seen.insert(cwd.to_string())
+    {
         out.push(cwd.to_string());
     }
     if let Some(tasks) = m.get("tasks").and_then(Value::as_array) {
         for t in tasks {
-            if let Some(cwd) = t.get("cwd").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            if let Some(cwd) = t.get("cwd").and_then(Value::as_str).filter(|s| !s.is_empty())
+                && seen.insert(cwd.to_string())
+            {
                 out.push(cwd.to_string());
             }
         }

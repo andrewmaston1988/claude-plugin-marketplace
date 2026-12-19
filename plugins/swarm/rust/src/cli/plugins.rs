@@ -180,41 +180,8 @@ fn cmd_set(tail: &[String], cfg: &Value, state_dir: &Path) -> Result<i32, Error>
             Vec::new()
         }
     };
-    let (path, written) = match update_user_config(state_dir, |mut next| {
-        if !next.is_object() {
-            next = Value::Object(Map::new());
-        }
-        let obj = next.as_object_mut().unwrap();
-        if off.is_empty() {
-            obj.remove("plugins");
-        } else {
-            obj.insert("plugins".to_string(), json!({ "off": off }));
-        }
-        if !repos.is_empty() {
-            let mut projs = obj
-                .get("projects")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            for (rname, on) in &repos {
-                if let Some(existing) = projs.iter_mut().find(|p| {
-                    p.get("name")
-                        .and_then(Value::as_str)
-                        .is_some_and(|n| names_equal(n, rname))
-                }) {
-                    if let Some(m) = existing.as_object_mut() {
-                        if on.is_empty() {
-                            m.remove("plugins");
-                        } else {
-                            m.insert("plugins".to_string(), json!({ "on": on }));
-                        }
-                    }
-                } else if !on.is_empty() {
-                    projs.push(json!({ "name": rname, "plugins": { "on": on } }));
-                }
-            }
-            obj.insert("projects".to_string(), Value::Array(projs));
-        }
+    let (path, written) = match update_user_config(state_dir, |next| {
+        let next = crate::leaf_mcp::clean_leaf_config(&next, "plugins", &off, &repos);
         if let Some(clash) = plugin_server_overlaps(&next, &installed_servers).into_iter().next() {
             return Err(overlap_message(&clash));
         }

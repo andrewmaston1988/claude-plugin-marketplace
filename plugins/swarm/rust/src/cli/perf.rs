@@ -1,37 +1,68 @@
 use serde_json::Value;
-use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::Path;
 
-use crate::aspects::UNIVERSAL as UNIVERSAL_ASPECTS;
 use crate::clock;
+use crate::contracts::display_identity;
 use crate::error::Error;
 use crate::flags::get_flag;
-use crate::scores::{canonical_run_key, read_rows};
+use crate::scores::aggregate::{aggregate, dedupe, overall};
+use crate::scores::{read_rows, scores_path};
 use crate::ui;
 
-fn dedupe_rows(rows: &[Value], home: &Path) -> Vec<Value> {
-    let mut by_key: BTreeMap<(String, String), Value> = BTreeMap::new();
-    let mut unkeyed = Vec::new();
-    for r in rows {
-        let run = r
-            .get("run")
-            .and_then(Value::as_str)
-            .and_then(|p| canonical_run_key(p, home));
-        let leaf = r.get("leaf").and_then(Value::as_str).map(str::to_string);
-        if let (Some(rk), Some(lk)) = (run, leaf) {
-            by_key.insert((rk, lk), r.clone());
-        } else {
-            unkeyed.push(r.clone());
-        }
+fn render_aspect_table(aspect_obj: &Value) {
+    let name = aspect_obj.get("aspect").and_then(Value::as_str).unwrap_or("");
+    let cells = aspect_obj
+        .get("cells")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    if cells.is_empty() {
+        return;
     }
-    let mut out: Vec<Value> = by_key.into_values().collect();
-    out.extend(unkeyed);
-    out
+    let prior_str = aspect_obj
+        .get("prior")
+        .and_then(Value::as_f64)
+        .map(|p| format!(" (prior {p:.2})"))
+        .unwrap_or_default();
+    ui::out("");
+    ui::out(&format!("── {name}{prior_str}"));
+    ui::out(&format!(
+        "  {:<30} {:>6} {:>6} {:>4}",
+        "model", "wtd", "raw", "n"
+    ));
+    for c in cells {
+        let model = display_identity(c);
+        let wtd = c
+            .get("weighted")
+            .and_then(Value::as_f64)
+            .map(|v| format!("{v:.2}"))
+            .unwrap_or_else(|| "—".to_string());
+        let raw = c
+            .get("raw")
+            .and_then(Value::as_f64)
+            .map(|v| format!("{v:.2}"))
+            .unwrap_or_else(|| "—".to_string());
+        let n = c.get("n").and_then(Value::as_u64).unwrap_or(0);
+        ui::out(&format!("  {:<30} {:>6} {:>6} {:>4}", model, wtd, raw, n));
+    }
+}
+
+fn render_infra_footer(infra: &[Value]) {
+    if infra.is_empty() {
+        return;
+    }
+    ui::out("");
+    ui::out("── infra / harness outcomes (excluded from quality scores)");
+    for row in infra {
+        let model = display_identity(row);
+        let n = row.get("n").and_then(Value::as_u64).unwrap_or(0);
+        ui::out(&format!("  {model}: {n}"));
+    }
 }
 
 /// Native `swarm perf [--overall | --aspect <a> | --aspects] [--model <m>] [--domain <d>] [--task <t>] [--all]`
-/// (`scripts/cmd-perf.mjs`).
+/// (`scripts/cmd-perf.mjs`), backed directly by `crate::scores::aggregate`.
 pub fn run(argv: &[OsString], _plugin_root: &Path, state_dir: &Path) -> Result<i32, Error> {
     let rest: Vec<String> = argv
         .iter()
@@ -44,16 +75,17 @@ pub fn run(argv: &[OsString], _plugin_root: &Path, state_dir: &Path) -> Result<i
     let task_filter = get_flag("task", &rest);
     let aspect_view = rest.iter().any(|a| a == "--aspects") || aspect_filter.is_some();
 
-    let scores_path = state_dir.join("model-scores.jsonl");
-    let raw_rows = read_rows(&scores_path);
-    let deduped = dedupe_rows(&raw_rows, state_dir);
-    let filtered: Vec<&Value> = deduped
+    let path = scores_path(state_dir);
+    let raw_rows = read_rows(&path);
+    let deduped = dedupe(&raw_rows, state_dir);
+    let filtered: Vec<Value> = deduped
         .iter()
         .filter(|r| {
             model_filter.is_none_or(|m| r.get("model").and_then(Value::as_str) == Some(m))
                 && domain_filter.is_none_or(|d| r.get("domain").and_then(Value::as_str) == Some(d))
                 && task_filter.is_none_or(|t| r.get("task").and_then(Value::as_str) == Some(t))
         })
+        .cloned()
         .collect();
 
     let counted = if deduped.len() == raw_rows.len() {
@@ -65,7 +97,7 @@ pub fn run(argv: &[OsString], _plugin_root: &Path, state_dir: &Path) -> Result<i
             raw_rows.len()
         )
     };
-    ui::out(&format!("model scores: {counted} · {}", scores_path.display()));
+    ui::out(&format!("model scores: {counted} · {}", path.display()));
     let mut filters = Vec::new();
     if let Some(a) = aspect_filter {
         filters.push(format!("aspect={a}"));
@@ -80,143 +112,53 @@ pub fn run(argv: &[OsString], _plugin_root: &Path, state_dir: &Path) -> Result<i
         filters.push(format!("task={t}"));
     }
     if !filters.is_empty() {
-        ui::out(&format!("filters: {}", filters.join(" · ")));
+        ui::out(&format!("filter: {}", filters.join(" · ")));
     }
-    ui::out("");
-
-    let _now = clock::now_ms();
-    if !aspect_view {
-        let mut by_model: BTreeMap<String, (usize, String, BTreeMap<String, Vec<f64>>)> =
-            BTreeMap::new();
-        for r in &filtered {
-            let model = r
-                .get("model")
-                .and_then(Value::as_str)
-                .unwrap_or("unknown")
-                .to_string();
-            let ts = r
-                .get("ts")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .chars()
-                .take(10)
-                .collect::<String>();
-            let entry = by_model
-                .entry(model)
-                .or_insert_with(|| (0, String::new(), BTreeMap::new()));
-            entry.0 += 1;
-            if ts > entry.1 {
-                entry.1 = ts;
-            }
-            if let Some(grades) = r.get("grades").and_then(Value::as_object) {
-                for (k, v) in grades {
-                    if let Some(n) = v.as_f64() {
-                        entry.2.entry(k.clone()).or_default().push(n);
-                    }
-                }
-            }
-        }
-        let w = by_model.keys().map(String::len).max().unwrap_or(5).max(5);
-        let univ_hdr: String = UNIVERSAL_ASPECTS
-            .iter()
-            .map(|a| format!("{:>5}", &a[..a.len().min(5)]))
-            .collect::<Vec<_>>()
-            .join("  ");
-        ui::out(&format!(
-            "    {:<w$}    n  last graded  overall  {univ_hdr}",
-            "model"
-        ));
-        let mut ranked: Vec<(String, usize, String, Option<f64>, Vec<Option<f64>>)> = by_model
-            .into_iter()
-            .map(|(m, (n, last, map))| {
-                let means: Vec<Option<f64>> = UNIVERSAL_ASPECTS
-                    .iter()
-                    .map(|a| {
-                        map.get(*a)
-                            .filter(|v| !v.is_empty())
-                            .map(|v| v.iter().sum::<f64>() / v.len() as f64)
-                    })
-                    .collect();
-                let present: Vec<f64> = means.iter().flatten().copied().collect();
-                let overall = (!present.is_empty())
-                    .then(|| present.iter().sum::<f64>() / present.len() as f64);
-                (m, n, last, overall, means)
-            })
-            .collect();
-        ranked.sort_by(|a, b| {
-            b.3.unwrap_or(-1.0)
-                .partial_cmp(&a.3.unwrap_or(-1.0))
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| a.0.cmp(&b.0))
-        });
-        for (m, n, last, ov, means) in ranked {
-            let last_s = if last.is_empty() { "—" } else { last.as_str() };
-            let ov_s = ov
-                .map(|v| format!("{v:.2}"))
-                .unwrap_or_else(|| "—".to_string());
-            let cols: String = means
-                .iter()
-                .map(|o| {
-                    format!(
-                        "{:>5}",
-                        o.map(|v| format!("{v:.2}"))
-                            .unwrap_or_else(|| "—".to_string())
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("  ");
-            ui::out(&format!("    {m:<w$}  {n:>3}  {last_s:<11}  {ov_s:>7}  {cols}"));
-        }
-        ui::out("    overall = mean of the four universal weighted scores; capability aspects excluded");
+    if filtered.is_empty() {
+        ui::out("no matching score rows yet — grade a run with `swarm grade --init <resultsDir>`.");
         return Ok(0);
     }
 
-    let mut aspects: Vec<String> = if let Some(a) = aspect_filter {
-        vec![a.to_string()]
-    } else {
-        UNIVERSAL_ASPECTS.iter().map(|s| (*s).to_string()).collect()
-    };
-    if aspect_filter.is_none() {
-        for r in &filtered {
-            if let Some(grades) = r.get("grades").and_then(Value::as_object) {
-                for k in grades.keys() {
-                    if !aspects.contains(k) {
-                        aspects.push(k.clone());
-                    }
-                }
-            }
+    let now = clock::now_ms();
+    if aspect_view {
+        let report = aggregate(&filtered, aspect_filter, false, now, state_dir);
+        for a in report["aspects"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
+            render_aspect_table(a);
         }
+        render_infra_footer(report["infra"].as_array().map(Vec::as_slice).unwrap_or(&[]));
+        return Ok(0);
     }
-    for asp in aspects {
-        let is_univ = UNIVERSAL_ASPECTS.contains(&asp.as_str());
+
+    let report = overall(&filtered, false, now, state_dir);
+    let cells = report["cells"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    ui::out("");
+    ui::out(&format!(
+        "  {:<30} {:>7} {:>6} {:>6} {:>6} {:>6} {:>4}",
+        "model", "overall", "adher", "hando", "truth", "depth", "n"
+    ));
+    for c in cells {
+        let model = display_identity(c);
+        let fmt = |v: Option<f64>| {
+            v.map(|x| format!("{x:.2}"))
+                .unwrap_or_else(|| "—".to_string())
+        };
+        let comb = fmt(c.get("combined").and_then(Value::as_f64));
+        let aspects = c.get("aspects");
+        let a = |k: &str| fmt(aspects.and_then(|m| m.get(k)).and_then(Value::as_f64));
+        let n = c.get("n").and_then(Value::as_u64).unwrap_or(0);
         ui::out(&format!(
-            "{asp}{}",
-            if is_univ { "  (universal)" } else { "" }
+            "  {:<30} {:>7} {:>6} {:>6} {:>6} {:>6} {:>4}",
+            model,
+            comb,
+            a("adherence"),
+            a("handoff"),
+            a("truthfulness"),
+            a("depth"),
+            n
         ));
-        let mut by_m: BTreeMap<String, Vec<f64>> = BTreeMap::new();
-        for r in &filtered {
-            if let Some(v) = r
-                .get("grades")
-                .and_then(|g| g.get(&asp))
-                .and_then(Value::as_f64)
-            {
-                let m = r
-                    .get("model")
-                    .and_then(Value::as_str)
-                    .unwrap_or("unknown")
-                    .to_string();
-                by_m.entry(m).or_default().push(v);
-            }
-        }
-        if by_m.is_empty() {
-            ui::out("    n=0 — no rows");
-            continue;
-        }
-        let w = by_m.keys().map(String::len).max().unwrap_or(5);
-        for (m, vals) in by_m {
-            let mean = vals.iter().sum::<f64>() / vals.len() as f64;
-            ui::out(&format!("    {m:<w$}  n={:<3}  mean={mean:.2}", vals.len()));
-        }
     }
+    render_infra_footer(report["infra"].as_array().map(Vec::as_slice).unwrap_or(&[]));
+    ui::out("");
+    ui::out("overall = mean of the four universal weighted scores · `--aspects` for per-aspect tables.");
     Ok(0)
 }

@@ -11,10 +11,10 @@ use crate::clock;
 use crate::config::{heartbeat_ms, load as load_config};
 use crate::discover::registered_for_run;
 use crate::error::Error;
-use crate::fsx;
 use crate::host::current_host_id;
 use crate::leaf_records::read_leaf_records;
 use crate::paths;
+use crate::prune::plan::repos_from_manifest;
 use crate::reap::{REAP_BUDGET_MS, ReapOptions, fallback_warning, reap_and_log};
 use crate::results::lock::{check_migrate_lock, claim_engine, release_engine};
 use crate::results::log::{append_run_log, stop_path};
@@ -29,38 +29,6 @@ fn same_host(a: &str, b: &str) -> bool {
 
 fn is_alive_state(state: &str) -> bool {
     matches!(state, "running" | "pending" | "retrying" | "queued")
-}
-
-fn tokens_to_json(t: &Tokens) -> Value {
-    json!({
-        "input": t.input,
-        "output": t.output,
-        "cacheCreation": t.cache_creation,
-        "cacheRead": t.cache_read,
-    })
-}
-
-fn repos_from_manifest(dir: &Path) -> Vec<String> {
-    let Some(m) = fsx::read_json(&dir.join("manifest.json")) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    let mut seen = HashSet::new();
-    if let Some(cwd) = m.get("cwd").and_then(Value::as_str).filter(|s| !s.is_empty())
-        && seen.insert(cwd.to_string())
-    {
-        out.push(cwd.to_string());
-    }
-    if let Some(tasks) = m.get("tasks").and_then(Value::as_array) {
-        for t in tasks {
-            if let Some(cwd) = t.get("cwd").and_then(Value::as_str).filter(|s| !s.is_empty())
-                && seen.insert(cwd.to_string())
-            {
-                out.push(cwd.to_string());
-            }
-        }
-    }
-    out
 }
 
 fn record_dead_engine_stop(
@@ -96,6 +64,12 @@ fn record_dead_engine_stop(
             return Ok(1);
         }
     };
+    // Post-claim TOCTOU re-check: release immediately if a migration started in between.
+    if let Err(e) = check_migrate_lock(state_dir) {
+        release_engine(&claim);
+        ui::err(&format!("swarm: {e}"));
+        return Ok(1);
+    }
 
     let outcome = (|| -> Result<i32, Error> {
         let reaped = if !parsed.records.is_empty() {
@@ -147,7 +121,7 @@ fn record_dead_engine_stop(
                     "model": t.model,
                     "state": state,
                     "durationMs": t.duration_ms,
-                    "tokens": t.tokens.as_ref().map(tokens_to_json),
+                    "tokens": t.tokens.map(Tokens::to_value),
                     "resultPath": res_path.to_string_lossy(),
                 }));
             }
@@ -197,7 +171,7 @@ fn record_dead_engine_stop(
             "tasks": tasks_json,
             "blocked": blocked_ids,
             "worktreesKept": worktrees_kept,
-            "totalTokens": tokens_to_json(&total_tokens),
+            "totalTokens": total_tokens.to_value(),
         });
         write_summary(dir, &summary).map_err(|e| Error::with_code(e.to_string(), 1))?;
 

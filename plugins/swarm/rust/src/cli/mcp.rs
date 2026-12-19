@@ -18,12 +18,7 @@ use crate::ui;
 const MAX_REPOS: usize = 16;
 const LIST_TIMEOUT_MS: u64 = 60_000;
 
-#[derive(Debug, Clone)]
-pub struct McpServer {
-    pub name: String,
-    pub target: String,
-    pub status: String,
-}
+pub use crate::leaf_mcp::{McpServerEntry as McpServer, parse_mcp_list};
 
 #[derive(Debug, Clone)]
 pub struct RepoCandidate {
@@ -46,34 +41,6 @@ pub fn parse_repo_flag(raw: &str) -> Option<(String, Vec<String>)> {
         return None;
     }
     Some((name.to_string(), split_names(rest)))
-}
-
-/// Parse `claude mcp list` output into `(name, target, status)` rows (`src/leaf-mcp.mjs:parseMcpList`).
-pub fn parse_mcp_list(text: &str) -> Vec<McpServer> {
-    let mut out = Vec::new();
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with("Checking ") {
-            continue;
-        }
-        let Some((name, rest)) = trimmed.split_once(':') else {
-            continue;
-        };
-        let name = name.trim();
-        if name.is_empty() || name.contains(' ') {
-            continue;
-        }
-        let (target, status) = match rest.rsplit_once(" - ") {
-            Some((t, s)) => (t.trim().to_string(), s.trim().to_string()),
-            None => (rest.trim().to_string(), String::new()),
-        };
-        out.push(McpServer {
-            name: name.to_string(),
-            target,
-            status,
-        });
-    }
-    out
 }
 
 pub fn run_claude_listing(cfg: &Value, args: &[&str]) -> Result<String, String> {
@@ -343,41 +310,8 @@ fn cmd_set(tail: &[String], cfg: &Value, state_dir: &Path) -> Result<i32, Error>
             Vec::new()
         }
     };
-    let (path, written) = match update_user_config(state_dir, |mut next| {
-        if !next.is_object() {
-            next = Value::Object(Map::new());
-        }
-        let obj = next.as_object_mut().unwrap();
-        if off.is_empty() {
-            obj.remove("mcp");
-        } else {
-            obj.insert("mcp".to_string(), json!({ "off": off }));
-        }
-        if !repos.is_empty() {
-            let mut projs = obj
-                .get("projects")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            for (rname, on) in &repos {
-                if let Some(existing) = projs.iter_mut().find(|p| {
-                    p.get("name")
-                        .and_then(Value::as_str)
-                        .is_some_and(|n| names_equal(n, rname))
-                }) {
-                    if let Some(m) = existing.as_object_mut() {
-                        if on.is_empty() {
-                            m.remove("mcp");
-                        } else {
-                            m.insert("mcp".to_string(), json!({ "on": on }));
-                        }
-                    }
-                } else if !on.is_empty() {
-                    projs.push(json!({ "name": rname, "mcp": { "on": on } }));
-                }
-            }
-            obj.insert("projects".to_string(), Value::Array(projs));
-        }
+    let (path, written) = match update_user_config(state_dir, |next| {
+        let next = crate::leaf_mcp::clean_leaf_config(&next, "mcp", &off, &repos);
         if let Some(clash) = plugin_server_overlaps(&next, &installed).into_iter().next() {
             return Err(overlap_message(&clash));
         }

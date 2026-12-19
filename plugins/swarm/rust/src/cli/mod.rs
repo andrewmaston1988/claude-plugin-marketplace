@@ -319,28 +319,53 @@ pub fn run(argv: Vec<OsString>, plugin_root: PathBuf, state_dir: PathBuf) -> i32
             models::run(&argv, &plugin_root, &state_dir)
         }
         Route::NativeUsage => {
-            crate::trace_impl("rust", "usage");
-            usage_report::run(&argv, &plugin_root, &state_dir)
+            if argv.iter().any(|a| a == "--refresh" || a == "--cookie") {
+                crate::trace_impl("node", "usage");
+                forward(&plugin_root, &state_dir, &argv)
+            } else {
+                crate::trace_impl("rust", "usage");
+                usage_report::run(&argv, &plugin_root, &state_dir)
+            }
         }
         Route::NativeQuota => {
-            crate::trace_impl("rust", "quota");
-            quota::run(&argv, &plugin_root, &state_dir)
+            if argv.iter().any(|a| a == "--refresh") {
+                crate::trace_impl("node", "quota");
+                forward(&plugin_root, &state_dir, &argv)
+            } else {
+                crate::trace_impl("rust", "quota");
+                quota::run(&argv, &plugin_root, &state_dir)
+            }
         }
         Route::NativeOllamaUsage => {
-            crate::trace_impl("rust", "ollama-usage");
-            ollama_usage::run(&argv, &plugin_root, &state_dir)
+            if argv.iter().any(|a| a == "--refresh" || a == "--cookie") {
+                crate::trace_impl("node", "ollama-usage");
+                forward(&plugin_root, &state_dir, &argv)
+            } else {
+                crate::trace_impl("rust", "ollama-usage");
+                ollama_usage::run(&argv, &plugin_root, &state_dir)
+            }
         }
         Route::NativeCursorUsage => {
-            crate::trace_impl("rust", "cursor-usage");
-            cursor_usage::run(&argv, &plugin_root, &state_dir)
+            if argv.iter().any(|a| a == "--refresh" || a == "--cookie") {
+                crate::trace_impl("node", "cursor-usage");
+                forward(&plugin_root, &state_dir, &argv)
+            } else {
+                crate::trace_impl("rust", "cursor-usage");
+                cursor_usage::run(&argv, &plugin_root, &state_dir)
+            }
         }
         Route::NativeCost => {
             crate::trace_impl("rust", "cost");
             cost::run(&argv, &plugin_root, &state_dir)
         }
         Route::NativeRefreshPrices => {
-            crate::trace_impl("rust", "refresh-prices");
-            cost::run_refresh_prices(&argv, &plugin_root, &state_dir)
+            if argv.iter().any(|a| a == "--dry-run") {
+                crate::trace_impl("rust", "refresh-prices");
+                cost::run_refresh_prices(&argv, &plugin_root, &state_dir)
+            } else {
+                crate::trace_impl("node", "refresh-prices");
+                forward(&plugin_root, &state_dir, &argv)
+            }
         }
         Route::NativeScores => {
             crate::trace_impl("rust", "scores");

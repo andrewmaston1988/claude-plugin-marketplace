@@ -17,7 +17,9 @@ use crate::prune::taken::read_taken;
 use crate::reclaim::reclaim_tree;
 use crate::results::lock::{check_migrate_lock, claim_engine, release_engine};
 use crate::results::store::write_summary;
+use crate::roots::normalize_for_compare;
 use crate::runlog::run_liveness;
+use crate::tree_records::list_tree_records;
 use crate::ui;
 
 fn env_bases(val: Option<&str>) -> Vec<String> {
@@ -234,6 +236,12 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
             return Ok(1);
         }
     };
+    // Post-claim TOCTOU re-check: release immediately if a migration started in between.
+    if let Err(e) = check_migrate_lock(state_dir) {
+        release_engine(&claim);
+        ui::err(&format!("swarm: {e}"));
+        return Ok(1);
+    }
 
     let outcome = (|| -> Result<i32, Error> {
         let failed_list = execute_prune(&go, &dir, Some(&cfg), state_dir, extra_legacy.as_deref());
@@ -268,6 +276,11 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
         }
 
         if !reclaim_names.is_empty() {
+            // Positive ownership gate: only reclaim trees this run positively recorded.
+            let owned_paths: std::collections::HashSet<String> = list_tree_records(&dir)
+                .into_iter()
+                .map(|r| normalize_for_compare(&r.path))
+                .collect();
             for row in &stay {
                 if is_held_back(row) {
                     continue;
@@ -275,7 +288,7 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
                 let Some(p) = &row.path else {
                     continue;
                 };
-                if !Path::new(p).exists() {
+                if !owned_paths.contains(&normalize_for_compare(p)) || !Path::new(p).exists() {
                     continue;
                 }
                 match reclaim_tree(Path::new(p), &reclaim_names) {

@@ -4,49 +4,12 @@ import "./helpers/isolate-home.mjs";
 // run against both Rust (SWARM_CLI_BIN=auto) and Node (SWARM_CLI_BIN=node).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PLUGIN_ROOT, rustBinary } from "./helpers/rust-bin.mjs";
+import { USE_RUST, makeParityFixture, runCli } from "./helpers/rust-parity.mjs";
 
-const NODE_CLI = join(PLUGIN_ROOT, "scripts", "swarm.mjs");
-const USE_RUST = Boolean(process.env.SWARM_CLI_BIN && process.env.SWARM_CLI_BIN !== "node");
-
-function runCli(args, { cwd, state, extraEnv = {} }) {
-  const env = { ...process.env, SWARM_HOME: state, SWARM_IMPL_TRACE: "1", ...extraEnv };
-  if (USE_RUST) {
-    return spawnSync(
-      rustBinary(),
-      ["--plugin-root", PLUGIN_ROOT, "--state-dir", state, ...args],
-      { cwd, env, encoding: "utf8", windowsHide: true },
-    );
-  }
-  return spawnSync(process.execPath, [NODE_CLI, ...args], {
-    cwd,
-    env,
-    encoding: "utf8",
-    windowsHide: true,
-  });
-}
-
-function makeFixture() {
-  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "swarm-4c-cmd-")));
-  const repo = join(root, "repo");
-  const state = join(root, "state");
-  mkdirSync(repo, { recursive: true });
-  mkdirSync(state, { recursive: true });
-  assert.equal(spawnSync("git", ["init", "-q"], { cwd: repo, encoding: "utf8" }).status, 0);
-  writeFileSync(
-    join(state, "config.json"),
-    JSON.stringify({
-      allowedRoots: [repo.replace(/\\/g, "/")],
-      providers: { claude: { enabled: true }, ollama: { enabled: false } },
-    }),
-  );
-  return { root, repo, state };
-}
+const makeFixture = () => makeParityFixture({ prefix: "swarm-4c-cmd-" });
 
 test("4C commands suite imports no plugin internals", () => {
   const self = readFileSync(fileURLToPath(import.meta.url), "utf8");

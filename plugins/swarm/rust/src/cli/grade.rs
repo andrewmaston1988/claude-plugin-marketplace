@@ -10,8 +10,9 @@ use crate::clock;
 use crate::error::Error;
 use crate::flags::{get_flag, get_flags};
 use crate::fsx;
+use crate::leaf_list::list_leaves_from;
 use crate::results::store::{read_manifest, read_result, read_summary};
-use crate::scores::read_rows;
+use crate::scores::{read_rows, scores_path};
 use crate::ui;
 
 const KNOWN_DOMAINS: &[&str] = &[
@@ -20,38 +21,35 @@ const KNOWN_DOMAINS: &[&str] = &[
 
 fn cmd_init(dir_arg: &str) -> Result<i32, Error> {
     let dir = PathBuf::from(dir_arg);
-    let Some(summary) = read_summary(&dir) else {
+    if read_summary(&dir).is_none() {
         ui::err(&format!("swarm: no summary.json at {}", dir.display()));
         return Ok(1);
-    };
-    let tasks = summary
-        .get("tasks")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    }
+    let leaves = list_leaves_from(&dir, true);
+    if leaves.is_empty() {
+        ui::err(&format!(
+            "swarm: no gradeable leaves with results in {} — agentless nodes carry no model, so there is nothing to grade. To excuse it, run: swarm grade --waive \"{}\" --reason \"<why>\"",
+            dir.display(),
+            dir.display()
+        ));
+        return Ok(1);
+    }
     let mut rows = Vec::new();
-    for t in tasks {
-        let Some(id) = t.get("id").and_then(Value::as_str) else {
-            continue;
-        };
-        let model = t.get("model").and_then(Value::as_str).unwrap_or("");
-        if matches!(model, "" | "compute" | "aggregate" | "skipped" | "integrate") {
-            continue;
-        }
-        let ok = t.get("ok").and_then(Value::as_bool).unwrap_or(false);
-        let outcome = if ok { "ok" } else { "failed" };
+    for leaf in leaves {
+        let ok = leaf.result.get("ok").and_then(Value::as_bool).unwrap_or(false);
+        let outcome = if ok { "completed" } else { "failed" };
         let mut grades = Map::new();
         for a in UNIVERSAL {
             grades.insert((*a).to_string(), Value::Null);
         }
         rows.push(json!({
-            "leaf": id,
-            "model": model,
+            "leaf": leaf.id,
+            "model": leaf.model.unwrap_or_default(),
             "domain": "",
             "task": "<fill-in>",
             "outcome": outcome,
             "grades": Value::Object(grades),
-            "notes": "",
+            "note": "",
         }));
     }
     let out_path = dir.join("grades.json");
@@ -72,6 +70,10 @@ fn cmd_init(dir_arg: &str) -> Result<i32, Error> {
 
 fn cmd_waive(dir_arg: &str, reason: Option<&str>) -> Result<i32, Error> {
     let dir = PathBuf::from(dir_arg);
+    if !dir.exists() {
+        ui::err(&format!("swarm: no such resultsDir: {}", dir.display()));
+        return Ok(1);
+    }
     let reason = reason.map(str::trim).filter(|s| !s.is_empty());
     let Some(reason) = reason else {
         ui::err("swarm: grade --waive requires --reason <why>");
@@ -132,8 +134,8 @@ fn cmd_file(file_arg: &str, new_domains: &[&str], state_dir: &Path) -> Result<i3
         path.parent().unwrap_or(Path::new(".")).to_path_buf()
     };
 
-    let scores_path = state_dir.join("model-scores.jsonl");
-    let existing = read_rows(&scores_path);
+    let scores_file = scores_path(state_dir);
+    let existing = read_rows(&scores_file);
     let mut allowed_domains: HashSet<String> = KNOWN_DOMAINS.iter().map(|s| (*s).to_string()).collect();
     for r in &existing {
         if let Some(d) = r.get("domain").and_then(Value::as_str) {
@@ -196,14 +198,30 @@ fn cmd_file(file_arg: &str, new_domains: &[&str], state_dir: &Path) -> Result<i3
         {
             rec.insert("task".to_string(), json!(t));
         }
+        if let Some(eff) = res.get("effort").and_then(Value::as_str) {
+            rec.insert("effort".to_string(), json!(eff));
+        }
         if let Some(g) = r.get("grades") {
             rec.insert("grades".to_string(), g.clone());
         }
         rec.insert("outcome".to_string(), json!(outcome));
-        if let Some(n) = r.get("notes").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-            rec.insert("notes".to_string(), json!(n));
+        if let Some(n) = r
+            .get("note")
+            .or_else(|| r.get("notes"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            rec.insert("note".to_string(), json!(n));
         }
-        rec.insert("session".to_string(), json!(session));
+        let date = clock::ms_to_iso(clock::now_ms())
+            .split('T')
+            .next()
+            .unwrap_or("")
+            .to_string();
+        rec.insert(
+            "assessedBy".to_string(),
+            json!({ "session": session, "date": date }),
+        );
         records.push(Value::Object(rec));
     }
 
@@ -219,10 +237,10 @@ fn cmd_file(file_arg: &str, new_domains: &[&str], state_dir: &Path) -> Result<i3
         return Ok(1);
     }
 
-    if let Some(parent) = scores_path.parent() {
+    if let Some(parent) = scores_file.parent() {
         fs::create_dir_all(parent)?;
     }
-    let mut f = OpenOptions::new().create(true).append(true).open(&scores_path)?;
+    let mut f = OpenOptions::new().create(true).append(true).open(&scores_file)?;
     for rec in &records {
         writeln!(f, "{}", crate::json::to_string_js(rec))?;
     }
@@ -230,7 +248,7 @@ fn cmd_file(file_arg: &str, new_domains: &[&str], state_dir: &Path) -> Result<i3
     ui::out(&format!(
         "{} row(s) appended to {}",
         records.len(),
-        scores_path.display()
+        scores_file.display()
     ));
     Ok(0)
 }
