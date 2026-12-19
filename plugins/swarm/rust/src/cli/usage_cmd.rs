@@ -233,6 +233,11 @@ fn parse_ollama_settings_html(html: &str) -> Option<Value> {
 
 fn fetch_ollama_live(cfg: &Value, state_dir: &Path) -> UsageSnapshot {
     let now = now_ms();
+    if let Some(cached) = cached_reading("ollama", state_dir, USAGE_TTL_MS, now) {
+        if cached.get("provenance").and_then(Value::as_str) == Some("cached") {
+            return normalize_ollama(&cached);
+        }
+    }
     let cookie_path = ollama_cookie_path(cfg, state_dir);
     let Some(cookie) = load_cookie_value(&cookie_path) else {
         return normalize_ollama(&json!({

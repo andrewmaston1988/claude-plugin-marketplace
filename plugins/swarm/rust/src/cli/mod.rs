@@ -159,7 +159,7 @@ fn try_wsl_forward(
     let cfg = crate::config::load(plugin_root, state_dir, cfg_override.as_deref()).ok()?;
     let settings = crate::config::wsl_settings(&cfg)?;
     let cwd_path = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let manifest_host = match crate::wsl::route::read_manifest_host(cmd, &rest, state_dir, &cwd_path) {
+    let manifest_host = match crate::wsl::route::read_manifest_host(cmd, &rest, &cwd_path, state_dir) {
         Ok(h) => h,
         Err(e) => {
             ui::err(&format!("swarm: {e}"));
@@ -188,7 +188,7 @@ fn try_wsl_forward(
             ui::err(&format!("swarm: {refusal}"));
             return Some(1);
         }
-        if aff.route == Some("windows") {
+        if aff.route == Some("local") {
             return None;
         }
     }
@@ -424,5 +424,25 @@ mod tests {
         assert!(should_skip_wsl_forward("plugins", &["set".into(), "bar".into()]));
         assert!(!should_skip_wsl_forward("mcp", &["list".into()]));
         assert!(!should_skip_wsl_forward("run", &["set".into()]));
+    }
+
+    #[test]
+    fn manifest_host_and_windows_started_affinity_stay_local() {
+        let tmp = std::env::temp_dir().join(format!("swarm-route-test-{}", std::process::id()));
+        let cwd = tmp.join("repo");
+        let state = tmp.join("state");
+        let run_dir = tmp.join("win-run");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::create_dir_all(&run_dir).unwrap();
+        std::fs::write(cwd.join("plan.json"), r#"{"host":"windows","tasks":[]}"#).unwrap();
+        std::fs::write(run_dir.join("run.log"), "{}\n").unwrap();
+
+        let host = crate::wsl::route::read_manifest_host("run", &["plan.json".into()], &cwd, &state).unwrap();
+        assert_eq!(host.as_deref(), Some("windows"));
+        let aff = crate::wsl::route::affinity_for(&run_dir, None);
+        assert_eq!(aff.route, Some("local"));
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
