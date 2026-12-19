@@ -20,6 +20,7 @@ use crate::config::heartbeat_ms;
 use crate::governance::GovernanceIo;
 use crate::inline_steps::{InlineKind, inline_kind};
 use crate::io::Io;
+use crate::digest::build_digest_task;
 use crate::results::lock::LockError;
 use crate::results::log::{append_run_log, clear_stop, stop_requested, write_heartbeat};
 use crate::results::store::{
@@ -30,9 +31,9 @@ use crate::scheduler::closing::finalize_run;
 use crate::scheduler::launch::launch_leaf;
 use crate::scheduler::run_task::TaskRunResult;
 use crate::scheduler::steps::{
-    eval_when, expand_for_each, run_aggregate, run_compute, run_integrate,
+    eval_when, expand_child_plan, expand_for_each, run_aggregate, run_compute, run_integrate,
 };
-use crate::task_key::{reusable, task_key};
+use crate::task_key::{dependents_closure, reusable, task_key};
 
 pub struct RunPlanOptions<'a> {
     pub plugin_root: &'a Path,
@@ -73,6 +74,14 @@ fn deps_of(task: &Value) -> Vec<String> {
     {
         out.push(from.to_string());
     }
+    if let Some(from) = task
+        .get("forEach")
+        .and_then(|f| f.get("from"))
+        .and_then(Value::as_str)
+        && !out.iter().any(|x| x == from)
+    {
+        out.push(from.to_string());
+    }
     out
 }
 
@@ -92,6 +101,13 @@ pub async fn run_plan(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    if plan.get("digest").is_some_and(Value::is_object)
+        && !tasks
+            .iter()
+            .any(|t| t.get("id").and_then(Value::as_str) == Some("__digest"))
+    {
+        tasks.push(build_digest_task(plan));
+    }
     let bases = capture_bases(&tasks, results_dir, opts.dispatch_cwd, opts.force)?;
     write_manifest_snapshot(results_dir, plan).map_err(|e| e.to_string())?;
 
@@ -123,17 +139,18 @@ pub async fn run_plan(
         .max(1) as usize;
     let min_free_mem_mb = cfg.get("minFreeMemMb").and_then(Value::as_u64).unwrap_or(0);
 
-    let redo_set: HashSet<&str> = opts.redo.iter().map(String::as_str).collect();
+    let redo_seeds: HashSet<String> = opts.redo.iter().cloned().collect();
+    let redo_closure = dependents_closure(&tasks, &redo_seeds);
     let mut results: HashMap<String, Value> = HashMap::new();
     let mut states: HashMap<String, String> = HashMap::new();
     let mut executed_any = false;
-    let mut cold: HashSet<String> = HashSet::new();
+    let mut cold: HashSet<String> = redo_closure;
 
     for t in &tasks {
         let Some(id) = t.get("id").and_then(Value::as_str) else {
             continue;
         };
-        if !opts.force && !redo_set.contains(id) {
+        if !opts.force && !cold.contains(id) {
             let deps_cold = deps_of(t).iter().any(|d| cold.contains(d));
             if !deps_cold
                 && let Some(prior) = read_result(results_dir, id)
@@ -157,6 +174,14 @@ pub async fn run_plan(
         }
         cold.insert(id.to_string());
         states.insert(id.to_string(), "pending".to_string());
+    }
+    // Second pass: ensure any task declared BEFORE a cold dependency is also invalidated.
+    let all_cold = dependents_closure(&tasks, &cold);
+    for id in all_cold {
+        if states.get(&id).map(String::as_str) == Some("skipped") {
+            results.remove(&id);
+            states.insert(id, "pending".to_string());
+        }
     }
 
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -259,44 +284,88 @@ pub async fn run_plan(
 
                 if let Some(kind) = inline_kind(t) {
                     executed_any = true;
-                    let r = match kind {
-                        InlineKind::Compute => run_compute(t, &results),
-                        InlineKind::Aggregate => run_aggregate(t, &results),
-                        InlineKind::Integrate => {
-                            run_integrate(t, &results, &bases, cfg, results_dir, opts.dispatch_cwd)
-                        }
-                        InlineKind::ForEach => match expand_for_each(t, &results) {
-                            Ok((res, clones)) => {
-                                newly_expanded.extend(clones);
-                                res
+                    match kind {
+                        InlineKind::ForEach | InlineKind::Manifest => {
+                            let expanded = if kind == InlineKind::ForEach {
+                                expand_for_each(t, &results)
+                            } else {
+                                expand_child_plan(t)
+                            };
+                            match expanded {
+                                Ok((child_ids, children)) => {
+                                    // Morph parent into an aggregate over its expanded children
+                                    // so dependents wait for all children to settle first.
+                                    let mut morphed = t.as_object().cloned().unwrap_or_default();
+                                    morphed.remove("forEach");
+                                    morphed.remove("maxItems");
+                                    morphed.remove("childPlan");
+                                    morphed.remove("manifest");
+                                    morphed.insert("aggregate".to_string(), json!(true));
+                                    morphed.insert("after".to_string(), json!(child_ids));
+                                    morphed.remove("dependsOn");
+                                    newly_expanded.push(Value::Object(morphed));
+                                    newly_expanded.extend(children);
+                                    states.insert(id.to_string(), "morphed".to_string());
+                                    progressed = true;
+                                }
+                                Err(e) => {
+                                    let r = TaskRunResult {
+                                        ok: false,
+                                        output: e,
+                                        model: Some(
+                                            if kind == InlineKind::ForEach { "forEach" } else { "manifest" }
+                                                .to_string(),
+                                        ),
+                                        error_code: Some(
+                                            if kind == InlineKind::ForEach { "forEach" } else { "manifest" }
+                                                .to_string(),
+                                        ),
+                                        ..TaskRunResult::default()
+                                    };
+                                    let mut val = r.to_json(id, "failed");
+                                    val["key"] = json!(task_key(t));
+                                    write_result(results_dir, id, &val).map_err(|e| e.to_string())?;
+                                    results.insert(id.to_string(), val);
+                                    states.insert(id.to_string(), "failed".to_string());
+                                    progressed = true;
+                                }
                             }
-                            Err(e) => TaskRunResult {
-                                ok: false,
-                                output: e,
-                                model: Some("forEach".to_string()),
-                                error_code: Some("forEach".to_string()),
-                                ..TaskRunResult::default()
-                            },
-                        },
-                        InlineKind::Manifest => TaskRunResult {
-                            ok: true,
-                            output: "manifest expanded".to_string(),
-                            model: Some("manifest".to_string()),
-                            ..TaskRunResult::default()
-                        },
-                    };
-                    let st = if r.ok { "ok" } else { "failed" };
-                    let mut val = r.to_json(id, st);
-                    val["taskKey"] = json!(task_key(t));
-                    write_result(results_dir, id, &val).map_err(|e| e.to_string())?;
-                    results.insert(id.to_string(), val);
-                    states.insert(id.to_string(), st.to_string());
-                    progressed = true;
+                        }
+                        InlineKind::Compute | InlineKind::Aggregate | InlineKind::Integrate => {
+                            let r = match kind {
+                                InlineKind::Compute => run_compute(t, &results),
+                                InlineKind::Aggregate => run_aggregate(t, &results),
+                                InlineKind::Integrate => {
+                                    run_integrate(t, &results, &bases, cfg, results_dir, opts.dispatch_cwd)
+                                }
+                                _ => unreachable!(),
+                            };
+                            let st = if r.ok { "ok" } else { "failed" };
+                            let mut val = r.to_json(id, st);
+                            val["key"] = json!(task_key(t));
+                            write_result(results_dir, id, &val).map_err(|e| e.to_string())?;
+                            results.insert(id.to_string(), val);
+                            states.insert(id.to_string(), st.to_string());
+                            progressed = true;
+                        }
+                    }
                 }
             }
             for c in newly_expanded {
-                if let Some(cid) = c.get("id").and_then(Value::as_str) {
-                    states.insert(cid.to_string(), "pending".to_string());
+                if let Some(cid) = c.get("id").and_then(Value::as_str).map(str::to_string) {
+                    if states.get(&cid).map(String::as_str) == Some("morphed") {
+                        // Replace the original parent task in-place with the morphed aggregate.
+                        if let Some(slot) = tasks
+                            .iter_mut()
+                            .find(|existing| existing.get("id").and_then(Value::as_str) == Some(cid.as_str()))
+                        {
+                            *slot = c;
+                        }
+                        states.insert(cid, "pending".to_string());
+                        progressed = true;
+                        continue;
+                    }
+                    states.insert(cid, "pending".to_string());
                 }
                 tasks.push(c);
                 progressed = true;

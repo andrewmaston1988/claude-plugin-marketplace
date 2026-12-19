@@ -8,11 +8,50 @@ use crate::run_bases::base_for;
 use crate::scheduler::run_task::TaskRunResult;
 use crate::worktree::integrate;
 
-fn build_scope(dep_results: &HashMap<String, Value>) -> Map<String, Value> {
+fn value_of(dep: &Value) -> Value {
+    dep.get("outputJson")
+        .cloned()
+        .unwrap_or_else(|| dep.get("output").cloned().unwrap_or(Value::Null))
+}
+
+fn dig_path(val: &Value, path: Option<&str>) -> Value {
+    let Some(p) = path.filter(|s| !s.is_empty()) else {
+        return val.clone();
+    };
+    let mut cur = val;
+    for seg in p.split('.') {
+        match cur {
+            Value::Object(m) => match m.get(seg) {
+                Some(v) => cur = v,
+                None => return Value::Null,
+            },
+            Value::Array(a) => match seg.parse::<usize>().ok().and_then(|i| a.get(i)) {
+                Some(v) => cur = v,
+                None => return Value::Null,
+            },
+            _ => return Value::Null,
+        }
+    }
+    cur.clone()
+}
+
+fn build_scope(task: &Value, dep_results: &HashMap<String, Value>) -> Map<String, Value> {
     let mut scope = Map::new();
+    let mut deps_map = Map::new();
+    if let Some(aliases) = task.get("depAliases").and_then(Value::as_object) {
+        for (local, full) in aliases {
+            if let Some(full_id) = full.as_str()
+                && let Some(res) = dep_results.get(full_id)
+            {
+                deps_map.insert(local.clone(), value_of(res));
+            }
+        }
+    }
     for (id, res) in dep_results {
         scope.insert(id.clone(), res.clone());
+        deps_map.entry(id.clone()).or_insert_with(|| value_of(res));
     }
+    scope.insert("deps".to_string(), Value::Object(deps_map));
     scope
 }
 
@@ -32,7 +71,7 @@ pub fn eval_when(task: &Value, dep_results: &HashMap<String, Value>) -> Result<b
     let Some(when_val) = task.get("when").filter(|v| !v.is_null()) else {
         return Ok(true);
     };
-    let mut scope = build_scope(dep_results);
+    let mut scope = build_scope(task, dep_results);
     let expr_src = if let Some(s) = when_val.as_str() {
         s
     } else if let Some(obj) = when_val.as_object() {
@@ -66,7 +105,7 @@ pub fn run_compute(task: &Value, dep_results: &HashMap<String, Value>) -> TaskRu
             ..TaskRunResult::default()
         };
     };
-    let scope = build_scope(dep_results);
+    let scope = build_scope(task, dep_results);
     match eval_expr(expr_src, &scope) {
         Ok(val) => {
             let text = match &val {
@@ -94,22 +133,20 @@ pub fn run_compute(task: &Value, dep_results: &HashMap<String, Value>) -> TaskRu
 
 /// Execute an `aggregate` step collecting dependency outputs.
 pub fn run_aggregate(task: &Value, dep_results: &HashMap<String, Value>) -> TaskRunResult {
-    let deps: Vec<String> = task
-        .get("dependsOn")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut deps: Vec<String> = Vec::new();
+    for key in ["after", "dependsOn"] {
+        if let Some(arr) = task.get(key).and_then(Value::as_array) {
+            for s in arr.iter().filter_map(Value::as_str) {
+                if !deps.iter().any(|x| x == s) {
+                    deps.push(s.to_string());
+                }
+            }
+        }
+    }
     let mut items = Vec::new();
     for id in deps {
         if let Some(r) = dep_results.get(&id) {
-            items.push(r.get("outputJson").cloned().unwrap_or_else(|| {
-                r.get("output").cloned().unwrap_or(Value::Null)
-            }));
+            items.push(value_of(r));
         }
     }
     let val = Value::Array(items);
@@ -123,35 +160,49 @@ pub fn run_aggregate(task: &Value, dep_results: &HashMap<String, Value>) -> Task
     }
 }
 
-/// Expand a `forEach` task into concrete clone tasks.
+/// Expand a `forEach` task into concrete clone tasks and return `(clone_ids, clones)`.
+/// Supports both normalized object form `{ from, path?, maxItems? }` and string expr form.
 pub fn expand_for_each(
     task: &Value,
     dep_results: &HashMap<String, Value>,
-) -> Result<(TaskRunResult, Vec<Value>), String> {
+) -> Result<(Vec<String>, Vec<Value>), String> {
     let id = task.get("id").and_then(Value::as_str).unwrap_or("forEach");
-    let expr_src = task
+    let fe = task
         .get("forEach")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "forEach expression missing".to_string())?;
-    let scope = build_scope(dep_results);
-    let val = eval_expr(expr_src, &scope)?;
+        .filter(|v| !v.is_null())
+        .ok_or_else(|| "forEach spec missing".to_string())?;
+    let (val, max_items) = if let Some(obj) = fe.as_object() {
+        let from = obj
+            .get("from")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "forEach.from missing".to_string())?;
+        let src = dep_results
+            .get(from)
+            .map(value_of)
+            .unwrap_or(Value::Null);
+        let sel = dig_path(&src, obj.get("path").and_then(Value::as_str));
+        let cap = obj
+            .get("maxItems")
+            .or_else(|| task.get("maxItems"))
+            .and_then(Value::as_u64)
+            .unwrap_or(50) as usize;
+        (sel, cap)
+    } else if let Some(expr_src) = fe.as_str() {
+        let scope = build_scope(task, dep_results);
+        let v = eval_expr(expr_src, &scope)?;
+        let cap = task.get("maxItems").and_then(Value::as_u64).unwrap_or(50) as usize;
+        (v, cap)
+    } else {
+        return Err("forEach must be an object or expression string".to_string());
+    };
     let items = val
         .as_array()
         .ok_or_else(|| "forEach expression must evaluate to an array".to_string())?;
-    let max_items = task
-        .get("maxItems")
-        .and_then(Value::as_u64)
-        .unwrap_or(50) as usize;
-    if items.len() > max_items {
-        return Err(format!(
-            "forEach produced {} items, exceeding maxItems ({max_items})",
-            items.len()
-        ));
-    }
+    let bounded = &items[..items.len().min(max_items)];
 
-    let mut clones = Vec::with_capacity(items.len());
-    let mut clone_ids = Vec::with_capacity(items.len());
-    for (idx, item) in items.iter().enumerate() {
+    let mut clones = Vec::with_capacity(bounded.len());
+    let mut clone_ids = Vec::with_capacity(bounded.len());
+    for (idx, item) in bounded.iter().enumerate() {
         let cid = clone_id(id, idx);
         clone_ids.push(cid.clone());
         let mut cloned = task.as_object().cloned().unwrap_or_default();
@@ -170,16 +221,70 @@ pub fn expand_for_each(
         }
         clones.push(Value::Object(cloned));
     }
-    let summary_json = json!({ "clones": clone_ids });
-    let res = TaskRunResult {
-        ok: true,
-        exit_code: Some(0),
-        output: crate::json::to_string_js(&summary_json),
-        output_json: Some(summary_json),
-        model: Some("forEach".to_string()),
-        ..TaskRunResult::default()
-    };
-    Ok((res, clones))
+    Ok((clone_ids, clones))
+}
+
+/// Splice a `childPlan` / `manifest` task into namespaced child tasks and return `(child_ids, children)`.
+pub fn expand_child_plan(task: &Value) -> Result<(Vec<String>, Vec<Value>), String> {
+    let parent_id = task.get("id").and_then(Value::as_str).unwrap_or("child");
+    let child_plan = task
+        .get("childPlan")
+        .or_else(|| task.get("manifest"))
+        .and_then(Value::as_object)
+        .ok_or_else(|| "childPlan object missing".to_string())?;
+    let raw_tasks = child_plan
+        .get("tasks")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "childPlan.tasks missing".to_string())?;
+    let parent_after: Vec<String> = task
+        .get("after")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .unwrap_or_default();
+
+    let mut id_map: HashMap<String, String> = HashMap::new();
+    for ct in raw_tasks {
+        if let Some(cid) = ct.get("id").and_then(Value::as_str) {
+            id_map.insert(cid.to_string(), format!("{parent_id}/{cid}"));
+        }
+    }
+
+    let mut children = Vec::with_capacity(raw_tasks.len());
+    let mut child_ids = Vec::with_capacity(raw_tasks.len());
+    for ct in raw_tasks {
+        let Some(cid) = ct.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let full_id = id_map[cid].clone();
+        child_ids.push(full_id.clone());
+        let mut obj = ct.as_object().cloned().unwrap_or_default();
+        obj.insert("id".to_string(), json!(full_id));
+
+        let mut aliases = Map::new();
+        let mut new_after = Vec::new();
+        if let Some(arr) = ct.get("after").and_then(Value::as_array) {
+            for d in arr.iter().filter_map(Value::as_str) {
+                if let Some(mapped) = id_map.get(d) {
+                    new_after.push(json!(mapped));
+                    aliases.insert(d.to_string(), json!(mapped));
+                } else {
+                    new_after.push(json!(d));
+                    aliases.insert(d.to_string(), json!(d));
+                }
+            }
+        }
+        if new_after.is_empty() {
+            for pa in &parent_after {
+                new_after.push(json!(pa));
+            }
+        }
+        obj.insert("after".to_string(), Value::Array(new_after));
+        if !aliases.is_empty() {
+            obj.insert("depAliases".to_string(), Value::Object(aliases));
+        }
+        children.push(Value::Object(obj));
+    }
+    Ok((child_ids, children))
 }
 
 /// Execute an `integrate` step merging source branches into `integrate.into`.

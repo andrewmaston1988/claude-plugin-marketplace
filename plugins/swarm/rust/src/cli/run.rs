@@ -152,8 +152,32 @@ pub fn run_dispatch(
     let skip_reclaim = rest.iter().any(|a| a == "--skip-reclaim");
     let redo: Vec<String> = get_flags("redo", &rest)
         .into_iter()
+        .flat_map(|v| v.split(','))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
         .map(str::to_string)
         .collect();
+    if !redo.is_empty() {
+        let known: std::collections::HashSet<&str> = plan
+            .get("tasks")
+            .and_then(serde_json::Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|t| t.get("id").and_then(serde_json::Value::as_str))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let unknown: Vec<&str> = redo
+            .iter()
+            .map(String::as_str)
+            .filter(|id| !known.contains(id) && *id != "__digest")
+            .collect();
+        if !unknown.is_empty() {
+            release_engine(&claim);
+            ui::err(&format!("--redo names unknown task id(s): {}", unknown.join(", ")));
+            return Ok(1);
+        }
+    }
     let io = Io::live();
     let lookup = |p: &Path| crate::git::repo_lookup(p);
     let gov = GovernanceIo {

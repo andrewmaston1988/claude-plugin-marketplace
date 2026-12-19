@@ -127,7 +127,7 @@ pub async fn launch_leaf(
         .get("prompt")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let expanded = substitute_templates(raw_prompt, dep_results);
+    let expanded = substitute_templates(raw_prompt, dep_results, Some(results_dir));
     let mut prompt = with_leaf_notices(&expanded, &effective_task, cfg, &runner, &[], 0);
 
     // 2. Run + retry/fallback ladder
@@ -331,7 +331,7 @@ pub async fn launch_leaf(
 
     let state = if cur.ok { "ok" } else { "failed" };
     let mut row = cur.to_json(task_id, state);
-    row["taskKey"] = json!(crate::task_key::task_key(task));
+    row["key"] = json!(crate::task_key::task_key(task));
     write_result_or_cancel(results_dir, task_id, &row, &cancelled);
     cur
 }

@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::clock;
 use crate::leaf_records::read_leaf_records;
@@ -81,8 +81,10 @@ pub fn finalize_run(
         summary_tasks.push(row);
     }
 
+    let finished_iso = clock::ms_to_iso(clock::now_ms());
     let mut summary = json!({
         "goal": plan.get("goal").cloned().unwrap_or(json!("")),
+        "finished": finished_iso,
         "tasks": summary_tasks,
         "worktreesKept": worktrees_kept,
         "ok": all_ok,
@@ -102,18 +104,18 @@ pub fn finalize_run(
     append_run_log(
         results_dir,
         &json!({
-            "ts": clock::ms_to_iso(clock::now_ms()),
+            "ts": finished_iso,
             "event": end_event,
             "ok": all_ok,
         }),
     )
     .map_err(|e| e.to_string())?;
 
-    let report_path = plan
+    let wants_report = plan
         .get("digest")
         .and_then(|d| d.get("report"))
-        .and_then(Value::as_str)
-        .map(PathBuf::from);
+        .is_some_and(|v| v.as_bool() == Some(true) || v.as_str().is_some_and(|s| !s.is_empty()));
+    let report_path = wants_report.then(|| results_dir.join("report.html"));
     let _ = render_run_pages(results_dir, report_path.as_deref());
     run_end_cleanup(results_dir, cfg, skip_reclaim);
 

@@ -106,13 +106,25 @@ impl TaskRunResult {
     }
 }
 
-/// Expand `{{dep.<id>.output}}`, `{{dep.<id>.json.<path>}}`, `{{dep.<id>.branch}}`, `{{dep.<id>.ok}}`.
-pub fn substitute_templates(template: &str, dep_results: &HashMap<String, Value>) -> String {
+/// Expand `{{result:<id>}}`, `{{resultPath:<id>}}`, `{{dep.<id>.output}}`, `{{dep.<id>.json.<path>}}`,
+/// `{{dep.<id>.branch}}`, and `{{dep.<id>.ok}}` (`src/scheduler/run-task.mjs:59`).
+pub fn substitute_templates(
+    template: &str,
+    dep_results: &HashMap<String, Value>,
+    results_dir: Option<&Path>,
+) -> String {
     let mut out = template.to_string();
     for (id, res) in dep_results {
         if let Some(text) = res.get("output").and_then(Value::as_str) {
+            out = out.replace(&format!("{{{{result:{id}}}}}"), text);
             out = out.replace(&format!("{{{{dep.{id}.output}}}}"), text);
             out = out.replace(&format!("{{{{result.{id}}}}}"), text);
+        }
+        if let Some(rdir) = results_dir {
+            let rp = crate::results::store::result_path(rdir, id)
+                .to_string_lossy()
+                .replace('\\', "/");
+            out = out.replace(&format!("{{{{resultPath:{id}}}}}"), &rp);
         }
         if let Some(branch) = res.get("branch").and_then(Value::as_str) {
             out = out.replace(&format!("{{{{dep.{id}.branch}}}}"), branch);

@@ -17,7 +17,11 @@ pub fn inline_kind(task: &Value) -> Option<InlineKind> {
         Some(InlineKind::Integrate)
     } else if task.get("forEach").is_some_and(|v| !v.is_null()) {
         Some(InlineKind::ForEach)
-    } else if task.get("manifest").is_some_and(|v| !v.is_null()) {
+    } else if task
+        .get("childPlan")
+        .or_else(|| task.get("manifest"))
+        .is_some_and(|v| !v.is_null())
+    {
         Some(InlineKind::Manifest)
     } else if task.get("aggregate").is_some_and(|v| !v.is_null()) {
         Some(InlineKind::Aggregate)
