@@ -1,0 +1,146 @@
+use serde_json::{Value, json};
+use std::path::Path;
+
+use crate::clock;
+use crate::config::heartbeat_ms;
+use crate::governance::GovernanceIo;
+use crate::io::Io;
+use crate::results::lock::{check_migrate_lock, claim_engine, release_engine};
+use crate::results::log::{append_run_log, write_heartbeat};
+use crate::results::store::{read_manifest, read_result, read_summary, write_result, write_summary};
+use crate::scheduler::run_task::run_task;
+
+pub struct AskOptions<'a> {
+    pub plugin_root: &'a Path,
+    pub state_dir: &'a Path,
+    pub model_override: Option<&'a str>,
+    pub io: &'a Io,
+    pub governance_io: &'a GovernanceIo<'a>,
+}
+
+/// Port of `askLeaf` (`src/ask.mjs:23-142`): interrogates one finished leaf by resuming
+/// its recorded sessionId, appends to `asks[]`, and merges the single row back into
+/// `summary.json` while keeping every other row and `worktreesKept` intact.
+pub async fn ask_leaf(
+    results_dir: &Path,
+    task_id: &str,
+    question: &str,
+    cfg: &Value,
+    opts: &AskOptions<'_>,
+) -> Result<Value, String> {
+    check_migrate_lock(opts.state_dir).map_err(|e| e.to_string())?;
+    let hb_ms = heartbeat_ms(cfg);
+    let claim = claim_engine(results_dir, hb_ms, "ask").map_err(|e| e.to_string())?;
+
+    let outcome = async {
+        let manifest = read_manifest(results_dir)
+            .ok_or_else(|| format!("no manifest.json found in {}", results_dir.display()))?;
+        let mut prior_result = read_result(results_dir, task_id)
+            .ok_or_else(|| format!("no prior result for task '{task_id}' in {}", results_dir.display()))?;
+        let mut summary = read_summary(results_dir)
+            .ok_or_else(|| format!("no summary.json found in {}", results_dir.display()))?;
+
+        let mut task = manifest
+            .get("tasks")
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.iter().find(|t| t.get("id").and_then(Value::as_str) == Some(task_id)))
+            .cloned()
+            .unwrap_or_else(|| json!({ "id": task_id }));
+
+        if let Some(sid) = prior_result.get("sessionId").and_then(Value::as_str) {
+            task["resume"] = json!(sid);
+        }
+        if let Some(m) = opts.model_override {
+            task["model"] = json!(m);
+        } else if let Some(m) = prior_result
+            .get("realModel")
+            .or_else(|| prior_result.get("model"))
+            .and_then(Value::as_str)
+        {
+            task["model"] = json!(m);
+        }
+        if let Some(p) = prior_result.get("provider").and_then(Value::as_str) {
+            task["provider"] = json!(p);
+        }
+        if let Some(wt) = prior_result.get("worktree").and_then(Value::as_str)
+            && Path::new(wt).exists()
+        {
+            task["cwd"] = json!(wt);
+        }
+
+        let pid = std::process::id();
+        write_heartbeat(results_dir, pid).map_err(|e| e.to_string())?;
+        append_run_log(
+            results_dir,
+            &json!({
+                "ts": clock::ms_to_iso(clock::now_ms()),
+                "event": "run-start",
+                "launcher": "rust",
+                "pid": pid,
+                "ask": task_id,
+            }),
+        )
+        .map_err(|e| e.to_string())?;
+
+        let answer = run_task(
+            &task,
+            question,
+            cfg,
+            opts.io,
+            opts.plugin_root,
+            results_dir,
+            opts.governance_io,
+            None,
+        )
+        .await;
+
+        let entry = json!({
+            "ts": clock::ms_to_iso(clock::now_ms()),
+            "question": question,
+            "ok": answer.ok,
+            "answer": answer.output,
+            "durationMs": answer.duration_ms,
+            "tokens": answer.tokens.to_value(),
+        });
+
+        let asks = prior_result
+            .as_object_mut()
+            .unwrap()
+            .entry("asks".to_string())
+            .or_insert_with(|| Value::Array(Vec::new()));
+        if let Some(arr) = asks.as_array_mut() {
+            arr.push(entry.clone());
+        }
+        write_result(results_dir, task_id, &prior_result).map_err(|e| e.to_string())?;
+
+        if let Some(tasks) = summary.get_mut("tasks").and_then(Value::as_array_mut) {
+            for row in tasks.iter_mut() {
+                if row.get("id").and_then(Value::as_str) == Some(task_id) {
+                    let row_asks = row
+                        .as_object_mut()
+                        .unwrap()
+                        .entry("asks".to_string())
+                        .or_insert_with(|| Value::Array(Vec::new()));
+                    if let Some(arr) = row_asks.as_array_mut() {
+                        arr.push(entry.clone());
+                    }
+                }
+            }
+        }
+        write_summary(results_dir, &summary).map_err(|e| e.to_string())?;
+        let _ = append_run_log(
+            results_dir,
+            &json!({
+                "ts": clock::ms_to_iso(clock::now_ms()),
+                "event": "run-end",
+                "ask": task_id,
+                "ok": answer.ok,
+            }),
+        );
+        Ok(entry)
+    }
+    .await;
+
+    release_engine(&claim);
+    outcome
+}

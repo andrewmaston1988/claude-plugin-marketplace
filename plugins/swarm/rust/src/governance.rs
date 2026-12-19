@@ -18,7 +18,7 @@ pub enum CwdAllowed {
 pub struct GovernanceIo<'a> {
     pub home: PathBuf,
     pub tree_roots: Vec<PathBuf>,
-    pub repo_lookup: &'a dyn Fn(&Path) -> RepoLookup,
+    pub repo_lookup: &'a (dyn Fn(&Path) -> RepoLookup + Sync),
     pub retry_delay_ms: u64,
 }
 
