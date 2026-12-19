@@ -162,6 +162,21 @@ async function health(port, timeoutMs = 2000) {
     return;
   }
 
+  if (cmd === "wait") {
+    const peerId = args[1];
+    if (!peerId || peerId.startsWith("-")) {
+      process.stderr.write("usage: claude-peers wait <peer_id> [poll_ms]\n");
+      setTimeout(() => process.exit(2), 150);
+      return;
+    }
+    const pollMs = args[2] ? Number(args[2]) : 2000;
+    const { waitForMessages } = await import("../src/wait.mjs");
+    const binPath = path.join(HERE, "claude-peers.mjs");
+    const code = await waitForMessages({ peerId, pollMs, port: config.port, binPath });
+    setTimeout(() => process.exit(code), 150);
+    return;
+  }
+
   if (cmd === "doctor") {
     const checks = [];
     const major = parseInt(process.versions.node.split(".")[0], 10);
@@ -192,6 +207,7 @@ async function health(port, timeoutMs = 2000) {
     "  mcp                       run the stdio MCP server (used by the plugin manifest)\n" +
     "  broker start|stop|status  manage the shared broker daemon\n" +
     "  broker run                run the broker in the foreground\n" +
+    "  wait <peer_id> [poll_ms]  block until messages arrive, then print and exit 0\n" +
     "  doctor                    check node, config, broker health, state file\n"
   );
   setTimeout(() => process.exit(2), 150);

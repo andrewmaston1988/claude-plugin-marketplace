@@ -13,7 +13,7 @@ function okJson(value) {
   return { ok: true, status: 200, json: async () => value, text: async () => JSON.stringify(value) };
 }
 
-function makeServer({ fetchImpl, spawnCalls = [], onSpawn, channels = true } = {}) {
+function makeServer({ fetchImpl, spawnCalls = [], onSpawn, channels = true, env = {} } = {}) {
   const output = new PassThrough();
   const written = [];
   output.on('data', (c) => written.push(c.toString()));
@@ -31,6 +31,7 @@ function makeServer({ fetchImpl, spawnCalls = [], onSpawn, channels = true } = {
     _pid: 4242,
     _cwd: 'C:/work/repo',
     _detectChannels: () => channels,
+    _env: env,
   });
   const notifications = () => written.join('').split('\n').filter(Boolean).map(JSON.parse);
   return { server, notifications, spawnCalls };
@@ -58,6 +59,18 @@ test('initialize appends the polling instructions when channels are unavailable'
   assert.equal(result.instructions, `${INSTRUCTIONS}\n\n${POLLING_INSTRUCTIONS}`);
   assert.match(result.instructions, /CronCreate\(cron="\*\/3 \* \* \* \*"/);
   assert.match(result.instructions, /check_messages/);
+});
+
+test('initialize emits Antigravity zero-token wait watcher instructions for Antigravity clients', async () => {
+  const { server } = makeServer({ channels: false });
+  const result = await server._onRequest('initialize', {
+    protocolVersion: '2024-11-05',
+    capabilities: {},
+    clientInfo: { name: 'antigravity-cli', version: '1.0.0' },
+  });
+  assert.equal(result.instructions.includes('CronCreate'), false);
+  assert.match(result.instructions, /claude-peers\.mjs" wait /);
+  assert.match(result.instructions, /WaitMsBeforeAsync=500/);
 });
 
 test('initialize omits the polling instructions when channels are available', async () => {
