@@ -11,6 +11,7 @@ import {
   classifyCursorExit,
   createCursorProviderAdapter,
   cursorShellAllowLine,
+  installCursorTreeConfig,
   parseModels,
   resolveCursorExecutable,
   validateCursorTask,
@@ -333,4 +334,49 @@ test("classifyFailure: a Cursor leaf's usage limit is quota, resource_exhausted 
   equal(classifyFailure({ output: "PRO_USER_USAGE_LIMIT", provider: "cursor" }), "quota");
   equal(classifyFailure({ output: "[resource_exhausted]", provider: "cursor" }), "rate-limited");
   equal(classifyFailure({ output: "[resource_exhausted]", provider: "claude" }), "failed");
+});
+
+test("installCursorTreeConfig cleans up leftover swarm files from a prior crashed run without duplicating hooks", () => {
+  const tree = mkdtempSync(join(tmpdir(), "cursor-crash-resume-"));
+  try {
+    // First run crashes before restore() runs.
+    installCursorTreeConfig(tree, { wrapper: "/opt/swarm/bin/swarm-hook.sh", platform: "linux" });
+    ok(fs.existsSync(join(tree, ".cursor", "hooks.json")));
+    ok(fs.existsSync(join(tree, ".cursor", "cli.json")));
+
+    // Second (resumed) run must deduplicate hooks and remove both leftover files on restore.
+    const restore = installCursorTreeConfig(tree, { wrapper: "/opt/swarm/bin/swarm-hook.sh", platform: "linux" });
+    const hooks = JSON.parse(readFileSync(join(tree, ".cursor", "hooks.json"), "utf8"));
+    equal(hooks.hooks.beforeShellExecution.length, 1, "stale swarm hook entry is not duplicated");
+    restore();
+    ok(!fs.existsSync(join(tree, ".cursor", "hooks.json")), "leftover hooks.json removed");
+    ok(!fs.existsSync(join(tree, ".cursor", "cli.json")), "leftover cli.json removed");
+    ok(!fs.existsSync(join(tree, ".cursor")), "empty .cursor dir removed");
+  } finally {
+    rmSync(tree, { recursive: true, force: true });
+  }
+});
+
+test("installCursorTreeConfig preserves user hooks while stripping stale swarm entries on restore", () => {
+  const tree = mkdtempSync(join(tmpdir(), "cursor-user-hooks-"));
+  try {
+    mkdirSync(join(tree, ".cursor"), { recursive: true });
+    writeFileSync(join(tree, ".cursor", "hooks.json"), JSON.stringify({
+      version: 1,
+      hooks: {
+        beforeShellExecution: [
+          { command: "my-custom-hook" },
+          { command: "\"/old/swarm-hook.sh\" PreToolUse deny cursor hooks/leaf-guard.mjs" },
+        ],
+      },
+    }, null, 2));
+    const restore = installCursorTreeConfig(tree, { wrapper: "/new/swarm-hook.sh", platform: "linux" });
+    const during = JSON.parse(readFileSync(join(tree, ".cursor", "hooks.json"), "utf8"));
+    equal(during.hooks.beforeShellExecution.length, 2, "user hook + one fresh swarm hook");
+    restore();
+    const after = JSON.parse(readFileSync(join(tree, ".cursor", "hooks.json"), "utf8"));
+    deepEqual(after.hooks.beforeShellExecution, [{ command: "my-custom-hook" }], "user hook kept, stale swarm hook stripped");
+  } finally {
+    rmSync(tree, { recursive: true, force: true });
+  }
 });
