@@ -8,19 +8,7 @@ import { ProviderLogoComponent } from './provider-logo.component';
   standalone: true,
   imports: [RouterLink, ProviderLogoComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  template: `
-    @if (link()) {
-      <a class="pchip" [class]="providerClass()" [routerLink]="link()">
-        <swarm-provider-logo [provider]="provider()" [chip]="true" />
-        <span>{{ displayLabel() }}</span>
-      </a>
-    } @else {
-      <span class="pchip" [class]="providerClass()">
-        <swarm-provider-logo [provider]="provider()" [chip]="true" />
-        <span>{{ displayLabel() }}</span>
-      </span>
-    }
-  `,
+  templateUrl: './provider-chip.component.html',
 })
 export class ProviderChipComponent {
   readonly provider = input<string | null | undefined>(null);

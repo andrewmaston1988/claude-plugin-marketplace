@@ -49,20 +49,7 @@ const MEDAL_LABELS = ['first', 'second', 'third'] as const;
   selector: 'swarm-trophy-badge',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  template: `
-    @if (metal(); as m) {
-      <span class="rk trophy" [attr.aria-label]="label()">
-        <svg viewBox="48 6 204 418">
-          <use [attr.href]="'#trophy-' + m" />
-          <text x="150" y="377" text-anchor="middle" font-family="Georgia,serif" font-size="27" font-weight="bold" [attr.fill]="numeralColor()">
-            {{ numeral() }}
-          </text>
-        </svg>
-      </span>
-    } @else {
-      <span class="rk">{{ position() }}</span>
-    }
-  `,
+  templateUrl: './trophy-badge.component.html',
 })
 export class TrophyBadgeComponent {
   readonly position = input<number | string>(0);

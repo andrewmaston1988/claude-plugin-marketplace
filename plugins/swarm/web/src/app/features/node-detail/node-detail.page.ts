@@ -11,29 +11,7 @@ import { RunGraphComponent } from '../../ui/run-graph.component';
   standalone: true,
   imports: [RunGraphComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  template: `
-    <div class="run-wrap">
-      @if (detail.loading() && !detail.run()) {
-        <div class="skeleton">
-          <div class="sk hero"></div>
-          <div class="sk"></div>
-        </div>
-      } @else if (detail.run(); as run) {
-        @if (subgraph().length === 0) {
-          <div class="empty">No tasks in this node subgraph.</div>
-        } @else {
-          <swarm-run-graph
-            [run]="run"
-            [tasks]="subgraph()"
-            [closedWaves]="detail.closedWaves()"
-            [nowMs]="estate.nowMs()"
-            (waveToggle)="detail.toggleWave($event)"
-            (waveOpenRequest)="detail.openWave($event)"
-          />
-        }
-      }
-    </div>
-  `,
+  templateUrl: './node-detail.page.html',
 })
 export class NodeDetailPage implements OnInit, OnDestroy {
   readonly detail = inject(RunDetailState);

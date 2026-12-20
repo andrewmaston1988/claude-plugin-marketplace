@@ -8,11 +8,7 @@ import { TokenService } from '../../core/auth/token.service';
   selector: 'swarm-doc-view-page',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  template: `
-    @if (safeUrl(); as url) {
-      <iframe class="digestframe" [src]="url" title="Run document"></iframe>
-    }
-  `,
+  templateUrl: './doc-view.page.html',
 })
 export class DocViewPage implements OnInit, OnDestroy {
   private readonly route = inject(ActivatedRoute);

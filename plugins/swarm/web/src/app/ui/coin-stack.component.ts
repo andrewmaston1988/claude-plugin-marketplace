@@ -15,27 +15,7 @@ const stackTop = (n: number): number => 108 - 21 * (n - 1) - 26;
   selector: 'swarm-coin-stack',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  template: `
-    @if (coinCount() !== null) {
-      <span
-        class="cbadge coins"
-        [class]="providerClass()"
-        [attr.data-coins]="coinCount()"
-        [style.height.px]="boxHeight()"
-        [attr.title]="'cost ' + coinCount() + ' of 5'"
-        [attr.aria-label]="'cost ' + coinCount() + ' of 5'"
-      >
-        <svg [attr.viewBox]="viewBox()" [attr.width]="svgWidth()" [attr.height]="svgHeight()">
-          <ellipse cx="90" cy="140" rx="62" ry="9" fill="#6b4300" opacity=".22" filter="url(#coin-shadow)" />
-          @for (item of items(); track $index) {
-            <use href="#coin" [attr.transform]="item" />
-          }
-        </svg>
-      </span>
-    } @else {
-      <span class="cbadge none">—</span>
-    }
-  `,
+  templateUrl: './coin-stack.component.html',
 })
 export class CoinStackComponent {
   readonly coins = input<number | null | undefined>(null);

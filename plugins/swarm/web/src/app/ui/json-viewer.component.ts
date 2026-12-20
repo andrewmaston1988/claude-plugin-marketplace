@@ -44,40 +44,7 @@ function isComplex(v: unknown): boolean {
   selector: 'swarm-json-viewer',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  template: `
-    @if (isArray()) {
-      <ol class="ja">
-        @for (item of arrayItems(); track $index) {
-          <li>
-            @if (isNested(item)) {
-              <swarm-json-viewer [value]="item" [nested]="true" />
-            } @else {
-              <span class="jv">{{ formatScalar(item) }}</span>
-            }
-          </li>
-        }
-      </ol>
-    } @else if (isObject()) {
-      <dl class="jo">
-        @for (entry of objectEntries(); track entry[0]) {
-          <div class="jr" [class.nested]="isNested(entry[1])">
-            <dt>{{ entry[0] }}</dt>
-            <dd>
-              @if (isNested(entry[1])) {
-                <swarm-json-viewer [value]="entry[1]" [nested]="true" />
-              } @else {
-                <span class="jv">{{ formatScalar(entry[1]) }}</span>
-              }
-            </dd>
-          </div>
-        }
-      </dl>
-    } @else if (nested()) {
-      <span class="jv">{{ formatScalar(value()) }}</span>
-    } @else {
-      <pre class="out">{{ formatScalar(value()) }}</pre>
-    }
-  `,
+  templateUrl: './json-viewer.component.html',
 })
 export class JsonViewerComponent {
   readonly value = input<unknown>(null);

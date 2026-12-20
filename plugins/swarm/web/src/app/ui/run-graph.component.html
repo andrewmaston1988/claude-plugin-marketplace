@@ -1,0 +1,132 @@
+<div class="graph" [class.rtable-tasks]="layout.isDesktop()" [style.--rail.px]="rail().width">
+  @if (layout.isDesktop()) {
+    <div class="rthead" aria-hidden="true">
+      <span></span>
+      <span>task</span>
+      <span>model</span>
+      <span>state</span>
+      <span>time</span>
+      <span>tokens</span>
+      <span>activity</span>
+    </div>
+  }
+
+  <div class="graph-body" style="position: relative">
+    <svg
+      class="overlay"
+      [attr.viewBox]="'0 0 ' + rail().width + ' ' + rail().height"
+      [attr.width]="rail().width"
+      [attr.height]="rail().height"
+      aria-hidden="true"
+    >
+      @for (e of rail().edges; track e.key) {
+        <path
+          [attr.d]="e.d"
+          fill="none"
+          [attr.stroke]="edgeStroke(e.tone)"
+          stroke-width="1.8"
+          [attr.stroke-dasharray]="e.dashed ? '4 3' : null"
+          opacity="0.7"
+        />
+      }
+      @for (n of rail().nodes; track n.key) {
+        <circle [attr.cx]="n.x" [attr.cy]="n.y" [attr.r]="rail().dotRadius" [attr.fill]="dotColor(n.state)" />
+        @if (n.running) {
+          <circle class="ring" [attr.cx]="n.x" [attr.cy]="n.y" [attr.r]="rail().dotRadius + 4" />
+        }
+      }
+    </svg>
+
+    @for (wave of waves(); track wave.depth) {
+      <div
+        class="wave-label tap"
+        [class.live]="wave.live"
+        (click)="waveToggle.emit(wave.depth)"
+      >
+        <span>{{ wave.isDigest ? 'digest' : 'wave ' + (wave.depth + 1) }}</span>
+        <small>({{ wave.tasks.length }})</small>
+        <svg class="chev" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          @if (isWaveOpen(wave.depth)) {
+            <path d="M3.5 6L8 10.5L12.5 6" />
+          } @else {
+            <path d="M6 3.5L10.5 8L6 12.5" />
+          }
+        </svg>
+      </div>
+
+      @if (!isWaveOpen(wave.depth)) {
+        <ul>
+          <li class="row leaf wave-sum tap" [attr.data-rail-key]="'wave:' + wave.depth" (click)="waveToggle.emit(wave.depth)">
+            <span class="rail" aria-hidden="true"></span>
+            <div class="body">
+              <div class="txt">
+                <div class="head">
+                  <swarm-status-bar [byState]="waveCounts(wave)" [total]="wave.tasks.length" [showBar]="false" />
+                  @if (waveTokens(wave); as wt) { <span class="meta">{{ wt }}</span> }
+                </div>
+              </div>
+            </div>
+          </li>
+        </ul>
+      } @else {
+        <ul>
+          @for (t of wave.tasks; track t.id) {
+            <li
+              class="row leaf tap"
+              [class.quiet]="isQuiet(t)"
+              [class.flash]="focusId() === t.id"
+              [attr.data-task-id]="t.id"
+              [attr.data-rail-key]="t.id"
+              (click)="openTask(t)"
+            >
+              <span class="rail" aria-hidden="true"></span>
+              @if (layout.isDesktop()) {
+                <div class="tcell tc-id">
+                  <span class="name">{{ t.id }}</span>
+                  @if (t.kind === 'manifest') { <span class="vchip">node</span> }
+                </div>
+                <div class="tcell tc-model">
+                  <swarm-provider-chip [provider]="t.provider" [model]="t.model" />
+                </div>
+                <div class="tcell tc-state">
+                  <span [class]="'c-' + toneOf(t.state)">{{ glyphOf(t.state) }} {{ t.state }}</span>
+                  @if (covWarn(t); as cw) { <span class="covwarn" style="margin-left: 6px">⚠ {{ cw }}</span> }
+                </div>
+                <div class="tcell tc-time meta">{{ taskElapsed(t) ?? '—' }}</div>
+                <div class="tcell tc-tok meta">{{ taskTokens(t) ?? '—' }}</div>
+                <div class="tcell tc-act meta">
+                  @if (taskQuiet(t); as q) {
+                    <span class="c-warn">quiet {{ q }}s</span>
+                  } @else {
+                    {{ t.error || t.activity || t.summary || '' }}
+                  }
+                </div>
+              } @else {
+                <div class="body">
+                  <div class="txt">
+                    <div class="head">
+                      <span class="name">{{ t.id }}</span>
+                      <span [class]="'c-' + toneOf(t.state)" style="white-space: nowrap; flex: none">{{ glyphOf(t.state) }} {{ t.state }}</span>
+                    </div>
+                    <div class="meta">
+                      <swarm-provider-chip [provider]="t.provider" [model]="t.model" />
+                      @if (covWarn(t); as cw) { <span class="covwarn"> · ⚠ {{ cw }}</span> }
+                      @if (t.error || t.activity || t.summary) {
+                        <span> · {{ t.error || t.activity || t.summary }}</span>
+                      }
+                    </div>
+                  </div>
+                  <div class="right">
+                    @if (taskElapsed(t); as el) { <span>{{ el }}</span> }
+                    @if (taskQuiet(t); as q) { <span class="c-warn">quiet {{ q }}s</span> }
+                    @if (taskTokens(t); as tk) { <span>{{ tk }}</span> }
+                  </div>
+                </div>
+              }
+            </li>
+          }
+        </ul>
+      }
+    }
+  </div>
+</div>

@@ -6,6 +6,6 @@ import { ShellComponent } from './shell/shell.component';
   standalone: true,
   imports: [ShellComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  template: `<swarm-shell />`,
+  templateUrl: './app.component.html',
 })
 export class AppComponent {}
