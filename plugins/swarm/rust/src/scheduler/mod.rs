@@ -121,6 +121,7 @@ pub async fn run_plan(
     let valve_free_mem_mb = cfg.get("valveFreeMemMb").and_then(Value::as_u64).unwrap_or(0);
 
     let (mut results, mut states) = seed_initial_states(&tasks, results_dir, opts.force, opts.redo)?;
+    closing::emit_skipped_run_log(&tasks, &states, &results, results_dir);
     let mut executed_any = false;
 
     let cancelled = Arc::new(AtomicBool::new(false));

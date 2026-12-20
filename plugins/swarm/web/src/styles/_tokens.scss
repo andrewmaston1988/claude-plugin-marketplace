@@ -1,0 +1,53 @@
+:root {
+  --ground: #101219;
+  --surface: #181b24;
+  --surface-2: #1e222d;
+  --ink: #e7e9f1;
+  --muted: #9aa0b1;
+  --faint: #6b7181;
+  --rule: #2b3040;
+  --gold: #e3b341;
+  --silver: #b9c0cc;
+  --bronze: #c98a5b;
+  --accent: #8e7ff2;
+  --accent-soft: #241f3d;
+  --ok: #4fc98a;
+  --ok-bg: #123324;
+  --warn: #e0aa4e;
+  --warn-bg: #33280f;
+  --bad: #e8776a;
+  --bad-bg: #341916;
+  --mono: "SF Mono", "Cascadia Code", "JetBrains Mono", Consolas, ui-monospace, monospace;
+  --rail: 56px;
+
+  --p-claude: #d97757;
+  --p-codex: #3fb68b;
+  --p-ollama: #c3c8d0;
+  --p-cursor: #1b1a18;
+  --p-antigravity: #4285f4;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+@keyframes dash {
+  to { stroke-dashoffset: -56; }
+}
+
+@keyframes discArrive {
+  0% { transform: scale(1); filter: brightness(0.5) drop-shadow(0 1.5px 1.5px rgb(0 0 0 / 0.24)); }
+  50% { transform: scale(1.075); filter: brightness(1) drop-shadow(0 1.5px 2.8px rgb(0 0 0 / 0.38)); }
+  100% { transform: scale(1); filter: brightness(1) drop-shadow(0 1.5px 1.5px rgb(0 0 0 / 0.24)); }
+}
+
+@keyframes discBeat {
+  0%, 56%, 68%, 80%, 100% { transform: scale(1); filter: drop-shadow(0 1.5px 1.5px rgb(0 0 0 / 0.24)); }
+  62% { transform: scale(1.08); filter: drop-shadow(0 1.5px 2.8px rgb(0 0 0 / 0.38)); }
+  74% { transform: scale(1.045); filter: drop-shadow(0 1.5px 2.2px rgb(0 0 0 / 0.32)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pitem.pulse .pdisc { animation: none; }
+}

@@ -109,7 +109,12 @@ pub fn read_cached_usage(cfg: &Value, home: &Path, now_override: Option<i64>) ->
                     out.push(snap);
                 }
             }
-            "codex" | "cursor" => {} // cache-only adapters return null without usageOptIn
+            "codex" => {
+                if let Some(snap) = read_codex_cached(home, now) {
+                    out.push(snap);
+                }
+            }
+            "cursor" => {} // cache-only adapter returns null without usageOptIn
             "antigravity" => {
                 if let Some(snap) = read_antigravity_cached(home, now) {
                     out.push(snap);

@@ -41,3 +41,6 @@ plugins/swarm/bin/swarm
 plugins/swarm/bin/swarm.exe
 plugins/swarm/bin/*.part-*
 plugins/swarm/rust/target/
+plugins/swarm/web/dist/*
+!plugins/swarm/web/dist/index.html
+plugins/swarm/web/.angular/

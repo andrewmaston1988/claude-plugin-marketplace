@@ -1,0 +1,48 @@
+import { HttpClient, HttpParams } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import { Observable } from 'rxjs';
+import { expandQuery } from '../live/live-math';
+import {
+  CostResponse,
+  LeafDetail,
+  PerfResponse,
+  RunDetail,
+  RunsResponse,
+  UsageResponse,
+} from './models';
+
+@Injectable({ providedIn: 'root' })
+export class SwarmApiService {
+  private readonly http = inject(HttpClient);
+
+  getRuns(expanded: Iterable<string> = []): Observable<RunsResponse> {
+    return this.http.get<RunsResponse>(`/api/runs${expandQuery(expanded)}`);
+  }
+
+  getRun(project: string, name: string): Observable<RunDetail> {
+    return this.http.get<RunDetail>(
+      `/api/runs/${encodeURIComponent(project)}/${encodeURIComponent(name)}`,
+    );
+  }
+
+  getLeaf(project: string, name: string, leafId: string): Observable<LeafDetail> {
+    return this.http.get<LeafDetail>(
+      `/api/runs/${encodeURIComponent(project)}/${encodeURIComponent(name)}/leaves/${encodeURIComponent(leafId)}`,
+    );
+  }
+
+  getPerf(domain?: string, model?: string): Observable<PerfResponse> {
+    let params = new HttpParams();
+    if (domain) params = params.set('domain', domain);
+    if (model) params = params.set('model', model);
+    return this.http.get<PerfResponse>('/api/perf', { params });
+  }
+
+  getCost(): Observable<CostResponse> {
+    return this.http.get<CostResponse>('/api/cost');
+  }
+
+  getUsage(): Observable<UsageResponse> {
+    return this.http.get<UsageResponse>('/api/usage');
+  }
+}

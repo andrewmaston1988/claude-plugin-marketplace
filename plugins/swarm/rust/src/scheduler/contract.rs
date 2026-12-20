@@ -229,9 +229,14 @@ pub async fn run_leaf_contracts(
     }
 
     if cur.ok
-        && let Some(must_read) = effective_task.get("mustRead").and_then(Value::as_array)
-        && !must_read.is_empty()
+        && let Some(raw_must_read) = effective_task.get("mustRead").and_then(Value::as_array)
+        && !raw_must_read.is_empty()
     {
+        let resolved_must_read: Vec<Value> = raw_must_read
+            .iter()
+            .map(|entry| expand_must_read_entry(entry, results_dir))
+            .collect();
+        let must_read = &resolved_must_read;
         let mut attempts = 0usize;
         loop {
             let tx =
@@ -346,5 +351,53 @@ pub async fn run_leaf_contracts(
                 }
             }
         }
+    }
+}
+
+fn expand_result_path_str(raw: &str, results_dir: &Path) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find("{{resultPath:") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + "{{resultPath:".len()..];
+        if let Some(end) = after.find("}}") {
+            let id = after[..end].trim();
+            let p = crate::results::store::result_path(results_dir, id);
+            out.push_str(&p.to_string_lossy().replace('\\', "/"));
+            rest = &after[end + 2..];
+        } else {
+            out.push_str("{{resultPath:");
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn expand_must_read_entry(entry: &Value, results_dir: &Path) -> Value {
+    match entry {
+        Value::String(s) => Value::String(expand_result_path_str(s, results_dir)),
+        Value::Object(map) => {
+            let mut next = map.clone();
+            if let Some(Value::String(p)) = next.get("path") {
+                next.insert("path".to_string(), Value::String(expand_result_path_str(p, results_dir)));
+            }
+            Value::Object(next)
+        }
+        other => other.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expand_must_read_entry_resolves_result_path_placeholders() {
+        let dir = Path::new("C:/tmp/run-1");
+        let s = expand_must_read_entry(&json!("{{resultPath:find-a}}"), dir);
+        assert_eq!(s, json!("C:/tmp/run-1/results/find-a.json"));
+        let obj = expand_must_read_entry(&json!({ "path": "{{resultPath:walk-0}}", "start": 1 }), dir);
+        assert_eq!(obj["path"], json!("C:/tmp/run-1/results/walk-0.json"));
     }
 }

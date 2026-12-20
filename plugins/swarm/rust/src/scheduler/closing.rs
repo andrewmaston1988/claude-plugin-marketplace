@@ -87,6 +87,40 @@ pub fn seed_initial_states(
     Ok((results, states))
 }
 
+/// Emit `state: "skipped"` events into `run.log` after a resumed `run-start` so
+/// `runlog` replay and the dashboard show reused tasks as skipped instead of pending.
+pub fn emit_skipped_run_log(
+    tasks: &[Value],
+    states: &HashMap<String, String>,
+    results: &HashMap<String, Value>,
+    results_dir: &Path,
+) {
+    for t in tasks {
+        let Some(id) = t.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        if states.get(id).map(String::as_str) != Some("skipped") {
+            continue;
+        }
+        let mut ev = serde_json::Map::new();
+        ev.insert("ts".to_string(), json!(clock::ms_to_iso(clock::now_ms())));
+        ev.insert("id".to_string(), json!(id));
+        ev.insert("state".to_string(), json!("skipped"));
+        if let Some(prior) = results.get(id) {
+            if let Some(d) = prior.get("durationMs").and_then(Value::as_i64) {
+                ev.insert("durationMs".to_string(), json!(d));
+            }
+            if let Some(tok) = prior.get("tokens") {
+                ev.insert("tokens".to_string(), tok.clone());
+            }
+            if let Some(turns) = prior.get("numTurns").and_then(Value::as_u64) {
+                ev.insert("numTurns".to_string(), json!(turns));
+            }
+        }
+        let _ = append_run_log(results_dir, &Value::Object(ev));
+    }
+}
+
 /// Expand a `forEach` or `childPlan` task and morph the parent into a waiting aggregate while
 /// preserving its original definition key (`_originalKey`). Returns `Ok(true)` on progress,
 /// `Err(msg)` on claim/write failure.

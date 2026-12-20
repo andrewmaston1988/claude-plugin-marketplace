@@ -111,6 +111,7 @@ jobs:
           cache-dependency-path: package-lock.json
       - name: Install root dependencies
         run: npm ci
+      - uses: ./.github/actions/build-swarm-web
       - name: Build Rust launcher
         working-directory: plugins/swarm/rust
         run: cargo build --locked
@@ -161,6 +162,7 @@ jobs:
           cache-dependency-path: package-lock.json
       - name: Install root dependencies
         run: npm ci
+      - uses: ./.github/actions/build-swarm-web
       - name: Build Rust launcher
         working-directory: plugins/swarm/rust
         run: cargo build --locked

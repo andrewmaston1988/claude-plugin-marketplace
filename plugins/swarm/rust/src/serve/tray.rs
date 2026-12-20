@@ -26,7 +26,7 @@ pub fn launch_tray(
     }
     let icon_path = home.join("dashboard-icon.png");
     if let Some(bytes) = assets::brand_bytes("swarm-32.png") {
-        fsx::write_bytes_atomic(&icon_path, bytes).map_err(|e| format!("tray not started: {e}"))?;
+        fsx::write_bytes_atomic(&icon_path, &bytes).map_err(|e| format!("tray not started: {e}"))?;
     }
     let tray_script = plugin_root.join("src").join("serve").join("tray.ps1");
     let self_exe = env::current_exe()

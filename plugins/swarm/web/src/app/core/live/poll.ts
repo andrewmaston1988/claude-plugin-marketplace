@@ -1,0 +1,12 @@
+import { Signal } from '@angular/core';
+import { toObservable } from '@angular/core/rxjs-interop';
+import { Observable, distinctUntilChanged, interval, switchMap } from 'rxjs';
+
+export const MIN_POLL_MS = 5000;
+
+export function pollEvery(msSignal: Signal<number>, minMs = MIN_POLL_MS): Observable<number> {
+  return toObservable(msSignal).pipe(
+    distinctUntilChanged(),
+    switchMap((ms) => interval(Math.max(minMs, ms))),
+  );
+}
