@@ -14,7 +14,7 @@ describe('AnalyticsState', () => {
     TestBed.resetTestingModule();
   });
 
-  it('deduplicates repeated loads within TTL and normalizes anthropic -> claude in cached usage', () => {
+  it('paints cached usage first, fans out per-provider live refreshes, and clears each spinner independently', () => {
     TestBed.configureTestingModule({
       providers: [provideHttpClient(), provideHttpClientTesting()],
     });
@@ -23,21 +23,45 @@ describe('AnalyticsState', () => {
 
     state.loadUsage();
     state.loadUsage(); // in-flight duplicate suppressed
-    const req = http.expectOne('/api/usage');
-    req.flush({
-      usages: [{ provider: 'anthropic', state: 'ok', limits: [{ kind: 'weekly_all', percent: 25 }] }],
+    const cachedReq = http.expectOne('/api/usage?cached=1');
+    cachedReq.flush({
+      usages: [
+        { provider: 'anthropic', state: 'stale', limits: [{ kind: 'weekly_all', percent: 25 }] },
+        { provider: 'codex', state: 'stale', limits: [{ kind: 'session', percent: 100 }] },
+      ],
     });
 
+    // Cache painted immediately; both providers are now refreshing in parallel
     expect(state.usage()?.usages?.[0].provider).toBe('claude');
+    expect(state.refreshingProviders().has('claude')).toBe(true);
+    expect(state.refreshingProviders().has('codex')).toBe(true);
+
+    const claudeReq = http.expectOne('/api/usage?provider=claude');
+    const codexReq = http.expectOne('/api/usage?provider=codex');
+
+    // Codex answers first — its tile updates and spinner clears while Claude is still refreshing
+    codexReq.flush({
+      usages: [{ provider: 'codex', state: 'ok', limits: [{ kind: 'session', percent: 0 }] }],
+    });
+    expect(state.refreshingProviders().has('codex')).toBe(false);
+    expect(state.refreshingProviders().has('claude')).toBe(true);
+    expect(state.usage()?.usages?.find((u) => u.provider === 'codex')?.state).toBe('ok');
+
+    // Claude answers second
+    claudeReq.flush({
+      usages: [{ provider: 'anthropic', state: 'ok', limits: [{ kind: 'weekly_all', percent: 30 }] }],
+    });
+    expect(state.refreshingProviders().size).toBe(0);
+    expect(state.usage()?.usages?.find((u) => u.provider === 'claude')?.limits?.[0].percent).toBe(30);
     expect(localStorage.getItem('swarm.cache:/api/usage')).toContain('"claude"');
 
     // Within 60s TTL, non-forced load triggers no new HTTP request.
     state.loadUsage();
-    http.expectNone('/api/usage');
+    http.expectNone('/api/usage?cached=1');
 
-    // Forced load (from polling) triggers a fresh request.
+    // Forced load (from polling) triggers a fresh cached + per-provider pass.
     state.loadUsage(true);
-    const forced = http.expectOne('/api/usage');
+    const forced = http.expectOne('/api/usage?cached=1');
     forced.flush({ usages: [] });
   });
 

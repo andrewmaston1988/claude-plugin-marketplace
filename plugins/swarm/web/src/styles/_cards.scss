@@ -106,6 +106,14 @@
 .upc .top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .upc .nm { font-size: 14.5px; display: inline-flex; align-items: center; gap: 6px; }
 .upc .nm .stale { font-size: 10.5px; padding: 2px 7px; }
+.uspinner {
+  display: inline-block; width: 12px; height: 12px; flex: none;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  border-top-color: var(--accent); border-radius: 50%;
+  animation: uspin 0.75s linear infinite;
+}
+@keyframes uspin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .uspinner { animation: none; opacity: 0.7; } }
 .upc.unread .nm { color: var(--faint); }
 .upc .val { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .upc .val.ok { color: var(--ok); }

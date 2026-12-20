@@ -21,6 +21,7 @@ pub mod statusline;
 pub mod stop;
 pub mod usage;
 pub mod usage_cmd;
+pub mod usage_codex;
 pub mod usage_live;
 pub mod usage_providers;
 pub mod wait;

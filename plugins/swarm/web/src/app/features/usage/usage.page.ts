@@ -27,6 +27,7 @@ interface ProviderUsageCard {
   staleLabel: string | null;
   note: string | null;
   unreadReason: string | null;
+  refreshing: boolean;
 }
 
 export function spanMins(w: string | null | undefined): number | null {
@@ -140,11 +141,14 @@ function staleLabelFor(u: UsageEntry): string | null {
       </div>
 
       @for (c of cards(); track c.provider) {
-        <div class="card upc" [class.unread]="c.left === null" [class]="c.tone">
+        <div class="card upc" [class.unread]="c.left === null" [class.refreshing]="c.refreshing" [class]="c.tone">
           <div class="top">
             <span class="nm">
               <swarm-provider-logo [provider]="c.provider" />
               {{ c.provider }}
+              @if (c.refreshing) {
+                <span class="uspinner" role="status" aria-label="Refreshing"></span>
+              }
               @if (c.staleLabel) { <span class="chip warn stale">{{ c.staleLabel }}</span> }
             </span>
             @if (c.left !== null) {
@@ -179,6 +183,7 @@ export class UsagePage implements OnInit, OnDestroy {
   readonly cards = computed<ProviderUsageCard[]>(() => {
     const data = this.analytics.usage();
     if (!data) return [];
+    const refreshing = this.analytics.refreshingProviders();
     const week = this.window() === 'week';
     const seen = new Set<string>();
     const out: ProviderUsageCard[] = [];
@@ -219,6 +224,7 @@ export class UsagePage implements OnInit, OnDestroy {
         staleLabel: staleLabelFor(u),
         note,
         unreadReason,
+        refreshing: refreshing.has(u.provider),
       });
     }
 
@@ -235,6 +241,7 @@ export class UsagePage implements OnInit, OnDestroy {
         staleLabel: null,
         note: null,
         unreadReason: `not read — ${err}`,
+        refreshing: refreshing.has(provider),
       });
     }
 

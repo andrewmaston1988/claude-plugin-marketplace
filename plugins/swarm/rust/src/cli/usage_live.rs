@@ -13,6 +13,7 @@ use crate::usage::normalize::{
     UsageSnapshot, none_snapshot, normalize_antigravity, normalize_claude, normalize_ollama,
 };
 
+pub use crate::cli::usage_codex::fetch_codex_live;
 pub use crate::cli::usage_providers::{
     cursor_cookie_path, cursor_snapshot_from_cached, fetch_antigravity_live, fetch_cursor_live,
     parse_antigravity_usage, parse_cursor_current_period, save_cursor_cookie,

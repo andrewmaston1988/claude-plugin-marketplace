@@ -42,7 +42,10 @@ export class SwarmApiService {
     return this.http.get<CostResponse>('/api/cost');
   }
 
-  getUsage(): Observable<UsageResponse> {
-    return this.http.get<UsageResponse>('/api/usage');
+  getUsage(opts?: { cached?: boolean; provider?: string }): Observable<UsageResponse> {
+    let params = new HttpParams();
+    if (opts?.cached) params = params.set('cached', '1');
+    if (opts?.provider) params = params.set('provider', opts.provider);
+    return this.http.get<UsageResponse>('/api/usage', { params });
   }
 }

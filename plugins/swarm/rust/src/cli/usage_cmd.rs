@@ -4,8 +4,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::cli::usage_live::{
-    cursor_cookie_path, fetch_antigravity_live, fetch_claude_live, fetch_cursor_live,
-    fetch_ollama_live, ollama_cookie_path, save_cookie_file, save_cursor_cookie,
+    cursor_cookie_path, fetch_antigravity_live, fetch_claude_live, fetch_codex_live,
+    fetch_cursor_live, fetch_ollama_live, ollama_cookie_path, save_cookie_file, save_cursor_cookie,
 };
 use crate::config::load as load_config;
 use crate::error::Error;
@@ -64,6 +64,7 @@ pub fn read_all_provider_usage(
         }
         match id.as_str() {
             "claude" => out.push(fetch_claude_live(cfg, state_dir, provider.is_some())),
+            "codex" => out.push(fetch_codex_live(cfg, state_dir)),
             "ollama" => out.push(fetch_ollama_live(cfg, state_dir)),
             "cursor" => out.push(fetch_cursor_live(cfg, state_dir)),
             "antigravity" => out.push(fetch_antigravity_live(cfg, state_dir)),

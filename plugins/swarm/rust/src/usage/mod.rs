@@ -112,12 +112,28 @@ pub fn read_cached_usage(cfg: &Value, home: &Path, now_override: Option<i64>) ->
             "codex" => {
                 if let Some(snap) = read_codex_cached(home, now) {
                     out.push(snap);
+                } else {
+                    out.push(none_snapshot("codex", "codex-app-server"));
                 }
             }
-            "cursor" => {} // cache-only adapter returns null without usageOptIn
+            "cursor" => {
+                if let Some(cached) = cached_reading("cursor", home, USAGE_TTL_MS, now) {
+                    let prov = cached
+                        .get("provenance")
+                        .and_then(Value::as_str)
+                        .unwrap_or("cached");
+                    out.push(crate::cli::usage_providers::cursor_snapshot_from_cached(
+                        &cached, prov,
+                    ));
+                } else {
+                    out.push(none_snapshot("cursor", "cursor-dashboard"));
+                }
+            }
             "antigravity" => {
                 if let Some(snap) = read_antigravity_cached(home, now) {
                     out.push(snap);
+                } else {
+                    out.push(none_snapshot("antigravity", "antigravity-usage"));
                 }
             }
             _ => {}
