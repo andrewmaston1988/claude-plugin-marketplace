@@ -27,9 +27,10 @@ fn runs_dir_and_default_results_dir_file_linked_worktree_under_main_checkout_out
     let tmp = swarm_temp_dir("runs-dir-wt-").unwrap();
     let main_repo = tmp.join("main-repo");
     let linked_wt = tmp.join("linked-wt");
-    let state_dir = tmp.join("state");
+    let raw_state_dir = tmp.join("state");
     fs::create_dir_all(&main_repo).unwrap();
-    fs::create_dir_all(&state_dir).unwrap();
+    fs::create_dir_all(&raw_state_dir).unwrap();
+    let state_dir = swarm::paths::state_dir(&tmp, Some(raw_state_dir.into_os_string())).unwrap();
 
     git_ok(&main_repo, &["init", "-b", "main"]);
     git_ok(&main_repo, &["config", "user.email", "test@example.com"]);
