@@ -1,4 +1,5 @@
 pub mod api_types;
+pub mod api_types_analytics;
 pub mod assets;
 pub mod daemon;
 pub mod doctor;
