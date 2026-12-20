@@ -223,3 +223,16 @@
         );
         fs::remove_dir_all(&base).unwrap();
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_from_translates_windows_drive_paths_on_unix() {
+        assert_eq!(
+            resolve_from(Path::new("/mnt/c/code/.scratch"), "C:/code/aegis-noir"),
+            PathBuf::from("/mnt/c/code/aegis-noir")
+        );
+        assert_eq!(
+            resolve_from(Path::new("/mnt/c/code/aegis-noir"), "sub/dir"),
+            PathBuf::from("/mnt/c/code/aegis-noir/sub/dir")
+        );
+    }

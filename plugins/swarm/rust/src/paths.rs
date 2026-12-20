@@ -123,6 +123,15 @@ pub fn clean_absolute(path: &Path) -> PathBuf {
 
 /// Resolve `target` relative to `base` (equivalent to Node's `path.resolve(base, target)`).
 pub fn resolve_from(base: &Path, target: &str) -> PathBuf {
+    #[cfg(unix)]
+    let mapped_target;
+    #[cfg(unix)]
+    let target = if crate::wsl::paths::is_windows_path(target) {
+        mapped_target = crate::wsl::paths::win_to_wsl(target, "/mnt");
+        mapped_target.as_str()
+    } else {
+        target
+    };
     let t = Path::new(target);
     let joined = if t.is_absolute() {
         t.to_path_buf()
