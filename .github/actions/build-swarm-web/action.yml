@@ -1,0 +1,16 @@
+name: Build and test Swarm Angular dashboard
+description: Install dependencies, run Vitest CI, and build the embedded Angular SPA bundle into plugins/swarm/web/dist.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: "22"
+        cache: "npm"
+        cache-dependency-path: plugins/swarm/web/package-lock.json
+    - name: Build and test Swarm Angular dashboard
+      shell: bash
+      run: |
+        npm --prefix plugins/swarm/web ci
+        npm --prefix plugins/swarm/web run test:ci
+        npm --prefix plugins/swarm/web run build

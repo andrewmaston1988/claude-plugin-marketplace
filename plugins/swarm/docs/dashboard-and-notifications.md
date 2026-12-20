@@ -14,7 +14,7 @@ shows:
 - a finished run's digest
 - a Performance page that ranks models by their scores
 
-It refreshes itself while a run is live. The dashboard is served natively by the single Rust `swarm` binary with no Node.js runtime dependency.
+It refreshes itself while a run is live. The Angular 22 TypeScript dashboard is compiled at build time and embedded directly into the single Rust `swarm` binary with no Node.js runtime dependency.
 
 ```bash
 swarm serve --daemon            # start in the background; prints the URL to open
@@ -26,7 +26,10 @@ swarm serve uninstall-autostart # remove the Windows startup task
 
 Settings live under `dashboard` in `~/.swarm/config.json`: port, bind address, access token
 and refresh timings. `/swarm:swarm setup` walks them, and `dashboard.enabled: false` turns
-the dashboard off.
+the dashboard off. When `dashboard.token` is set, `/`, `/index.html`, `/manifest.webmanifest`,
+`/api/*`, and `/events` require `?t=<token>` (returning 401 otherwise); only compiled static
+bundle assets (`.js`, `.css`, `.woff2`) and public brand/logo images (`.svg`, `.png`, `.ico`)
+are served without the token because they contain no run or user data.
 
 ### Rotating the access token
 

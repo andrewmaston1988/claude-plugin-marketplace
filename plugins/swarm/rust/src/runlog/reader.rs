@@ -266,9 +266,13 @@ pub fn read_run_log(content: &str, now: i64) -> RunLogSnapshot {
                 activity.insert(id.to_string(), act.clone());
             }
         } else if ev == Some("coverage") {
+            let src = entry
+                .get("coverage")
+                .filter(|v| v.is_object())
+                .unwrap_or(&entry);
             let mut cov = serde_json::Map::new();
             for k in ["status", "required", "read", "missed", "retried"] {
-                if let Some(v) = entry.get(k) {
+                if let Some(v) = src.get(k) {
                     cov.insert(k.to_string(), v.clone());
                 }
             }

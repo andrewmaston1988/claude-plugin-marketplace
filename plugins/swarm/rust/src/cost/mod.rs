@@ -265,12 +265,41 @@ pub fn ollama_cloud_cost_rows(snaps: &[Value], cloud_suffix: &str) -> Vec<Value>
     out
 }
 
+fn strip_effort_suffix(model: &str) -> &str {
+    for suf in ["-xhigh", "-high", "-medium", "-low"] {
+        if let Some(stem) = model.strip_suffix(suf) {
+            return stem;
+        }
+    }
+    model
+}
+
+fn seed_antigravity_prices(card: &mut RateCard) {
+    for (k, input, output) in [
+        ("gemini-4-hydrogen", 1.5, 7.5),
+        ("gemini-4-neon", 3.0, 15.0),
+        ("gemini-4-carbon", 4.0, 20.0),
+    ] {
+        card.prices.entry(k.to_string()).or_insert(crate::run_cost::RatePrice {
+            input,
+            output,
+            cached_input: Some(input * 0.05),
+            cache_write: None,
+        });
+    }
+}
+
 /// Derive relative cost rows from a loaded `RateCard` (reusing `run_cost::RateCard` + `resolve_card_price`).
 pub fn rate_card_rows(provider: &str, card: &RateCard, base_model: &str, models: &[String]) -> Vec<Value> {
-    let base_price = resolve_card_price(Some(card), base_model).map(|(_, p)| p.input);
+    let lookup = |m: &str| {
+        resolve_card_price(Some(card), m)
+            .or_else(|| resolve_card_price(Some(card), strip_effort_suffix(m)))
+            .map(|(_, p)| p.input)
+    };
+    let base_price = lookup(base_model);
     let mut out = Vec::new();
     for model in models {
-        let price = resolve_card_price(Some(card), model).map(|(_, p)| p.input);
+        let price = lookup(model);
         let mult = match (price, base_price) {
             (Some(v), Some(b)) if b > 0.0 && v >= 0.0 => Some(v / b),
             _ => None,
@@ -287,6 +316,9 @@ pub fn rate_card_rows(provider: &str, card: &RateCard, base_model: &str, models:
     }
     out
 }
+
+mod cursor;
+pub use cursor::{CURSOR_PROVIDER, cursor_cost_rows};
 
 /// Port of `seatCostRows` (`src/cost-settings.mjs:26-32`).
 pub fn seat_cost_rows(cfg: &Value, home: &Path, models: &[Value]) -> Vec<Value> {
@@ -314,20 +346,36 @@ pub fn seat_cost_rows(cfg: &Value, home: &Path, models: &[Value]) -> Vec<Value> 
             rows.extend(ollama_cloud_cost_rows(&snaps, &cloud_suffix_of(cfg)));
             continue;
         }
-        let Some(raw_card) = stored_cards
+        if prov == CURSOR_PROVIDER {
+            let prov_models = by_provider.remove(prov).unwrap_or_default();
+            rows.extend(cursor_cost_rows(&snaps, &prov_models));
+            continue;
+        }
+        let mut card = stored_cards
             .as_ref()
             .and_then(|v| v.get("cards").or(Some(v)))
             .and_then(|c| c.get(prov))
-        else {
+            .and_then(|raw| serde_json::from_value::<RateCard>(raw.clone()).ok())
+            .unwrap_or_default();
+        if prov == "antigravity" {
+            seed_antigravity_prices(&mut card);
+        }
+        if card.prices.is_empty() {
             continue;
-        };
-        let Ok(card) = serde_json::from_value::<RateCard>(raw_card.clone()) else {
-            continue;
-        };
-        let base_model = raw_card
-            .get("baseModel")
+        }
+        let base_model = stored_cards
+            .as_ref()
+            .and_then(|v| v.get("cards").or(Some(v)))
+            .and_then(|c| c.get(prov))
+            .and_then(|raw| raw.get("baseModel"))
             .and_then(Value::as_str)
-            .unwrap_or("");
+            .filter(|s| !s.is_empty())
+            .unwrap_or(match prov.as_str() {
+                "antigravity" => "gemini-4-neon-medium",
+                "claude" => "claude-sonnet-5-5",
+                "codex" => "gpt-6.1-terra",
+                _ => "",
+            });
         let mut prov_models = by_provider.remove(prov).unwrap_or_default();
         if !base_model.is_empty() && !prov_models.iter().any(|m| m == base_model) {
             prov_models.insert(0, base_model.to_string());

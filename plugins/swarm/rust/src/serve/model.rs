@@ -299,8 +299,27 @@ impl ModelHost {
                 let settings = cost_settings(&cfg);
                 let roster = self.roster_rows(&cfg);
                 let rows = seat_cost_rows(&cfg, &self.state_dir, &roster);
+                let score_rows = self.score_rows();
+                let now = params
+                    .get("now")
+                    .and_then(Value::as_i64)
+                    .unwrap_or_else(|| self.clock());
+                let frontier_pts = crate::scores::aggregate::frontier(
+                    &score_rows,
+                    &rows,
+                    settings.bands,
+                    now,
+                    &self.state_dir,
+                    None,
+                );
+                let sections = crate::cost_view::build_cost_sections(
+                    &rows,
+                    &frontier_pts,
+                    settings.value_margin,
+                );
                 Ok(json!({
                     "rows": rows,
+                    "sections": sections,
                     "bands": settings.bands,
                     "valueMargin": settings.value_margin,
                     "cloudSuffix": settings.cloud_suffix,

@@ -74,6 +74,18 @@ pub fn check_token(req: &Request, cfg: &RouteConfig) -> Option<Response> {
     }
 }
 
+fn is_public_static_asset(p: &str) -> bool {
+    if p == "/" || p == "/index.html" || p == "/manifest.webmanifest" || p.starts_with("/api/") {
+        return false;
+    }
+    p.ends_with(".js")
+        || p.ends_with(".css")
+        || p.ends_with(".woff2")
+        || p.ends_with(".svg")
+        || p.ends_with(".png")
+        || p.ends_with(".ico")
+}
+
 pub fn handle_request(
     req: &Request,
     cfg: &RouteConfig,
@@ -87,6 +99,11 @@ pub fn handle_request(
             return Response::text(200, "application/x-x509-ca-cert", ca.as_bytes().to_vec());
         }
     }
+    if req.method == "GET" && is_public_static_asset(p) {
+        if let Some(resp) = try_static_dist_route(req, cfg, p) {
+            return resp;
+        }
+    }
     if let Some(resp) = check_token(req, cfg) {
         return resp;
     }
@@ -95,47 +112,19 @@ pub fn handle_request(
     }
 
     match p {
-        "/" => match assets::page_html() {
+        "/" | "/index.html" => match assets::index_html() {
             Ok(html) => {
                 let stamped = assets::stamp_brand_urls(&html, cfg.token.as_deref());
                 Response::text(200, "text/html; charset=utf-8", stamped.into_bytes())
+                    .with_cache("no-cache")
             }
-            Err(_) => Response::text(500, "text/plain", b"page.html missing".to_vec()),
+            Err(_) => Response::text(500, "text/plain", b"index.html missing".to_vec()),
         },
         "/manifest.webmanifest" => {
             let body = serde_json::to_vec(&assets::manifest_for(cfg.token.as_deref()))
                 .unwrap_or_default();
             Response::text(200, "application/manifest+json", body)
         }
-        "/swarm-32.png" => send_asset(
-            req,
-            cfg,
-            "image/png",
-            assets::brand_bytes("swarm-32.png").unwrap_or_default(),
-        ),
-        "/swarm-nav.svg" => send_asset(
-            req,
-            cfg,
-            "image/svg+xml",
-            assets::brand_bytes("swarm-nav.svg").unwrap_or_default(),
-        ),
-        "/swarm-textured.png" => send_asset(
-            req,
-            cfg,
-            "image/png",
-            assets::brand_bytes("swarm-textured.png").unwrap_or_default(),
-        ),
-        "/favicon.svg" => send_asset(
-            req,
-            cfg,
-            "image/svg+xml",
-            assets::brand_bytes("swarm.svg").unwrap_or_default(),
-        ),
-        "/logos.js" => Response::text(
-            200,
-            "text/javascript; charset=utf-8",
-            assets::logos_script().as_bytes().to_vec(),
-        ),
         "/api/runs" => handle_api_runs(req, cfg, model, latest_rows),
         "/api/perf" => handle_api_perf(req, cfg, model, perf_cache),
         "/api/cost" => handle_api_cost(cfg, model, perf_cache),
@@ -143,16 +132,38 @@ pub fn handle_request(
             Ok(v) => Response::json(200, &v),
             Err(_) => Response::json(500, &json!({ "error": "internal" })),
         },
-        _ => {
-            if let Some(js) = assets::js_asset(p) {
-                return Response::text(200, "text/javascript; charset=utf-8", js.as_bytes().to_vec());
-            }
-            if let Some(resp) = try_icon_route(req, cfg, p) {
-                return resp;
-            }
-            handle_run_route(p, cfg, model)
-        }
+        _ => handle_run_route(p, cfg, model),
     }
+}
+
+fn is_hashed_bundle(p: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"-[A-Za-z0-9_-]{8}\.(js|css)$").unwrap());
+    re.is_match(p)
+}
+
+fn cache_control_for_static(p: &str) -> &'static str {
+    if is_hashed_bundle(p) || p.ends_with(".woff2") {
+        "public, max-age=31536000, immutable"
+    } else if p.ends_with(".js") || p.ends_with(".css") {
+        "public, max-age=3600"
+    } else {
+        "public, max-age=86400"
+    }
+}
+
+fn try_static_dist_route(req: &Request, cfg: &RouteConfig, p: &str) -> Option<Response> {
+    if p == "/favicon.svg" {
+        let bytes = assets::brand_bytes("swarm.svg")?;
+        return Some(send_asset(req, cfg, "image/svg+xml", &bytes));
+    }
+    if let Some(resp) = try_icon_route(req, cfg, p) {
+        return Some(resp);
+    }
+    let bytes = assets::dist_get(p)?;
+    let mime = assets::dist_mime(p);
+    let cache = cache_control_for_static(p);
+    Some(Response::text(200, &mime, bytes).with_cache(cache))
 }
 
 fn try_icon_route(req: &Request, cfg: &RouteConfig, p: &str) -> Option<Response> {
@@ -170,7 +181,7 @@ fn try_icon_route(req: &Request, cfg: &RouteConfig, p: &str) -> Option<Response>
         return Some(not_found());
     }
     let bytes = assets::icon_png(size, maskable)?;
-    Some(send_asset(req, cfg, "image/png", bytes))
+    Some(send_asset(req, cfg, "image/png", &bytes))
 }
 
 fn handle_api_runs(
@@ -353,5 +364,91 @@ mod tests {
         assert!(!safe_segment("a/b"));
         assert!(!safe_segment("a\\b"));
         assert!(decode_segments("a/%2e%2e/b").is_none());
+    }
+
+    #[test]
+    fn token_auth_gates_root_and_api_while_static_assets_and_valid_token_pass() {
+        use std::collections::HashMap;
+        let tmp = std::env::temp_dir().join(format!("swarm-routes-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&tmp);
+        let cfg = RouteConfig {
+            state_dir: tmp.clone(),
+            token: Some("secret-tok".to_string()),
+            ca_cert_pem: None,
+            finished_per_project: 5,
+            clock_ms: 1000,
+            ui_poll_ms: 5000,
+            usage_poll_ms: 60000,
+            stats_poll_ms: 60000,
+            quiet_warn_ms: 60000,
+            heartbeat_ms: 15000,
+            cloud_suffix: ":cloud".to_string(),
+            grading: true,
+            money: false,
+        };
+        let dlog = crate::serve::log::DaemonLog::new(&tmp);
+        let model = ModelHost::start(tmp.clone(), tmp.clone(), dlog);
+        let cache = PerfCache::new();
+        let make_req = |path: &str, tok: Option<&str>| Request {
+            method: "GET".to_string(),
+            raw_url: match tok {
+                Some(t) => format!("{path}?t={t}"),
+                None => path.to_string(),
+            },
+            version: "HTTP/1.1".to_string(),
+            pathname: path.to_string(),
+            query: match tok {
+                Some(t) => vec![("t".to_string(), t.to_string())],
+                None => Vec::new(),
+            },
+            headers: HashMap::new(),
+        };
+
+        let r_root_unauth = handle_request(&make_req("/", None), &cfg, &model, None, &cache);
+        assert_eq!(r_root_unauth.status, 401);
+        let r_api_unauth = handle_request(&make_req("/api/runs", None), &cfg, &model, None, &cache);
+        assert_eq!(r_api_unauth.status, 401);
+
+        let r_missing_js = handle_request(&make_req("/nonexistent-12345678.js", None), &cfg, &model, None, &cache);
+        assert_eq!(r_missing_js.status, 401);
+
+        let r_root_auth = handle_request(&make_req("/", Some("secret-tok")), &cfg, &model, None, &cache);
+        assert_eq!(r_root_auth.status, 200);
+        let r_index_auth = handle_request(&make_req("/index.html", Some("secret-tok")), &cfg, &model, None, &cache);
+        assert_eq!(r_index_auth.status, 200);
+
+        // Embedded static asset (/favicon.svg or hashed bundles when built) returns 200 without token + cache header.
+        if assets::brand_bytes("swarm.svg").is_some() {
+            let r_fav = handle_request(&make_req("/favicon.svg", None), &cfg, &model, None, &cache);
+            assert_eq!(r_fav.status, 200);
+        }
+        for name in assets::dist_files() {
+            if name.ends_with(".js") || name.ends_with(".css") {
+                let p = format!("/{name}");
+                assert!(is_hashed_bundle(&p), "expected content-hashed bundle filename: {p}");
+                let resp = handle_request(&make_req(&p, None), &cfg, &model, None, &cache);
+                assert_eq!(resp.status, 200, "tokenless GET {p} should return 200");
+                let cc = resp
+                    .headers
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case("cache-control"))
+                    .map(|(_, v)| v.as_str());
+                assert_eq!(cc, Some("public, max-age=31536000, immutable"));
+            }
+        }
+
+        assert!(is_public_static_asset("/main-ABCDEF12.js"));
+        assert!(is_public_static_asset("/styles-ABCDEF12.css"));
+        assert!(!is_public_static_asset("/"));
+        assert!(!is_public_static_asset("/index.html"));
+        assert!(!is_public_static_asset("/manifest.webmanifest"));
+        assert!(!is_public_static_asset("/api/runs"));
+
+        assert_eq!(cache_control_for_static("/main-ABCDEF12.js"), "public, max-age=31536000, immutable");
+        assert_eq!(cache_control_for_static("/styles-ABCDEF12.css"), "public, max-age=31536000, immutable");
+        assert_eq!(cache_control_for_static("/main.js"), "public, max-age=3600");
+        assert_eq!(cache_control_for_static("/logos/claude.svg"), "public, max-age=86400");
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
