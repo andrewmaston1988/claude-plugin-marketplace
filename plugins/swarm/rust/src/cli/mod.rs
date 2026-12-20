@@ -14,6 +14,7 @@ pub mod refresh_prices;
 pub mod report;
 pub mod resolve;
 pub mod run;
+pub mod runs_dir;
 pub mod scores;
 pub mod service;
 pub mod status;
@@ -60,6 +61,7 @@ enum Route {
     NativeCursorUsage,
     NativeRefreshPrices,
     NativeMigrateHome,
+    NativeRunsDir,
 }
 
 fn route_for(cmd: &str) -> Option<Route> {
@@ -92,6 +94,7 @@ fn route_for(cmd: &str) -> Option<Route> {
         "cursor-usage" => Some(Route::NativeCursorUsage),
         "refresh-prices" => Some(Route::NativeRefreshPrices),
         "migrate-home" => Some(Route::NativeMigrateHome),
+        "runs-dir" => Some(Route::NativeRunsDir),
         _ => None,
     }
 }
@@ -230,6 +233,10 @@ pub fn run(argv: Vec<OsString>, plugin_root: PathBuf, state_dir: PathBuf) -> i32
         Route::NativeMigrateHome => {
             crate::trace_impl("rust", "migrate-home");
             migrate_home::run(&argv, &plugin_root, &state_dir)
+        }
+        Route::NativeRunsDir => {
+            crate::trace_impl("rust", "runs-dir");
+            runs_dir::run(&argv, &plugin_root, &state_dir)
         }
     };
     match result {

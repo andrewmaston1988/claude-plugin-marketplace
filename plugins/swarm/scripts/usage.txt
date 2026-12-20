@@ -6,6 +6,7 @@ usage: swarm <command>
   status <resultsDir>        one-shot progress view of a run (reads run.log)
   status <resultsDir> --watch [--interval <secs>]   live repaint until Ctrl-C
   status --mine              this session's finished runs still holding kept worktrees, each with its prune command
+  runs-dir [--repo <path>] [--json]   print the canonical results root (<SWARM_HOME>/output/<encoded-main-repo>; --json also lists legacy runs/ fallback)
   wait <resultsDir> [--timeout <secs>]  block until the run settles, then print the final roster (exit 0 clean · 1 leaf not ok · 2 engine died · 3 timed out)
   stop <resultsDir>          cooperative stop: signal a live engine and wait, or record a dead one — never kills a process
   prune <resultsDir> [--dry-run] [--discard-unlanded]   deletes at once — --dry-run previews; refuses a live run, keeps unlanded or dirty work and names it
