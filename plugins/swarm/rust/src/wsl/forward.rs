@@ -257,6 +257,10 @@ fn run_remote_git(cwd: &Path, token: &str, args: &[&str]) -> Result<(), String> 
     Ok(())
 }
 
+pub fn git_remote_url(base: &str, name: &str) -> String {
+    format!("{}/git/{name}", base.trim_end_matches('/'))
+}
+
 /// Register the Windows repo with the WSL service and push its current HEAD snapshot.
 pub async fn push_repo_snapshot(
     repo_dir: &Path,
@@ -283,7 +287,7 @@ pub async fn push_repo_snapshot(
     let name = clone_name_for(logical_path);
     register_clone(base, token, &name, &logical_str).await?;
     let snapshot = format!("{SNAPSHOT_REF_PREFIX}run-{}-{}", std::process::id(), now_ms());
-    let url = format!("{}/git/{name}.git", base.trim_end_matches('/'));
+    let url = git_remote_url(base, &name);
     let refspec = format!("{head}:{snapshot}");
     run_remote_git(
         logical_path,
@@ -322,7 +326,7 @@ pub fn fetch_run_branches(
     let Some(branches) = transfer.get("branches").and_then(Value::as_array) else {
         return (fetched, failed);
     };
-    let url = format!("{}/git/{repo}.git", base.trim_end_matches('/'));
+    let url = git_remote_url(base, repo);
     for item in branches {
         let Some(branch) = item.get("branch").and_then(Value::as_str) else {
             continue;
@@ -347,5 +351,9 @@ mod tests {
         let b = clone_name_for(Path::new(r"c:/code/my repo!"));
         assert_eq!(a, b);
         assert!(a.starts_with("my-repo-"));
+        assert_eq!(
+            git_remote_url("http://127.0.0.1:47123/v1/", &a),
+            format!("http://127.0.0.1:47123/v1/git/{a}")
+        );
     }
 }

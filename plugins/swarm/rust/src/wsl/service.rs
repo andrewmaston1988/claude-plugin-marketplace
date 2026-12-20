@@ -264,7 +264,7 @@ async fn handle_connection(
         };
         let (encoded, endpoint) = after_git.split_once('/').unwrap_or((after_git, ""));
         let name = match percent_decode(encoded) {
-            Ok(n) => n,
+            Ok(n) => n.strip_suffix(".git").unwrap_or(&n).to_string(),
             Err(()) => {
                 refuse(&mut stream, 400, "invalid Git clone name").await;
                 return;
