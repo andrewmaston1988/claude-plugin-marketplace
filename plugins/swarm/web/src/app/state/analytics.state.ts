@@ -1,6 +1,6 @@
 import { Injectable, inject, signal } from '@angular/core';
-import { catchError, of } from 'rxjs';
-import { CostResponse, PerfResponse, UsageResponse } from '../core/api/models';
+import { Subscription, catchError, map, merge, of } from 'rxjs';
+import { CostResponse, PerfResponse, UsageEntry, UsageResponse } from '../core/api/models';
 import { SwarmApiService } from '../core/api/swarm-api.service';
 
 const CACHE_PREFIX = 'swarm.cache:';
@@ -118,8 +118,10 @@ export class AnalyticsState {
   readonly usage = signal<UsageResponse | null>(null);
   readonly usageLoading = signal<boolean>(false);
   readonly usageError = signal<string | null>(null);
+  readonly refreshingProviders = signal<ReadonlySet<string>>(new Set());
   private usageFetchedAt = 0;
   private usageInFlight = false;
+  private usageSub: Subscription | null = null;
 
   constructor() {
     if (typeof localStorage !== 'undefined') {
@@ -211,26 +213,69 @@ export class AnalyticsState {
     if (!force && this.usage() && now - this.usageFetchedAt < TTL_MS) return;
     if (this.usageInFlight) return;
     this.usageInFlight = true;
+    this.usageSub?.unsubscribe();
     if (!this.usage()) this.usageLoading.set(true);
-    this.api
-      .getUsage()
+
+    this.usageSub = this.api
+      .getUsage({ cached: true })
       .pipe(
         catchError((err: unknown) => {
           this.usageError.set(err instanceof Error ? err.message : 'failed to load usage');
           this.usageLoading.set(false);
           this.usageInFlight = false;
+          this.refreshingProviders.set(new Set());
           return of(null);
         }),
       )
-      .subscribe((data) => {
-        this.usageInFlight = false;
-        if (!data) return;
-        const normalized = normalizeHeldData('/api/usage', data);
+      .subscribe((cachedData) => {
+        if (!cachedData) return;
+        const normalized = normalizeHeldData('/api/usage', cachedData);
         this.usage.set(normalized);
-        this.usageFetchedAt = Date.now();
-        writeStorage('/api/usage', normalized);
         this.usageError.set(null);
         this.usageLoading.set(false);
+        writeStorage('/api/usage', normalized);
+
+        const providers = [...new Set((normalized.usages ?? []).map((u) => u.provider).filter(Boolean))];
+        if (providers.length === 0) {
+          this.usageInFlight = false;
+          this.usageFetchedAt = Date.now();
+          this.refreshingProviders.set(new Set());
+          return;
+        }
+
+        this.refreshingProviders.set(new Set(providers));
+        const streams = providers.map((provider) =>
+          this.api.getUsage({ provider }).pipe(
+            map((res) => ({ provider, entry: res.usages?.[0] ?? null })),
+            catchError(() => of({ provider, entry: null as UsageEntry | null })),
+          ),
+        );
+
+        this.usageSub = merge(...streams).subscribe({
+          next: ({ provider, entry }) => {
+            if (entry) {
+              const normEntry: UsageEntry = { ...entry, provider: normalizeProviderName(entry.provider) };
+              const cur = this.usage();
+              const list = [...(cur?.usages ?? [])];
+              const idx = list.findIndex((u) => u.provider === normEntry.provider);
+              if (idx >= 0) list[idx] = normEntry;
+              else list.push(normEntry);
+              const updated: UsageResponse = { ...(cur ?? {}), usages: list };
+              this.usage.set(updated);
+              writeStorage('/api/usage', updated);
+            }
+            this.refreshingProviders.update((prev) => {
+              const next = new Set(prev);
+              next.delete(provider);
+              return next;
+            });
+          },
+          complete: () => {
+            this.usageInFlight = false;
+            this.usageFetchedAt = Date.now();
+            this.refreshingProviders.set(new Set());
+          },
+        });
       });
   }
 }

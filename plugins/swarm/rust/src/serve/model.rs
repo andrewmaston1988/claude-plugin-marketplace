@@ -332,7 +332,15 @@ impl ModelHost {
                 {
                     return Ok(v);
                 }
-                let usages = read_all_provider_usage(&cfg, &self.state_dir, None, true);
+                let cached = params
+                    .get("cached")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let provider = params
+                    .get("provider")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty());
+                let usages = read_all_provider_usage(&cfg, &self.state_dir, provider, !cached);
                 let serialized: Vec<Value> = usages
                     .into_iter()
                     .filter_map(|u| serde_json::to_value(u).ok())

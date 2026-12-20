@@ -128,10 +128,17 @@ pub fn handle_request(
         "/api/runs" => handle_api_runs(req, cfg, model, latest_rows),
         "/api/perf" => handle_api_perf(req, cfg, model, perf_cache),
         "/api/cost" => handle_api_cost(cfg, model, perf_cache),
-        "/api/usage" => match model.call("usage_payload", json!({})) {
-            Ok(v) => Response::json(200, &v),
-            Err(_) => Response::json(500, &json!({ "error": "internal" })),
-        },
+        "/api/usage" => {
+            let cached = req.query_get("cached").as_deref() == Some("1");
+            let provider = req.query_get("provider");
+            match model.call(
+                "usage_payload",
+                json!({ "cached": cached, "provider": provider }),
+            ) {
+                Ok(v) => Response::json(200, &v),
+                Err(_) => Response::json(500, &json!({ "error": "internal" })),
+            }
+        }
         _ => handle_run_route(p, cfg, model),
     }
 }
