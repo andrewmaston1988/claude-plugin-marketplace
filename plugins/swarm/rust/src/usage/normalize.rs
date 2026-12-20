@@ -1,9 +1,10 @@
 use serde::Serialize;
 use serde_json::Value;
+use ts_rs::TS;
 
 use crate::markers::{ms_to_iso, parse_iso_ms};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageLimit {
     pub kind: String,
@@ -13,15 +14,18 @@ pub struct UsageLimit {
     pub window: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageSnapshot {
     pub provider: String,
     pub state: String,
     pub provenance: String,
     pub reason: Option<String>,
+    #[ts(type = "number | null")]
     pub retry_after: Option<i64>,
+    #[ts(type = "number | null")]
     pub fetched_at: Option<i64>,
+    #[ts(type = "number | null")]
     pub last_seen: Option<i64>,
     pub cookie_path: Option<String>,
     pub refresh: Option<String>,

@@ -53,11 +53,7 @@ export class LeafDetailPage implements OnInit, OnDestroy {
     return q != null && q >= threshold ? q : null;
   });
 
-  readonly coverageWarning = computed(() => {
-    const c = this.task()?.coverage;
-    if (!c || c.mustRead <= 0 || c.present >= c.mustRead) return null;
-    return `read ${c.present} of ${c.mustRead} required files`;
-  });
+  readonly coverageWarning = computed(() => this.task()?.coverage?.warning ?? null);
 
   readonly bannerClass = computed(() => {
     const t = this.task();

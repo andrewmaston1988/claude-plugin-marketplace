@@ -117,8 +117,10 @@ pub fn task_row_to_json(t: &TaskRow) -> Value {
     if let Some(ref a) = t.activity {
         obj.insert("activity".into(), a.clone());
     }
-    if let Some(ref c) = t.coverage {
-        obj.insert("coverage".into(), c.clone());
+    if let Some(ref c) = t.coverage
+        && let Ok(v) = serde_json::to_value(c)
+    {
+        obj.insert("coverage".into(), v);
     }
     if let Some(l) = t.last_event_ms {
         obj.insert("lastEventMs".into(), Value::from(l));
