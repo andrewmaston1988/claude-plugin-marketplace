@@ -153,9 +153,7 @@ export class RunGraphComponent {
   }
 
   covWarn(t: TaskRow): string | null {
-    if (!t.coverage || t.coverage.mustRead <= 0) return null;
-    if (t.coverage.present >= t.coverage.mustRead) return null;
-    return `${t.coverage.present}/${t.coverage.mustRead}`;
+    return t.coverage?.shortWarning ?? null;
   }
 
   taskTokens(t: TaskRow): string | null {

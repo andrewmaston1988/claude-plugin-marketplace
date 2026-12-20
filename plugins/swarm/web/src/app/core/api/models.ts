@@ -1,3 +1,11 @@
+import type {
+  CoverageSummary,
+  UsageLimit as GeneratedUsageLimit,
+  UsageSnapshot,
+} from './models.generated';
+
+export type { CoverageSummary, UsageSnapshot };
+
 export interface TokenCounts {
   input?: number;
   output?: number;
@@ -73,7 +81,7 @@ export interface TaskRow {
   summary?: string;
   error?: string;
   parent?: string | null;
-  coverage?: { present: number; mustRead: number };
+  coverage?: CoverageSummary;
   missing?: string[];
 }
 
@@ -243,25 +251,15 @@ export interface PerfResponse {
   };
 }
 
-export interface UsageLimit {
-  kind?: string;
+export type UsageLimit = Partial<Omit<GeneratedUsageLimit, 'percent'>> & {
   percent: number;
-  resetsAt?: string | null;
-  scope?: string | null;
-  window?: string | null;
-}
+};
 
-export interface UsageEntry {
+export type UsageEntry = Partial<Omit<UsageSnapshot, 'provider' | 'limits'>> & {
   provider: string;
-  state?: string;
-  provenance?: string;
-  reason?: string | null;
-  retryAfter?: string | null;
-  fetchedAt?: number | null;
   asOf?: string | null;
-  refresh?: string | null;
   limits?: UsageLimit[];
-}
+};
 
 export interface UsageResponse {
   usages?: UsageEntry[];

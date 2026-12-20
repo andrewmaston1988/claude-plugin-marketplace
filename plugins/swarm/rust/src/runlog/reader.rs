@@ -1,11 +1,72 @@
-use std::collections::HashMap;
+use serde::Serialize;
 use serde_json::Value;
+use std::collections::HashMap;
+use ts_rs::TS;
 
 use crate::contracts::infer_stored_identity;
 use crate::jsonl::parse_json_lines;
 use crate::leaf_ids::clone_id;
 use crate::markers::parse_iso_ms;
 use crate::tokens::Tokens;
+
+/// Canonical coverage summary emitted by `/api/runs/:project/:name` and exported to
+/// TypeScript via `ts-rs` (`serve::api_types`). Rust owns the warning strings so the
+/// dashboard renders them directly without re-implementing threshold logic.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CoverageSummary {
+    pub status: String,
+    #[ts(type = "number")]
+    pub required: u64,
+    #[ts(type = "number")]
+    pub read: u64,
+    #[serde(default)]
+    pub missed: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub retried: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub warning: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub short_warning: Option<String>,
+}
+
+impl CoverageSummary {
+    pub fn from_value(src: &Value) -> Self {
+        let status = src
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown")
+            .to_string();
+        let required = src.get("required").and_then(Value::as_u64).unwrap_or(0);
+        let read = src.get("read").and_then(Value::as_u64).unwrap_or(0);
+        let missed = src
+            .get("missed")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let retried = src.get("retried").and_then(Value::as_bool);
+        let incomplete = required > 0 && read < required;
+        let warning = incomplete.then(|| format!("read {read} of {required} required files"));
+        let short_warning = incomplete.then(|| format!("{read}/{required}"));
+        Self {
+            status,
+            required,
+            read,
+            missed,
+            retried,
+            warning,
+            short_warning,
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct TaskRow {
@@ -21,7 +82,7 @@ pub struct TaskRow {
     pub tokens: Option<Tokens>,
     pub num_turns: Option<u64>,
     pub activity: Option<Value>,
-    pub coverage: Option<Value>,
+    pub coverage: Option<CoverageSummary>,
     pub last_event_ms: Option<i64>,
     pub quiet_ms: Option<i64>,
     pub kind: String,
@@ -109,7 +170,7 @@ pub fn read_run_log(content: &str, now: i64) -> RunLogSnapshot {
     let mut durations: HashMap<String, i64> = HashMap::new();
     let mut running_since: HashMap<String, i64> = HashMap::new();
     let mut activity: HashMap<String, Value> = HashMap::new();
-    let mut coverage: HashMap<String, Value> = HashMap::new();
+    let mut coverage: HashMap<String, CoverageSummary> = HashMap::new();
     let mut last_event: HashMap<String, i64> = HashMap::new();
 
     for entry in parse_json_lines(content) {
@@ -270,13 +331,7 @@ pub fn read_run_log(content: &str, now: i64) -> RunLogSnapshot {
                 .get("coverage")
                 .filter(|v| v.is_object())
                 .unwrap_or(&entry);
-            let mut cov = serde_json::Map::new();
-            for k in ["status", "required", "read", "missed", "retried"] {
-                if let Some(v) = src.get(k) {
-                    cov.insert(k.to_string(), v.clone());
-                }
-            }
-            coverage.insert(id.to_string(), Value::Object(cov));
+            coverage.insert(id.to_string(), CoverageSummary::from_value(src));
         } else if let Some(st) = entry.get("state").and_then(Value::as_str) {
             state.insert(id.to_string(), st.to_string());
             if st == "running" {
