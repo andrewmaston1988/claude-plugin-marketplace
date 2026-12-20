@@ -145,6 +145,71 @@ pub fn systemctl_user(cfg: &Value, action: &str) -> Result<i32, String> {
     Ok(out.status.unwrap_or(1))
 }
 
+/// Generate the POSIX shell script that syncs the plugin tree into WSL, removes any
+/// Windows-only `bin/swarm.exe`, fetches the Linux `bin/swarm` binary when absent via
+/// `bin/fetch-binary.sh` (which also stamps `.swarm-copy-complete`), and fails loudly
+/// if `bin/swarm` is still not executable.
+pub fn render_install_sync_script(
+    src_wsl: &str,
+    copy_dir: &str,
+    distro_home: &str,
+    swarm_home: &str,
+    identity: &str,
+) -> String {
+    let dst = copy_dir.trim_end_matches('/');
+    let home = distro_home.trim_end_matches('/');
+    let bin = format!("{dst}/bin/swarm");
+    let win_exe = format!("{dst}/bin/swarm.exe");
+    let fetcher = format!("{dst}/bin/fetch-binary.sh");
+    let manifest = format!("{dst}/bin/release.json");
+    let fetch_dir = format!("{home}/.swarm/fetch/{identity}");
+    let fallback = format!("{home}/.swarm/bin/{identity}/swarm");
+    let fetch_log = format!("{fetch_dir}/fetch.log");
+    format!(
+        "mkdir -p {dst_q} && cp -r {src_q}/. {dst_q}/ && rm -f {exe_q} && \
+         if [ ! -x {bin_q} ]; then \
+           sh {fetcher_q} {fetch_dir_q} {swarm_home_q} {manifest_q} {bin_q} {fallback_q} {dst_q} {id_q}; \
+         fi && \
+         if [ ! -x {bin_q} ]; then \
+           echo {err_q} >&2; exit 1; \
+         fi",
+        dst_q = shq(dst),
+        src_q = shq(src_wsl.trim_end_matches('/')),
+        exe_q = shq(&win_exe),
+        bin_q = shq(&bin),
+        fetcher_q = shq(&fetcher),
+        fetch_dir_q = shq(&fetch_dir),
+        swarm_home_q = shq(swarm_home),
+        manifest_q = shq(&manifest),
+        fallback_q = shq(&fallback),
+        id_q = shq(identity),
+        err_q = shq(&format!(
+            "swarm: Linux binary {bin} missing or not executable after fetch — see {fetch_log}"
+        )),
+    )
+}
+
+/// Generate the POSIX shell script that writes the systemd unit + shim, reloads systemd,
+/// enables the unit, and restarts it so upgrades switch immediately to the new copy.
+pub fn render_install_unit_script(unit: &str, shim: &str) -> String {
+    format!(
+        "mkdir -p ~/{unit_dir} ~/{shim_dir} && printf %s {unit_q} > ~/{unit_rel} && printf %s {shim_q} > ~/{shim_rel} && chmod +x ~/{shim_rel} && systemctl --user daemon-reload && systemctl --user enable {unit_name} && systemctl --user restart {unit_name}",
+        unit_dir = Path::new(SERVICE_UNIT_REL)
+            .parent()
+            .unwrap()
+            .to_string_lossy(),
+        shim_dir = Path::new(SERVICE_SHIM)
+            .parent()
+            .unwrap()
+            .to_string_lossy(),
+        unit_q = shq(unit),
+        unit_rel = SERVICE_UNIT_REL,
+        shim_q = shq(shim),
+        shim_rel = SERVICE_SHIM,
+        unit_name = SERVICE_UNIT,
+    )
+}
+
 pub fn install_unit_in_distro(
     cfg: &Value,
     copy_dir: &str,
@@ -156,22 +221,7 @@ pub fn install_unit_in_distro(
     })?;
     let unit = render_unit_text(copy_dir, swarm_home, &settings.distro, login_path);
     let shim = render_shim_text(copy_dir);
-    let script = format!(
-        "mkdir -p ~/{unit_dir} ~/{shim_dir} && printf %s {unit_q} > ~/{unit_rel} && printf %s {shim_q} > ~/{shim_rel} && chmod +x ~/{shim_rel} && systemctl --user daemon-reload && systemctl --user enable --now {unit_name}",
-        unit_dir = Path::new(SERVICE_UNIT_REL)
-            .parent()
-            .unwrap()
-            .to_string_lossy(),
-        shim_dir = Path::new(SERVICE_SHIM)
-            .parent()
-            .unwrap()
-            .to_string_lossy(),
-        unit_q = shq(&unit),
-        unit_rel = SERVICE_UNIT_REL,
-        shim_q = shq(&shim),
-        shim_rel = SERVICE_SHIM,
-        unit_name = SERVICE_UNIT,
-    );
+    let script = render_install_unit_script(&unit, &shim);
     let out = if cfg!(windows) {
         run_in_distro(&settings.distro, &script, Some(Duration::from_secs(60)))
     } else {
