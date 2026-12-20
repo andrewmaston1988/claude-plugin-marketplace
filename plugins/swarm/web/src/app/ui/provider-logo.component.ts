@@ -37,7 +37,7 @@ function scopeSvgIds(svg: string): string {
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [':host { display: contents; }'],
-  template: `<span style="display:contents" [innerHTML]="svg()"></span>`,
+  templateUrl: './provider-logo.component.html',
 })
 export class ProviderLogoComponent {
   private readonly sanitizer = inject(DomSanitizer);

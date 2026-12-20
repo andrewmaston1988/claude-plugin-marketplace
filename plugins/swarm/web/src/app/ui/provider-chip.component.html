@@ -1,0 +1,11 @@
+@if (link()) {
+  <a class="pchip" [class]="providerClass()" [routerLink]="link()">
+    <swarm-provider-logo [provider]="provider()" [chip]="true" />
+    <span>{{ displayLabel() }}</span>
+  </a>
+} @else {
+  <span class="pchip" [class]="providerClass()">
+    <swarm-provider-logo [provider]="provider()" [chip]="true" />
+    <span>{{ displayLabel() }}</span>
+  </span>
+}

@@ -1,0 +1,163 @@
+<ng-template #expandedRun let-r>
+  @if (detail.conflict()) {
+    <div class="conflict">
+      <div class="chead">Run exists in multiple roots</div>
+      <ul class="cdirs">
+        @for (d of detail.conflict()!.conflict ?? []; track d) {
+          <li><code>{{ d }}</code></li>
+        }
+      </ul>
+      <div class="cremedy">{{ detail.conflict()!.remedy }}</div>
+    </div>
+  } @else if (detail.loading() && !detail.run()) {
+    <div class="empty">Loading…</div>
+  } @else if (detail.run(); as run) {
+    <div class="phead">
+      <span>{{ run.tasks.length }} leaves</span>
+      <a [routerLink]="['/run', r.project, r.name]">open run →</a>
+    </div>
+    <ul>
+      @for (t of run.tasks; track t.id) {
+        <li class="row leaf tap" (click)="openLeaf(r, t)">
+          <div class="body">
+            <div class="txt">
+              <div class="head">
+                <span class="name">{{ t.id }}</span>
+                <span [class]="'c-' + toneOf(t.state)">{{ glyphOf(t.state) }} {{ t.state }}</span>
+              </div>
+              <div class="meta">
+                <swarm-provider-chip [provider]="t.provider" [model]="t.model" />
+                @if (t.activity || t.error) { <span> · {{ t.error || t.activity }}</span> }
+              </div>
+            </div>
+            <div class="right">
+              @if (taskTokens(t); as tk) { <span>{{ tk }}</span> }
+            </div>
+          </div>
+        </li>
+      }
+    </ul>
+  }
+</ng-template>
+
+<div class="overview-grid" [class.shut]="!flyoutOpen()">
+  @if (panelHasData()) {
+    <div class="ovbar">
+      <button
+        type="button"
+        class="ovtoggle"
+        [class.on]="flyoutOpen()"
+        [attr.aria-expanded]="flyoutOpen()"
+        (click)="toggleFlyout()"
+      >
+        usage and cost
+      </button>
+    </div>
+  }
+
+  <div class="ovfeed">
+    @if (estate.loading()) {
+      <div class="skeleton">
+        <div class="sk label"></div>
+        <div class="sk"></div>
+      </div>
+    } @else if (estate.liveRuns().length === 0 && recentDone().length === 0) {
+      <div class="empty">No runs yet</div>
+    } @else {
+      @if (estate.liveRuns().length > 0) {
+        <div class="section">
+          <span>live</span>
+          <span class="line"></span>
+          <small>{{ estate.liveRuns().length }}</small>
+        </div>
+        <div class="livegrid">
+          @for (r of estate.liveRuns(); track rowKey(r)) {
+            <div class="ov-item">
+              <swarm-run-row
+                [run]="r"
+                [nowMs]="estate.nowMs()"
+                [card]="true"
+                [showProject]="true"
+                (select)="toggleInlineRun($event)"
+              />
+              @if (expandedKey() === rowKey(r)) {
+                <div class="ovrun">
+                  <ng-container *ngTemplateOutlet="expandedRun; context: { $implicit: r }" />
+                </div>
+              }
+            </div>
+          }
+        </div>
+      }
+
+      @if (recentDone().length > 0) {
+        <div class="section">
+          <span>finished</span>
+          <span class="line"></span>
+          <small>latest {{ recentDone().length }}</small>
+        </div>
+        <ul>
+          @for (r of recentDone(); track rowKey(r)) {
+            <swarm-run-row
+              [run]="r"
+              [nowMs]="estate.nowMs()"
+              [card]="false"
+              [hideRailPath]="true"
+              [showProject]="true"
+              (select)="toggleInlineRun($event)"
+            />
+            @if (expandedKey() === rowKey(r)) {
+              <li class="ovrun">
+                <ng-container *ngTemplateOutlet="expandedRun; context: { $implicit: r }" />
+              </li>
+            }
+          }
+        </ul>
+      }
+    }
+  </div>
+
+  @if (flyoutOpen() && panelHasData()) {
+    <aside class="ovpanel">
+      @if (usageRows().length > 0) {
+        <div class="phead">
+          <span>usage</span>
+          <a routerLink="/usage">view all →</a>
+        </div>
+        @for (u of usageRows(); track u.provider) {
+          <div class="upc ov-u">
+            <div class="top">
+              <span class="nm">
+                <swarm-provider-logo [provider]="u.provider" />
+                {{ u.provider }}
+              </span>
+              <span class="val" [class.ok]="u.left != null && u.left > 40" [class.bad]="u.left != null && u.left <= 15" [class.warn]="u.left != null && u.left > 15 && u.left <= 40">
+                {{ u.left != null ? u.left + '%' : '—' }}
+              </span>
+            </div>
+            @if (u.left != null) {
+              <div class="ubar">
+                <span [style.width.%]="u.left" [class.bad]="u.left <= 15" [class.warn]="u.left > 15 && u.left <= 40"></span>
+              </div>
+            }
+          </div>
+        }
+      }
+
+      @if (estate.grading() && bestValueRows().length > 0) {
+        <div class="phead">
+          <span>best value</span>
+          <a routerLink="/cost">cost →</a>
+        </div>
+        @for (b of bestValueRows(); track b.provider) {
+          <div class="ov-chero tap" (click)="openModel(b.model)">
+            <swarm-provider-logo [provider]="b.provider" />
+            <span class="nm">{{ b.model }}</span>
+            <span class="sc">{{ b.score }}</span>
+            <span class="ml">{{ b.mult }}</span>
+          </div>
+        }
+      }
+    </aside>
+  }
+</div>
