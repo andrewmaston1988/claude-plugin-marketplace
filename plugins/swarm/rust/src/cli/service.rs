@@ -10,11 +10,12 @@ use crate::error::Error;
 use crate::ui;
 use crate::wsl::client::{service_base_url, wait_for_health};
 use crate::wsl::derived_config::expand_home;
-use crate::wsl::distro::{read_token, run_in_distro, shq};
+use crate::wsl::distro::{read_token, run_in_distro};
 use crate::wsl::doctor::{collect_local_probes, run_doctor};
 use crate::wsl::exec::make_default_exec_handler;
 use crate::wsl::lifecycle::{
-    complete_agy_registration, ensure_token, install_unit_in_distro, systemctl_user,
+    complete_agy_registration, ensure_token, install_unit_in_distro, render_install_sync_script,
+    systemctl_user,
 };
 use crate::wsl::paths::win_to_wsl;
 use crate::wsl::plugin_copy::{ensure_plugin_copy, plugin_identity};
@@ -145,16 +146,18 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
             let copy_dir = format!("{copies_root_linux}/{id}");
             let src_wsl = win_to_wsl(&plugin_root.to_string_lossy(), "/mnt");
             let swarm_home = win_to_wsl(&state_dir.to_string_lossy(), "/mnt");
-            let sync_cmd = format!(
-                "mkdir -p {dst} && cp -r {src}/. {dst}/",
-                dst = shq(&copy_dir),
-                src = shq(&src_wsl),
-            );
+            let sync_cmd =
+                render_install_sync_script(&src_wsl, &copy_dir, distro_home, &swarm_home, &id);
             let sync_res =
-                run_in_distro(&settings.distro, &sync_cmd, Some(Duration::from_secs(60)));
+                run_in_distro(&settings.distro, &sync_cmd, Some(Duration::from_secs(180)));
             if sync_res.status != Some(0) {
                 return Err(Error::with_code(
-                    format!("sync plugin copy failed: {}", sync_res.stderr.trim()),
+                    format!(
+                        "sync plugin copy failed: {}",
+                        sync_res
+                            .error
+                            .unwrap_or_else(|| sync_res.stderr.trim().to_string())
+                    ),
                     1,
                 ));
             }

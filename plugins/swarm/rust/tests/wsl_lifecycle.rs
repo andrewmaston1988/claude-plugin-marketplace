@@ -5,7 +5,10 @@ use std::fs;
 use swarm::temp_dir::swarm_temp_dir;
 use swarm::wsl::derived_config::derive_config;
 use swarm::wsl::doctor::{DoctorProbes, run_doctor};
-use swarm::wsl::lifecycle::{complete_agy_registration, render_shim_text, render_unit_text};
+use swarm::wsl::lifecycle::{
+    complete_agy_registration, render_install_sync_script, render_install_unit_script,
+    render_shim_text, render_unit_text,
+};
 use swarm::wsl::plugin_copy::{COMPLETE_MARKER, ensure_plugin_copy, prune_plugin_copies};
 use swarm::wsl::route::{affinity_for, should_forward};
 
@@ -102,4 +105,94 @@ fn derive_config_route_affinity_and_doctor_matrix() {
         agy_state: Some("complete".to_string()),
     });
     assert!(checks.iter().all(|c| c.ok));
+}
+
+#[test]
+fn install_sync_script_strips_win_exe_fetches_linux_bin_and_unit_restarts() {
+    let sync = render_install_sync_script(
+        "/mnt/c/plugin",
+        "/home/u/.swarm/plugin/0.4.2+abc",
+        "/home/u",
+        "/mnt/c/Users/u/.swarm",
+        "0.4.2+abc",
+    );
+    assert!(sync.contains("rm -f '/home/u/.swarm/plugin/0.4.2+abc/bin/swarm.exe'"));
+    assert!(sync.contains("sh '/home/u/.swarm/plugin/0.4.2+abc/bin/fetch-binary.sh'"));
+    assert!(sync.contains("'/home/u/.swarm/fetch/0.4.2+abc'"));
+    assert!(sync.contains("'/mnt/c/Users/u/.swarm'"));
+    assert!(sync.contains("'/home/u/.swarm/plugin/0.4.2+abc/bin/release.json'"));
+    assert!(sync.contains("'/home/u/.swarm/plugin/0.4.2+abc/bin/swarm'"));
+    assert!(sync.contains("'/home/u/.swarm/bin/0.4.2+abc/swarm'"));
+    assert!(sync.contains("'0.4.2+abc'"));
+    assert!(sync.contains("fetch.log"));
+
+    let unit_script = render_install_unit_script("[Unit]\n", "#!/bin/sh\n");
+    assert!(unit_script.contains("systemctl --user daemon-reload"));
+    assert!(unit_script.contains("systemctl --user enable swarm-service"));
+    assert!(unit_script.contains("systemctl --user restart swarm-service"));
+}
+
+#[cfg(unix)]
+#[test]
+fn install_sync_script_executes_fetcher_and_verifies_linux_binary() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    let tmp = swarm_temp_dir("wsl-sync-exec-").unwrap();
+    let src = tmp.join("src");
+    let copy_dir = tmp.join("home/.swarm/plugin/0.4.2+xyz");
+    let home = tmp.join("home");
+    let state = tmp.join("win-state");
+    fs::create_dir_all(src.join("bin")).unwrap();
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&state).unwrap();
+    fs::write(src.join("bin/swarm.exe"), "windows-pe").unwrap();
+    fs::write(src.join("bin/release.json"), r#"{"tag":"0.4.2"}"#).unwrap();
+    let fake_fetcher = src.join("bin/fetch-binary.sh");
+    fs::write(
+        &fake_fetcher,
+        "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$@\" > \"$4.args\"\nprintf '#!/bin/sh\\nexit 0\\n' > \"$4\"\nchmod +x \"$4\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&fake_fetcher, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let script = render_install_sync_script(
+        src.to_str().unwrap(),
+        copy_dir.to_str().unwrap(),
+        home.to_str().unwrap(),
+        state.to_str().unwrap(),
+        "0.4.2+xyz",
+    );
+    let out = Command::new("sh").args(["-c", &script]).output().unwrap();
+    assert!(
+        out.status.success(),
+        "sync script failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!copy_dir.join("bin/swarm.exe").exists(), "swarm.exe removed");
+    assert!(copy_dir.join("bin/swarm").is_file(), "Linux binary fetched");
+    let args: Vec<String> = fs::read_to_string(copy_dir.join("bin/swarm.args"))
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(args.len(), 7, "all 7 positional args passed to fetch-binary.sh");
+    assert_eq!(args[5], copy_dir.to_str().unwrap());
+    assert_eq!(args[6], "0.4.2+xyz");
+
+    // Failing fetcher must fail loudly with fetch.log pointer
+    let copy_dir_fail = tmp.join("home/.swarm/plugin/0.4.2+fail");
+    fs::write(&fake_fetcher, "#!/bin/sh\nexit 0\n").unwrap();
+    let fail_script = render_install_sync_script(
+        src.to_str().unwrap(),
+        copy_dir_fail.to_str().unwrap(),
+        home.to_str().unwrap(),
+        state.to_str().unwrap(),
+        "0.4.2+fail",
+    );
+    let fail_out = Command::new("sh").args(["-c", &fail_script]).output().unwrap();
+    assert!(!fail_out.status.success(), "missing bin/swarm must fail");
+    assert!(String::from_utf8_lossy(&fail_out.stderr).contains("fetch.log"));
+
+    let _ = fs::remove_dir_all(&tmp);
 }
