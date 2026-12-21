@@ -1,5 +1,5 @@
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
@@ -28,6 +28,21 @@ fn unconfigured(provider: &str, root_label: &str) -> String {
     )
 }
 
+/// Map a WSL snapshot directory (or subdirectory inside it) back to its requester's
+/// Windows logical repo path using `SWARM_LOGICAL_REPO` + `SWARM_SNAPSHOT_DIR`.
+/// Single source of truth called by `manifest/loader.rs`, `manifest/normalize.rs`, and `dispatch.rs`.
+pub fn logical_cwd_for_governance(cwd: &str, env: &HashMap<String, String>) -> String {
+    match (
+        env.get("SWARM_LOGICAL_REPO").filter(|s| !s.trim().is_empty()),
+        env.get("SWARM_SNAPSHOT_DIR").filter(|s| !s.trim().is_empty()),
+    ) {
+        (Some(logical), Some(snap)) => crate::wsl::translate::suffix_under(cwd, snap)
+            .map(|suffix| crate::wsl::translate::append_path(logical, &suffix))
+            .unwrap_or_else(|| cwd.to_string()),
+        _ => cwd.to_string(),
+    }
+}
+
 /// Port of `cwdAllowed` (`src/governance.mjs:34-44`).
 pub fn cwd_allowed(cwd: &str, roots: &[String], io: &GovernanceIo<'_>) -> CwdAllowed {
     let in_roots = |p: &str| roots.iter().any(|r| is_under_root(p, r));
@@ -45,7 +60,17 @@ pub fn cwd_allowed(cwd: &str, roots: &[String], io: &GovernanceIo<'_>) -> CwdAll
     }
     match (io.repo_lookup)(Path::new(cwd)) {
         RepoLookup::Failed(err) => CwdAllowed::LookupFailed(err),
-        RepoLookup::Repo(repo) if in_roots(&repo) => CwdAllowed::Allowed,
+        RepoLookup::Repo(repo) => {
+            if in_roots(&repo) {
+                return CwdAllowed::Allowed;
+            }
+            if let Some(logical) = crate::wsl::repos::clone_identity(Path::new(&repo))
+                && in_roots(&logical)
+            {
+                return CwdAllowed::Allowed;
+            }
+            CwdAllowed::OutsideRoots
+        }
         _ => CwdAllowed::OutsideRoots,
     }
 }
