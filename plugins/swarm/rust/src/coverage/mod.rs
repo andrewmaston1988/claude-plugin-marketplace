@@ -1,22 +1,38 @@
+pub mod antigravity;
 pub mod codex;
 pub mod codex_shell;
+pub mod cursor;
+pub mod parse;
 
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-use crate::coverage::codex::extract_codex_read_spans;
-use crate::jsonl::parse_json_object_line;
+use crate::coverage::antigravity::antigravity_range_lines;
+use crate::coverage::cursor::count_lines;
 use crate::paths::resolve_from;
 use crate::roots::normalize_for_compare;
 use crate::wsl::paths::wsl_to_win;
+
+pub use parse::{
+    parse_claude_read_calls, parse_codex_read_calls, parse_read_calls, parse_read_calls_for,
+};
+
+pub const READ_DEFAULT_LINES: usize = 2000;
+const MAX_ERROR_LINES: usize = 10;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadSpan {
     pub path: String,
     pub start: usize,
     pub end: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CoverageGap {
+    pub path: String,
+    pub ranges: Vec<(usize, usize)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +43,8 @@ pub struct CoverageReport {
     pub missed: Vec<String>,
     pub missed_items: usize,
     pub uncoverable: Vec<String>,
+    pub gaps: Vec<CoverageGap>,
+    pub credited_lines: usize,
 }
 
 impl CoverageReport {
@@ -38,112 +56,55 @@ impl CoverageReport {
             "missed": self.missed,
             "missedItems": self.missed_items,
             "uncoverable": self.uncoverable,
+            "creditedLines": self.credited_lines,
         })
     }
 }
 
-/// Extract file read calls from a leaf transcript (`src/coverage.mjs:parseReadCalls`).
-pub fn parse_read_calls(transcript: &str, base_dir: &Path) -> Vec<ReadSpan> {
-    let mut spans = Vec::new();
-    for line in transcript.lines() {
-        let Some(evt) = parse_json_object_line(line) else {
-            continue;
-        };
-        // Claude stream-json assistant tool_use Read
-        if evt.get("type").and_then(Value::as_str) == Some("assistant")
-            && let Some(blocks) = evt
-                .get("message")
-                .and_then(|m| m.get("content"))
-                .and_then(Value::as_array)
-        {
-            for b in blocks {
-                if b.get("type").and_then(Value::as_str) == Some("tool_use")
-                    && b.get("name").and_then(Value::as_str) == Some("Read")
-                    && let Some(inp) = b.get("input").and_then(Value::as_object)
-                    && let Some(fp) = inp.get("file_path").and_then(Value::as_str)
-                {
-                    let offset = inp.get("offset").and_then(Value::as_u64).unwrap_or(1) as usize;
-                    let limit = inp.get("limit").and_then(Value::as_u64).map(|l| l as usize);
-                    let end = limit.map(|l| offset.saturating_add(l).saturating_sub(1));
-                    let resolved = if Path::new(fp).is_absolute() {
-                        fp.to_string()
-                    } else {
-                        base_dir.join(fp).to_string_lossy().into_owned()
-                    };
-                    spans.push(ReadSpan {
-                        path: resolved,
-                        start: offset.max(1),
-                        end,
-                    });
-                }
-            }
-        }
-        // Cursor stream-json tool_call readToolCall
-        if evt.get("type").and_then(Value::as_str) == Some("tool_call")
-            && let Some(args) = evt
-                .get("tool_call")
-                .and_then(|tc| tc.get("readToolCall"))
-                .and_then(|rc| rc.get("args"))
-                .and_then(Value::as_object)
-            && let Some(fp) = args.get("path").and_then(Value::as_str)
-        {
-            let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(1) as usize;
-            let limit = args.get("limit").and_then(Value::as_u64).map(|l| l as usize);
-            let end = limit.map(|l| offset.saturating_add(l).saturating_sub(1));
-            let resolved = if Path::new(fp).is_absolute() {
-                fp.to_string()
-            } else {
-                base_dir.join(fp).to_string_lossy().into_owned()
-            };
-            spans.push(ReadSpan {
-                path: resolved,
-                start: offset.max(1),
-                end,
-            });
-        }
-        // Codex item.completed command_execution reading files via known read commands (exit_code == 0 only)
-        if evt.get("type").and_then(Value::as_str) == Some("item.completed")
-            && let Some(item) = evt.get("item")
-            && item.get("type").and_then(Value::as_str) == Some("command_execution")
-            && item.get("exit_code").and_then(Value::as_i64) == Some(0)
-            && let Some(cmd) = item.get("command").and_then(Value::as_str)
-        {
-            let agg = item.get("aggregated_output").and_then(Value::as_str);
-            extract_codex_read_spans(cmd, agg, base_dir, &mut spans);
-        }
-        // Antigravity tool step read_file
-        if evt.get("event").and_then(Value::as_str) == Some("step_update")
-            && let Some(su) = evt.get("step_update")
-            && su.get("step_type").and_then(Value::as_str) == Some("tool")
-            && su.get("tool_name").and_then(Value::as_str) == Some("read_file")
-            && let Some(params) = su
-                .get("tool_info")
-                .and_then(|ti| ti.get("parameters"))
-                .and_then(Value::as_object)
-            && let Some(fp) = params
-                .get("Path")
-                .or_else(|| params.get("path"))
-                .and_then(Value::as_str)
-        {
-            let start = params
-                .get("StartLine")
-                .and_then(Value::as_u64)
-                .unwrap_or(1) as usize;
-            let end = params
-                .get("EndLine")
-                .and_then(Value::as_u64)
-                .map(|e| e as usize);
-            spans.push(ReadSpan {
-                path: fp.to_string(),
-                start: start.max(1),
-                end,
-            });
+pub fn merge_intervals(windows: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    if windows.is_empty() {
+        return Vec::new();
+    }
+    let mut sorted = windows.to_vec();
+    sorted.sort_by_key(|&(s, e)| (s, e));
+    let mut out = vec![sorted[0]];
+    for &(s, e) in &sorted[1..] {
+        let cur = out.last_mut().unwrap();
+        if s <= cur.1.saturating_add(1) {
+            cur.1 = cur.1.max(e);
+        } else {
+            out.push((s, e));
         }
     }
-    spans
+    out
 }
 
-fn parse_must_read_entries(entry: &Value) -> Vec<(String, Option<(usize, usize)>)> {
+pub fn subtract_range(req: (usize, usize), merged: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    let (a, b) = req;
+    let mut gaps = Vec::new();
+    let mut cursor = a;
+    for &(s, e) in merged {
+        if e < cursor {
+            continue;
+        }
+        if s > b {
+            break;
+        }
+        if s > cursor {
+            gaps.push((cursor, s.saturating_sub(1).min(b)));
+        }
+        cursor = cursor.max(e.saturating_add(1));
+        if cursor > b {
+            break;
+        }
+    }
+    if cursor <= b {
+        gaps.push((cursor, b));
+    }
+    gaps
+}
+
+fn parse_must_read_entries(entry: &Value) -> Vec<(String, Option<Vec<(usize, usize)>>)> {
     if let Some(s) = entry.as_str() {
         return vec![(s.to_string(), None)];
     }
@@ -154,48 +115,28 @@ fn parse_must_read_entries(entry: &Value) -> Vec<(String, Option<(usize, usize)>
         return Vec::new();
     };
     if let Some(lines) = obj.get("lines").and_then(Value::as_array) {
-        let mut out = Vec::new();
-        for pair in lines {
-            if let Some(arr) = pair.as_array()
-                && arr.len() >= 2
-                && let (Some(a), Some(b)) = (arr[0].as_u64(), arr[1].as_u64())
-            {
-                out.push((path.to_string(), Some((a as usize, b as usize))));
-            }
-        }
-        if !out.is_empty() {
-            return out;
+        let pairs: Vec<(usize, usize)> = lines
+            .iter()
+            .filter_map(|p| {
+                let arr = p.as_array()?;
+                if arr.len() >= 2 {
+                    Some((arr[0].as_u64()? as usize, arr[1].as_u64()? as usize))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if !pairs.is_empty() {
+            return vec![(path.to_string(), Some(pairs))];
         }
     }
-    let range = match (
+    if let (Some(s), Some(e)) = (
         obj.get("start").and_then(Value::as_u64),
         obj.get("end").and_then(Value::as_u64),
     ) {
-        (Some(s), Some(e)) => Some((s as usize, e as usize)),
-        _ => None,
-    };
-    vec![(path.to_string(), range)]
-}
-
-fn span_covers(spans: &[&ReadSpan], req_start: usize, req_end: usize) -> bool {
-    let mut covered: Vec<(usize, usize)> = spans
-        .iter()
-        .map(|s| (s.start, s.end.unwrap_or(usize::MAX)))
-        .collect();
-    covered.sort_by_key(|&(s, _)| s);
-    let mut cursor = req_start;
-    for (s, e) in covered {
-        if s > cursor {
-            return false;
-        }
-        if e >= cursor {
-            if e >= req_end {
-                return true;
-            }
-            cursor = e.saturating_add(1);
-        }
+        return vec![(path.to_string(), Some(vec![(s as usize, e as usize)]))];
     }
-    false
+    vec![(path.to_string(), None)]
 }
 
 fn coverage_path_key(p: &str) -> String {
@@ -205,7 +146,10 @@ fn coverage_path_key(p: &str) -> String {
     }
 }
 
-fn expand_must_read_entries(must_read: &[Value], base_dir: &Path) -> Vec<(String, Option<(usize, usize)>)> {
+fn expand_must_read_entries(
+    must_read: &[Value],
+    base_dir: &Path,
+) -> Vec<(String, Option<Vec<(usize, usize)>>)> {
     let mut out = Vec::new();
     for entry in must_read {
         if let Some(idx_path) = entry.get("index").and_then(Value::as_str) {
@@ -257,57 +201,119 @@ fn expand_must_read_entries(must_read: &[Value], base_dir: &Path) -> Vec<(String
     out
 }
 
-/// Port of `computeCoverage` (`src/coverage.mjs`).
-pub fn compute_coverage(
+/// Port of `computeCoverage` (`src/coverage.mjs`) supporting `Option<&[ReadSpan]>`
+/// (`None` → fail-closed `status: "unparseable"`).
+pub fn compute_coverage_opt(
     must_read: &[Value],
-    read_spans: &[ReadSpan],
+    read_spans: Option<&[ReadSpan]>,
     base_dir: &Path,
 ) -> CoverageReport {
-    let mut by_key: HashMap<String, Vec<&ReadSpan>> = HashMap::new();
-    for s in read_spans {
-        by_key
-            .entry(coverage_path_key(&s.path))
-            .or_default()
-            .push(s);
+    let mut by_key: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
+    if let Some(spans) = read_spans {
+        for s in spans {
+            by_key
+                .entry(coverage_path_key(&s.path))
+                .or_default()
+                .push((s.start.max(1), s.end.unwrap_or(usize::MAX)));
+        }
     }
 
     let mut required = 0usize;
     let mut read_ok = 0usize;
     let mut missed = Vec::new();
     let mut uncoverable = Vec::new();
+    let mut gaps = Vec::new();
+    let mut missed_items = 0usize;
+    let mut credited_lines = 0usize;
 
-    for (raw_path, range) in expand_must_read_entries(must_read, base_dir) {
-        required += 1;
+    for (raw_path, explicit_ranges) in expand_must_read_entries(must_read, base_dir) {
         let full = resolve_from(base_dir, &raw_path);
-        if !full.exists() {
-            uncoverable.push(raw_path.clone());
-            missed.push(raw_path);
+        let (ranges, whole) = match explicit_ranges {
+            Some(rs) => {
+                if !full.exists() {
+                    required += 1;
+                    uncoverable.push(raw_path.clone());
+                    missed.push(raw_path);
+                    missed_items += 1;
+                    continue;
+                }
+                let norm: Vec<(usize, usize)> = rs
+                    .into_iter()
+                    .map(|(a, b)| (a.max(1), b.max(a.max(1))))
+                    .collect();
+                (norm, false)
+            }
+            None => match fs::read_to_string(&full) {
+                Ok(text) => {
+                    let n = count_lines(&text);
+                    if n == 0 {
+                        continue; // Empty file requires 0 lines
+                    }
+                    (vec![(1, n)], true)
+                }
+                Err(_) => {
+                    required += 1;
+                    uncoverable.push(raw_path.clone());
+                    missed.push(raw_path);
+                    missed_items += 1;
+                    continue;
+                }
+            },
+        };
+
+        required += 1;
+        let full_str = full.to_string_lossy().into_owned();
+        if read_spans.is_none() {
+            missed.push(full_str.clone());
+            gaps.push(CoverageGap {
+                path: full_str,
+                ranges,
+            });
+            missed_items += 1;
             continue;
         }
-        let key = coverage_path_key(&full.to_string_lossy());
-        let spans = by_key.get(&key).map(Vec::as_slice).unwrap_or(&[]);
-        let (req_start, req_end) = match range {
-            Some((s, e)) => (s.max(1), e.max(s.max(1))),
-            None => {
-                let line_count = fs::read_to_string(&full)
-                    .map(|t| t.lines().count().max(1))
-                    .unwrap_or(1);
-                (1, line_count)
-            }
-        };
-        if span_covers(spans, req_start, req_end) {
+
+        let key = coverage_path_key(&full_str);
+        let merged = by_key
+            .get(&key)
+            .map(|w| merge_intervals(w))
+            .unwrap_or_default();
+        let mut uncovered = Vec::new();
+        for &(a, b) in &ranges {
+            let sub = subtract_range((a, b), &merged);
+            let req_len = b.saturating_sub(a).saturating_add(1);
+            let uncov_len: usize = sub
+                .iter()
+                .map(|&(ga, gb)| gb.saturating_sub(ga).saturating_add(1))
+                .sum();
+            credited_lines += req_len.saturating_sub(uncov_len);
+            uncovered.extend(sub);
+        }
+        if uncovered.is_empty() {
             read_ok += 1;
         } else {
-            let label = match range {
-                Some((s, e)) => format!("{raw_path}:{s}-{e}"),
-                None => raw_path,
-            };
-            missed.push(label);
+            if whole && merged.is_empty() {
+                missed.push(full_str.clone());
+            } else {
+                for &(ga, gb) in &uncovered {
+                    missed.push(format!("{full_str}:{ga}-{gb}"));
+                }
+            }
+            gaps.push(CoverageGap {
+                path: full_str,
+                ranges: uncovered,
+            });
+            missed_items += 1;
         }
     }
 
-    let missed_items = missed.len();
-    let status = if missed_items == 0 { "complete" } else { "incomplete" };
+    let status = if read_spans.is_none() {
+        "unparseable"
+    } else if missed_items == 0 {
+        "complete"
+    } else {
+        "incomplete"
+    };
     CoverageReport {
         status,
         required,
@@ -315,16 +321,108 @@ pub fn compute_coverage(
         missed,
         missed_items,
         uncoverable,
+        gaps,
+        credited_lines,
     }
 }
 
-pub fn coverage_retry_block(cov: &CoverageReport) -> String {
-    if cov.missed.is_empty() {
+pub fn compute_coverage(
+    must_read: &[Value],
+    read_spans: &[ReadSpan],
+    base_dir: &Path,
+) -> CoverageReport {
+    compute_coverage_opt(must_read, Some(read_spans), base_dir)
+}
+
+pub fn uncovered_lines(gaps: &[CoverageGap]) -> usize {
+    gaps.iter()
+        .flat_map(|g| g.ranges.iter())
+        .map(|&(a, b)| b.saturating_sub(a).saturating_add(1))
+        .sum()
+}
+
+pub fn coverage_error_lines(gaps: &[CoverageGap], runner: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut overflow = 0usize;
+    for gap in gaps {
+        for &(a, b) in &gap.ranges {
+            if lines.len() >= MAX_ERROR_LINES {
+                let page_size = if runner == "antigravity" {
+                    crate::coverage::antigravity::ANTIGRAVITY_MAX_READ_LINES
+                } else {
+                    READ_DEFAULT_LINES
+                };
+                overflow += b.saturating_sub(a) / page_size + 1;
+                continue;
+            }
+            if runner == "antigravity" {
+                for l in antigravity_range_lines(&gap.path, a, b) {
+                    if lines.len() < MAX_ERROR_LINES {
+                        lines.push(l);
+                    } else {
+                        overflow += 1;
+                    }
+                }
+                continue;
+            }
+            if runner == "codex" {
+                let cmd = if cfg!(windows) {
+                    let s0 = a.saturating_sub(1);
+                    let e0 = b.saturating_sub(1);
+                    format!("@(Get-Content -LiteralPath '{}')[{s0}..{e0}]", gap.path.replace('\'', "''"))
+                } else {
+                    format!("sed -n '{a},{b}p' '{}'", gap.path.replace('\'', "'\\''"))
+                };
+                lines.push(format!("{} lines {a}-{b}: {cmd}", gap.path));
+                continue;
+            }
+            let mut s = a;
+            while s <= b {
+                if lines.len() >= MAX_ERROR_LINES {
+                    overflow += b.saturating_sub(s) / READ_DEFAULT_LINES + 1;
+                    break;
+                }
+                let e = b.min(s.saturating_add(READ_DEFAULT_LINES).saturating_sub(1));
+                lines.push(format!(
+                    "{} lines {s}-{e}: Read offset {s} limit {}",
+                    gap.path,
+                    e - s + 1
+                ));
+                s = e.saturating_add(1);
+            }
+        }
+    }
+    if overflow > 0 {
+        lines.push(format!("…and {overflow} more"));
+    }
+    lines
+}
+
+pub fn coverage_retry_block_for(cov: &CoverageReport, runner: &str) -> String {
+    if cov.missed.is_empty() && cov.gaps.is_empty() {
         return String::new();
     }
-    let items: Vec<String> = cov.missed.iter().map(|m| format!("  - {m}")).collect();
+    let how = match runner {
+        "codex" => "Run the command shown for each of the following, exactly as stated, one command per call",
+        "cursor" => "Call your read tool for each of the following with the path, offset and limit shown, exactly as stated",
+        "antigravity" => "Call read_file for each of the following with the Path, StartLine and EndLine shown, exactly as stated",
+        _ => "Read each of the following with the Read tool, exactly as stated",
+    };
+    let lines = if !cov.gaps.is_empty() {
+        coverage_error_lines(&cov.gaps, runner)
+    } else {
+        cov.missed.clone()
+    };
     format!(
-        "You did not read all required files/ranges:\n{}\nRead the missing ranges and update your answer.",
-        items.join("\n")
+        "You did not read everything this task requires. {how}, then give your corrected answer:\n  - {}",
+        lines.join("\n  - ")
     )
 }
+
+pub fn coverage_retry_block(cov: &CoverageReport) -> String {
+    coverage_retry_block_for(cov, "claude")
+}
+
+#[cfg(test)]
+#[path = "coverage_tests.rs"]
+mod tests;

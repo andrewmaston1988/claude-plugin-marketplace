@@ -33,11 +33,36 @@ export function splitJson(raw: string): JsonChunk[] {
   }
   const tail = raw.slice(last).trim();
   if (tail) chunks.push({ kind: 'text', text: tail });
+  if (chunks.some((c) => c.kind === 'json')) return chunks;
+
+  // Leaves often wrap their JSON in a sentence or two ("Spot-checks confirmed… {…}"):
+  // find the first { or [ and the last matching closer, rendering prose around it as text.
+  const objIdx = raw.indexOf('{');
+  const arrIdx = raw.indexOf('[');
+  const start = Math.min(objIdx < 0 ? Infinity : objIdx, arrIdx < 0 ? Infinity : arrIdx);
+  if (Number.isFinite(start)) {
+    const closer = raw[start] === '{' ? '}' : ']';
+    for (let end = raw.lastIndexOf(closer); end > start; end = raw.lastIndexOf(closer, end - 1)) {
+      try {
+        const parsed = JSON.parse(raw.slice(start, end + 1));
+        const out: JsonChunk[] = [];
+        const before = raw.slice(0, start).trim();
+        const after = raw.slice(end + 1).trim();
+        if (before) out.push({ kind: 'text', text: before });
+        out.push({ kind: 'json', value: parsed });
+        if (after) out.push({ kind: 'text', text: after });
+        return out;
+      } catch {
+        // try earlier matching closer
+      }
+    }
+  }
   return chunks.length ? chunks : [{ kind: 'text', text: raw }];
 }
 
 function isComplex(v: unknown): boolean {
-  return v !== null && typeof v === 'object';
+  if (v === null || typeof v !== 'object') return false;
+  return Array.isArray(v) ? v.length > 0 : Object.keys(v).length > 0;
 }
 
 @Component({
@@ -65,6 +90,11 @@ export class JsonViewerComponent {
 
   isNested(v: unknown): boolean {
     return isComplex(v);
+  }
+
+  nestedBadge(v: unknown): string {
+    if (!isComplex(v)) return '';
+    return Array.isArray(v) ? `[${v.length}]` : '{…}';
   }
 
   formatScalar(v: unknown): string {

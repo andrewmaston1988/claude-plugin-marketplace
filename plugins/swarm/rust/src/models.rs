@@ -92,3 +92,27 @@ pub fn validate_effort(
         ));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn declared_efforts_is_provider_qualified_and_never_leaks_across_providers() {
+        let cache = vec![json!({
+            "provider": "claude",
+            "model": "shared-model",
+            "efforts": ["low", "high"],
+            "defaultEffort": "low"
+        })];
+        assert!(declared_efforts("shared-model", "claude", &cache).is_some());
+        assert!(declared_efforts("shared-model", "codex", &cache).is_none());
+    }
+
+    #[test]
+    fn is_cloud_model_detects_cloud_suffix() {
+        assert!(is_cloud_model("minimax-m2.5:cloud"));
+        assert!(!is_cloud_model("claude-sonnet-4-6"));
+    }
+}

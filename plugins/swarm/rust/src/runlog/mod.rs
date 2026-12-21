@@ -330,3 +330,49 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(test)]
+mod extra_tests {
+    use super::*;
+    use crate::temp_dir::swarm_temp_dir;
+    use serde_json::json;
+    use std::fs;
+
+    #[test]
+    fn read_run_attaches_coverage_event_and_clears_on_run_start() {
+        let tmp = swarm_temp_dir("runlog-cov-").unwrap();
+        let raw = [
+            json!({"ts":"2026-12-20T00:00:01.000Z","event":"run-start","tasks":[{"id":"a","model":"sonnet"}]}),
+            json!({"ts":"2026-12-20T00:00:02.000Z","event":"coverage","id":"a","status":"incomplete","required":3,"read":1,"missed":["x.rs"]}),
+            json!({"ts":"2026-12-20T00:00:03.000Z","id":"a","state":"ok"}),
+        ]
+        .iter()
+        .map(|v| v.to_string())
+        .collect::<Vec<_>>()
+        .join("\n") + "\n";
+        fs::write(tmp.join("run.log"), raw).unwrap();
+        let run = read_run_with_quiet(&tmp, 1_797_800_000_000, 60_000, 15_000).unwrap();
+        let cov = run.tasks[0].coverage.as_ref().expect("coverage attached");
+        assert_eq!(cov.status, "incomplete");
+        assert_eq!(cov.required, 3);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn read_run_updates_model_on_fallback_event() {
+        let tmp = swarm_temp_dir("runlog-fb-").unwrap();
+        let raw = [
+            json!({"ts":"2026-12-20T00:00:01.000Z","event":"run-start","tasks":[{"id":"a","model":"sonnet","provider":"claude"}]}),
+            json!({"ts":"2026-12-20T00:00:02.000Z","event":"fallback","id":"a","fromModel":"sonnet","toModel":"gpt-6.2-sol","toProvider":"codex"}),
+            json!({"ts":"2026-12-20T00:00:03.000Z","id":"a","state":"ok"}),
+        ]
+        .iter()
+        .map(|v| v.to_string())
+        .collect::<Vec<_>>()
+        .join("\n") + "\n";
+        fs::write(tmp.join("run.log"), raw).unwrap();
+        let run = read_run_with_quiet(&tmp, 1_797_800_000_000, 60_000, 15_000).unwrap();
+        assert_eq!(run.tasks[0].model, "gpt-6.2-sol");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

@@ -257,7 +257,26 @@ pub fn build_codex_invocation(
     }
     args.push(prompt.to_string());
 
+    if let Some(settings) = task.get("settings")
+        && !settings.is_null()
+    {
+        let Some(obj) = settings.as_object() else {
+            return Err("codex task.settings must be an object".to_string());
+        };
+        for (k, v) in obj {
+            if k != "env" {
+                return Err(format!(
+                    "codex task.settings only supports 'env' (unsupported key '{k}')"
+                ));
+            }
+            if !v.is_null() && !v.is_object() {
+                return Err("codex task.settings.env must be an object".to_string());
+            }
+        }
+    }
+
     let mut out_env = merge_env_sources(&[
+        ctx.config.get("env"),
         codex_cfg.get("env"),
         task.get("settings").and_then(|s| s.get("env")),
     ]);
@@ -296,3 +315,105 @@ pub fn build_invocation_for_provider(
         other => Err(format!("provider '{other}' does not provide buildInvocation()")),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::temp_dir::swarm_temp_dir;
+    use serde_json::json;
+    use std::collections::HashMap;
+    use std::fs;
+
+    #[test]
+    fn codex_invocation_repo_gate_schema_and_write_roots() {
+        let tmp = swarm_temp_dir("codex-inv-").unwrap();
+        let results = tmp.join("results");
+        fs::create_dir_all(&results).unwrap();
+        let report = results.join("report.md");
+
+        let empty_cfg = json!({});
+        let empty_env = HashMap::new();
+        let ro = build_codex_invocation(
+            &json!({
+                "id": "r",
+                "model": "gpt-6.1-terra",
+                "cwd": tmp.to_string_lossy(),
+                "allowedTools": "Read,Grep",
+                "resume": "sess-1"
+            }),
+            "hello",
+            &InvocationContext {
+                config: &empty_cfg,
+                env: &empty_env,
+                plugin_root: tmp.as_path(),
+                schema_path: None,
+                additional_dirs: &[],
+                executable_override: Some("codex"),
+            },
+        )
+        .unwrap();
+        let skip_positions: Vec<usize> = ro
+            .argv
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.as_str() == "--skip-git-repo-check")
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(skip_positions.len(), 1);
+        let resume_pos = ro.argv.iter().position(|a| a == "resume").unwrap();
+        assert!(skip_positions[0] < resume_pos);
+        assert!(ro.argv.windows(2).any(|w| w == ["--sandbox", "read-only"]));
+
+        let schema_file = results.join("w.schema.json");
+        let wr = build_codex_invocation(
+            &json!({
+                "id": "w",
+                "model": "gpt-6.1-terra",
+                "cwd": tmp.to_string_lossy(),
+                "allowedTools": "Read,Edit",
+                "returns": {"type": "object"},
+                "writeRoots": [{ "path": report.to_string_lossy(), "kind": "file" }],
+                "resume": "sess-2"
+            }),
+            "edit",
+            &InvocationContext {
+                config: &empty_cfg,
+                env: &empty_env,
+                plugin_root: tmp.as_path(),
+                schema_path: Some(schema_file.as_path()),
+                additional_dirs: &[],
+                executable_override: Some("codex"),
+            },
+        )
+        .unwrap();
+        assert!(!wr.argv.iter().any(|a| a == "--skip-git-repo-check"));
+        let schema_pos = wr.argv.iter().position(|a| a == "--output-schema").unwrap();
+        let wr_resume = wr.argv.iter().position(|a| a == "resume").unwrap();
+        assert!(schema_pos < wr_resume);
+
+        let bad = build_codex_invocation(
+            &json!({
+                "id": "b",
+                "model": "gpt-6.1-terra",
+                "cwd": tmp.to_string_lossy(),
+                "sandbox": "danger-full-access"
+            }),
+            "x",
+            &InvocationContext {
+                config: &empty_cfg,
+                env: &empty_env,
+                plugin_root: tmp.as_path(),
+                schema_path: None,
+                additional_dirs: &[],
+                executable_override: Some("codex"),
+            },
+        );
+        assert!(bad.is_err());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}
+
+#[cfg(test)]
+#[path = "invocation_tests.rs"]
+mod extra_tests;

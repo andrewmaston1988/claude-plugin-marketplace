@@ -38,7 +38,7 @@ export class LeafDetailPage implements OnInit, OnDestroy {
   readonly loading = signal<boolean>(true);
   readonly error = signal<string | null>(null);
   readonly promptOpen = signal<boolean>(false);
-  readonly outputOpen = signal<boolean>(false);
+  readonly outputOpen = signal<boolean>(true);
   readonly rawMode = signal<boolean>(false);
 
   readonly task = computed(() =>
@@ -70,22 +70,46 @@ export class LeafDetailPage implements OnInit, OnDestroy {
   readonly bannerVerdict = computed(() => {
     const t = this.task();
     if (!t) return '';
-    if (this.quietWarningSecs() != null) return `Running · quiet ${this.quietWarningSecs()}s`;
-    if (this.coverageWarning()) return `Completed · ${this.coverageWarning()}`;
-    if (t.state === 'ok') return 'Completed';
-    if (t.state === 'running') return 'Running';
-    return t.state;
+    const dur = this.durationText();
+    if (t.state === 'ok') {
+      return this.coverageWarning()
+        ? 'Finished — but it did not read everything'
+        : `Finished clean in ${dur}`;
+    }
+    if (t.state === 'skipped') return 'Skipped';
+    if (t.state === 'failed:timeout') return `Timed out after ${dur}`;
+    if (t.state === 'failed:stopped') return 'Stopped by hand';
+    if (t.state === 'failed') return `Failed after ${dur}`;
+    if (t.state === 'blocked') return 'Blocked';
+    if (t.state === 'aborted') return 'Aborted — the engine is gone';
+    if (t.state === 'rate-limited') return 'Rate-limited — waiting to retry';
+    if (t.state === 'quota') return 'Out of quota — waiting for the window';
+    if (t.state === 'pending') return this.afterIds().length ? 'Waiting on upstream' : 'Queued';
+    if (this.quietWarningSecs() != null) return `No output for ${this.quietWarningSecs()}s`;
+    return `Running for ${dur}`;
   });
 
   readonly bannerSub = computed(() => {
     const t = this.task();
     if (!t) return '';
-    const parts = [`wave ${(t.depth ?? 0) + 1}`];
-    const dur = this.durationText();
-    if (dur !== '—') parts.push(dur);
-    if (t.error) parts.push(t.error);
-    else if (t.activity) parts.push(t.activity);
-    return parts.join(' · ');
+    const tok = `${this.totalTokensText()} tokens`;
+    if (t.state === 'ok') {
+      const warn = this.coverageWarning();
+      return warn ? `${warn} · ${tok}` : tok;
+    }
+    if (t.state === 'skipped') return 'its condition was false — nothing ran';
+    if (t.state === 'blocked') return 'an upstream leaf failed, so this never ran';
+    if (t.state === 'pending') {
+      const after = this.afterIds();
+      return after.length
+        ? `Starts when ${after.join(', ')} finish${after.length === 1 ? 'es' : ''}`
+        : 'waiting for a free slot';
+    }
+    if (t.state === 'rate-limited' || t.state === 'quota') return tok;
+    if (t.state === 'failed' || t.state === 'failed:timeout' || t.state === 'failed:stopped' || t.state === 'aborted') {
+      return t.error ? `${tok} · ${t.error}` : tok;
+    }
+    return `${tok} so far`;
   });
 
   readonly durationText = computed(() => {
@@ -147,24 +171,39 @@ export class LeafDetailPage implements OnInit, OnDestroy {
     };
   });
 
-  readonly textChunks = computed(() => {
-    const txt = this.leaf()?.text;
+  readonly outputParts = computed(() => {
+    const l = this.leaf();
+    if (!l) return [];
+    if (l.outputJson !== undefined && l.outputJson !== null && typeof l.outputJson === 'object') {
+      return [{ kind: 'json' as const, value: l.outputJson }];
+    }
+    if (l.output !== undefined && l.output !== null) {
+      if (typeof l.output === 'object') {
+        return [{ kind: 'json' as const, value: l.output }];
+      }
+      if (typeof l.output === 'string' && l.output.length > 0) {
+        return splitJson(l.output);
+      }
+      return [{ kind: 'text' as const, text: String(l.output) }];
+    }
+    const txt = l.text;
     return typeof txt === 'string' && txt.length > 0 ? splitJson(txt) : [];
   });
 
-  readonly hasStructuredOutput = computed(() => {
-    if (this.leaf()?.output !== undefined) return true;
-    return this.textChunks().some((c) => c.kind === 'json');
-  });
+  readonly hasStructuredOutput = computed(() =>
+    this.outputParts().some((c) => c.kind === 'json'),
+  );
 
   readonly rawOutputText = computed(() => {
     const l = this.leaf();
     if (!l) return '';
-    if (l.output !== undefined) {
+    if (typeof l.output === 'string') return l.output;
+    const obj = l.output !== undefined ? l.output : l.outputJson;
+    if (obj !== undefined) {
       try {
-        return typeof l.output === 'string' ? l.output : JSON.stringify(l.output, null, 2);
+        return JSON.stringify(obj, null, 2);
       } catch {
-        return String(l.output);
+        return String(obj);
       }
     }
     return l.text ?? '';
@@ -175,9 +214,13 @@ export class LeafDetailPage implements OnInit, OnDestroy {
     if (!c) return null;
     if (Array.isArray(c)) return c.length ? `Citations: ${c.join(', ')}` : null;
     const parts: string[] = [];
+    const countOf = (v: unknown): number =>
+      Array.isArray(v) ? v.length : typeof v === 'number' ? v : 0;
     if (c.checked != null) parts.push(`${c.checked} checked`);
-    if (c.drifted) parts.push(`${c.drifted} drifted`);
-    if (c.refuted) parts.push(`${c.refuted} refuted`);
+    const drifted = countOf(c.drifted);
+    const refuted = countOf(c.refuted);
+    if (drifted) parts.push(`${drifted} drifted`);
+    if (refuted) parts.push(`${refuted} refuted`);
     return parts.length ? `Citations: ${parts.join(' · ')}` : null;
   });
 
@@ -191,7 +234,7 @@ export class LeafDetailPage implements OnInit, OnDestroy {
           this.project.set(p);
           this.runName.set(n);
           this.leafId.set(id);
-          this.outputOpen.set(false);
+          this.outputOpen.set(true);
           this.promptOpen.set(false);
           this.rawMode.set(false);
           this.detail.watch(p, n);

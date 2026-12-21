@@ -121,3 +121,46 @@ pub fn check_host_match(
         "host is \"{host}\" but this engine runs on {label} — {fix}"
     ));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn manifest_host_rejects_invalid_values() {
+        let mut errs = Vec::new();
+        assert_eq!(manifest_host(&json!({"host": "wsl"}), &mut errs), Some("wsl".to_string()));
+        assert!(errs.is_empty());
+
+        manifest_host(&json!({"host": "linux"}), &mut errs);
+        assert!(!errs.is_empty(), "invalid host must error");
+    }
+
+    #[test]
+    fn check_child_top_keys_refuses_host_and_cwd() {
+        let mut errs = Vec::new();
+        check_child_top_keys(&json!({"host": "wsl", "cwd": "/tmp", "tasks": []}), "child.json", &mut errs);
+        assert!(errs.iter().any(|e| e.contains("host")), "got: {errs:?}");
+        assert!(errs.iter().any(|e| e.contains("cwd")), "got: {errs:?}");
+    }
+
+    #[test]
+    fn check_host_match_refuses_mismatched_host() {
+        let mut wsl_env = HashMap::new();
+        wsl_env.insert("WSL_DISTRO_NAME".to_string(), "ubuntu".to_string());
+        let win_env = HashMap::new();
+
+        let mut errs = Vec::new();
+        check_host_match(Some("windows"), &mut errs, "linux", &wsl_env);
+        assert!(!errs.is_empty());
+
+        let mut errs2 = Vec::new();
+        check_host_match(Some("wsl"), &mut errs2, "win32", &win_env);
+        assert!(!errs2.is_empty());
+
+        let mut ok_errs = Vec::new();
+        check_host_match(Some("wsl"), &mut ok_errs, "linux", &wsl_env);
+        assert!(ok_errs.is_empty());
+    }
+}

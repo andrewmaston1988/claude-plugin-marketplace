@@ -237,6 +237,14 @@ pub fn integrate(
     source_branches: &[String],
 ) -> Result<IntegrateOutcome, String> {
     prepare_isolation(repo, into_tree, into_branch, base_sha, false)?;
+    // Refuse to start if an earlier merge left MERGE_HEAD unresolved.
+    let mh = git(&["rev-parse", "--verify", "-q", "MERGE_HEAD"], into_tree);
+    if mh.status == Some(0) {
+        return Err(format!(
+            "integrate target {} already has an unfinished merge (MERGE_HEAD present)",
+            into_tree.display()
+        ));
+    }
     let mut merged = Vec::new();
     let mut conflicts = Vec::new();
     for src in source_branches {
@@ -244,8 +252,21 @@ pub fn integrate(
         if r.status == Some(0) {
             merged.push(src.clone());
         } else {
-            let _ = git(&["merge", "--abort"], into_tree);
-            conflicts.push(format!("{src}: {}", r.stderr.trim()));
+            // Stop at the first conflict and leave conflict markers in place for resolution.
+            let unmerged = git(&["diff", "--name-only", "--diff-filter=U"], into_tree);
+            let paths: Vec<&str> = unmerged
+                .stdout
+                .lines()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
+            let detail = if paths.is_empty() {
+                r.stderr.trim().to_string()
+            } else {
+                paths.join(", ")
+            };
+            conflicts.push(format!("{src}: {detail}"));
+            break;
         }
     }
     Ok(IntegrateOutcome {
@@ -254,4 +275,115 @@ pub fn integrate(
         merged,
         conflicts,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::git::git;
+    use crate::temp_dir::swarm_temp_dir;
+    use std::fs;
+    use std::path::Path;
+
+    fn init_repo(dir: &Path) -> String {
+        assert_eq!(git(&["init", "-b", "main"], dir).status, Some(0));
+        assert_eq!(git(&["config", "user.email", "t@t.local"], dir).status, Some(0));
+        assert_eq!(git(&["config", "user.name", "T"], dir).status, Some(0));
+        fs::write(dir.join("file.txt"), "base\n").unwrap();
+        assert_eq!(git(&["add", "."], dir).status, Some(0));
+        assert_eq!(git(&["commit", "-m", "init"], dir).status, Some(0));
+        git(&["rev-parse", "HEAD"], dir).stdout.trim().to_string()
+    }
+
+    #[test]
+    fn integrate_stops_on_first_conflict_leaves_markers_and_refuses_unfinished_merge() {
+        let tmp = swarm_temp_dir("wt-int-").unwrap();
+        let repo = tmp.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        let base = init_repo(&repo);
+
+        let wt_a = tmp.join("wt-a");
+        prepare_isolation(&repo, &wt_a, "swarm/a", &base, false).unwrap();
+        fs::write(wt_a.join("file.txt"), "from A\n").unwrap();
+        assert_eq!(git(&["add", "file.txt"], &wt_a).status, Some(0));
+        assert_eq!(git(&["commit", "-m", "A"], &wt_a).status, Some(0));
+
+        let wt_b = tmp.join("wt-b");
+        prepare_isolation(&repo, &wt_b, "swarm/b", &base, false).unwrap();
+        fs::write(wt_b.join("file.txt"), "from B\n").unwrap();
+        assert_eq!(git(&["add", "file.txt"], &wt_b).status, Some(0));
+        assert_eq!(git(&["commit", "-m", "B"], &wt_b).status, Some(0));
+
+        let wt_c = tmp.join("wt-c");
+        prepare_isolation(&repo, &wt_c, "swarm/c", &base, false).unwrap();
+        fs::write(wt_c.join("c.txt"), "from C\n").unwrap();
+        assert_eq!(git(&["add", "c.txt"], &wt_c).status, Some(0));
+        assert_eq!(git(&["commit", "-m", "C"], &wt_c).status, Some(0));
+
+        let into = tmp.join("into");
+        let out = integrate(
+            &repo,
+            &into,
+            "swarm/into",
+            &base,
+            &["swarm/a".into(), "swarm/b".into(), "swarm/c".into()],
+        )
+        .unwrap();
+        assert_eq!(out.merged, vec!["swarm/a"]);
+        assert_eq!(out.conflicts.len(), 1);
+        assert!(out.conflicts[0].contains("swarm/b") && out.conflicts[0].contains("file.txt"));
+        assert!(fs::read_to_string(into.join("file.txt")).unwrap().contains("<<<<<<<"));
+        assert!(!into.join("c.txt").exists());
+
+        let err = integrate(&repo, &into, "swarm/into", &base, &["swarm/c".into()]).unwrap_err();
+        assert!(err.contains("MERGE_HEAD"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn sanitise_ref_strips_invalid_git_ref_characters() {
+        assert_eq!(sanitise_ref("node~child"), "node-child");
+        assert_eq!(sanitise_ref("a..b"), "a-b");
+        assert_eq!(sanitise_ref("ref.lock"), "ref-");
+        assert_eq!(sanitise_ref("foo@{0}"), "foo-0}");
+    }
+
+    #[test]
+    fn prepare_isolation_cuts_from_pinned_base_after_live_head_moves() {
+        let tmp = swarm_temp_dir("wt-base-").unwrap();
+        let repo = tmp.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        let base = init_repo(&repo);
+
+        // Advance live HEAD past pinned base
+        fs::write(repo.join("later.txt"), "later\n").unwrap();
+        assert_eq!(git(&["add", "later.txt"], &repo).status, Some(0));
+        assert_eq!(git(&["commit", "-m", "later"], &repo).status, Some(0));
+
+        let wt = tmp.join("wt");
+        prepare_isolation(&repo, &wt, "swarm/from-base", &base, false).unwrap();
+        assert!(!wt.join("later.txt").exists(), "worktree must be cut from pinned base, not moved HEAD");
+        assert_eq!(repo_head(&wt).as_deref(), Some(base.as_str()));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn measure_uncommitted_counts_nested_untracked_and_modified_files() {
+        let tmp = swarm_temp_dir("wt-uncom-").unwrap();
+        let repo = tmp.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        let base = init_repo(&repo);
+        let wt = tmp.join("wt");
+        prepare_isolation(&repo, &wt, "swarm/uncom", &base, false).unwrap();
+
+        assert_eq!(measure_uncommitted(&wt).unwrap(), 0);
+        fs::write(wt.join("file.txt"), "edited\n").unwrap();
+        fs::create_dir_all(wt.join("nested/dir")).unwrap();
+        fs::write(wt.join("nested/dir/new.txt"), "u\n").unwrap();
+        assert_eq!(measure_uncommitted(&wt).unwrap(), 2);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }

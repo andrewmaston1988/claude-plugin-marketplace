@@ -358,8 +358,15 @@ pub fn load_manifest(
             "instructions".to_string(),
             Value::String(dobj.get("instructions").and_then(Value::as_str).unwrap_or("").to_string()),
         );
-        if let Some(rep) = dobj.get("report").filter(|v| v.as_bool() == Some(true) || v.as_str().is_some_and(|s| !s.is_empty())) {
-            dmap.insert("report".to_string(), rep.clone());
+        if let Some(rep) = dobj.get("report") {
+            if rep.as_bool() == Some(true) || rep.as_str().is_some_and(|s| !s.trim().is_empty()) {
+                dmap.insert("report".to_string(), rep.clone());
+            } else if rep.as_bool() != Some(false) && !rep.is_null() {
+                errors.push(format!(
+                    "digest.report must be true, false, or a non-empty instruction string (got {})",
+                    crate::json::to_string_js(rep)
+                ));
+            }
         }
         if let Some(sr) = dobj.get("seatReason").and_then(Value::as_str) {
             dmap.insert("seatReason".to_string(), Value::String(sr.to_string()));

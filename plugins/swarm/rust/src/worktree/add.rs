@@ -42,11 +42,25 @@ pub fn add_worktree(
     }
     let existed_before = tree_path.exists();
     let tree_str = tree_path.to_string_lossy().into_owned();
-    let args: Vec<&str> = if existing_branch {
-        vec!["worktree", "add", &tree_str, branch]
+    let mut args: Vec<&str> = vec![
+        "-c",
+        "filter.lfs.smudge=",
+        "-c",
+        "filter.lfs.process=",
+        "-c",
+        "filter.lfs.required=false",
+        "worktree",
+        "add",
+    ];
+    if existing_branch {
+        args.push(&tree_str);
+        args.push(branch);
     } else {
-        vec!["worktree", "add", "-b", branch, &tree_str, base_ref]
-    };
+        args.push("-b");
+        args.push(branch);
+        args.push(&tree_str);
+        args.push(base_ref);
+    }
 
     let mut last_err = String::new();
     for attempt in 0..2 {

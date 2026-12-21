@@ -386,7 +386,7 @@ pub async fn launch_leaf(
         }
     }
 
-    let state = if cur.ok { "ok" } else { "failed" };
+    let state = cur.terminal_state();
     let mut row = cur.to_json(task_id, state);
     row["key"] = json!(crate::task_key::task_key(task));
     row["cwd"] = json!(task_cwd.to_string_lossy().replace('\\', "/"));

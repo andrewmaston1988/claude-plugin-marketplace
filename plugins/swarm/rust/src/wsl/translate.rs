@@ -316,3 +316,62 @@ pub fn resolve_requester(base: &str, path: &str) -> String {
 pub fn normalize_wsl_path(p: &str) -> PathBuf {
     PathBuf::from(p)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn sample_translator() -> PathTranslator {
+        PathTranslator::new(
+            vec![RepoEntry {
+                logical: "C:/code/repo".to_string(),
+                requester: r"C:\code\repo".to_string(),
+                physical: "/home/u/code/repo".to_string(),
+                snapshot: Some("/home/u/.swarm-service/snapshots/run-1".to_string()),
+            }],
+            Some("ubuntu".to_string()),
+            Some("/mnt".to_string()),
+        )
+    }
+
+    #[test]
+    fn inbound_and_outbound_roundtrip_preserves_urls_and_prefix_boundaries() {
+        let mut tr = sample_translator();
+        assert_eq!(
+            tr.inbound_path(r"C:\code\repo\src\main.rs", true),
+            "/home/u/.swarm-service/snapshots/run-1/src/main.rs"
+        );
+        // C:/code/repo-other must NOT match C:/code/repo prefix
+        assert_eq!(
+            tr.inbound_path("C:/code/repo-other/a.rs", true),
+            "/mnt/c/code/repo-other/a.rs"
+        );
+        // Outbound maps snapshot back to requester path
+        assert_eq!(
+            tr.outbound_path("/home/u/.swarm-service/snapshots/run-1/src/main.rs"),
+            r"C:\code\repo\src\main.rs"
+        );
+    }
+
+    #[test]
+    fn inbound_maps_wsl_unc_share_to_linux_path() {
+        let mut tr = sample_translator();
+        assert_eq!(
+            tr.inbound_path(r"\\wsl$\ubuntu\home\u\notes.md", false),
+            "/home/u/notes.md"
+        );
+    }
+
+    #[test]
+    fn outbound_value_rewrites_nested_path_fields() {
+        let tr = sample_translator();
+        let val = json!({
+            "cwd": "/home/u/.swarm-service/snapshots/run-1",
+            "url": "https://example.com/a/b"
+        });
+        let out = tr.outbound_value(&val, "");
+        assert_eq!(out["cwd"], json!(r"C:\code\repo"));
+        assert_eq!(out["url"], json!("https://example.com/a/b"));
+    }
+}

@@ -271,7 +271,7 @@ fn validate_wsl(wsl: Option<&Value>, config_path: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_config(cfg: &Value, config_path: &str) -> Result<(), String> {
+pub fn validate_config(cfg: &Value, config_path: &str) -> Result<(), String> {
     let Some(providers) = cfg.get("providers").and_then(Value::as_object) else {
         return Err(
             r#"providers must be an object — e.g. "providers": {"codex": {"enabled": false}}"#
@@ -376,6 +376,8 @@ pub struct WslSettings {
 }
 
 /// Port of `wslSettings(cfg)` (`src/config.mjs`).
+pub const DEFAULT_WSL_PORT: u16 = 7332;
+
 pub fn wsl_settings(cfg: &Value) -> Option<WslSettings> {
     let w = cfg.get("wsl")?.as_object()?;
     let distro = w
@@ -389,12 +391,12 @@ pub fn wsl_settings(cfg: &Value) -> Option<WslSettings> {
         .and_then(Value::as_u64)
         .and_then(|p| u16::try_from(p).ok())
         .filter(|&p| p > 0)
-        .unwrap_or(47123);
+        .unwrap_or(DEFAULT_WSL_PORT);
     let clone_root = w
         .get("cloneRoot")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .unwrap_or("~/.swarm-service/clones")
+        .unwrap_or("~/code")
         .to_string();
     let tree_root = w
         .get("treeRoot")
@@ -415,3 +417,7 @@ pub fn wsl_settings(cfg: &Value) -> Option<WslSettings> {
         overrides,
     })
 }
+
+#[cfg(test)]
+#[path = "config_tests.rs"]
+mod tests;

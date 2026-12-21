@@ -286,7 +286,7 @@ impl CodexStreamParser {
                     .or_else(|| event.get("id"))
                     .and_then(Value::as_str)
                     .map(str::to_string)
-                    .unwrap_or_else(|| format!("item-{}", self.output_entries.len()));
+                    .unwrap_or_else(|| "delta".to_string());
                 let emitted = self.upsert_output(key, text, true);
                 if !emitted.is_empty() {
                     self.begin_turn();
@@ -418,3 +418,7 @@ impl StreamParser for CodexStreamParser {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "codex_tests.rs"]
+mod tests;

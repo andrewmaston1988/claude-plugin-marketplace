@@ -147,6 +147,9 @@ pub fn visible_models(
     members
         .iter()
         .filter(|m| {
+            if is_denylisted(&m.model) {
+                return false;
+            }
             let mut seen = HashSet::new();
             seen.insert(m.model.as_str());
             let mut cur = m.superseded_by.as_deref();
@@ -261,5 +264,52 @@ mod tests {
         let fam = collapse_families(&models, ":cloud");
         assert_eq!(fam[0].superseded_by.as_deref(), Some("kimi-k2.7-code:cloud"));
         assert_eq!(fam[1].superseded_by, None);
+    }
+}
+
+#[cfg(test)]
+mod extra_tests {
+    use super::*;
+
+    #[test]
+    fn collapse_families_handles_kimi_alias_and_glm_flash_vs_base() {
+        let models = vec![
+            "kimi-k2.5:cloud".to_string(),
+            "kimi-for-coding:cloud".to_string(),
+            "glm-5:cloud".to_string(),
+            "glm-5-flash:cloud".to_string(),
+            "glm-5.3-flash:cloud".to_string(),
+        ];
+        let fam = collapse_families(&models, ":cloud");
+        let glm_flash = fam.iter().find(|m| m.model == "glm-5-flash:cloud").unwrap();
+        assert_eq!(glm_flash.superseded_by.as_deref(), Some("glm-5.3-flash:cloud"));
+        let glm_base = fam.iter().find(|m| m.model == "glm-5:cloud").unwrap();
+        assert!(glm_base.superseded_by.is_none(), "flash must not supersede base");
+    }
+
+    #[test]
+    fn collapse_families_handles_claude_dash_versions_and_date_stamps() {
+        let models = vec![
+            "claude-sonnet-4-5-20250929".to_string(),
+            "claude-sonnet-4-6".to_string(),
+            "claude-haiku-4-5-20251001".to_string(),
+        ];
+        let fam = collapse_families(&models, ":cloud");
+        let s45 = fam.iter().find(|m| m.model == "claude-sonnet-4-5-20250929").unwrap();
+        assert_eq!(s45.superseded_by.as_deref(), Some("claude-sonnet-4-6"));
+        let h45 = fam.iter().find(|m| m.model == "claude-haiku-4-5-20251001").unwrap();
+        assert!(h45.superseded_by.is_none());
+    }
+
+    #[test]
+    fn visible_models_resurfaces_elder_when_successor_is_denylisted() {
+        let models = vec![
+            "gpt-5.6-luna".to_string(),
+            "gpt-6.2-sol".to_string(),
+        ];
+        let fam = collapse_families(&models, ":cloud");
+        let vis = visible_models(&fam, |m| m == "gpt-6.2-sol");
+        assert!(vis.iter().any(|m| m == "gpt-5.6-luna"), "elder must resurface when successor denylisted; got: {vis:?}");
+        assert!(!vis.iter().any(|m| m == "gpt-6.2-sol"));
     }
 }

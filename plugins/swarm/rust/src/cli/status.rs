@@ -80,7 +80,7 @@ fn run_mine(plugin_root: &Path, state_dir: &Path) -> Result<i32, Error> {
     Ok(0)
 }
 
-fn render_one(dir: &Path, quiet_warn_ms: i64, hb_ms: i64) -> String {
+pub fn render_status_text(dir: &Path, quiet_warn_ms: i64, hb_ms: i64) -> String {
     let at = clock::now_ms();
     match read_run_with_quiet(dir, at, quiet_warn_ms, hb_ms) {
         Some(run) => {
@@ -103,10 +103,33 @@ fn render_one(dir: &Path, quiet_warn_ms: i64, hb_ms: i64) -> String {
         None if has_mirror_mark(dir) => {
             format!("swarm · {} · starting (WSL mirror)", dir.display())
         }
-        None => format!(
-            "no run.log at {} (absolute) — either the run has not started or this is not the run's resultsDir; pass the absolute path printed at dispatch.",
-            dir.join("run.log").display()
-        ),
+        None => {
+            let lock_path = dir.join("engine.lock");
+            if let Some(rec) = crate::results::lock::read_lock_file(&lock_path) {
+                let self_host = crate::wsl::paths::host_id();
+                if crate::results::lock::is_foreign_host(rec.host.as_deref(), &self_host) {
+                    return format!(
+                        "swarm · {} · starting on {}",
+                        dir.display(),
+                        rec.host.as_deref().unwrap_or("remote host")
+                    );
+                }
+                if rec.pid.is_some_and(crate::process::is_alive) {
+                    return format!(
+                        "swarm · {} · starting — check again in a few seconds",
+                        dir.display()
+                    );
+                }
+                return format!(
+                    "stale engine.lock at {} (engine gone before writing run.log)",
+                    lock_path.display()
+                );
+            }
+            format!(
+                "no run.log at {} (absolute) — either the run has not started or this is not the run's resultsDir; pass the absolute path printed at dispatch.",
+                dir.join("run.log").display()
+            )
+        }
     }
 }
 
@@ -154,7 +177,7 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
             }
             let _ = std::io::stdout().write_all(b"\x1b[2J\x1b[H");
             let _ = std::io::stdout().flush();
-            ui::out(&render_one(&dir, quiet_warn_ms, hb_ms));
+            ui::out(&render_status_text(&dir, quiet_warn_ms, hb_ms));
             ui::out(&format!("(watch: refreshing every {secs}s — Ctrl-C to exit)"));
             tick += 1;
             if max_ticks.is_some_and(|limit| tick >= limit) {
@@ -165,6 +188,36 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
         return Ok(0);
     }
 
-    ui::out(&render_one(&dir, quiet_warn_ms, hb_ms));
+    ui::out(&render_status_text(&dir, quiet_warn_ms, hb_ms));
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::results::lock::{claim_engine, release_engine};
+    use crate::temp_dir::swarm_temp_dir;
+    use std::fs;
+
+    #[test]
+    fn status_cli_reports_starting_for_live_engine_lock_without_run_log() {
+        let tmp = swarm_temp_dir("status-lock-").unwrap();
+        let run_dir = tmp.join("run-starting");
+        fs::create_dir_all(&run_dir).unwrap();
+        let claim = claim_engine(&run_dir, 15_000, "run").unwrap();
+
+        let text = render_status_text(&run_dir, 60_000, 15_000);
+        release_engine(&claim);
+
+        assert!(
+            text.contains("starting") && text.contains("check again in a few seconds"),
+            "got:\n{text}"
+        );
+
+        fs::write(run_dir.join("engine.lock"), "999999999\n1000\n").unwrap();
+        let dead_text = render_status_text(&run_dir, 60_000, 15_000);
+        assert!(!dead_text.contains("check again"), "got:\n{dead_text}");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }

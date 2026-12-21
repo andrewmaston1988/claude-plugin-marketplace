@@ -184,3 +184,53 @@ mod tests {
         assert!(is_under_root("/a", "/"));
     }
 }
+
+#[cfg(test)]
+mod extra_tests {
+    use super::*;
+    use crate::expr::eval_bool;
+    use crate::native_schema::{drop_null_optionals, strict_schema};
+    use crate::schema::{validate_schema_shape, validate_value};
+    use crate::temp_dir::swarm_temp_dir;
+    use crate::validated::{confirm_line, consume_token, issue_token, validation_key};
+    use serde_json::json;
+    use std::fs;
+
+    #[test]
+    fn roots_expr_schema_native_schema_and_validated() {
+        assert!(!is_under_root("C:/code/x", "/home/u/code"));
+        assert_eq!(is_under_root("/home/u/Code", "/home/u/code"), cfg!(windows));
+        assert!(!eval_bool("false && unknown_var", &serde_json::Map::new()).unwrap());
+
+        let bad_schema = json!({ "type": "object", "required": ["missing"], "properties": {} });
+        assert!(!validate_schema_shape(&bad_schema, "$").is_empty());
+        let good_schema = json!({
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+                "name": { "type": "string" },
+                "opt": { "type": "string" }
+            }
+        });
+        assert!(validate_value(&json!({"name": "ok"}), &good_schema, "$").is_empty());
+        assert!(!validate_value(&json!({"name": 123}), &good_schema, "$").is_empty());
+
+        let strict = strict_schema(&good_schema).unwrap();
+        assert_eq!(strict["additionalProperties"], json!(false));
+        let cleaned = drop_null_optionals(&json!({"name": "ok", "opt": null}), &good_schema);
+        assert!(cleaned.get("opt").is_none());
+        assert_eq!(cleaned["name"], json!("ok"));
+
+        let tmp = swarm_temp_dir("val-").unwrap();
+        let mpath = tmp.join("plan.json");
+        fs::write(&mpath, r#"{"tasks":[]}"#).unwrap();
+        let key = validation_key(&[mpath.clone()], None).unwrap();
+        let t1 = issue_token(&tmp, &key).unwrap();
+        let t2 = issue_token(&tmp, &key).unwrap();
+        assert_ne!(t1, t2);
+        assert!(!confirm_line(&mpath.to_string_lossy(), None, &t2).contains("--args"));
+        assert!(!consume_token(&tmp, &key, &t1));
+        assert!(consume_token(&tmp, &key, &t2));
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

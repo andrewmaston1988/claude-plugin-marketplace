@@ -238,3 +238,54 @@ mod tests {
         assert_eq!(known, "see /mnt/c/My Root/sub/file.txt done");
     }
 }
+
+#[cfg(test)]
+mod extra_tests {
+    use super::*;
+    use crate::manifest::CONFLICT_REMEDY;
+    use crate::task_key::{same_definition, task_key};
+    use serde_json::json;
+
+    #[test]
+    fn wsl_paths_task_key_and_conflict_remedy_invariants() {
+        assert_eq!(trim_sep("/"), "/");
+        assert_eq!(trim_sep("//"), "/");
+        assert_eq!(trim_sep("C:/"), "C:/");
+        assert_eq!(trim_sep("/a/b/"), "/a/b");
+        assert!(is_windows_path(r"C:\code\repo"));
+        assert!(is_windows_path("D:/work"));
+        assert!(!is_windows_path("/mnt/c/code"));
+        assert!(is_service_entry(&format!("/home/u/.swarm/copies/v/{SERVICE_BIN_REL}")));
+        assert!(!is_service_entry("/home/u/.swarm/other"));
+        assert!(!SERVICE_UNIT_REL.is_empty() && !SERVICE_SHIM.is_empty());
+        assert!(CONFLICT_REMEDY.contains("swarm status") && CONFLICT_REMEDY.contains("resultsDir"));
+
+        let t1 = json!({
+            "id": "walk",
+            "model": "sonnet",
+            "provider": "claude",
+            "prompt": "inspect",
+            "cwd": "/home/u/.swarm-service/snapshots/run-111-222"
+        });
+        let t2 = json!({
+            "id": "walk",
+            "model": "sonnet",
+            "provider": "claude",
+            "prompt": "inspect",
+            "cwd": "/home/u/.swarm-service/snapshots/run-999-888"
+        });
+        assert_eq!(task_key(&t1), task_key(&t2));
+        let prior = json!({
+            "ok": true,
+            "key": task_key(&t1),
+            "cwd": "/home/u/.swarm-service/snapshots/run-111-222"
+        });
+        assert!(same_definition(&prior, &t2));
+
+        #[cfg(windows)]
+        assert_eq!(
+            crate::paths::run_scope_key(std::path::Path::new(r"C:\Users\Test\Run-1")),
+            crate::paths::run_scope_key(std::path::Path::new(r"c:\users\test\run-1"))
+        );
+    }
+}

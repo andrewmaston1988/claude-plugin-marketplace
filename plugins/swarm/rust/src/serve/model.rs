@@ -151,7 +151,7 @@ impl ModelHost {
 
     fn authored_prompt(dir: &Path, leaf_id: &str) -> Option<String> {
         let m = fsx::read_json(&dir.join("manifest.json"))?;
-        if leaf_id == "digest" {
+        if leaf_id == "__digest" || leaf_id == "digest" {
             return m
                 .get("digest")
                 .and_then(|d| d.get("instructions"))
@@ -159,10 +159,39 @@ impl ModelHost {
                 .map(str::to_string);
         }
         let tasks = m.get("tasks")?.as_array()?;
-        tasks
+        if let Some(p) = tasks
             .iter()
             .find(|t| t.get("id").and_then(Value::as_str) == Some(leaf_id))
             .and_then(|t| t.get("prompt"))
+            .and_then(Value::as_str)
+        {
+            return Some(p.to_string());
+        }
+        // forEach clone fallback (D1: `fix[2]` -> `fix`) and clone-session fallback
+        // (T6: `chain[1]~walk` -> `chain.childPlan.tasks[walk]`).
+        let (base_part, child_part) = match leaf_id.split_once('~') {
+            Some((b, c)) => (b, Some(c)),
+            None => (leaf_id, None),
+        };
+        let parent_id = crate::leaf_ids::parse_clone_id(base_part)
+            .map(|(p, _)| p)
+            .unwrap_or(base_part);
+        let parent = tasks
+            .iter()
+            .find(|t| t.get("id").and_then(Value::as_str) == Some(parent_id))?;
+        if let Some(child_id) = child_part {
+            return parent
+                .get("childPlan")
+                .and_then(|cp| cp.get("tasks"))
+                .and_then(Value::as_array)?
+                .iter()
+                .find(|t| t.get("id").and_then(Value::as_str) == Some(child_id))
+                .and_then(|t| t.get("prompt"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+        }
+        parent
+            .get("prompt")
             .and_then(Value::as_str)
             .map(str::to_string)
     }
@@ -229,9 +258,22 @@ impl ModelHost {
                         None => json!({ "found": false }),
                     });
                 }
-                let Some(r) = fsx::read_json(&file) else {
+                let Some(mut r) = fsx::read_json(&file) else {
                     return Ok(json!({ "found": false }));
                 };
+                if let Some(obj) = r.as_object_mut() {
+                    obj.remove("log");
+                    if !obj.contains_key("output")
+                        && let Some(oj) = obj.get("outputJson").cloned()
+                    {
+                        obj.insert("output".to_string(), oj);
+                    }
+                    if !obj.contains_key("prompt")
+                        && let Some(p) = Self::authored_prompt(&dir, leaf_id)
+                    {
+                        obj.insert("prompt".to_string(), Value::String(p));
+                    }
+                }
                 Ok(json!({ "found": true, "result": r }))
             }
             "report_payload" => {
@@ -379,3 +421,7 @@ impl ModelHost {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "model_tests.rs"]
+mod tests;

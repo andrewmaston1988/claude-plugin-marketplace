@@ -99,3 +99,25 @@ mod tests {
         assert_eq!(g.label_of("C--code-beta"), "beta");
     }
 }
+
+#[cfg(test)]
+mod extra_tests {
+    use super::*;
+
+    #[test]
+    fn grouping_handles_longest_prefix_and_lone_key() {
+        let g = project_grouping(&[
+            "C--code-claude".to_string(),
+            "C--code-claude-plugin-marketplace".to_string(),
+            "C--code-.worktrees-claude-plugin-marketplace-feat".to_string(),
+        ]);
+        assert_eq!(
+            g.group_of("C--code-.worktrees-claude-plugin-marketplace-feat"),
+            "C--code-claude-plugin-marketplace"
+        );
+
+        let lone = project_grouping(&["C--code-solo".to_string()]);
+        assert_eq!(lone.group_of("C--code-solo"), "C--code-solo");
+        assert!(!lone.label_of("C--code-solo").is_empty());
+    }
+}

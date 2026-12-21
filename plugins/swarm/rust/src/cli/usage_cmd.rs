@@ -195,7 +195,7 @@ mod tests {
 
         let cur = json!({ "planUsage": { "totalPercentUsed": 67.4 }, "billingCycleStart": 1700000000000i64, "billingCycleEnd": 1700604800000i64 });
         let (pct, iso) = parse_cursor_current_period(&cur).unwrap();
-        assert_eq!(pct, 67.0);
+        assert!((pct - 67.4).abs() < 1e-9);
         assert!(iso.contains('T'));
 
         let agy = json!({

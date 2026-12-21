@@ -115,3 +115,31 @@ pub fn validate_antigravity_task(task: &Value, home: Option<&Path>) -> Vec<Strin
     }
     problems
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parse_antigravity_models_parses_fixture_and_drops_non_gemini() {
+        let plugin_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let fx = plugin_root.join("tests/fixtures/antigravity/models.stdout");
+        if fx.exists() {
+            let raw = std::fs::read_to_string(&fx).unwrap();
+            let models = parse_antigravity_models(&raw);
+            assert!(!models.is_empty(), "models.stdout fixture must yield Gemini models");
+            assert!(models.iter().all(|m| !m.contains("Claude")), "3P models must be dropped; got: {models:?}");
+        }
+    }
+
+    #[test]
+    fn validate_antigravity_task_rejects_effort_and_context_window() {
+        let probs = validate_antigravity_task(
+            &json!({"id": "a", "effort": "high", "contextWindow": "1m"}),
+            None,
+        );
+        assert!(probs.iter().any(|p| p.contains("effort")), "got: {probs:?}");
+        assert!(probs.iter().any(|p| p.contains("contextWindow")), "got: {probs:?}");
+    }
+}

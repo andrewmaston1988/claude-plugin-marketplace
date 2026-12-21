@@ -142,6 +142,7 @@ pub fn read_cached_or_none(provider: &str, cfg: &Value, state_dir: &Path, now: i
         let as_of = cached.get("asOf").and_then(Value::as_str).map(str::to_string);
         return match provider {
             "claude" => normalize_claude(&cached, "stale", as_of, fetched, None, None),
+            "codex" => crate::usage::normalize::normalize_codex(&cached),
             "ollama" => normalize_ollama(&cached),
             "antigravity" => normalize_antigravity(&cached, now),
             "cursor" => cursor_snapshot_from_cached(&cached, "stale"),
@@ -171,9 +172,14 @@ pub fn fetch_claude_live(cfg: &Value, state_dir: &Path, force: bool) -> UsageSna
         ("anthropic-beta".to_string(), "oauth-2025-04-20".to_string()),
         ("user-agent".to_string(), "claude-code/2.0".to_string()),
     ];
+    let usage_url = cfg
+        .get("quotaUsageUrl")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("https://api.anthropic.com/api/oauth/usage");
     let Some((status, body)) = http_request_sync(
         reqwest::Method::GET,
-        "https://api.anthropic.com/api/oauth/usage",
+        usage_url,
         &headers,
         None,
         Duration::from_secs(10),
@@ -210,31 +216,87 @@ pub fn ollama_cookie_path(cfg: &Value, state_dir: &Path) -> PathBuf {
 }
 
 pub fn parse_ollama_settings_html(html: &str) -> Option<Value> {
-    let re = regex::Regex::new(r"(?i)(session|weekly)[^%]{0,80}?(\d{1,3}(?:\.\d+)?)\s*%").ok()?;
+    let pct_re = regex::Regex::new(r"(?i)(session|weekly)[^%]{0,160}?(\d{1,3}(?:\.\d+)?)\s*%").ok()?;
+    let time_re = regex::Regex::new(r#"data-time\s*=\s*["']([^"']+)["']"#).ok()?;
+    let seg_re = regex::Regex::new(
+        r#"data-usage-segment[^>]*?data-model\s*=\s*["']([^"']+)["'][^>]*?data-pct\s*=\s*["'](\d+(?:\.\d+)?)["']"#,
+    )
+    .ok()?;
+
     let mut session_pct: Option<f64> = None;
     let mut weekly_pct: Option<f64> = None;
-    for cap in re.captures_iter(html) {
+    let mut session_pos: Option<usize> = None;
+    let mut weekly_pos: Option<usize> = None;
+    for cap in pct_re.captures_iter(html) {
         let kind = cap[1].to_ascii_lowercase();
         let Ok(pct) = cap[2].parse::<f64>() else {
             continue;
         };
+        let pos = cap.get(0).map(|m| m.start()).unwrap_or(0);
         if kind == "session" && session_pct.is_none() {
             session_pct = Some(pct);
+            session_pos = Some(pos);
         } else if kind == "weekly" && weekly_pct.is_none() {
             weekly_pct = Some(pct);
+            weekly_pos = Some(pos);
         }
     }
     if session_pct.is_none() && weekly_pct.is_none() {
         return None;
     }
+
+    let slice_for = |start: Option<usize>, next: Option<usize>| -> &str {
+        let Some(s) = start else { return "" };
+        let e = next.filter(|&n| n > s).unwrap_or(html.len());
+        &html[s..e]
+    };
+    let (sess_slice, week_slice) = match (session_pos, weekly_pos) {
+        (Some(sp), Some(wp)) if sp < wp => (slice_for(Some(sp), Some(wp)), slice_for(Some(wp), None)),
+        (Some(sp), Some(wp)) => (slice_for(Some(sp), None), slice_for(Some(wp), Some(sp))),
+        (sp, wp) => (slice_for(sp, None), slice_for(wp, None)),
+    };
+
+    let parse_segments = |chunk: &str| -> Option<serde_json::Map<String, Value>> {
+        let mut map = serde_json::Map::new();
+        let mut sum = 0.0f64;
+        for cap in seg_re.captures_iter(chunk) {
+            if let Ok(p) = cap[2].parse::<f64>() {
+                sum += p;
+                map.insert(cap[1].to_string(), json!(p));
+            }
+        }
+        if map.is_empty() || (sum - 100.0).abs() > 0.5 {
+            None
+        } else {
+            Some(map)
+        }
+    };
+
+    let session_resets = time_re.captures(sess_slice).map(|c| c[1].to_string());
+    let weekly_resets = time_re.captures(week_slice).map(|c| c[1].to_string());
+    let session_models = parse_segments(sess_slice);
+    let weekly_models = parse_segments(week_slice);
+
     let exhausted = session_pct.is_some_and(|p| p >= 100.0)
         || weekly_pct.is_some_and(|p| p >= 100.0);
-    Some(json!({
-        "provider": "ollama",
-        "state": if exhausted { "exhausted" } else { "ok" },
-        "sessionPctUsed": session_pct,
-        "weeklyPctUsed": weekly_pct,
-    }))
+    let mut obj = serde_json::Map::new();
+    obj.insert("provider".into(), json!("ollama"));
+    obj.insert("state".into(), json!(if exhausted { "exhausted" } else { "ok" }));
+    obj.insert("sessionPctUsed".into(), json!(session_pct));
+    obj.insert("weeklyPctUsed".into(), json!(weekly_pct));
+    if let Some(r) = session_resets {
+        obj.insert("sessionResetsAt".into(), json!(r));
+    }
+    if let Some(r) = weekly_resets {
+        obj.insert("weeklyResetsAt".into(), json!(r));
+    }
+    if let Some(m) = session_models {
+        obj.insert("sessionModels".into(), Value::Object(m));
+    }
+    if let Some(m) = weekly_models {
+        obj.insert("weeklyModels".into(), Value::Object(m));
+    }
+    Some(Value::Object(obj))
 }
 
 fn ollama_unknown(reason: &str, cookie_path: &Path) -> UsageSnapshot {
@@ -284,4 +346,36 @@ pub fn fetch_ollama_live(cfg: &Value, state_dir: &Path) -> UsageSnapshot {
         return ollama_unknown("unparseable", &cookie_path);
     }
     read_cached_or_none("ollama", cfg, state_dir, now)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn ollama_settings_html_parses_resets_and_per_bar_model_segments() {
+        let html = r#"
+          <section aria-label="Session usage">
+            <span>Session usage</span>
+            <span>35.5%</span>
+            <span data-time="2026-12-21T06:00:00Z">Resets in 4h</span>
+          </section>
+          <section aria-label="Weekly usage">
+            <span>Weekly usage</span>
+            <span>62.0%</span>
+            <span data-time="2026-12-27T00:00:00Z">Resets in 6d</span>
+            <div data-usage-segment data-model="minimax-m2.5:cloud" data-pct="60"></div>
+            <div data-usage-segment data-model="deepseek-v3.2:cloud" data-pct="40"></div>
+          </section>
+        "#;
+        let parsed = parse_ollama_settings_html(html).expect("parsed ollama html");
+        assert_eq!(parsed["sessionPctUsed"], json!(35.5));
+        assert_eq!(parsed["weeklyPctUsed"], json!(62.0));
+        assert_eq!(parsed["sessionResetsAt"], json!("2026-12-21T06:00:00Z"));
+        assert_eq!(parsed["weeklyResetsAt"], json!("2026-12-27T00:00:00Z"));
+        let models = parsed["weeklyModels"].as_object().expect("weeklyModels");
+        assert_eq!(models.get("minimax-m2.5:cloud"), Some(&json!(60.0)));
+        assert_eq!(models.get("deepseek-v3.2:cloud"), Some(&json!(40.0)));
+    }
 }

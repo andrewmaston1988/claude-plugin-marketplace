@@ -171,3 +171,22 @@ pub fn current_host_id() -> String {
 pub fn same_host(a: &str, b: &str) -> bool {
     a == b || (a.starts_with("wsl:") && b.starts_with("wsl:") && a.eq_ignore_ascii_case(b))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn host_from_install_path_detects_claude_codex_and_unknown() {
+        assert_eq!(host_from_install_path(Path::new("/home/u/.claude/plugins/cache/swarm")), "claude");
+        assert_eq!(host_from_install_path(Path::new("/home/u/.codex/plugins/swarm")), "codex");
+        assert_eq!(host_from_install_path(Path::new("/code/claude-plugin-marketplace/plugins/swarm")), "unknown");
+    }
+
+    #[test]
+    fn same_host_compares_case_insensitively_for_wsl_distros() {
+        assert!(same_host("wsl:Ubuntu", "wsl:ubuntu"));
+        assert!(!same_host("wsl:ubuntu", "win32"));
+    }
+}

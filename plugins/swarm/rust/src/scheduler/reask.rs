@@ -40,9 +40,11 @@ pub fn parse_json_detailed(raw: &str) -> ParsedJson {
 }
 
 pub fn write_schema_file(results_dir: &Path, task_id: &str, schema: &Value) -> Result<PathBuf, String> {
+    let Some(strict) = strict_schema(schema) else {
+        return Err("schema cannot be expressed as a strict object schema".to_string());
+    };
     let path = results_dir.join(format!("{task_id}.schema.json"));
-    let strict = strict_schema(schema);
-    let body = crate::json::to_pretty_js(strict.as_ref().unwrap_or(schema));
+    let body = crate::json::to_pretty_js(&strict);
     crate::results::lock::with_engine_mutation(results_dir, true, || {
         crate::fsx::write_text_atomic(&path, &body)
             .map_err(|e| crate::results::lock::LockError::Io(e.to_string()))
@@ -163,4 +165,37 @@ pub fn config_patterns(cfg: &Value, key: &str, defaults: &[&str]) -> Vec<String>
                 .collect()
         })
         .unwrap_or_else(|| defaults.iter().map(|s| (*s).to_string()).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::temp_dir::swarm_temp_dir;
+    use serde_json::json;
+    use std::fs;
+
+    #[test]
+    fn write_schema_file_omits_file_when_strict_schema_is_unexpressible() {
+        let tmp = swarm_temp_dir("reask-schema-").unwrap();
+        let non_obj = json!({ "type": "array", "items": { "type": "string" } });
+        let res = write_schema_file(&tmp, "arr_task", &non_obj);
+        assert!(res.is_err() && !tmp.join("arr_task.schema.json").exists());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn reask_extracts_fenced_json_inside_prose() {
+        let prose = "Here is the requested JSON:\n```json\n{\"items\": [1, 2], \"ok\": true}\n```\nHope that helps!";
+        let val = parse_json_detailed(prose).value.expect("fenced JSON inside prose must parse");
+        assert_eq!(val["ok"], json!(true));
+        assert_eq!(val["items"], json!([1, 2]));
+    }
+
+    #[test]
+    fn matches_any_pattern_is_case_insensitive() {
+        let pats = vec!["rate limit".to_string(), "429".to_string()];
+        assert!(matches_any_pattern("HTTP 429 Too Many Requests", &pats));
+        assert!(matches_any_pattern("RATE LIMIT exceeded", &pats));
+        assert!(!matches_any_pattern("all good", &pats));
+    }
 }

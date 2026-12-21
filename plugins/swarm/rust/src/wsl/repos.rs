@@ -290,3 +290,29 @@ pub fn prune_stale_snapshots(
     }
     removed
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::temp_dir::swarm_temp_dir;
+    use std::fs;
+    use std::process::Command;
+
+    #[test]
+    fn wsl_service_clone_sets_core_filemode_false() {
+        let tmp = swarm_temp_dir("wsl-filemode-").unwrap();
+        let clone_root = tmp.join("clones");
+        fs::create_dir_all(&clone_root).unwrap();
+        let physical = ensure_clone("aegis-noir-1234", "C:/code/aegis-noir", &clone_root, true).unwrap();
+
+        let out = Command::new("git")
+            .args(["config", "--local", "--get", "core.filemode"])
+            .current_dir(&physical)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "false");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

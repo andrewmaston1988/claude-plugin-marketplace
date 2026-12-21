@@ -385,9 +385,66 @@ pub fn normalize_tasks(
         if !plugins_off.is_empty() {
             norm.insert("pluginsOff".to_string(), json!(plugins_off));
         }
-        let _ = in_distro;
+        if in_distro {
+            let distro_host = host_id(ctx.env);
+            let has_win_drive = |text: &str| -> bool {
+                let bytes = text.as_bytes();
+                for i in 0..bytes.len().saturating_sub(2) {
+                    if bytes[i].is_ascii_alphabetic()
+                        && bytes[i + 1] == b':'
+                        && (bytes[i + 2] == b'\\' || bytes[i + 2] == b'/')
+                        && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
+                        && bytes.get(i + 3) != Some(&b'/')
+                    {
+                        return true;
+                    }
+                }
+                false
+            };
+            let prompt_has_win = norm
+                .get("prompt")
+                .and_then(Value::as_str)
+                .is_some_and(has_win_drive);
+            let check_has_win = norm
+                .get("check")
+                .and_then(Value::as_array)
+                .is_some_and(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .any(crate::wsl::paths::is_windows_path)
+                });
+            if prompt_has_win || check_has_win {
+                ctx.warnings.push(format!(
+                    "{l}: references a Windows drive path while running on {distro_host} — use repo-relative or /mnt/<drive>/ paths"
+                ));
+            }
+            if let Some(tools) = norm.get("allowedTools").and_then(Value::as_str) {
+                let installed = get_mcp();
+                for tok in tools.split(',').map(str::trim).filter(|s| s.starts_with("mcp__")) {
+                    if tok.starts_with("mcp__claude_ai_") {
+                        continue;
+                    }
+                    if tok.starts_with("mcp__plugin_") {
+                        ctx.warnings.push(format!(
+                            "{l}: allowedTools names '{tok}' (a plugin-provided server) on {distro_host} — ensure the plugin is enabled inside WSL"
+                        ));
+                    } else if !installed
+                        .iter()
+                        .any(|m| m == tok || tok.starts_with(&format!("{m}__")))
+                    {
+                        ctx.errors.push(format!(
+                            "{l}: allowedTools names '{tok}' which is unavailable on {distro_host} — drop it or set \"host\": \"windows\" on the manifest"
+                        ));
+                    }
+                }
+            }
+        }
         out.push(Value::Object(norm));
     }
 
     out
 }
+
+#[cfg(test)]
+#[path = "normalize_tests.rs"]
+mod tests;

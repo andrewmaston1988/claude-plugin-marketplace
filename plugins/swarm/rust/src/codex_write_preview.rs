@@ -106,3 +106,75 @@ pub fn codex_write_lines(tasks: &[Value], cfg: &Value) -> Vec<String> {
     }
     lines
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::temp_dir::swarm_temp_dir;
+    use serde_json::json;
+    use std::fs;
+
+    #[test]
+    fn codex_write_preview_lines_cover_readonly_outside_cwd_and_writer() {
+        let tmp = swarm_temp_dir("codex-prev-").unwrap();
+        let outside = swarm_temp_dir("codex-out-").unwrap();
+        let tasks = vec![
+            json!({
+                "id": "ro_out",
+                "provider": "codex",
+                "runner": "codex",
+                "allowedTools": "Read",
+                "cwd": tmp.to_string_lossy(),
+                "outputDir": outside.to_string_lossy()
+            }),
+            json!({
+                "id": "writer_out",
+                "provider": "codex",
+                "runner": "codex",
+                "allowedTools": "Read,Write",
+                "worktreeName": "writer_out",
+                "cwd": tmp.to_string_lossy(),
+                "outputDir": outside.to_string_lossy()
+            }),
+        ];
+        let lines = codex_write_lines(&tasks, &json!({}));
+        assert!(lines.iter().any(|l| l.contains("ro_out")), "got: {lines:?}");
+        assert!(!lines.iter().any(|l| l.contains("writer_out")));
+        let _ = fs::remove_dir_all(&tmp);
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn codex_write_preview_flags_readonly_inside_cwd_output_dir() {
+        let tmp = swarm_temp_dir("codex-prev-in-").unwrap();
+        let sub = tmp.join("sub");
+        let tasks = vec![json!({
+            "id": "ro_in",
+            "provider": "codex",
+            "runner": "codex",
+            "allowedTools": "Read",
+            "cwd": tmp.to_string_lossy(),
+            "outputDir": sub.to_string_lossy()
+        })];
+        let lines = codex_write_lines(&tasks, &json!({}));
+        assert!(lines.iter().any(|l| l.contains("ro_in")), "got: {lines:?}");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn codex_write_preview_flags_unusable_sandbox_word() {
+        let tmp = swarm_temp_dir("codex-prev-sb-").unwrap();
+        let tasks = vec![json!({
+            "id": "bad_sb",
+            "provider": "codex",
+            "runner": "codex",
+            "allowedTools": "Read,Write",
+            "sandbox": "danger-full-access",
+            "cwd": tmp.to_string_lossy(),
+            "outputDir": tmp.join("out").to_string_lossy()
+        })];
+        let lines = codex_write_lines(&tasks, &json!({}));
+        assert!(lines.iter().any(|l| l.contains("bad_sb")), "got: {lines:?}");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

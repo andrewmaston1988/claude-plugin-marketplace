@@ -115,3 +115,42 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
         thread::sleep(Duration::from_millis(sleep_ms.max(1)));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runlog::read_run_with_quiet;
+    use crate::temp_dir::swarm_temp_dir;
+    use serde_json::json;
+    use std::fs;
+
+    fn load_run(lines: &[serde_json::Value]) -> ReadRun {
+        let tmp = swarm_temp_dir("wait-code-").unwrap();
+        let raw = lines.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n") + "\n";
+        fs::write(tmp.join("run.log"), raw).unwrap();
+        let r = read_run_with_quiet(&tmp, 1_797_800_000_000, 60_000, 15_000).unwrap();
+        let _ = fs::remove_dir_all(&tmp);
+        r
+    }
+
+    #[test]
+    fn settled_code_returns_zero_for_ok_and_skipped() {
+        let run = load_run(&[
+            json!({"ts":"2026-12-20T00:00:01.000Z","event":"run-start","tasks":[{"id":"a"},{"id":"b"}]}),
+            json!({"ts":"2026-12-20T00:00:02.000Z","id":"a","state":"ok"}),
+            json!({"ts":"2026-12-20T00:00:02.000Z","id":"b","state":"skipped"}),
+            json!({"ts":"2026-12-20T00:00:03.000Z","event":"run-end","ok":true}),
+        ]);
+        assert_eq!(settled_code(&run), 0);
+    }
+
+    #[test]
+    fn settled_code_returns_one_for_failed_and_timeout() {
+        let run = load_run(&[
+            json!({"ts":"2026-12-20T00:00:01.000Z","event":"run-start","tasks":[{"id":"a"}]}),
+            json!({"ts":"2026-12-20T00:00:02.000Z","id":"a","state":"failed:timeout"}),
+            json!({"ts":"2026-12-20T00:00:03.000Z","event":"run-end","ok":false}),
+        ]);
+        assert_eq!(settled_code(&run), 1);
+    }
+}

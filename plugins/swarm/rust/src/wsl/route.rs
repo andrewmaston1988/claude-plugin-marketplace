@@ -51,7 +51,25 @@ pub fn affinity_for(results_dir: &Path, host: Option<&str>) -> Affinity {
     }
     let record = read_wsl_record(results_dir).ok().flatten();
     let lock_host = read_engine_lock(results_dir).and_then(|l| l.host);
-    let started_wsl = record.is_some() || lock_host.as_deref().is_some_and(|h| h.starts_with("wsl:"));
+    let log_host = if record.is_none() && lock_host.is_none() {
+        std::fs::read_to_string(results_dir.join("run.log"))
+            .ok()
+            .and_then(|raw| {
+                raw.lines().rev().find_map(|line| {
+                    let v: Value = serde_json::from_str(line).ok()?;
+                    if v.get("event").and_then(Value::as_str) == Some("run-start") {
+                        v.get("host").and_then(Value::as_str).map(str::to_string)
+                    } else {
+                        None
+                    }
+                })
+            })
+    } else {
+        None
+    };
+    let started_wsl = record.is_some()
+        || lock_host.as_deref().is_some_and(|h| h.starts_with("wsl:"))
+        || log_host.as_deref().is_some_and(|h| h.starts_with("wsl:"));
     if !started_wsl {
         if host == Some("wsl") {
             return Affinity {
@@ -71,6 +89,7 @@ pub fn affinity_for(results_dir: &Path, host: Option<&str>) -> Affinity {
             .as_ref()
             .and_then(|r| r.get("host").and_then(Value::as_str))
             .or(lock_host.as_deref())
+            .or(log_host.as_deref())
             .unwrap_or("wsl");
         return Affinity {
             route: None,
@@ -201,5 +220,38 @@ mod tests {
                 "FORWARDED command {cmd:?} missing from ALLOWED_EXEC_CMDS"
             );
         }
+    }
+
+    #[test]
+    fn affinity_refuses_wsl_started_run_for_windows_host() {
+        let tmp = crate::temp_dir::swarm_temp_dir("aff-wsl-").unwrap();
+        std::fs::write(
+            tmp.join("run.log"),
+            format!("{}\n", serde_json::json!({"event": "run-start", "host": "wsl:ubuntu"})),
+        )
+        .unwrap();
+        let aff = affinity_for(&tmp, Some("windows"));
+        assert!(aff.refusal.is_some(), "WSL-started run must be refused for host=windows");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn affinity_treats_absent_dir_as_none() {
+        let tmp = crate::temp_dir::swarm_temp_dir("aff-abs-").unwrap();
+        let aff = affinity_for(&tmp.join("does-not-exist"), None);
+        assert!(aff.route.is_none());
+        assert!(aff.refusal.is_none());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn read_manifest_host_returns_err_on_malformed_json() {
+        let tmp = crate::temp_dir::swarm_temp_dir("mhost-bad-").unwrap();
+        let p = tmp.join("bad.json");
+        std::fs::write(&p, "{ not valid json").unwrap();
+        let rest = vec![p.to_string_lossy().into_owned()];
+        let res = read_manifest_host("run", &rest, &tmp, &tmp);
+        assert!(res.is_err());
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

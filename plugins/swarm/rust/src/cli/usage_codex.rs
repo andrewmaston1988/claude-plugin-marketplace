@@ -330,12 +330,11 @@ pub fn fetch_codex_live(cfg: &Value, state_dir: &Path) -> UsageSnapshot {
         Err(e) => e,
     };
     let cache_path = usage_cache_path("codex", state_dir);
-    let mut existing = crate::fsx::read_json(&cache_path)
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
-    existing.insert("lastError".into(), Value::String(err_msg));
-    existing.insert("lastErrorAt".into(), Value::Number(now.into()));
-    let _ = write_json_atomic(&cache_path, &Value::Object(existing));
+    if let Some(mut existing) = crate::fsx::read_json(&cache_path).and_then(|v| v.as_object().cloned()) {
+        existing.insert("lastError".into(), Value::String(err_msg));
+        existing.insert("lastErrorAt".into(), Value::Number(now.into()));
+        let _ = write_json_atomic(&cache_path, &Value::Object(existing));
+    }
     read_cached_or_none("codex", cfg, state_dir, now)
 }
 
@@ -385,5 +384,99 @@ mod tests {
         assert_eq!(reading["provenance"], "partial");
         assert_eq!(reading["exhausted"], true);
         assert_eq!(normalize_codex(&reading).state, "exhausted");
+    }
+}
+
+#[cfg(test)]
+mod extra_tests {
+    use super::*;
+    use crate::temp_dir::swarm_temp_dir;
+    use serde_json::json;
+    use std::fs;
+
+    #[test]
+    fn codex_usage_empty_cache_not_written_on_failure_and_partial_reading() {
+        let tmp = swarm_temp_dir("codex-bank-").unwrap();
+        let cfg = json!({ "providers": { "codex": { "path": "nonexistent-codex-binary-xyz" } } });
+        let snap = fetch_codex_live(&cfg, &tmp);
+        assert_eq!(snap.provenance, "none");
+        assert!(!tmp.join("codex-usage.json").exists());
+
+        let rl_100 = json!({
+            "rateLimitsByLimitId": {
+                "codex": {
+                    "limitId": "codex",
+                    "primary": { "usedPercent": 10, "windowDurationMins": 300 },
+                    "secondary": { "usedPercent": 100, "windowDurationMins": 10080 }
+                }
+            }
+        });
+        let r100 = build_codex_usage_reading(Some(&rl_100), None, Some("account err".into()), 1000).unwrap();
+        assert_eq!(r100["exhausted"], true);
+        assert_eq!(r100["provenance"], "partial");
+
+        let rl_99 = json!({
+            "rateLimitsByLimitId": {
+                "codex": {
+                    "limitId": "codex",
+                    "primary": { "usedPercent": 99, "windowDurationMins": 300 },
+                    "secondary": { "usedPercent": 99, "windowDurationMins": 10080 }
+                }
+            }
+        });
+        let r99 = build_codex_usage_reading(Some(&rl_99), None, None, 1000).unwrap();
+        assert_eq!(r99["exhausted"], false);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn codex_usage_clean_two_endpoints_is_live_without_unavailable_bucket() {
+        let rl = json!({
+            "rateLimitsByLimitId": {
+                "codex": {
+                    "limitId": "codex",
+                    "primary": { "usedPercent": 20, "windowDurationMins": 300 },
+                    "secondary": null,
+                    "credits": { "hasCredits": true, "unlimited": false, "balance": "10.0" }
+                }
+            }
+        });
+        let acct = json!({ "planType": "pro", "dailyUsageBuckets": null });
+        let r = build_codex_usage_reading(Some(&rl), Some(&acct), None, 1000).unwrap();
+        assert_eq!(r["provenance"], "live");
+        assert!(r.get("reason").is_none() || r["reason"].is_null());
+        let buckets = r["buckets"].as_array().unwrap();
+        assert!(!buckets.iter().any(|b| b["id"] == "unavailable"));
+    }
+
+    #[test]
+    fn codex_usage_both_failed_returns_none() {
+        assert!(build_codex_usage_reading(None, None, Some("boom".into()), 1000).is_none());
+    }
+
+    #[test]
+    fn codex_usage_bank_preserves_prior_reading_on_failed_refresh() {
+        let tmp = swarm_temp_dir("codex-bank-b3-").unwrap();
+        let banked = json!({
+            "fetchedAt": 1000,
+            "result": {
+                "provider": "codex",
+                "fetchedAt": 1000,
+                "provenance": "live",
+                "exhausted": false,
+                "buckets": [{ "id": "codex", "primary": { "usedPercent": 25, "windowDurationMins": 300 } }]
+            }
+        });
+        fs::write(tmp.join("codex-usage.json"), serde_json::to_string(&banked).unwrap()).unwrap();
+        let cfg = json!({ "providers": { "codex": { "path": "nonexistent-codex-binary-xyz" } } });
+        let snap = fetch_codex_live(&cfg, &tmp);
+        assert_eq!(snap.provenance, "stale", "failed refresh over banked reading must serve stale");
+        assert!(snap.reason.is_some(), "stale reading after failed refresh must carry reason");
+        let on_disk: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(tmp.join("codex-usage.json")).unwrap()).unwrap();
+        assert_eq!(on_disk["result"]["buckets"][0]["primary"]["usedPercent"], json!(25));
+        assert!(on_disk.get("lastError").is_some(), "failed refresh must record lastError");
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

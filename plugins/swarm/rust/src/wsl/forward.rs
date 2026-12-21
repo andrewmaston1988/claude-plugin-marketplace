@@ -297,7 +297,7 @@ pub async fn push_repo_snapshot(
     if head.is_empty() {
         return Ok(None);
     }
-    let name = clone_name_for(logical_path);
+    let name = clone_name_for(Path::new(&main_toplevel));
     register_clone(base, token, &name, &logical_str).await?;
     let snapshot = format!("{SNAPSHOT_REF_PREFIX}run-{}-{}", std::process::id(), now_ms());
     let url = git_remote_url(base, &name);

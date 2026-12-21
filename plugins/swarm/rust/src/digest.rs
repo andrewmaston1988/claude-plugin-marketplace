@@ -108,6 +108,12 @@ pub fn build_digest_task(plan: &Value) -> Value {
         "after": after,
         "isDigest": true,
     });
+    if report {
+        task["writeRoots"] = json!([
+            { "path": scratch_path(results_dir).to_string_lossy(), "kind": "directory" },
+            { "path": report_path(results_dir).to_string_lossy(), "kind": "file" }
+        ]);
+    }
     if let Some(m) = plan.get("mcpOff").filter(|v| v.as_array().is_some_and(|a| !a.is_empty())) {
         task["mcpOff"] = m.clone();
     }
@@ -115,4 +121,43 @@ pub fn build_digest_task(plan: &Value) -> Value {
         task["pluginsOff"] = p.clone();
     }
     task
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn build_digest_task_readonly_uses_read_tool_and_no_write_roots() {
+        let plan = json!({
+            "resultsDir": "/tmp/run-1",
+            "cwd": "/repo",
+            "digest": { "provider": "claude", "model": "opus", "instructions": "sum up" },
+            "tasks": [
+                { "id": "a", "timeoutMs": 60_000 },
+                { "id": "b", "timeoutMs": 120_000 }
+            ]
+        });
+        let dt = build_digest_task(&plan);
+        assert_eq!(dt["id"], json!("__digest"));
+        assert_eq!(dt["allowedTools"], json!("Read"));
+        assert!(dt.get("writeRoots").is_none());
+        assert_eq!(dt["timeoutMs"], json!(120_000));
+    }
+
+    #[test]
+    fn build_digest_task_report_mode_uses_read_write_and_typed_write_roots() {
+        let plan = json!({
+            "resultsDir": "/tmp/run-2",
+            "cwd": "/repo",
+            "digest": { "provider": "codex", "model": "gpt-6.2-sol", "report": true },
+            "tasks": [{ "id": "a", "timeoutMs": 60_000 }]
+        });
+        let dt = build_digest_task(&plan);
+        assert_eq!(dt["allowedTools"], json!("Read,Write"));
+        let roots = dt["writeRoots"].as_array().expect("report mode must attach writeRoots");
+        assert!(roots.iter().any(|r| r["kind"] == "directory"));
+        assert!(roots.iter().any(|r| r["kind"] == "file"));
+    }
 }

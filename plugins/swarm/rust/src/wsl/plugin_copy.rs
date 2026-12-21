@@ -9,7 +9,7 @@ use crate::fsx;
 use crate::sha256::hex as sha256_hex;
 
 const SKIPPED: &[&str] = &[".git", "node_modules"];
-const GENERATED: &[&str] = &["bin/swarm", "bin/swarm.exe"];
+const GENERATED: &[&str] = &["bin/swarm", "bin/swarm.exe", "bin/.node-version"];
 
 pub const COMPLETE_MARKER: &str = ".swarm-copy-complete";
 pub const PENDING_MARKER: &str = ".swarm-copy-pending";
@@ -160,26 +160,45 @@ pub fn ensure_plugin_copy(
     state_root: Option<&Path>,
 ) -> Result<(String, PathBuf, bool), String> {
     let identity = plugin_identity(src_root, state_root)?;
+    if identity.is_empty()
+        || identity == "."
+        || identity == ".."
+        || identity.contains('/')
+        || identity.contains('\\')
+        || identity.contains("..")
+    {
+        return Err(format!("invalid plugin copy identity: {identity}"));
+    }
     let target = copies_root.join(&identity);
     let complete = target.join(COMPLETE_MARKER);
     if complete.exists() && has_executable_binary(&target) {
         return Ok((identity, target, true));
     }
+    if target.join("package.json").exists() && has_executable_binary(&target) {
+        let _ = fs::remove_file(target.join(PENDING_MARKER));
+        let _ = fsx::write_text_atomic(
+            &complete,
+            &crate::json::to_pretty_js(&json!({
+                "identity": identity,
+                "at": clock::ms_to_iso(clock::now_ms()),
+            })),
+        );
+        return Ok((identity, target, true));
+    }
     let sr = state_root.and_then(|s| state_subtree(src_root, s));
-    if !target.exists() {
-        fs::create_dir_all(copies_root)
-            .map_err(|e| format!("mkdir {}: {e}", copies_root.display()))?;
-        let tmp = copies_root.join(format!(".tmp-{identity}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&target);
+    fs::create_dir_all(copies_root)
+        .map_err(|e| format!("mkdir {}: {e}", copies_root.display()))?;
+    let tmp = copies_root.join(format!(".tmp-{identity}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    if let Err(e) = copy_tree_filtered(src_root, &tmp, "", sr.as_deref()) {
         let _ = fs::remove_dir_all(&tmp);
-        if let Err(e) = copy_tree_filtered(src_root, &tmp, "", sr.as_deref()) {
-            let _ = fs::remove_dir_all(&tmp);
-            return Err(e);
-        }
-        if let Err(e) = fs::rename(&tmp, &target) {
-            let _ = fs::remove_dir_all(&tmp);
-            if !target.exists() {
-                return Err(format!("rename copy: {e}"));
-            }
+        return Err(e);
+    }
+    if let Err(e) = fs::rename(&tmp, &target) {
+        let _ = fs::remove_dir_all(&tmp);
+        if !target.exists() {
+            return Err(format!("rename copy: {e}"));
         }
     }
     let is_complete = has_executable_binary(&target);
@@ -250,4 +269,70 @@ pub fn prune_plugin_copies(copies_root: &Path, pinned: &HashSet<String>) -> Vec<
         }
     }
     removed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::temp_dir::swarm_temp_dir;
+    use std::fs;
+
+    #[test]
+    fn plugin_copy_redoes_incomplete_target_dir_lacking_complete_marker() {
+        let tmp = swarm_temp_dir("pcopy-").unwrap();
+        let src = tmp.join("src");
+        let copies = tmp.join("copies");
+        fs::create_dir_all(src.join("bin")).unwrap();
+        fs::write(src.join("package.json"), r#"{"name":"swarm","version":"0.4.9"}"#).unwrap();
+        fs::write(src.join("README.md"), "hello\n").unwrap();
+
+        let (id, target, complete) = ensure_plugin_copy(&src, &copies, None).unwrap();
+        assert!(!complete);
+        assert!(target.join("README.md").exists());
+        assert!(!target.join(COMPLETE_MARKER).exists());
+
+        fs::remove_file(target.join("README.md")).unwrap();
+
+        let (id2, target2, _) = ensure_plugin_copy(&src, &copies, None).unwrap();
+        assert_eq!(id, id2);
+        assert_eq!(target, target2);
+        assert!(target2.join("README.md").exists());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn plugin_copy_repairs_complete_marker_with_missing_binary() {
+        let tmp = swarm_temp_dir("pcopy-rep-").unwrap();
+        let src = tmp.join("src");
+        let copies = tmp.join("copies");
+        fs::create_dir_all(src.join("bin")).unwrap();
+        fs::write(src.join("package.json"), r#"{"name":"swarm","version":"0.4.9"}"#).unwrap();
+        fs::write(src.join("README.md"), "hello\n").unwrap();
+
+        let (_, target, _) = ensure_plugin_copy(&src, &copies, None).unwrap();
+        fs::write(target.join(COMPLETE_MARKER), "{}").unwrap();
+        fs::remove_file(target.join("README.md")).unwrap();
+
+        let (_, target2, _) = ensure_plugin_copy(&src, &copies, None).unwrap();
+        assert!(target2.join("README.md").exists());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn ensure_plugin_copy_refuses_version_path_traversal() {
+        let tmp = swarm_temp_dir("pcopy-trav-").unwrap();
+        let src = tmp.join("src");
+        let copies = tmp.join("copies");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("package.json"), r#"{"name":"swarm","version":"../escape"}"#).unwrap();
+        let res = ensure_plugin_copy(&src, &copies, None);
+        assert!(res.is_err(), "path-traversal version must be refused; got: {res:?}");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn plugin_identity_excludes_bin_node_version() {
+        assert!(generated("bin/.node-version", None), "bin/.node-version must be treated as generated");
+    }
 }
