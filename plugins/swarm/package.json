@@ -1,6 +1,6 @@
 {
   "name": "swarm",
-  "version": "0.4.9",
+  "version": "0.4.10",
   "description": "Cheap open-model fan-out engine — dispatch manifest-defined task graphs across :cloud and Claude models",
   "type": "module",
   "private": true,

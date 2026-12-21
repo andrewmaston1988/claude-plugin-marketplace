@@ -338,3 +338,100 @@ async fn post_exec_prune_uses_explicit_service_dir_and_preserves_fresh_refs() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[tokio::test]
+async fn main_and_linked_worktree_share_wsl_clone_without_collision() {
+    use std::process::Command;
+
+    let tmp = swarm_temp_dir("wsl-wt-clone-").unwrap();
+    let main_repo = tmp.join("aegis-noir");
+    let wt_repo = tmp.join("wt-visual");
+    let clone_root_a = tmp.join("clones-a");
+    let clone_root_b = tmp.join("clones-b");
+    fs::create_dir_all(&main_repo).unwrap();
+    fs::create_dir_all(&clone_root_a).unwrap();
+    fs::create_dir_all(&clone_root_b).unwrap();
+
+    let run_git = |cwd: &std::path::Path, args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(cwd)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    run_git(&main_repo, &["init", "--quiet"]);
+    run_git(&main_repo, &["config", "user.email", "t@e.st"]);
+    run_git(&main_repo, &["config", "user.name", "t"]);
+    fs::write(main_repo.join("a.txt"), "one\n").unwrap();
+    run_git(&main_repo, &["add", "."]);
+    run_git(&main_repo, &["commit", "-m", "init", "--quiet"]);
+    run_git(
+        &main_repo,
+        &["worktree", "add", "-b", "feat", wt_repo.to_str().unwrap()],
+    );
+    fs::write(wt_repo.join("b.txt"), "two\n").unwrap();
+    run_git(&wt_repo, &["add", "."]);
+    run_git(&wt_repo, &["commit", "-m", "feat", "--quiet"]);
+
+    // Direction 1: main checkout registers first, then linked worktree pushes to the same clone.
+    let svc_a = start_service(ServiceConfig {
+        port: 0,
+        read_token: Arc::new(|| Ok("tok-wt".to_string())),
+        version: "0.4.10".to_string(),
+        clone_root: Some(clone_root_a.clone()),
+        runs_root: None,
+        service_dir: None,
+        snapshot_min_age: std::time::Duration::ZERO,
+        heartbeat_ms: 15_000,
+        exec_handler: Arc::new(|_, _, _| Box::pin(async { 0 })),
+    })
+    .await
+    .unwrap();
+    let base_a = service_base_url(svc_a.port());
+    let main_entry = push_repo_snapshot(&main_repo, &base_a, "tok-wt")
+        .await
+        .expect("main checkout push must succeed")
+        .unwrap();
+    let wt_entry = push_repo_snapshot(&wt_repo, &base_a, "tok-wt")
+        .await
+        .expect("linked worktree push must reuse main checkout clone")
+        .unwrap();
+    assert_eq!(wt_entry["name"], main_entry["name"]);
+    assert_eq!(wt_entry["mainToplevel"], main_entry["mainToplevel"]);
+    assert_ne!(wt_entry["logical"], main_entry["logical"]);
+    svc_a.shutdown();
+
+    // Direction 2: linked worktree registers first, then main checkout pushes to the same clone.
+    let svc_b = start_service(ServiceConfig {
+        port: 0,
+        read_token: Arc::new(|| Ok("tok-wt".to_string())),
+        version: "0.4.10".to_string(),
+        clone_root: Some(clone_root_b.clone()),
+        runs_root: None,
+        service_dir: None,
+        snapshot_min_age: std::time::Duration::ZERO,
+        heartbeat_ms: 15_000,
+        exec_handler: Arc::new(|_, _, _| Box::pin(async { 0 })),
+    })
+    .await
+    .unwrap();
+    let base_b = service_base_url(svc_b.port());
+    let wt_first = push_repo_snapshot(&wt_repo, &base_b, "tok-wt")
+        .await
+        .expect("linked worktree initial push must succeed")
+        .unwrap();
+    let main_second = push_repo_snapshot(&main_repo, &base_b, "tok-wt")
+        .await
+        .expect("main checkout push must reuse clone registered by linked worktree")
+        .unwrap();
+    assert_eq!(wt_first["name"], main_second["name"]);
+    svc_b.shutdown();
+
+    let _ = fs::remove_dir_all(&tmp);
+}
