@@ -302,16 +302,26 @@ pub fn make_default_exec_handler(
                 crate::wsl::translate::PathTranslator::new(repo_entries, None, Some("/mnt".to_string()))
             });
             let mut staged_manifest_dir: Option<PathBuf> = None;
+            let mut service_confirm_key: Option<String> = None;
             if let (Some(tr), Some(sdir)) = (translator.as_mut(), svc_dir.as_deref())
                 && matches!(cmd.as_str(), "run" | "validate")
-                && let Some(arg) = argv.iter_mut().find(|a| !a.starts_with('-'))
             {
-                let mpath = Path::new(arg.as_str());
-                if mpath.is_file()
-                    && let Some((dir, staged)) = stage_translated_manifest(mpath, sdir, tr)
-                {
-                    *arg = staged.to_string_lossy().into_owned();
-                    staged_manifest_dir = Some(dir);
+                let parsed_args: Option<Value> = crate::flags::get_flag("args", &argv)
+                    .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+                if let Some(arg) = argv.iter_mut().find(|a| !a.starts_with('-')) {
+                    let mpath = Path::new(arg.as_str());
+                    if mpath.is_file() {
+                        if let Ok(k) = crate::validated::validation_key(
+                            &[mpath.to_path_buf()],
+                            parsed_args.as_ref(),
+                        ) {
+                            service_confirm_key = Some(k);
+                        }
+                        if let Some((dir, staged)) = stage_translated_manifest(mpath, sdir, tr) {
+                            *arg = staged.to_string_lossy().into_owned();
+                            staged_manifest_dir = Some(dir);
+                        }
+                    }
                 }
             }
             let cwd = req
@@ -350,6 +360,9 @@ pub fn make_default_exec_handler(
                 }
             }
             env_pairs.push(("SWARM_HOME".to_string(), state.to_string_lossy().into_owned()));
+            if let Some(ref key) = service_confirm_key {
+                env_pairs.push(("SWARM_CONFIRM_KEY".to_string(), key.clone()));
+            }
             if let (Some(logical), Some(snap)) = (&primary_logical, &primary_snapshot) {
                 env_pairs.push(("SWARM_LOGICAL_REPO".to_string(), logical.clone()));
                 env_pairs.push((

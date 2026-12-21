@@ -136,7 +136,18 @@ pub fn normalize_tasks(
             (Some(logical), Some(snap))
                 if crate::roots::is_under_root(&original_cwd_str, snap) =>
             {
-                logical.clone()
+                let snap_norm = snap.replace('\\', "/");
+                let snap_trimmed = snap_norm.trim_end_matches('/');
+                let orig_norm = original_cwd_str.replace('\\', "/");
+                let suffix = orig_norm
+                    .strip_prefix(snap_trimmed)
+                    .unwrap_or("")
+                    .trim_start_matches('/');
+                if suffix.is_empty() {
+                    logical.clone()
+                } else {
+                    format!("{}/{suffix}", logical.trim_end_matches(['/', '\\']))
+                }
             }
             _ => original_cwd_str.clone(),
         };

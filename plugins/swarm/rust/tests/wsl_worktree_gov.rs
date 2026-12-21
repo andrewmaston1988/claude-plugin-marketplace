@@ -197,3 +197,86 @@ fn stage_translated_manifest_maps_windows_worktree_cwd_to_snapshot_and_preserves
     let _ = fs::remove_dir_all(&stage_dir);
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn confirm_key_and_task_key_stay_stable_across_different_snapshot_ids() {
+    use swarm::task_key::task_key;
+    use swarm::validated::{consume_token, issue_token, validation_key};
+    use swarm::wsl::exec::stage_translated_manifest;
+    use swarm::wsl::translate::{PathTranslator, RepoEntry};
+
+    let tmp = swarm_temp_dir("wsl-confirm-roundtrip-").unwrap();
+    let svc_dir = tmp.join(".swarm-service");
+    let home = tmp.join("swarm-home");
+    fs::create_dir_all(&svc_dir).unwrap();
+    fs::create_dir_all(&home).unwrap();
+
+    let manifest_path = tmp.join("review.json");
+    fs::write(
+        &manifest_path,
+        serde_json::to_string_pretty(&json!({
+            "tasks": [{
+                "id": "walk-0",
+                "provider": "codex",
+                "model": "gpt-5.4",
+                "cwd": r"C:\code\.worktrees\aegis-noir\visual-language",
+                "prompt": "inspect"
+            }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    // Preview call uses snapshot run-100-1000; confirm call uses snapshot run-200-2000.
+    let mut tr1 = PathTranslator::new(
+        vec![RepoEntry {
+            logical: "C:/code/.worktrees/aegis-noir/visual-language".to_string(),
+            requester: "C:/code/.worktrees/aegis-noir/visual-language".to_string(),
+            physical: "/home/ubuntu/.swarm-service/clones/vl-12345678".to_string(),
+            snapshot: Some("/home/ubuntu/.swarm-service/snapshots/run-100-1000".to_string()),
+        }],
+        None,
+        Some("/mnt".to_string()),
+    );
+    let mut tr2 = PathTranslator::new(
+        vec![RepoEntry {
+            logical: "C:/code/.worktrees/aegis-noir/visual-language".to_string(),
+            requester: "C:/code/.worktrees/aegis-noir/visual-language".to_string(),
+            physical: "/home/ubuntu/.swarm-service/clones/vl-12345678".to_string(),
+            snapshot: Some("/home/ubuntu/.swarm-service/snapshots/run-200-2000".to_string()),
+        }],
+        None,
+        Some("/mnt".to_string()),
+    );
+
+    let (d1, f1) = stage_translated_manifest(&manifest_path, &svc_dir, &mut tr1).unwrap();
+    let (d2, f2) = stage_translated_manifest(&manifest_path, &svc_dir, &mut tr2).unwrap();
+
+    // Staged files differ, so hashing staged files would fail confirm; hashing original matches.
+    assert_ne!(
+        validation_key(&[f1.clone()], None).unwrap(),
+        validation_key(&[f2.clone()], None).unwrap()
+    );
+    let key_preview = validation_key(&[manifest_path.clone()], None).unwrap();
+    let key_confirm = validation_key(&[manifest_path.clone()], None).unwrap();
+    assert_eq!(key_preview, key_confirm);
+
+    let tok = issue_token(&home, &key_preview).unwrap();
+    assert!(
+        consume_token(&home, &key_confirm, &tok),
+        "confirm token issued on preview must consume cleanly on confirm"
+    );
+
+    // task_key must ALSO be identical across different snapshot root cwds (for --redo / resume)
+    let doc1: serde_json::Value = serde_json::from_str(&fs::read_to_string(&f1).unwrap()).unwrap();
+    let doc2: serde_json::Value = serde_json::from_str(&fs::read_to_string(&f2).unwrap()).unwrap();
+    assert_eq!(
+        task_key(&doc1["tasks"][0]),
+        task_key(&doc2["tasks"][0]),
+        "task_key must mask snapshot root cwd without requiring a trailing slash"
+    );
+
+    let _ = fs::remove_dir_all(&d1);
+    let _ = fs::remove_dir_all(&d2);
+    let _ = fs::remove_dir_all(&tmp);
+}

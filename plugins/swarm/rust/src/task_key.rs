@@ -38,7 +38,7 @@ const KEY_FIELDS: &[&str] = &[
 
 fn snapshot_id_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r#"(/\.swarm-service/snapshots/)([^/"]+)(/)"#).unwrap())
+    RE.get_or_init(|| Regex::new(r#"(/\.swarm-service/snapshots/)([^/"]+)(/|")"#).unwrap())
 }
 
 fn hash_key(task: &Value, snapshot_id: &str) -> String {
