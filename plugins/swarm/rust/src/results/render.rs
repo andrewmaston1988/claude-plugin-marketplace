@@ -62,7 +62,7 @@ pub fn render_status_row(task: &Value) -> String {
     }
 }
 
-fn is_failed_state(st: &str) -> bool {
+pub fn is_failed_state(st: &str) -> bool {
     matches!(st, "failed" | "blocked" | "quota" | "rate-limited") || st.starts_with("failed:")
 }
 

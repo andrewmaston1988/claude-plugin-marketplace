@@ -376,6 +376,8 @@ pub struct WslSettings {
 }
 
 /// Port of `wslSettings(cfg)` (`src/config.mjs`).
+pub const DEFAULT_WSL_PORT: u16 = 7332;
+
 pub fn wsl_settings(cfg: &Value) -> Option<WslSettings> {
     let w = cfg.get("wsl")?.as_object()?;
     let distro = w
@@ -389,7 +391,7 @@ pub fn wsl_settings(cfg: &Value) -> Option<WslSettings> {
         .and_then(Value::as_u64)
         .and_then(|p| u16::try_from(p).ok())
         .filter(|&p| p > 0)
-        .unwrap_or(7332);
+        .unwrap_or(DEFAULT_WSL_PORT);
     let clone_root = w
         .get("cloneRoot")
         .and_then(Value::as_str)

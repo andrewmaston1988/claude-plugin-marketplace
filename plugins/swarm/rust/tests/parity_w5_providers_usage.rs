@@ -1,5 +1,4 @@
-//! Wave 5 parity tests — Providers, Usage, Cost, Aspects & Models.
-//! Ported from `0.4.1:plugins/swarm/tests/{cursor-usage,cursor-cookie,ollama-usage,aspects,models,usage-exhausted-limit}.test.mjs`.
+//! Providers, Usage, Cost, Aspects & Models parity tests.
 
 use serde_json::json;
 use std::fs;

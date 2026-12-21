@@ -90,7 +90,7 @@ pub fn parse_claude_read_calls(transcript: &str, base_dir: &Path) -> Option<Vec<
     Some(spans)
 }
 
-/// Parse Codex stream-json transcript (`0.4.1:parseCodexReadCalls`).
+/// Parse Codex stream-json transcript for completed read commands.
 /// Returns `None` if no `thread.started` or `turn.started` event was seen.
 pub fn parse_codex_read_calls(transcript: &str, base_dir: &Path) -> Option<Vec<ReadSpan>> {
     let mut spans = Vec::new();
@@ -116,7 +116,7 @@ pub fn parse_codex_read_calls(transcript: &str, base_dir: &Path) -> Option<Vec<R
     saw_start.then_some(spans)
 }
 
-/// Runner-scoped transcript read parser (`0.4.1:parseReadCalls(text, runner, opts)`).
+/// Runner-scoped transcript read parser.
 /// Returns `None` (fail closed → `unparseable`) for unsupported runners or unparseable transcripts.
 pub fn parse_read_calls_for(
     transcript: &str,
@@ -126,7 +126,7 @@ pub fn parse_read_calls_for(
     match runner {
         "claude" => parse_claude_read_calls(transcript, base_dir),
         "codex" => parse_codex_read_calls(transcript, base_dir),
-        "cursor" => parse_cursor_read_calls(transcript),
+        "cursor" => parse_cursor_read_calls(transcript, base_dir),
         "antigravity" => parse_antigravity_read_calls(transcript, base_dir),
         _ => None,
     }
@@ -138,7 +138,7 @@ pub fn parse_read_calls(transcript: &str, base_dir: &Path) -> Vec<ReadSpan> {
     if let Some(s) = parse_claude_read_calls(transcript, base_dir) {
         spans.extend(s);
     }
-    if let Some(s) = parse_cursor_read_calls(transcript) {
+    if let Some(s) = parse_cursor_read_calls(transcript, base_dir) {
         spans.extend(s);
     }
     if let Some(s) = parse_antigravity_read_calls(transcript, base_dir) {

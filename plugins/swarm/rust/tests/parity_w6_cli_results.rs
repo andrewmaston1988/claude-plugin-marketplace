@@ -1,6 +1,4 @@
-//! Wave 6 parity tests — Results rendering, closing documents, coverage gaps, dead-engine status,
-//! and starting-state engine.lock handling.
-//! Ported from `0.4.1:plugins/swarm/tests/{closing-documents,results-coverage,results,status-starting,results-wsl-kept}.test.mjs`.
+//! Results rendering, closing documents, coverage gaps, dead-engine status & starting engine.lock parity tests.
 
 use serde_json::json;
 use std::fs;

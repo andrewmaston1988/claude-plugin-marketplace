@@ -1,5 +1,4 @@
-//! Wave 3 parity tests — Scheduler, Engine, Leaf & Run Lifecycle.
-//! Ported from `0.4.1:plugins/swarm/tests/{scheduler-overview,scheduler-deterministic,scheduler-returns,scheduler-model-stamp,scheduler-liveness,leaf-ids,runner-of}.test.mjs`.
+//! Scheduler parity tests: terminal states, when=false, launcher session, strict schema & Claude realModel.
 
 use serde_json::json;
 use std::fs;
@@ -43,8 +42,8 @@ fn write_schema_file_omits_file_when_strict_schema_is_unexpressible() {
     let non_obj = json!({ "type": "array", "items": { "type": "string" } });
     let res = write_schema_file(&tmp, "arr_task", &non_obj);
     assert!(
-        res.is_err() || !tmp.join("arr_task.schema.json").exists(),
-        "unexpressible non-object root schema must not write .schema.json"
+        res.is_err() && !tmp.join("arr_task.schema.json").exists(),
+        "unexpressible non-object root schema must error and not write .schema.json"
     );
     let _ = fs::remove_dir_all(&tmp);
 }

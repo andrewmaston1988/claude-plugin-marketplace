@@ -343,14 +343,45 @@ pub fn uncovered_lines(gaps: &[CoverageGap]) -> usize {
 
 pub fn coverage_error_lines(gaps: &[CoverageGap], runner: &str) -> Vec<String> {
     let mut lines = Vec::new();
+    let mut overflow = 0usize;
     for gap in gaps {
         for &(a, b) in &gap.ranges {
+            if lines.len() >= MAX_ERROR_LINES {
+                let page_size = if runner == "antigravity" {
+                    crate::coverage::antigravity::ANTIGRAVITY_MAX_READ_LINES
+                } else {
+                    READ_DEFAULT_LINES
+                };
+                overflow += b.saturating_sub(a) / page_size + 1;
+                continue;
+            }
             if runner == "antigravity" {
-                lines.extend(antigravity_range_lines(&gap.path, a, b));
+                for l in antigravity_range_lines(&gap.path, a, b) {
+                    if lines.len() < MAX_ERROR_LINES {
+                        lines.push(l);
+                    } else {
+                        overflow += 1;
+                    }
+                }
+                continue;
+            }
+            if runner == "codex" {
+                let cmd = if cfg!(windows) {
+                    let s0 = a.saturating_sub(1);
+                    let e0 = b.saturating_sub(1);
+                    format!("@(Get-Content -LiteralPath '{}')[{s0}..{e0}]", gap.path.replace('\'', "''"))
+                } else {
+                    format!("sed -n '{a},{b}p' '{}'", gap.path.replace('\'', "'\\''"))
+                };
+                lines.push(format!("{} lines {a}-{b}: {cmd}", gap.path));
                 continue;
             }
             let mut s = a;
             while s <= b {
+                if lines.len() >= MAX_ERROR_LINES {
+                    overflow += b.saturating_sub(s) / READ_DEFAULT_LINES + 1;
+                    break;
+                }
                 let e = b.min(s.saturating_add(READ_DEFAULT_LINES).saturating_sub(1));
                 lines.push(format!(
                     "{} lines {s}-{e}: Read offset {s} limit {}",
@@ -361,10 +392,8 @@ pub fn coverage_error_lines(gaps: &[CoverageGap], runner: &str) -> Vec<String> {
             }
         }
     }
-    if lines.len() > MAX_ERROR_LINES {
-        let extra = lines.len() - MAX_ERROR_LINES;
-        lines.truncate(MAX_ERROR_LINES);
-        lines.push(format!("…and {extra} more"));
+    if overflow > 0 {
+        lines.push(format!("…and {overflow} more"));
     }
     lines
 }

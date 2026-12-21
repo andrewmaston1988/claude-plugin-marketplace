@@ -217,7 +217,9 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
             Ok(0)
         }
         "run" => {
-            let port = wsl_settings(&cfg).map(|s| s.port).unwrap_or(47123);
+            let port = wsl_settings(&cfg)
+        .map(|s| s.port)
+        .unwrap_or(crate::config::DEFAULT_WSL_PORT);
             let state_clone = state_dir.to_path_buf();
             let read_tok = Arc::new(move || {
                 read_token(&state_clone, false)?

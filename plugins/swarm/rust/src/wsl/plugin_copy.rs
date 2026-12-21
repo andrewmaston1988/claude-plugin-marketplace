@@ -174,22 +174,31 @@ pub fn ensure_plugin_copy(
     if complete.exists() && has_executable_binary(&target) {
         return Ok((identity, target, true));
     }
+    if target.join("package.json").exists() && has_executable_binary(&target) {
+        let _ = fs::remove_file(target.join(PENDING_MARKER));
+        let _ = fsx::write_text_atomic(
+            &complete,
+            &crate::json::to_pretty_js(&json!({
+                "identity": identity,
+                "at": clock::ms_to_iso(clock::now_ms()),
+            })),
+        );
+        return Ok((identity, target, true));
+    }
     let sr = state_root.and_then(|s| state_subtree(src_root, s));
-    if !complete.exists() {
-        let _ = fs::remove_dir_all(&target);
-        fs::create_dir_all(copies_root)
-            .map_err(|e| format!("mkdir {}: {e}", copies_root.display()))?;
-        let tmp = copies_root.join(format!(".tmp-{identity}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&target);
+    fs::create_dir_all(copies_root)
+        .map_err(|e| format!("mkdir {}: {e}", copies_root.display()))?;
+    let tmp = copies_root.join(format!(".tmp-{identity}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    if let Err(e) = copy_tree_filtered(src_root, &tmp, "", sr.as_deref()) {
         let _ = fs::remove_dir_all(&tmp);
-        if let Err(e) = copy_tree_filtered(src_root, &tmp, "", sr.as_deref()) {
-            let _ = fs::remove_dir_all(&tmp);
-            return Err(e);
-        }
-        if let Err(e) = fs::rename(&tmp, &target) {
-            let _ = fs::remove_dir_all(&tmp);
-            if !target.exists() {
-                return Err(format!("rename copy: {e}"));
-            }
+        return Err(e);
+    }
+    if let Err(e) = fs::rename(&tmp, &target) {
+        let _ = fs::remove_dir_all(&tmp);
+        if !target.exists() {
+            return Err(format!("rename copy: {e}"));
         }
     }
     let is_complete = has_executable_binary(&target);

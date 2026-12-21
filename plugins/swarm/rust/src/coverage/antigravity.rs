@@ -1,4 +1,4 @@
-//! Antigravity `mustRead` transcript parser (`0.4.1:src/coverage-antigravity.mjs`).
+//! Antigravity `mustRead` transcript parser (`read_file` step_update events & read caps).
 
 use regex::Regex;
 use serde_json::Value;
@@ -39,7 +39,7 @@ fn cap_read_end(start: usize, requested_end: usize, sizes: Option<&[usize]>) -> 
     let mut last = start.saturating_sub(1);
     for line in start..=max_end {
         let sz = sizes.get(line - 1).copied().unwrap_or(0);
-        if bytes.saturating_add(sz) > ANTIGRAVITY_MAX_READ_BYTES {
+        if last >= start && bytes.saturating_add(sz) > ANTIGRAVITY_MAX_READ_BYTES {
             break;
         }
         bytes += sz;
@@ -114,6 +114,8 @@ pub fn parse_antigravity_read_calls(transcript: &str, base_dir: &Path) -> Option
                 output_lines_re()
                     .captures(out_str)
                     .and_then(|c| c[1].parse::<usize>().ok())
+                    .filter(|&n| n > 0)
+                    .map(|n| start.saturating_add(n).saturating_sub(1))
                     .unwrap_or_else(|| start.saturating_add(ANTIGRAVITY_MAX_READ_LINES).saturating_sub(1))
             }
         };

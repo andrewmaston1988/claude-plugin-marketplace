@@ -1,5 +1,4 @@
-//! Wave 4 parity tests — Config, Governance, Roots, Expr, Schema, Native-Schema, Validated & Manifest.
-//! Ported from `0.4.1:plugins/swarm/tests/{config*,governance*,roots-spelling,expr,schema,native-schema,validated,manifest-digest,manifest-distro,manifest-mcp-roster,manifest-host,manifest-top}.test.mjs`.
+//! Config, Governance, Roots, Expr, Schema, Native-Schema, Validated & Manifest parity tests.
 
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
@@ -128,7 +127,7 @@ fn manifest_distro_checks_windows_paths_and_mcp_roster_in_wsl() {
         "provider": "claude",
         "model": "sonnet",
         "prompt": r"Read C:\code\foo.rs",
-        "allowedTools": "Read,mcp__claude_ai_Slack__post,mcp__plugin_superpowers__go,mcp__scout__search"
+        "allowedTools": "Read,mcp__claude_ai_Slack__post,mcp__plugin_superpowers__go,mcp__nonexistent_srv__search"
     })];
     let _ = normalize_tasks(&raw, &mut ctx, &|_| "task 'a'".to_string());
 
@@ -146,7 +145,7 @@ fn manifest_distro_checks_windows_paths_and_mcp_roster_in_wsl() {
         "mcp__claude_ai_* must be allowed silently"
     );
     assert!(
-        errors.iter().any(|e| e.contains("mcp__scout__search") && e.contains("wsl:ubuntu") && e.contains("\"host\": \"windows\"")),
+        errors.iter().any(|e| e.contains("mcp__nonexistent_srv__search") && e.contains("wsl:ubuntu") && e.contains("\"host\": \"windows\"")),
         "unknown user-scope MCP must be refused in WSL; got: {errors:?}"
     );
 

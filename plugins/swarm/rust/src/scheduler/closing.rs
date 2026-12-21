@@ -40,8 +40,12 @@ pub fn emit_run_start(
     });
     if let Some(launcher) = std::env::var("CODEX_SESSION_ID")
         .ok()
-        .or_else(|| std::env::var("CLAUDE_CODE_SESSION_ID").ok())
         .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            std::env::var("CLAUDE_CODE_SESSION_ID")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        })
     {
         evt["launcher"] = json!(launcher);
     }
@@ -301,10 +305,11 @@ pub fn finalize_run(
         if let Some(tok) = row.get("tokens").and_then(crate::tokens::Tokens::from_value) {
             total_tokens = total_tokens.add(tok);
         }
-        if matches!(
-            row.get("state").and_then(Value::as_str),
-            Some("failed" | "blocked")
-        ) {
+        if row
+            .get("state")
+            .and_then(Value::as_str)
+            .is_some_and(crate::results::render::is_failed_state)
+        {
             if id == crate::leaf_ids::DIGEST_ID {
                 digest_failed = true;
             } else {

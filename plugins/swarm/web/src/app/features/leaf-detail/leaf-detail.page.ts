@@ -38,7 +38,7 @@ export class LeafDetailPage implements OnInit, OnDestroy {
   readonly loading = signal<boolean>(true);
   readonly error = signal<string | null>(null);
   readonly promptOpen = signal<boolean>(false);
-  readonly outputOpen = signal<boolean>(false);
+  readonly outputOpen = signal<boolean>(true);
   readonly rawMode = signal<boolean>(false);
 
   readonly task = computed(() =>
@@ -70,11 +70,23 @@ export class LeafDetailPage implements OnInit, OnDestroy {
   readonly bannerVerdict = computed(() => {
     const t = this.task();
     if (!t) return '';
-    if (this.quietWarningSecs() != null) return `Running · quiet ${this.quietWarningSecs()}s`;
-    if (this.coverageWarning()) return `Completed · ${this.coverageWarning()}`;
-    if (t.state === 'ok') return 'Completed';
-    if (t.state === 'running') return 'Running';
-    return t.state;
+    const dur = this.durationText();
+    if (t.state === 'ok') {
+      return this.coverageWarning()
+        ? 'Finished — but it did not read everything'
+        : `Finished clean in ${dur}`;
+    }
+    if (t.state === 'skipped') return 'Skipped';
+    if (t.state === 'failed:timeout') return `Timed out after ${dur}`;
+    if (t.state === 'failed:stopped') return 'Stopped by hand';
+    if (t.state === 'failed') return `Failed after ${dur}`;
+    if (t.state === 'blocked') return 'Blocked';
+    if (t.state === 'aborted') return 'Aborted — the engine is gone';
+    if (t.state === 'rate-limited') return 'Rate-limited — waiting to retry';
+    if (t.state === 'quota') return 'Out of quota — waiting for the window';
+    if (t.state === 'pending') return this.afterIds().length ? 'Waiting on upstream' : 'Queued';
+    if (this.quietWarningSecs() != null) return `No output for ${this.quietWarningSecs()}s`;
+    return `Running for ${dur}`;
   });
 
   readonly bannerSub = computed(() => {

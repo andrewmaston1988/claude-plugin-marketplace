@@ -8,6 +8,7 @@ pub struct TaskRunResult {
     pub ok: bool,
     pub exit_code: Option<i32>,
     pub duration_ms: u64,
+    pub prompt: Option<String>,
     pub output: String,
     pub raw_output: Option<String>,
     pub output_json: Option<Value>,
@@ -29,6 +30,7 @@ pub struct TaskRunResult {
     pub commits: usize,
     pub claim_lost: Option<String>,
     pub citations: Option<Value>,
+    pub coverage: Option<Value>,
 }
 
 impl TaskRunResult {
@@ -105,6 +107,12 @@ impl TaskRunResult {
         }
         if let Some(ref ci) = self.citations {
             map.insert("citations".to_string(), ci.clone());
+        }
+        if let Some(ref cov) = self.coverage {
+            map.insert("coverage".to_string(), cov.clone());
+        }
+        if let Some(ref pr) = self.prompt {
+            map.insert("prompt".to_string(), json!(pr));
         }
         map.insert("output".to_string(), json!(self.output));
         if let Some(ref raw) = self.raw_output {

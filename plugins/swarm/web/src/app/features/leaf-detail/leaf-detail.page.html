@@ -97,36 +97,29 @@
     <div class="leaf-side">
       @if (task(); as t) {
         <div class="card">
-          <div class="cl">
-            <span>position in graph</span>
-            <span>{{ graphPosLabel() }}</span>
-          </div>
+          <div class="cl">position in graph</div>
           <div class="gr">
             <span class="k">after</span>
-            <span class="fchips">
-              @if (afterIds().length === 0) {
-                <span class="faint">root</span>
-              } @else {
-                @for (id of afterIds(); track id) {
-                  <a class="fchip" [routerLink]="['/run', project(), runName(), 'leaf', id]">{{ id }}</a>
-                }
+            @if (afterIds().length === 0) {
+              <span>nothing upstream</span>
+            } @else {
+              @for (id of afterIds(); track id) {
+                <a class="fchip" [routerLink]="['/run', project(), runName(), 'leaf', id]">{{ id }}</a>
               }
-            </span>
+            }
           </div>
           <div class="gr">
             <span class="k">feeds</span>
-            <span class="fchips">
-              @if (feedsIds().length === 0) {
-                <span class="faint">last</span>
-              } @else {
-                @for (id of feedsIds(); track id) {
-                  <a class="fchip" [routerLink]="['/run', project(), runName(), 'leaf', id]">{{ id }}</a>
-                }
+            @if (feedsIds().length === 0) {
+              <span>—</span>
+            } @else {
+              @for (id of feedsIds(); track id) {
+                <a class="fchip" [routerLink]="['/run', project(), runName(), 'leaf', id]">{{ id }}</a>
               }
-            </span>
+            }
           </div>
           <div class="cf">
-            <span>{{ durationText() }}</span>
+            <span>{{ graphPosLabel() }}</span>
             <a class="show" [routerLink]="['/run', project(), runName()]" [queryParams]="{ focus: leafId() }">Show in tree ›</a>
           </div>
         </div>

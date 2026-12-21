@@ -1,5 +1,4 @@
-//! Wave 2a parity tests — Coverage Core, Antigravity, Cursor, Win32 & mustRead validation.
-//! Ported from `0.4.1:plugins/swarm/tests/{coverage,coverage-antigravity,coverage-cursor,coverage.win,must-read-result-path}.test.mjs`.
+//! Coverage parity tests: Claude, Antigravity, Cursor, Windows paths & mustRead validation.
 
 use serde_json::json;
 use std::fs;

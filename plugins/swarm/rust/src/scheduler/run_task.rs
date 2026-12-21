@@ -391,6 +391,7 @@ pub async fn run_task(
         ok,
         exit_code,
         duration_ms: (settled_ms - start_ms).max(0) as u64,
+        prompt: Some(prompt.to_string()),
         output,
         raw_output: None,
         output_json: None,
@@ -412,5 +413,6 @@ pub async fn run_task(
         commits: 0,
         claim_lost: None,
         citations: None,
+        coverage: None,
     }
 }

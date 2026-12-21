@@ -1,5 +1,4 @@
-//! Wave 7 parity tests — Serve model/routes/grouping/documents/brand cache-control.
-//! Ported from `0.4.1:plugins/swarm/tests/{serve,serve-documents,serve-brand,serve-install,grouping}.test.mjs`.
+//! Serve model, routes, grouping, documents & brand cache-control parity tests.
 
 use serde_json::json;
 use std::collections::HashMap;
@@ -136,20 +135,19 @@ fn serve_brand_asset_cache_control_and_icon_404() {
         headers: HashMap::new(),
     };
 
-    // Tokened /swarm-32.png must send private, no-store (never public, max-age=86400)
+    // Tokened /swarm-32.png must return 200 and send private, no-store (never public, max-age=86400)
     let resp_tok = handle_request(&make_req("/swarm-32.png", Some("s3cret")), &cfg, &model, None, &cache);
-    if resp_tok.status == 200 {
-        let cc = resp_tok
-            .headers
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case("cache-control"))
-            .map(|(_, v)| v.as_str())
-            .unwrap_or("");
-        assert_eq!(
-            cc, "private, no-store",
-            "tokened /swarm-32.png must use private, no-store; got: {cc}"
-        );
-    }
+    assert_eq!(resp_tok.status, 200, "tokened /swarm-32.png must return 200");
+    let cc = resp_tok
+        .headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("cache-control"))
+        .map(|(_, v)| v.as_str())
+        .unwrap_or("");
+    assert_eq!(
+        cc, "private, no-store",
+        "tokened /swarm-32.png must use private, no-store; got: {cc}"
+    );
 
     // Unknown icon size -> 404
     let resp_999 = handle_request(&make_req("/icon-999.png", Some("s3cret")), &cfg, &model, None, &cache);

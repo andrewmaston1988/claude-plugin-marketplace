@@ -263,6 +263,16 @@ impl ModelHost {
                 };
                 if let Some(obj) = r.as_object_mut() {
                     obj.remove("log");
+                    if !obj.contains_key("output")
+                        && let Some(oj) = obj.get("outputJson").cloned()
+                    {
+                        obj.insert("output".to_string(), oj);
+                    }
+                    if !obj.contains_key("prompt")
+                        && let Some(p) = Self::authored_prompt(&dir, leaf_id)
+                    {
+                        obj.insert("prompt".to_string(), Value::String(p));
+                    }
                 }
                 Ok(json!({ "found": true, "result": r }))
             }

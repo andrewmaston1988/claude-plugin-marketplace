@@ -165,9 +165,12 @@ pub async fn run_plan(
                     continue;
                 }
                 let deps = deps_of(t);
-                let any_failed = deps
-                    .iter()
-                    .any(|d| matches!(states.get(d).map(String::as_str), Some("failed" | "blocked")));
+                let any_failed = deps.iter().any(|d| {
+                    states
+                        .get(d)
+                        .map(String::as_str)
+                        .is_some_and(crate::results::render::is_failed_state)
+                });
                 if any_failed {
                     states.insert(id.to_string(), "blocked".to_string());
                     let r = TaskRunResult {

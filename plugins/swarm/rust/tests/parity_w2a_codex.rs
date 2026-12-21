@@ -1,6 +1,4 @@
-//! Wave 2a parity tests — Codex coverage shapes, invocation, repo-gate, common-dir,
-//! write-preview, usage/banking, hooks & packaging.
-//! Ported from `0.4.1:plugins/swarm/tests/codex*.test.mjs` and `coverage-codex*.test.mjs`.
+//! Codex parity tests: coverage shapes, invocation, repo-gate, write-preview, usage/banking & packaging.
 
 use serde_json::json;
 use std::fs;

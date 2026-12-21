@@ -1,4 +1,4 @@
-//! Wave 2a parity tests — Citations (ported from `0.4.1:plugins/swarm/tests/citations.test.mjs`).
+//! Citations parity tests: schema detection, quote/drift verification, annotation & error caps.
 
 use serde_json::json;
 use std::fs;

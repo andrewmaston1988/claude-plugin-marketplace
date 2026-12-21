@@ -54,13 +54,13 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| state_dir.join("config.json"));
         let target_str = target_path.to_string_lossy().into_owned();
-        let claude_was_omitted = existed && get_path(&cur, "providers.claude.enabled").is_none();
         let mut next = normalize_config_input(&cur).map_err(|e| {
             format!(
                 "cannot {} {target_str}: {e}\nNothing was written.",
                 if has_legacy { "migrate" } else { "write" }
             )
         })?;
+        let claude_was_omitted = existed && get_path(&next, "providers.claude.enabled").is_none();
         merge_missing_defaults(&mut next, &defaults);
         if claude_was_omitted
             && let Some(claude) = next

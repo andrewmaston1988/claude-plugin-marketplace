@@ -330,13 +330,15 @@ pub async fn run_leaf_contracts(
                 || attempts >= CONTRACT_COVERAGE_REASKS
                 || cur.session_id.is_none()
             {
+                let stamp = cov.to_stamp();
+                cur.coverage = Some(stamp.clone());
                 let _ = append_run_log(
                     results_dir,
                     &json!({
                         "ts": clock::ms_to_iso(clock::now_ms()),
                         "event": "coverage",
                         "id": task_id,
-                        "coverage": cov.to_stamp(),
+                        "coverage": stamp,
                     }),
                 );
                 break;

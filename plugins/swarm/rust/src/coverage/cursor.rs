@@ -1,9 +1,11 @@
-//! Cursor `mustRead` transcript parser (`0.4.1:src/coverage-cursor.mjs`).
+//! Cursor `mustRead` transcript parser (`readToolCall` completed events).
 
 use serde_json::Value;
+use std::path::Path;
 
 use crate::coverage::ReadSpan;
 use crate::jsonl::parse_json_object_line;
+use crate::paths::resolve_from;
 
 pub fn count_lines(content: &str) -> usize {
     if content.is_empty() {
@@ -21,7 +23,7 @@ pub fn count_lines(content: &str) -> usize {
 
 /// Parse Cursor stream-json transcript for completed `readToolCall` events.
 /// Returns `None` if no `system` or `assistant` event was seen (fail-closed `unparseable`).
-pub fn parse_cursor_read_calls(transcript: &str) -> Option<Vec<ReadSpan>> {
+pub fn parse_cursor_read_calls(transcript: &str, base_dir: &Path) -> Option<Vec<ReadSpan>> {
     let mut reads = Vec::new();
     let mut saw_start = false;
     for raw in transcript.lines() {
@@ -84,8 +86,9 @@ pub fn parse_cursor_read_calls(transcript: &str) -> Option<Vec<ReadSpan>> {
         };
         let limit = count_lines(content).max(range_len);
         if limit > 0 {
+            let resolved = resolve_from(base_dir, file).to_string_lossy().into_owned();
             reads.push(ReadSpan {
-                path: file.to_string(),
+                path: resolved,
                 start,
                 end: Some(start.saturating_add(limit).saturating_sub(1)),
             });

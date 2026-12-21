@@ -1,5 +1,4 @@
-//! Wave 2b parity tests — WSL & Worktrees.
-//! Ported from `0.4.1:plugins/swarm/tests/{reclaim,worktree-integrate,worktree-lfs,wsl-lifecycle,wsl-plugin-copy,wsl-paths,wsl-service-paths,task-key-wsl,conflict-remedy,worktree.win}.test.mjs`.
+//! WSL & Worktrees parity tests: reclaim, integrate conflicts, lifecycle, plugin_copy & task keys.
 
 use serde_json::json;
 use std::fs;
