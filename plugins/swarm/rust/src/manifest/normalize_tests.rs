@@ -126,6 +126,8 @@ fn conflict_remedy_renders_real_paths_and_quotes_spaces() {
 #[test]
 fn load_manifest_rejects_invalid_digest_report_type() {
     let tmp = swarm_temp_dir("dig-rep-").unwrap();
+    #[cfg(unix)]
+    let tmp = fs::canonicalize(&tmp).unwrap_or(tmp);
     assert_eq!(crate::git::git(&["init", "-b", "main"], &tmp).status, Some(0));
     let plan = tmp.join("plan.json");
     fs::write(
