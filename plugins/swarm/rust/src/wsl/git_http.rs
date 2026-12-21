@@ -113,7 +113,7 @@ pub async fn serve_git_stream<R: AsyncRead + Unpin>(
         res
     };
 
-    let read_fut = async {
+    let read_fut = async move {
         let mut raw = Vec::new();
         let mut header_end: Option<(usize, usize)> = None;
         let mut chunk = vec![0u8; 64 * 1024];
@@ -143,9 +143,9 @@ pub async fn serve_git_stream<R: AsyncRead + Unpin>(
     let (write_res, read_res) = tokio::join!(write_fut, read_fut);
     let _ = child.wait().await;
     if let Err(code) = write_res
-        && read_res.is_err()
+        && code < 500
     {
-        return Err(format!("stream git request body failed (HTTP {code})"));
+        return Err(format!("HTTP {code}: malformed or truncated Git request body"));
     }
     let (raw, header_end) = read_res?;
 

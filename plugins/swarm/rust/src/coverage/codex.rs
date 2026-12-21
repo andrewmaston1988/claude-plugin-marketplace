@@ -2,20 +2,84 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use crate::coverage::ReadSpan;
+use crate::coverage::codex_shell::{
+    split_codex_pipelines, strip_stream_merges, unwrap_codex_shell_payload,
+};
 
-const CODEX_SHELLS: &[&str] = &["cmd", "powershell", "pwsh", "bash", "sh"];
+/// Codex middle-truncates command output past this byte budget before the model sees it.
+pub const CODEX_MODEL_OUTPUT_BYTES: usize = 40_000;
+
+fn starts_with_ascii_ci(s: &str, prefix: &[u8]) -> bool {
+    s.as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|b| b.eq_ignore_ascii_case(prefix))
+}
+
+fn count_lines(s: &str) -> usize {
+    if s.is_empty() {
+        return 0;
+    }
+    let nl = s.as_bytes().iter().filter(|&&b| b == b'\n').count();
+    if s.ends_with('\n') { nl } else { nl + 1 }
+}
+
+fn apply_output_truncation(span: ReadSpan, output: Option<&str>) -> Vec<ReadSpan> {
+    let Some(out) = output.filter(|s| !s.is_empty()) else {
+        return vec![span];
+    };
+    let bytes = out.as_bytes();
+    if bytes.len() <= CODEX_MODEL_OUTPUT_BYTES {
+        return vec![span];
+    }
+    let half = CODEX_MODEL_OUTPUT_BYTES / 2;
+    let head = String::from_utf8_lossy(&bytes[..half])
+        .as_bytes()
+        .iter()
+        .filter(|&&b| b == b'\n')
+        .count();
+    let tail = String::from_utf8_lossy(&bytes[bytes.len() - half..])
+        .as_bytes()
+        .iter()
+        .filter(|&&b| b == b'\n')
+        .count()
+        .saturating_sub(1);
+    let end = span.end.unwrap_or_else(|| count_lines(out));
+    let mut windows = Vec::new();
+    if head > 0 {
+        windows.push(ReadSpan {
+            path: span.path.clone(),
+            start: span.start,
+            end: Some(span.start.saturating_add(head).saturating_sub(1)),
+        });
+    }
+    if tail > 0 && end >= tail {
+        windows.push(ReadSpan {
+            path: span.path,
+            start: end.saturating_sub(tail).saturating_add(1),
+            end: Some(end),
+        });
+    }
+    windows
+}
 
 /// Extract file read spans from a Codex `command_execution` command string (exit_code == 0).
 /// Ports `src/coverage-codex.mjs` (`codexShellPayload`, `codexPipelines`, `resolveJoinPaths`,
-/// `codexWindowedSpec`, `codexReadSpec`, `codexPath`) verbatim so Windows PowerShell
+/// `codexWindowedSpec`, `codexReadSpec`, `codexPath`, `codexWindows`) so Windows PowerShell
 /// (`pwsh.exe -Command "Get-Content -Raw -LiteralPath '...'"`, `@(Get-Content ...)[a..b]`)
 /// and Unix (`bash -lc "sed -n ..."`) commands are all counted consistently.
-pub fn extract_codex_read_spans(cmd: &str, base_dir: &Path, spans: &mut Vec<ReadSpan>) {
+pub fn extract_codex_read_spans(
+    cmd: &str,
+    aggregated_output: Option<&str>,
+    base_dir: &Path,
+    spans: &mut Vec<ReadSpan>,
+) {
     let trimmed = cmd.trim();
     let payload = unwrap_codex_shell_payload(trimmed).unwrap_or_else(|| trimmed.to_string());
     // Strip benign stream merges (`2>&1`, `1>&2`, etc.) BEFORE splitting on `&`.
     let cleaned = strip_stream_merges(&payload);
     let mut vars: HashMap<String, String> = HashMap::new();
+    let mut emitters = 0usize;
+    let mut local_spans = Vec::new();
     for segment in split_codex_pipelines(&cleaned) {
         let pipeline = segment.trim();
         if pipeline.is_empty() {
@@ -29,6 +93,7 @@ pub fn extract_codex_read_spans(cmd: &str, base_dir: &Path, spans: &mut Vec<Read
             }
             continue;
         }
+        emitters += 1;
         // Reject pipes and output redirects (mirrors `coverage-codex.mjs:271`).
         if pipeline.contains('|') || pipeline.contains('>') {
             continue;
@@ -37,182 +102,18 @@ pub fn extract_codex_read_spans(cmd: &str, base_dir: &Path, spans: &mut Vec<Read
             continue;
         };
         if let Some(span) = parse_codex_read_statement(&resolved, base_dir) {
-            spans.push(span);
+            local_spans.push(span);
         }
     }
-}
-
-/// Unwrap `<shell> [pre-switches] (/c | -c | -lc | -command) <arg>` for cmd, powershell,
-/// pwsh, bash, and sh (case-insensitive, stripping path prefix and `.exe`/`.cmd`/`.bat`/`.com`).
-pub fn unwrap_codex_shell_payload(command: &str) -> Option<String> {
-    let s = command.trim_start();
-    let (exe_raw, mut rest) = consume_shell_token(s)?;
-    let exe_base = exe_raw
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(&exe_raw)
-        .to_ascii_lowercase();
-    let exe = exe_base
-        .strip_suffix(".exe")
-        .or_else(|| exe_base.strip_suffix(".cmd"))
-        .or_else(|| exe_base.strip_suffix(".bat"))
-        .or_else(|| exe_base.strip_suffix(".com"))
-        .unwrap_or(&exe_base);
-    if !CODEX_SHELLS.contains(&exe) {
-        return None;
+    // Multi-emitter command whose combined output exceeded Codex's 40 KB cap cannot be attributed.
+    if emitters > 1
+        && aggregated_output.is_some_and(|o| o.len() > CODEX_MODEL_OUTPUT_BYTES)
+    {
+        return;
     }
-
-    loop {
-        rest = rest.trim_start();
-        let (tok, after) = consume_shell_token(rest)?;
-        let low = tok.to_ascii_lowercase();
-        if matches!(low.as_str(), "-noprofile" | "-noninteractive" | "-nologo") {
-            rest = after;
-            continue;
-        }
-        if low == "-executionpolicy" {
-            let (_, after_val) = consume_shell_token(after.trim_start())?;
-            rest = after_val;
-            continue;
-        }
-        if matches!(low.as_str(), "/c" | "-c" | "-lc" | "-command") {
-            let arg = after.trim();
-            if arg.is_empty() {
-                return None;
-            }
-            return shell_word(arg).filter(|w| !w.is_empty());
-        }
-        return None;
+    for span in local_spans {
+        spans.extend(apply_output_truncation(span, aggregated_output));
     }
-}
-
-fn consume_shell_token(s: &str) -> Option<(String, &str)> {
-    let bytes = s.as_bytes();
-    if bytes.is_empty() {
-        return None;
-    }
-    if bytes[0] == b'"' || bytes[0] == b'\'' {
-        let q = bytes[0];
-        let mut out = String::new();
-        let mut i = 1;
-        while i < bytes.len() {
-            if q == b'"' && bytes[i] == b'\\' && i + 1 < bytes.len() {
-                let next = bytes[i + 1];
-                if matches!(next, b'"' | b'\\' | b'$' | b'`') {
-                    out.push(next as char);
-                    i += 2;
-                    continue;
-                }
-            }
-            if bytes[i] == q {
-                return Some((out, &s[i + 1..]));
-            }
-            let ch = s[i..].chars().next()?;
-            out.push(ch);
-            i += ch.len_utf8();
-        }
-        return None;
-    }
-    let end = s.find(char::is_whitespace).unwrap_or(s.len());
-    Some((s[..end].to_string(), &s[end..]))
-}
-
-/// Port of `shellWord` (`src/coverage-codex.mjs:132-151`).
-fn shell_word(arg: &str) -> Option<String> {
-    let chars: Vec<char> = arg.chars().collect();
-    let mut out = String::with_capacity(arg.len());
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i] == '\'' {
-            let mut j = i + 1;
-            while j < chars.len() && chars[j] != '\'' {
-                out.push(chars[j]);
-                j += 1;
-            }
-            if j >= chars.len() {
-                return None;
-            }
-            i = j + 1;
-        } else if chars[i] == '"' {
-            let mut j = i + 1;
-            while j < chars.len() && chars[j] != '"' {
-                if chars[j] == '\\'
-                    && j + 1 < chars.len()
-                    && matches!(chars[j + 1], '"' | '\\' | '$' | '`')
-                {
-                    j += 1;
-                }
-                out.push(chars[j]);
-                j += 1;
-            }
-            if j >= chars.len() {
-                return None;
-            }
-            i = j + 1;
-        } else {
-            out.push(chars[i]);
-            i += 1;
-        }
-    }
-    Some(out)
-}
-
-fn strip_stream_merges(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = String::with_capacity(s.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        // Match optional digits followed by `>&` and one or more digits.
-        let start = i;
-        while i < bytes.len() && bytes[i].is_ascii_digit() {
-            i += 1;
-        }
-        if i + 2 < bytes.len() && bytes[i] == b'>' && bytes[i + 1] == b'&' && bytes[i + 2].is_ascii_digit() {
-            i += 2;
-            while i < bytes.len() && bytes[i].is_ascii_digit() {
-                i += 1;
-            }
-            continue;
-        }
-        i = start;
-        let ch = s[i..].chars().next().unwrap();
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    out
-}
-
-fn split_codex_pipelines(payload: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut quote: Option<char> = None;
-    for ch in payload.chars() {
-        if let Some(q) = quote {
-            if ch == q {
-                quote = None;
-            }
-            cur.push(ch);
-            continue;
-        }
-        if ch == '\'' || ch == '"' {
-            quote = Some(ch);
-            cur.push(ch);
-        } else if ch == '&' || ch == ';' || ch == '\n' {
-            let piece = if ch == '\n' {
-                cur.trim_end_matches('\r').to_string()
-            } else {
-                std::mem::take(&mut cur)
-            };
-            cur.clear();
-            out.push(piece);
-        } else {
-            cur.push(ch);
-        }
-    }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
 }
 
 fn parse_ps_assignment(pipeline: &str) -> Option<(String, Option<String>)> {
@@ -246,7 +147,7 @@ fn resolve_join_paths(pipeline: &str, vars: &HashMap<String, String>) -> Option<
         out.push_str(&rest[..open]);
         let inside_start = &rest[open + 1..];
         let trimmed = inside_start.trim_start();
-        if trimmed.len() >= 9 && trimmed[..9].eq_ignore_ascii_case("join-path")
+        if starts_with_ascii_ci(trimmed, b"join-path")
             && trimmed.as_bytes().get(9).is_some_and(u8::is_ascii_whitespace)
             && let Some(close) = inside_start.find(')')
         {
@@ -300,12 +201,11 @@ fn parse_windowed_get_content(pipeline: &str) -> Option<(String, usize, Option<u
     if to < from {
         return None;
     }
-    if inside.len() < 11 || !inside[..11].eq_ignore_ascii_case("get-content") {
+    if !starts_with_ascii_ci(inside, b"get-content") {
         return None;
     }
     let mut arg = inside[11..].trim_start();
-    if arg.len() >= 12
-        && arg[..12].eq_ignore_ascii_case("-literalpath")
+    if starts_with_ascii_ci(arg, b"-literalpath")
         && arg.as_bytes().get(12).is_some_and(u8::is_ascii_whitespace)
     {
         arg = arg[12..].trim_start();
@@ -337,16 +237,17 @@ fn codex_tokens(pipeline: &str) -> Vec<String> {
             let q = chars[i];
             let mut tok = String::new();
             i += 1;
-            while i < chars.len() && chars[i] != q {
-                if q == '\'' && chars[i] == '\'' && i + 1 < chars.len() && chars[i + 1] == '\'' {
-                    tok.push('\'');
-                    i += 2;
-                    continue;
+            while i < chars.len() {
+                if chars[i] == q {
+                    if q == '\'' && i + 1 < chars.len() && chars[i + 1] == '\'' {
+                        tok.push('\'');
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    break;
                 }
                 tok.push(chars[i]);
-                i += 1;
-            }
-            if i < chars.len() {
                 i += 1;
             }
             out.push(tok);

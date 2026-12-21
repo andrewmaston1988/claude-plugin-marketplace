@@ -36,6 +36,8 @@ async fn clone_registration_mirror_roundtrip_and_stop() {
         version: "0.4.1".to_string(),
         clone_root: Some(clone_root.clone()),
         runs_root: Some(runs_root.clone()),
+        service_dir: None,
+        snapshot_min_age: std::time::Duration::ZERO,
         heartbeat_ms: 15_000,
         exec_handler: Arc::new(|_, _, _| Box::pin(async { 0 })),
     })
@@ -117,6 +119,8 @@ async fn chunked_git_push_over_post_buffer_succeeds() {
         version: "0.4.4".to_string(),
         clone_root: Some(clone_root.clone()),
         runs_root: None,
+        service_dir: None,
+        snapshot_min_age: std::time::Duration::ZERO,
         heartbeat_ms: 15_000,
         exec_handler: Arc::new(|_, _, _| Box::pin(async { 0 })),
     })
@@ -196,7 +200,12 @@ fn prune_stale_snapshots_removes_finished_and_orphaned_preserves_active() {
     fs::write(dir_orphan.join("leftover.txt"), "stale").unwrap();
 
     let active = HashSet::from(["snap-active".to_string()]);
-    let removed = prune_stale_snapshots(&service_dir, Some(&clone_root), &active);
+    let removed = prune_stale_snapshots(
+        &service_dir,
+        Some(&clone_root),
+        &active,
+        std::time::Duration::ZERO,
+    );
 
     assert_eq!(removed, 2, "must remove finished worktree + orphaned dir");
     assert!(dir_active.is_dir(), "active snapshot must be preserved");
@@ -206,6 +215,121 @@ fn prune_stale_snapshots_removes_finished_and_orphaned_preserves_active() {
     let refs = run_git(&["for-each-ref", "--format=%(refname)", SNAPSHOT_REF_PREFIX]);
     assert!(refs.contains(&ref_active), "active ref must be preserved");
     assert!(!refs.contains(&ref_finished), "finished ref must be pruned");
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[tokio::test]
+async fn post_exec_prune_uses_explicit_service_dir_and_preserves_fresh_refs() {
+    use std::process::Command;
+    use std::time::Duration;
+    use swarm::wsl::client::forward_exec;
+    use swarm::wsl::repos::{SNAPSHOT_REF_PREFIX, ensure_clone};
+
+    let tmp = swarm_temp_dir("wsl-post-exec-prune-").unwrap();
+    // Deliberately separate runs_root (Windows SWARM_HOME) from service_dir (WSL $HOME)
+    let runs_root = tmp.join("win-swarm-home/.swarm-service/runs");
+    let wsl_service_dir = tmp.join("wsl-home/.swarm-service");
+    let clone_root = wsl_service_dir.join("clones");
+    let wsl_snaps = wsl_service_dir.join("snapshots");
+    let win_snaps = tmp.join("win-swarm-home/.swarm-service/snapshots");
+    fs::create_dir_all(&runs_root).unwrap();
+    fs::create_dir_all(&clone_root).unwrap();
+    fs::create_dir_all(&wsl_snaps).unwrap();
+    fs::create_dir_all(&win_snaps).unwrap();
+
+    let physical = ensure_clone("demo-repo", "C:/code/demo", &clone_root, true).unwrap();
+    let run_git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(&physical)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {:?} failed", args);
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    run_git(&["config", "user.email", "test@example.com"]);
+    run_git(&["config", "user.name", "Test"]);
+    fs::write(physical.join("a.txt"), "hi\n").unwrap();
+    run_git(&["add", "a.txt"]);
+    run_git(&["commit", "-m", "init", "--quiet"]);
+    let head = run_git(&["rev-parse", "HEAD"]);
+
+    // Fresh ref (embedded timestamp = now) must survive a live 1->0 prune with 10 min grace.
+    let now_ms = swarm::markers::now_ms();
+    let fresh_ref = format!("{SNAPSHOT_REF_PREFIX}run-999-{now_ms}");
+    let stale_ref = format!("{SNAPSHOT_REF_PREFIX}run-111-1000");
+    run_git(&["update-ref", &fresh_ref, &head]);
+    run_git(&["update-ref", &stale_ref, &head]);
+
+    // Seed an orphan dir under wsl_service_dir/snapshots and one under win_snaps.
+    let wsl_orphan = wsl_snaps.join("old-snap");
+    let win_other = win_snaps.join("not-wsl-snap");
+    fs::create_dir_all(&wsl_orphan).unwrap();
+    fs::create_dir_all(&win_other).unwrap();
+
+    // First verify with 10 min grace: fresh_ref survives, stale_ref is pruned.
+    let running = start_service(ServiceConfig {
+        port: 0,
+        read_token: Arc::new(|| Ok("tok-prune".to_string())),
+        version: "0.4.5".to_string(),
+        clone_root: Some(clone_root.clone()),
+        runs_root: Some(runs_root.clone()),
+        service_dir: Some(wsl_service_dir.clone()),
+        snapshot_min_age: Duration::from_secs(600),
+        heartbeat_ms: 15_000,
+        exec_handler: Arc::new(|_, _, _| Box::pin(async { 0 })),
+    })
+    .await
+    .unwrap();
+    let base = service_base_url(running.port());
+    let code = forward_exec(
+        &base,
+        "tok-prune",
+        &json!({ "cmd": "list", "argv": [] }),
+        |_| {},
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(code, 0);
+    // Allow spawn_blocking post-exec prune to complete
+    tokio::time::sleep(Duration::from_millis(250)).await;
+
+    let refs = run_git(&["for-each-ref", "--format=%(refname)", SNAPSHOT_REF_PREFIX]);
+    assert!(refs.contains(&fresh_ref), "fresh ref must survive live->0 prune");
+    assert!(!refs.contains(&stale_ref), "aged ref must be pruned on live->0");
+    assert!(wsl_orphan.exists(), "freshly created dir must survive 10m grace");
+    running.shutdown();
+
+    // Now verify with ZERO grace that post-exec prune targets explicit service_dir (not runs_root.parent()).
+    let running2 = start_service(ServiceConfig {
+        port: 0,
+        read_token: Arc::new(|| Ok("tok-prune".to_string())),
+        version: "0.4.5".to_string(),
+        clone_root: Some(clone_root.clone()),
+        runs_root: Some(runs_root.clone()),
+        service_dir: Some(wsl_service_dir.clone()),
+        snapshot_min_age: Duration::ZERO,
+        heartbeat_ms: 15_000,
+        exec_handler: Arc::new(|_, _, _| Box::pin(async { 0 })),
+    })
+    .await
+    .unwrap();
+    let base2 = service_base_url(running2.port());
+    let _ = forward_exec(
+        &base2,
+        "tok-prune",
+        &json!({ "cmd": "list", "argv": [] }),
+        |_| {},
+        |_| {},
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert!(!wsl_orphan.exists(), "explicit service_dir/snapshots must be pruned");
+    assert!(win_other.exists(), "runs_root.parent()/snapshots must NOT be touched");
+    running2.shutdown();
 
     let _ = fs::remove_dir_all(&tmp);
 }

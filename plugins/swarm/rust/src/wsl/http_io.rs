@@ -113,10 +113,10 @@ where
     if is_chunked(headers) {
         return stream_chunked_body(reader, leftover, writer, max_body).await;
     }
-    let content_len: usize = headers
-        .get("content-length")
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(0);
+    let content_len: usize = match headers.get("content-length") {
+        Some(raw) => raw.parse::<usize>().map_err(|_| 400u16)?,
+        None => 0,
+    };
     if let Some(limit) = max_body
         && content_len > limit
     {
@@ -136,7 +136,7 @@ where
         let want = (content_len - written).min(tmp.len());
         let n = reader.read(&mut tmp[..want]).await.map_err(|_| 400u16)?;
         if n == 0 {
-            break;
+            return Err(400);
         }
         writer.write_all(&tmp[..n]).await.map_err(|_| 500u16)?;
         written += n;

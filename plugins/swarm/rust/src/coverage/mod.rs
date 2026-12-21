@@ -1,4 +1,5 @@
 pub mod codex;
+pub mod codex_shell;
 
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -105,7 +106,8 @@ pub fn parse_read_calls(transcript: &str, base_dir: &Path) -> Vec<ReadSpan> {
             && item.get("exit_code").and_then(Value::as_i64) == Some(0)
             && let Some(cmd) = item.get("command").and_then(Value::as_str)
         {
-            extract_codex_read_spans(cmd, base_dir, &mut spans);
+            let agg = item.get("aggregated_output").and_then(Value::as_str);
+            extract_codex_read_spans(cmd, agg, base_dir, &mut spans);
         }
         // Antigravity tool step read_file
         if evt.get("event").and_then(Value::as_str) == Some("step_update")

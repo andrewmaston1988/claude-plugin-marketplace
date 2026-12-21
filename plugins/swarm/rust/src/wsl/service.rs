@@ -31,6 +31,23 @@ pub type ExecHandler = Arc<
         + Sync,
 >;
 
+pub const SNAPSHOT_PRUNE_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(600);
+
+struct LiveGuard(Arc<AtomicUsize>);
+
+impl LiveGuard {
+    fn new(live: Arc<AtomicUsize>) -> Self {
+        live.fetch_add(1, Ordering::SeqCst);
+        Self(live)
+    }
+}
+
+impl Drop for LiveGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 #[derive(Clone)]
 pub struct ServiceConfig {
     pub port: u16,
@@ -38,6 +55,8 @@ pub struct ServiceConfig {
     pub version: String,
     pub clone_root: Option<PathBuf>,
     pub runs_root: Option<PathBuf>,
+    pub service_dir: Option<PathBuf>,
+    pub snapshot_min_age: std::time::Duration,
     pub heartbeat_ms: i64,
     pub exec_handler: ExecHandler,
 }
@@ -209,16 +228,25 @@ async fn handle_connection(
         let code = exec_handle.await.unwrap_or(1);
         let prev_live = live.fetch_sub(1, Ordering::SeqCst);
         if prev_live == 1
-            && let Some(ref runs_root) = cfg.runs_root
-            && let Some(service_dir) = runs_root.parent().map(Path::to_path_buf)
+            && active_run_count(cfg.runs_root.as_deref(), cfg.heartbeat_ms) == 0
+            && let Some(service_dir) = cfg.service_dir.clone()
         {
             let clone_root = cfg.clone_root.clone();
+            let runs_root = cfg.runs_root.clone();
+            let live_check = Arc::clone(&live);
+            let hb = cfg.heartbeat_ms;
+            let min_age = cfg.snapshot_min_age;
             tokio::task::spawn_blocking(move || {
-                let _ = crate::wsl::repos::prune_stale_snapshots(
-                    &service_dir,
-                    clone_root.as_deref(),
-                    &std::collections::HashSet::new(),
-                );
+                if live_check.load(Ordering::SeqCst) == 0
+                    && active_run_count(runs_root.as_deref(), hb) == 0
+                {
+                    let _ = crate::wsl::repos::prune_stale_snapshots(
+                        &service_dir,
+                        clone_root.as_deref(),
+                        &std::collections::HashSet::new(),
+                        min_age,
+                    );
+                }
             });
         }
         if !aborted {
@@ -347,6 +375,7 @@ async fn handle_connection(
             let _ = stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").await;
             let _ = stream.flush().await;
         }
+        let _live_guard = LiveGuard::new(Arc::clone(&live));
         match serve_git_stream(
             &req.method,
             &req.headers,
@@ -360,6 +389,9 @@ async fn handle_connection(
         {
             Ok(cgi) => {
                 write_response(&mut stream, cgi.status, None, &cgi.headers, &cgi.body).await;
+            }
+            Err(e) if e.starts_with("HTTP 400:") => {
+                refuse(&mut stream, 400, &e).await;
             }
             Err(e) => {
                 refuse(&mut stream, 500, &e).await;

@@ -198,16 +198,28 @@ pub fn remove_snapshot(physical: &Path, dir: &Path) -> Result<(), CloneError> {
     Ok(())
 }
 
+fn ref_timestamp_ms(short: &str) -> Option<i64> {
+    // Format: `run-<pid>-<epoch_ms>`
+    let tail = short.strip_prefix("run-")?;
+    let (_, ms_s) = tail.rsplit_once('-')?;
+    ms_s.parse::<i64>().ok()
+}
+
 /// Remove stale snapshot directories under `<service_dir>/snapshots/` (both registered git
 /// worktrees and orphaned directories left by earlier runs/crashes) and prune stale
-/// `refs/swarm/snapshot/run-*` refs in `clone_root` clones. Any snapshot dir or ref whose
-/// short name is in `active_snapshots` is preserved.
+/// `refs/swarm/snapshot/run-*` refs in `clone_root` clones.
+/// Preserves any entry in `active_snapshots`, and skips snapshot dirs (by mtime) or
+/// `run-<pid>-<ms>` refs (by embedded epoch ms) younger than `min_age` so a concurrent
+/// client's freshly pushed snapshot cannot be deleted before its `/v1/exec` starts.
 pub fn prune_stale_snapshots(
     service_dir: &Path,
     clone_root: Option<&Path>,
     active_snapshots: &std::collections::HashSet<String>,
+    min_age: std::time::Duration,
 ) -> usize {
     let mut removed = 0usize;
+    let now_ms = crate::markers::now_ms();
+    let min_age_ms = min_age.as_millis() as i64;
     let clones: Vec<PathBuf> = clone_root
         .and_then(|root| fs::read_dir(root).ok())
         .into_iter()
@@ -225,6 +237,12 @@ pub fn prune_stale_snapshots(
                 continue;
             }
             let path = ent.path();
+            if min_age_ms > 0
+                && let Some(mtime) = crate::fsx::mtime_ms(&path)
+                && now_ms.saturating_sub(mtime) < min_age_ms
+            {
+                continue;
+            }
             let mut removed_via_git = false;
             for clone in &clones {
                 if remove_snapshot(clone, &path).is_ok() {
@@ -257,6 +275,12 @@ pub fn prune_stale_snapshots(
             for refname in refs.stdout.lines().map(str::trim).filter(|s| !s.is_empty()) {
                 let short = refname.strip_prefix(SNAPSHOT_REF_PREFIX).unwrap_or(refname);
                 if active_snapshots.contains(short) {
+                    continue;
+                }
+                if min_age_ms > 0
+                    && let Some(ts_ms) = ref_timestamp_ms(short)
+                    && now_ms.saturating_sub(ts_ms) < min_age_ms
+                {
                     continue;
                 }
                 let _ = git(&["update-ref", "-d", refname], clone);

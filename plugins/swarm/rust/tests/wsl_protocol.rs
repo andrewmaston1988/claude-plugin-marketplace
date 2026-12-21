@@ -13,6 +13,7 @@ use swarm::wsl::service::{ServiceConfig, start_service};
 async fn raw_http(port: u16, req: &str) -> (u16, String) {
     let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     s.write_all(req.as_bytes()).await.unwrap();
+    let _ = s.shutdown().await;
     let mut buf = Vec::new();
     let _ = s.read_to_end(&mut buf).await;
     let text = String::from_utf8_lossy(&buf).into_owned();
@@ -55,6 +56,8 @@ async fn security_matrix_token_rotation_ndjson_exec_and_runs() {
         version: "0.4.1".to_string(),
         clone_root: None,
         runs_root: Some(runs_root.clone()),
+        service_dir: None,
+        snapshot_min_age: Duration::ZERO,
         heartbeat_ms: 15_000,
         exec_handler,
     })
@@ -119,10 +122,18 @@ async fn security_matrix_token_rotation_ndjson_exec_and_runs() {
     // 400 non-JSON exec
     let (st, _) = raw_http(
         port,
-        &format!("POST /v1/exec HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer tok-rotated\r\nContent-Length: 3\r\n\r\n{{bad"),
+        &format!("POST /v1/exec HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer tok-rotated\r\nContent-Length: 4\r\n\r\n{{bad"),
     )
     .await;
     assert_eq!(st, 400);
+
+    // 400 truncated Content-Length body (EOF before declared length)
+    let (st, _) = raw_http(
+        port,
+        &format!("POST /v1/exec HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer tok-rotated\r\nContent-Length: 50\r\n\r\n{{}}"),
+    )
+    .await;
+    assert_eq!(st, 400, "truncated Content-Length body must return 400");
 
     // 404 unknown route
     let (st, body) = raw_http(

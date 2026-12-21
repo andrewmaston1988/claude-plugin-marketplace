@@ -20,7 +20,7 @@ use crate::wsl::lifecycle::{
 use crate::wsl::paths::win_to_wsl;
 use crate::wsl::plugin_copy::{ensure_plugin_copy, plugin_identity};
 use crate::wsl::run_dirs::service_runs_root;
-use crate::wsl::service::{ServiceConfig, start_service};
+use crate::wsl::service::{SNAPSHOT_PRUNE_MIN_AGE, ServiceConfig, start_service};
 
 const VERBS: &[&str] = &[
     "install",
@@ -211,7 +211,7 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
             rt.block_on(hold_until_idle(
                 &base,
                 &tok,
-                Duration::from_secs(30),
+                Duration::from_secs(120),
                 Duration::from_secs(5),
             ));
             Ok(0)
@@ -229,12 +229,13 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
             let clone_root = wsl_settings(&cfg)
                 .map(|s| PathBuf::from(expand_home(&s.clone_root, &home_str)));
             let runs_root = Some(service_runs_root(state_dir));
-            // Sweep any stale snapshot dirs / refs left behind by previous sessions on startup.
+            // Sweep any stale snapshot dirs / refs older than 10 min left by previous sessions.
             let service_dir = PathBuf::from(&home_str).join(crate::wsl::paths::SERVICE_DIR);
             let _ = crate::wsl::repos::prune_stale_snapshots(
                 &service_dir,
                 clone_root.as_deref(),
                 &std::collections::HashSet::new(),
+                SNAPSHOT_PRUNE_MIN_AGE,
             );
             let svc_cfg = ServiceConfig {
                 port,
@@ -242,6 +243,8 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
                 version: plugin_version(plugin_root),
                 clone_root,
                 runs_root,
+                service_dir: Some(service_dir),
+                snapshot_min_age: SNAPSHOT_PRUNE_MIN_AGE,
                 heartbeat_ms: heartbeat_ms(&cfg),
                 exec_handler: make_default_exec_handler(
                     plugin_root.to_path_buf(),

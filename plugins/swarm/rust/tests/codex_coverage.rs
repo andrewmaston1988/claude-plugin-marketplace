@@ -87,3 +87,64 @@ fn windows_codex_pwsh_get_content_and_windowed_slices_satisfy_must_read() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn codex_handles_escaped_quotes_utf8_and_40kb_middle_truncation() {
+    let tmp = swarm_temp_dir("codex-cov-edge-").unwrap();
+    let apostrophe = tmp.join("it's.rs");
+    let big = tmp.join("big.rs");
+    fs::write(&apostrophe, "fn ok() {}\n").unwrap();
+    let big_content: String = (1..=1200)
+        .map(|i| format!("// line {i:04} padding_padding_padding_padding_padding_padding\n"))
+        .collect();
+    assert!(big_content.len() > 40_000);
+    fs::write(&big, &big_content).unwrap();
+
+    let ap_escaped = apostrophe.to_string_lossy().replace('\\', "/").replace('\'', "''");
+    let big_slash = big.to_string_lossy().replace('\\', "/");
+
+    let ev_ap = json!({
+        "type": "item.completed",
+        "item": {
+            "type": "command_execution",
+            "command": format!("pwsh -Command \"Get-Content -Raw -LiteralPath '{ap_escaped}'\""),
+            "exit_code": 0
+        }
+    });
+    // Non-ASCII inside @(...) must not panic on UTF-8 byte boundaries
+    let ev_utf8 = json!({
+        "type": "item.completed",
+        "item": {
+            "type": "command_execution",
+            "command": "pwsh -Command \"@(日本語日本語)[0..1]\"",
+            "exit_code": 0
+        }
+    });
+    // > 40 KB aggregated_output: middle lines (e.g. 550-650) are truncated and must NOT be credited
+    let ev_big = json!({
+        "type": "item.completed",
+        "item": {
+            "type": "command_execution",
+            "command": format!("pwsh -Command \"Get-Content -Raw -LiteralPath '{big_slash}'\""),
+            "aggregated_output": big_content,
+            "exit_code": 0
+        }
+    });
+
+    let transcript = format!("{ev_ap}\n{ev_utf8}\n{ev_big}\n");
+    let spans = parse_read_calls(&transcript, &tmp);
+
+    let cov_ap = compute_coverage(&[json!(apostrophe.to_string_lossy())], &spans, &tmp);
+    assert_eq!(cov_ap.status, "complete", "''-escaped path must be credited");
+
+    let cov_mid = compute_coverage(&[json!({ "path": big_slash, "start": 550, "end": 650 })], &spans, &tmp);
+    assert_eq!(
+        cov_mid.status, "incomplete",
+        "middle lines truncated past 40 KB must NOT be credited"
+    );
+
+    let cov_head = compute_coverage(&[json!({ "path": big_slash, "start": 1, "end": 50 })], &spans, &tmp);
+    assert_eq!(cov_head.status, "complete", "head lines within 20 KB must be credited");
+
+    let _ = fs::remove_dir_all(&tmp);
+}
