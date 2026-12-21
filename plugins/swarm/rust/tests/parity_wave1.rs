@@ -21,16 +21,32 @@ fn coverage_wsl_index_windows_entries_match_mnt_reads() {
     fs::write(&p1, "line\n".repeat(60)).unwrap();
     fs::write(&p2, "line\n".repeat(60)).unwrap();
 
-    // Index lists Windows-style absolute paths (backslashes)
-    let p1_win = p1.to_string_lossy().replace('/', "\\");
-    let p2_win = p2.to_string_lossy().replace('/', "\\");
+    // On Windows, p1 is `C:\...` and `win_to_wsl` produces `/mnt/c/...`;
+    // on Linux/macOS (where temp dirs live under `/tmp`), test native paths plus
+    // verify `resolve_from` translates Windows drive paths to `/mnt/<drive>/...`.
+    let p1_raw = p1.to_string_lossy().into_owned();
+    let p2_raw = p2.to_string_lossy().into_owned();
+    let (p1_entry, p2_entry, p1_read, p2_read) = if swarm::wsl::paths::is_windows_path(&p1_raw) {
+        let w1 = p1_raw.replace('/', "\\");
+        let w2 = p2_raw.replace('/', "\\");
+        (w1.clone(), w2.clone(), win_to_wsl(&w1, "/mnt"), win_to_wsl(&w2, "/mnt"))
+    } else {
+        (p1_raw.clone(), p2_raw.clone(), p1_raw, p2_raw)
+    };
+    #[cfg(unix)]
+    assert_eq!(
+        swarm::paths::resolve_from(&tmp, r"C:\code\aegis-noir\src\main.rs"),
+        std::path::PathBuf::from("/mnt/c/code/aegis-noir/src/main.rs"),
+        "Unix resolve_from must translate Windows drive paths to /mnt/<drive>/..."
+    );
+
     let idx = shards.join("index.json");
     fs::write(
         &idx,
         serde_json::to_string(&json!({
             "entries": [
-                { "path": p1_win, "lines": [[1, 50]] },
-                { "path": p2_win, "lines": [[1, 50]] }
+                { "path": p1_entry, "lines": [[1, 50]] },
+                { "path": p2_entry, "lines": [[1, 50]] }
             ],
             "lanes": [[0, 1]]
         }))
@@ -38,12 +54,10 @@ fn coverage_wsl_index_windows_entries_match_mnt_reads() {
     )
     .unwrap();
 
-    // Leaf read the files via their WSL `/mnt/<drive>/...` paths
-    let p1_mnt = win_to_wsl(&p1_win, "/mnt");
-    let p2_mnt = win_to_wsl(&p2_win, "/mnt");
+    // Leaf read the files via their WSL `/mnt/<drive>/...` paths (on Windows) or POSIX paths
     let mnt_reads = vec![
-        ReadSpan { path: p1_mnt.clone(), start: 1, end: Some(2000) },
-        ReadSpan { path: p2_mnt.clone(), start: 1, end: Some(2000) },
+        ReadSpan { path: p1_read, start: 1, end: Some(2000) },
+        ReadSpan { path: p2_read, start: 1, end: Some(2000) },
     ];
 
     let cov_idx = compute_coverage(
@@ -59,7 +73,7 @@ fn coverage_wsl_index_windows_entries_match_mnt_reads() {
     assert_eq!(cov_idx.read, 2);
 
     let cov_direct = compute_coverage(
-        &[json!({ "path": p1_win, "lines": [[1, 50]] })],
+        &[json!({ "path": p1_entry, "lines": [[1, 50]] })],
         &mnt_reads,
         &tmp,
     );
