@@ -8,7 +8,7 @@ use std::time::Duration;
 use crate::config::{heartbeat_ms, load as load_config, wsl_settings};
 use crate::error::Error;
 use crate::ui;
-use crate::wsl::client::{service_base_url, wait_for_health};
+use crate::wsl::client::{hold_until_idle, service_base_url, wait_for_health};
 use crate::wsl::derived_config::expand_home;
 use crate::wsl::distro::{read_token, run_in_distro};
 use crate::wsl::doctor::{collect_local_probes, run_doctor};
@@ -208,16 +208,12 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
             let base = service_base_url(settings.port);
             let rt = tokio::runtime::Runtime::new()
                 .map_err(|e| Error::with_code(format!("tokio runtime: {e}"), 1))?;
-            rt.block_on(async {
-                loop {
-                    match wait_for_health(&base, &tok, Duration::from_secs(2)).await {
-                        Ok(h) if h.get("live").and_then(Value::as_u64).unwrap_or(0) > 0 => {
-                            tokio::time::sleep(Duration::from_secs(5)).await;
-                        }
-                        _ => break,
-                    }
-                }
-            });
+            rt.block_on(hold_until_idle(
+                &base,
+                &tok,
+                Duration::from_secs(30),
+                Duration::from_secs(5),
+            ));
             Ok(0)
         }
         "run" => {
@@ -233,6 +229,13 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
             let clone_root = wsl_settings(&cfg)
                 .map(|s| PathBuf::from(expand_home(&s.clone_root, &home_str)));
             let runs_root = Some(service_runs_root(state_dir));
+            // Sweep any stale snapshot dirs / refs left behind by previous sessions on startup.
+            let service_dir = PathBuf::from(&home_str).join(crate::wsl::paths::SERVICE_DIR);
+            let _ = crate::wsl::repos::prune_stale_snapshots(
+                &service_dir,
+                clone_root.as_deref(),
+                &std::collections::HashSet::new(),
+            );
             let svc_cfg = ServiceConfig {
                 port,
                 read_token: read_tok,

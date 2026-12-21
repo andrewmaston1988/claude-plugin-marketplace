@@ -167,6 +167,13 @@ pub fn try_wsl_forward(
             return Some(1);
         }
     }
+    // Spawn keepalive BEFORE push_repo_snapshot so WSL stays awake during slow pushes
+    // as well as during the forwarded /v1/exec run itself.
+    let ka: Vec<OsString> = crate::wsl::client::keepalive_argv(&settings.distro)
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+    let _ = crate::process::spawn_detached(std::ffi::OsStr::new("cmd.exe"), &ka, &[], None);
     if cmd == "run" {
         match rt.block_on(push_repo_snapshot(&cwd_path, &base, &token)) {
             Ok(Some(repo_entry)) => {
@@ -179,11 +186,6 @@ pub fn try_wsl_forward(
             }
         }
     }
-    let ka: Vec<OsString> = crate::wsl::client::keepalive_argv(&settings.distro)
-        .into_iter()
-        .map(OsString::from)
-        .collect();
-    let _ = crate::process::spawn_detached(std::ffi::OsStr::new("cmd.exe"), &ka, &[], None);
     let res = rt.block_on(crate::wsl::client::forward_exec_frames(
         &base,
         &token,
@@ -289,18 +291,26 @@ pub async fn push_repo_snapshot(
     let snapshot = format!("{SNAPSHOT_REF_PREFIX}run-{}-{}", std::process::id(), now_ms());
     let url = git_remote_url(base, &name);
     let refspec = format!("{head}:{snapshot}");
-    run_remote_git(
-        logical_path,
-        token,
-        &[
-            "push",
-            "--no-verify",
-            "--no-follow-tags",
-            "--recurse-submodules=no",
-            &url,
-            &refspec,
-        ],
-    )?;
+    let logical_owned = logical_path.to_path_buf();
+    let token_owned = token.to_string();
+    let url_owned = url.clone();
+    let refspec_owned = refspec.clone();
+    tokio::task::spawn_blocking(move || {
+        run_remote_git(
+            &logical_owned,
+            &token_owned,
+            &[
+                "push",
+                "--no-verify",
+                "--no-follow-tags",
+                "--recurse-submodules=no",
+                &url_owned,
+                &refspec_owned,
+            ],
+        )
+    })
+    .await
+    .map_err(|e| format!("git push task join failed: {e}"))??;
     Ok(Some(json!({
         "name": name,
         "logical": logical_str,

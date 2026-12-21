@@ -197,3 +197,71 @@ pub fn remove_snapshot(physical: &Path, dir: &Path) -> Result<(), CloneError> {
     git_or_err(physical, &["worktree", "remove", "--force", &dir_s])?;
     Ok(())
 }
+
+/// Remove stale snapshot directories under `<service_dir>/snapshots/` (both registered git
+/// worktrees and orphaned directories left by earlier runs/crashes) and prune stale
+/// `refs/swarm/snapshot/run-*` refs in `clone_root` clones. Any snapshot dir or ref whose
+/// short name is in `active_snapshots` is preserved.
+pub fn prune_stale_snapshots(
+    service_dir: &Path,
+    clone_root: Option<&Path>,
+    active_snapshots: &std::collections::HashSet<String>,
+) -> usize {
+    let mut removed = 0usize;
+    let clones: Vec<PathBuf> = clone_root
+        .and_then(|root| fs::read_dir(root).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| clone_identity(p).is_some())
+        .collect();
+
+    let snap_root = service_dir.join("snapshots");
+    if let Ok(entries) = fs::read_dir(&snap_root) {
+        for ent in entries.flatten() {
+            let name = ent.file_name().to_string_lossy().into_owned();
+            if active_snapshots.contains(&name) {
+                continue;
+            }
+            let path = ent.path();
+            let mut removed_via_git = false;
+            for clone in &clones {
+                if remove_snapshot(clone, &path).is_ok() {
+                    removed_via_git = true;
+                    break;
+                }
+            }
+            if !removed_via_git {
+                let ok = if path.is_dir() {
+                    fs::remove_dir_all(&path).is_ok()
+                } else {
+                    fs::remove_file(&path).is_ok()
+                };
+                if ok {
+                    removed += 1;
+                }
+            } else {
+                removed += 1;
+            }
+        }
+    }
+
+    for clone in &clones {
+        let _ = git(&["worktree", "prune"], clone);
+        let refs = git(
+            &["for-each-ref", "--format=%(refname)", SNAPSHOT_REF_PREFIX],
+            clone,
+        );
+        if refs.status == Some(0) {
+            for refname in refs.stdout.lines().map(str::trim).filter(|s| !s.is_empty()) {
+                let short = refname.strip_prefix(SNAPSHOT_REF_PREFIX).unwrap_or(refname);
+                if active_snapshots.contains(short) {
+                    continue;
+                }
+                let _ = git(&["update-ref", "-d", refname], clone);
+            }
+        }
+    }
+    removed
+}

@@ -56,9 +56,14 @@ WantedBy=default.target\n",
 }
 
 /// Generate the POSIX shim `~/.local/bin/swarm-service` executing `<copy_dir>/bin/swarm` (zero Node).
-pub fn render_shim_text(copy_dir: &str) -> String {
+/// Exports `SWARM_HOME` so `swarm-service hold` and manual invocations find config + token.
+pub fn render_shim_text(copy_dir: &str, swarm_home: &str) -> String {
     let bin = format!("{}/bin/swarm", copy_dir.trim_end_matches('/'));
-    format!("#!/bin/sh\nexec {} service \"$@\"\n", shq(&bin))
+    format!(
+        "#!/bin/sh\nexport SWARM_HOME={}\nexec {} service \"$@\"\n",
+        shq(swarm_home),
+        shq(&bin)
+    )
 }
 
 /// Generate a random 32-byte hex bearer token and write it with private permissions.
@@ -220,7 +225,7 @@ pub fn install_unit_in_distro(
         "swarm: no wsl block in config.json — configure wsl.distro first".to_string()
     })?;
     let unit = render_unit_text(copy_dir, swarm_home, &settings.distro, login_path);
-    let shim = render_shim_text(copy_dir);
+    let shim = render_shim_text(copy_dir, swarm_home);
     let script = render_install_unit_script(&unit, &shim);
     let out = if cfg!(windows) {
         run_in_distro(&settings.distro, &script, Some(Duration::from_secs(60)))

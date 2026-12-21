@@ -56,6 +56,31 @@ pub async fn wait_for_health(base: &str, token: &str, max_wait: Duration) -> Res
     }
 }
 
+/// Keep a WSL distro awake by polling `/v1/health` until no live runs remain.
+/// Waits up to `grace` for `live > 0` before exiting on an initial `live == 0` so a
+/// keepalive spawned before snapshot push / `/v1/exec` does not race and exit early.
+pub async fn hold_until_idle(
+    base: &str,
+    token: &str,
+    grace: Duration,
+    poll_interval: Duration,
+) {
+    let mut saw_live = false;
+    let grace_deadline = Instant::now() + grace;
+    loop {
+        match wait_for_health(base, token, Duration::from_secs(2)).await {
+            Ok(h) if h.get("live").and_then(Value::as_u64).unwrap_or(0) > 0 => {
+                saw_live = true;
+                tokio::time::sleep(poll_interval).await;
+            }
+            Ok(_) if !saw_live && Instant::now() < grace_deadline => {
+                tokio::time::sleep(poll_interval.min(Duration::from_secs(1))).await;
+            }
+            _ => break,
+        }
+    }
+}
+
 /// Forward a command to `POST /v1/exec`, parse NDJSON frames, emit lines to callbacks,
 /// and return `(exit_code, git_transfers)`.
 pub async fn forward_exec_frames<FOut, FErr>(

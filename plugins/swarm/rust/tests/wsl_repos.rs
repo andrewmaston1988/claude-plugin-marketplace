@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use swarm::temp_dir::swarm_temp_dir;
 use swarm::wsl::client::{register_clone, service_base_url};
+use swarm::wsl::forward::push_repo_snapshot;
 use swarm::wsl::run_mirror::{MIRROR_MARK, mirror_runs, stop_mirrored_run};
 use swarm::wsl::service::{ServiceConfig, start_service};
 
@@ -65,5 +66,146 @@ async fn clone_registration_mirror_roundtrip_and_stop() {
     assert!(svc_run.join("stop").exists());
 
     running.shutdown();
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[tokio::test]
+async fn chunked_git_push_over_post_buffer_succeeds() {
+    use std::process::Command;
+
+    let tmp = swarm_temp_dir("wsl-chunked-push-").unwrap();
+    let repo = tmp.join("big-repo");
+    let clone_root = tmp.join("clones");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&clone_root).unwrap();
+
+    // Init git repo with a 2.5 MiB incompressible blob so git/curl exceeds default 1 MiB
+    // http.postBuffer and sends Transfer-Encoding: chunked (no Content-Length header).
+    let run_git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    run_git(&["init", "--quiet"]);
+    run_git(&["config", "user.email", "test@example.com"]);
+    run_git(&["config", "user.name", "Test"]);
+    run_git(&["config", "http.postBuffer", "65536"]);
+
+    let mut blob = vec![0u8; 2_500_000];
+    let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+    for b in &mut blob {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        *b = (state & 0xff) as u8;
+    }
+    fs::write(repo.join("asset.glb"), &blob).unwrap();
+    run_git(&["add", "asset.glb"]);
+    run_git(&["commit", "-m", "add large binary asset", "--quiet"]);
+
+    let running = start_service(ServiceConfig {
+        port: 0,
+        read_token: Arc::new(|| Ok("tok-chunked".to_string())),
+        version: "0.4.4".to_string(),
+        clone_root: Some(clone_root.clone()),
+        runs_root: None,
+        heartbeat_ms: 15_000,
+        exec_handler: Arc::new(|_, _, _| Box::pin(async { 0 })),
+    })
+    .await
+    .unwrap();
+    let base = service_base_url(running.port());
+
+    let pushed = push_repo_snapshot(&repo, &base, "tok-chunked")
+        .await
+        .expect("chunked snapshot push over http.postBuffer must succeed");
+    let entry = pushed.expect("repo entry returned");
+    let name = entry["name"].as_str().unwrap();
+    let snapshot = entry["snapshot"].as_str().unwrap();
+    let head = entry["head"].as_str().unwrap();
+
+    // Verify the snapshot ref exists in the service's bare/cloned repo and matches HEAD.
+    let verify = Command::new("git")
+        .args(["rev-parse", "--verify", &format!("{snapshot}^{{commit}}")])
+        .current_dir(clone_root.join(name))
+        .output()
+        .unwrap();
+    assert!(verify.status.success(), "snapshot ref must exist in clone");
+    assert_eq!(String::from_utf8_lossy(&verify.stdout).trim(), head);
+
+    running.shutdown();
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn prune_stale_snapshots_removes_finished_and_orphaned_preserves_active() {
+    use std::collections::HashSet;
+    use std::process::Command;
+    use swarm::wsl::repos::{
+        SNAPSHOT_REF_PREFIX, build_snapshot, ensure_clone, prune_stale_snapshots,
+    };
+
+    let tmp = swarm_temp_dir("wsl-snap-prune-").unwrap();
+    let service_dir = tmp.join(".swarm-service");
+    let clone_root = service_dir.join("clones");
+    let snaps_dir = service_dir.join("snapshots");
+    fs::create_dir_all(&clone_root).unwrap();
+    fs::create_dir_all(&snaps_dir).unwrap();
+
+    let physical = ensure_clone("demo-repo", "C:/code/demo", &clone_root, true).unwrap();
+    let run_git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(&physical)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    run_git(&["config", "user.email", "test@example.com"]);
+    run_git(&["config", "user.name", "Test"]);
+    fs::write(physical.join("README.md"), "hello\n").unwrap();
+    run_git(&["add", "README.md"]);
+    run_git(&["commit", "-m", "init", "--quiet"]);
+    let head = run_git(&["rev-parse", "HEAD"]);
+
+    let ref_active = format!("{SNAPSHOT_REF_PREFIX}snap-active");
+    let ref_finished = format!("{SNAPSHOT_REF_PREFIX}snap-finished");
+    run_git(&["update-ref", &ref_active, &head]);
+    run_git(&["update-ref", &ref_finished, &head]);
+
+    let dir_active = snaps_dir.join("snap-active");
+    let dir_finished = snaps_dir.join("snap-finished");
+    let dir_orphan = snaps_dir.join("snap-orphan");
+    build_snapshot(&physical, &head, &ref_active, &dir_active).unwrap();
+    build_snapshot(&physical, &head, &ref_finished, &dir_finished).unwrap();
+    fs::create_dir_all(&dir_orphan).unwrap();
+    fs::write(dir_orphan.join("leftover.txt"), "stale").unwrap();
+
+    let active = HashSet::from(["snap-active".to_string()]);
+    let removed = prune_stale_snapshots(&service_dir, Some(&clone_root), &active);
+
+    assert_eq!(removed, 2, "must remove finished worktree + orphaned dir");
+    assert!(dir_active.is_dir(), "active snapshot must be preserved");
+    assert!(!dir_finished.exists(), "finished snapshot must be removed");
+    assert!(!dir_orphan.exists(), "orphaned snapshot dir must be removed");
+
+    let refs = run_git(&["for-each-ref", "--format=%(refname)", SNAPSHOT_REF_PREFIX]);
+    assert!(refs.contains(&ref_active), "active ref must be preserved");
+    assert!(!refs.contains(&ref_finished), "finished ref must be pruned");
+
     let _ = fs::remove_dir_all(&tmp);
 }

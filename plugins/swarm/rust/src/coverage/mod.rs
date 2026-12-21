@@ -1,8 +1,11 @@
+pub mod codex;
+
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
+use crate::coverage::codex::extract_codex_read_spans;
 use crate::jsonl::parse_json_object_line;
 use crate::roots::normalize_for_compare;
 
@@ -134,144 +137,6 @@ pub fn parse_read_calls(transcript: &str, base_dir: &Path) -> Vec<ReadSpan> {
         }
     }
     spans
-}
-
-fn extract_codex_read_spans(cmd: &str, base_dir: &Path, spans: &mut Vec<ReadSpan>) {
-    // Strip outer shell wrapper like `bash -lc "..."` or `sh -c '...'` if present.
-    let inner = strip_shell_wrapper(cmd.trim());
-    // Strip benign stream merges (`2>&1`) before checking for pipes/redirects/chains.
-    let cleaned_inner = inner.replace("2>&1", "");
-    for segment in split_codex_statements(&cleaned_inner) {
-        let stmt = segment.trim();
-        // Reject pipes, output redirects, and `||` fallbacks (mirrors `coverage-codex.mjs:271`).
-        if stmt.is_empty() || stmt.contains('|') || stmt.contains('>') {
-            continue;
-        }
-        if let Some(span) = parse_codex_read_statement(stmt, base_dir) {
-            spans.push(span);
-        }
-    }
-}
-
-fn split_codex_statements(payload: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut quote: Option<char> = None;
-    let mut chars = payload.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if let Some(q) = quote {
-            if ch == q {
-                quote = None;
-            }
-            cur.push(ch);
-            continue;
-        }
-        if ch == '\'' || ch == '"' {
-            quote = Some(ch);
-            cur.push(ch);
-        } else if ch == ';' || ch == '\n' {
-            out.push(std::mem::take(&mut cur));
-        } else if ch == '&' && chars.peek() == Some(&'&') {
-            chars.next();
-            out.push(std::mem::take(&mut cur));
-        } else {
-            cur.push(ch);
-        }
-    }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
-}
-
-fn parse_codex_read_statement(stmt: &str, base_dir: &Path) -> Option<ReadSpan> {
-    let toks = crate::process::split_command(&stmt.replace('\'', "\""));
-    if toks.len() < 2 {
-        return None;
-    }
-    let bin = Path::new(&toks[0])
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or(&toks[0])
-        .to_ascii_lowercase();
-    let rest = &toks[1..];
-    let first_path = |skip: &[usize]| -> Option<&str> {
-        rest.iter()
-            .enumerate()
-            .find(|(i, t)| !skip.contains(i) && !t.starts_with('-'))
-            .map(|(_, t)| t.as_str())
-    };
-    let (raw_path, start, end) = match bin.as_str() {
-        "sed" => {
-            let idx = rest.iter().position(|t| t == "-n")?;
-            let expr = rest.get(idx + 1)?;
-            let range_str = expr.strip_suffix('p')?;
-            let (a_s, b_s) = range_str.split_once(',')?;
-            let a = a_s.parse::<usize>().ok()?;
-            let b = b_s.parse::<usize>().ok()?;
-            if a == 0 || b < a {
-                return None;
-            }
-            (first_path(&[idx, idx + 1])?, a, Some(b))
-        }
-        "head" => {
-            let idx = rest.iter().position(|t| t == "-n")?;
-            let n = rest.get(idx + 1)?.parse::<usize>().ok()?;
-            if n == 0 {
-                return None;
-            }
-            (first_path(&[idx, idx + 1])?, 1, Some(n))
-        }
-        "get-content" => {
-            if let Some(idx) = rest.iter().position(|t| t.eq_ignore_ascii_case("-totalcount")) {
-                let n = rest.get(idx + 1)?.parse::<usize>().ok()?;
-                if n == 0 {
-                    return None;
-                }
-                (first_path(&[idx, idx + 1])?, 1, Some(n))
-            } else {
-                if rest.iter().any(|t| {
-                    matches!(
-                        t.to_ascii_lowercase().as_str(),
-                        "-head" | "-tail" | "-first" | "-last"
-                    )
-                }) {
-                    return None;
-                }
-                (first_path(&[])?, 1, None)
-            }
-        }
-        "cat" | "type" => (first_path(&[])?, 1, None),
-        _ => return None,
-    };
-    let candidate = if Path::new(raw_path).is_absolute() {
-        Path::new(raw_path).to_path_buf()
-    } else {
-        base_dir.join(raw_path)
-    };
-    if !candidate.is_file() {
-        return None;
-    }
-    Some(ReadSpan {
-        path: candidate.to_string_lossy().into_owned(),
-        start,
-        end,
-    })
-}
-
-fn strip_shell_wrapper(cmd: &str) -> &str {
-    for prefix in ["bash -lc ", "bash -c ", "sh -lc ", "sh -c ", "/bin/bash -lc ", "/bin/sh -c "] {
-        if let Some(rest) = cmd.strip_prefix(prefix) {
-            let trimmed = rest.trim();
-            if (trimmed.starts_with('"') && trimmed.ends_with('"'))
-                || (trimmed.starts_with('\'') && trimmed.ends_with('\''))
-            {
-                return &trimmed[1..trimmed.len().saturating_sub(1)];
-            }
-            return trimmed;
-        }
-    }
-    cmd
 }
 
 fn parse_must_read_entries(entry: &Value) -> Vec<(String, Option<(usize, usize)>)> {
