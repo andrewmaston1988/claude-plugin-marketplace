@@ -20,7 +20,8 @@ fn unit_and_shim_escape_specials_and_reference_no_node() {
     assert!(unit.contains("SWARM_HOME=/home/u/.swarm"));
     assert!(unit.contains("WSL_DISTRO_NAME=ubuntu"));
 
-    let shim = render_shim_text("/home/u/it's/copy");
+    let shim = render_shim_text("/home/u/it's/copy", "/mnt/c/Users/u/.swarm");
+    assert!(shim.contains("export SWARM_HOME='/mnt/c/Users/u/.swarm'"));
     assert!(shim.contains("service \"$@\""));
     assert!(!shim.to_ascii_lowercase().contains("node"));
 }
@@ -195,4 +196,50 @@ fn install_sync_script_executes_fetcher_and_verifies_linux_binary() {
     assert!(String::from_utf8_lossy(&fail_out.stderr).contains("fetch.log"));
 
     let _ = fs::remove_dir_all(&tmp);
+}
+
+#[tokio::test]
+async fn hold_until_idle_waits_through_grace_window_then_exits_when_idle() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let polls = Arc::new(AtomicUsize::new(0));
+    let polls_srv = Arc::clone(&polls);
+
+    let srv = tokio::spawn(async move {
+        // Sequence: 0, 0 (during grace), 1, 1 (active), 0 (done -> hold exits)
+        let seq = [0u64, 0, 1, 1, 0];
+        for live in seq {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 1024];
+            let _ = sock.read(&mut buf).await;
+            polls_srv.fetch_add(1, Ordering::SeqCst);
+            let body = format!("{{\"protocol\":\"v1\",\"version\":\"0.4.5\",\"live\":{live}}}\n");
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(resp.as_bytes()).await;
+        }
+    });
+
+    let base = format!("http://{addr}/v1");
+    swarm::wsl::client::hold_until_idle(
+        &base,
+        "tok",
+        Duration::from_secs(5),
+        Duration::from_millis(30),
+    )
+    .await;
+    let _ = srv.await;
+    assert_eq!(
+        polls.load(Ordering::SeqCst),
+        5,
+        "hold must survive initial live=0 polls during grace, wait through live=1, and exit on final live=0"
+    );
 }

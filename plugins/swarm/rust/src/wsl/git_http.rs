@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Stdio;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
+use crate::wsl::http_io::{is_chunked, stream_body_to_writer};
 use crate::wsl::protocol::MAX_CGI_HEADER_BYTES;
 use crate::wsl::repos::SNAPSHOT_REF_PREFIX;
 
@@ -31,12 +32,14 @@ fn find_header_end(buf: &[u8]) -> Option<(usize, usize)> {
     None
 }
 
-/// Execute `git http-backend` CGI bridge (`src/wsl/git-http.mjs:39-88`).
-/// Enforces the 64 KiB CGI header limit and kills the child on drop/abort.
-pub async fn serve_git(
+/// Execute `git http-backend` CGI bridge (`src/wsl/git-http.mjs:39-88`) with streaming stdin.
+/// Streams both `Transfer-Encoding: chunked` and `Content-Length` bodies concurrently with
+/// reading stdout so large repo pushes (> 128 MiB) never OOM, hit body caps, or pipe-deadlock.
+pub async fn serve_git_stream<R: AsyncRead + Unpin>(
     method: &str,
     headers: &HashMap<String, String>,
-    body: &[u8],
+    reader: &mut R,
+    leftover: Vec<u8>,
     clone: &Path,
     endpoint: &str,
     query: &str,
@@ -46,6 +49,7 @@ pub async fn serve_git(
         .to_string_lossy()
         .replace('\\', "/");
 
+    let chunked = is_chunked(headers);
     let mut cmd = Command::new("git");
     cmd.args([
         "-c",
@@ -76,6 +80,12 @@ pub async fn serve_git(
         ("content-encoding", "HTTP_CONTENT_ENCODING"),
         ("git-protocol", "HTTP_GIT_PROTOCOL"),
     ] {
+        // When decoding Transfer-Encoding: chunked on the fly, omit CONTENT_LENGTH so
+        // git http-backend reads stdin until EOF.
+        if chunked && hdr == "content-length" {
+            cmd.env_remove(env_key);
+            continue;
+        }
         if let Some(val) = headers.get(hdr) {
             cmd.env(env_key, val);
         } else {
@@ -87,42 +97,58 @@ pub async fn serve_git(
         .spawn()
         .map_err(|e| format!("spawn git http-backend: {e}"))?;
 
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(body).await;
-        let _ = stdin.shutdown().await;
-    }
-
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "git http-backend missing stdin".to_string())?;
     let mut stdout = child
         .stdout
         .take()
         .ok_or_else(|| "git http-backend missing stdout".to_string())?;
-    let mut raw = Vec::new();
-    let mut header_end: Option<(usize, usize)> = None;
-    let mut chunk = [0u8; 8192];
-    loop {
-        let n = stdout
-            .read(&mut chunk)
-            .await
-            .map_err(|e| format!("read git http-backend stdout: {e}"))?;
-        if n == 0 {
-            break;
-        }
-        raw.extend_from_slice(&chunk[..n]);
-        if header_end.is_none() {
-            if let Some(pos) = find_header_end(&raw) {
-                if pos.0 > MAX_CGI_HEADER_BYTES {
-                    let _ = child.kill().await;
+
+    let write_fut = async {
+        let res = stream_body_to_writer(reader, headers, leftover, &mut stdin, None).await;
+        let _ = stdin.shutdown().await;
+        drop(stdin);
+        res
+    };
+
+    let read_fut = async move {
+        let mut raw = Vec::new();
+        let mut header_end: Option<(usize, usize)> = None;
+        let mut chunk = vec![0u8; 64 * 1024];
+        loop {
+            let n = stdout
+                .read(&mut chunk)
+                .await
+                .map_err(|e| format!("read git http-backend stdout: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            raw.extend_from_slice(&chunk[..n]);
+            if header_end.is_none() {
+                if let Some(pos) = find_header_end(&raw) {
+                    if pos.0 > MAX_CGI_HEADER_BYTES {
+                        return Err("Git sent oversized CGI headers".to_string());
+                    }
+                    header_end = Some(pos);
+                } else if raw.len() > MAX_CGI_HEADER_BYTES {
                     return Err("Git sent oversized CGI headers".to_string());
                 }
-                header_end = Some(pos);
-            } else if raw.len() > MAX_CGI_HEADER_BYTES {
-                let _ = child.kill().await;
-                return Err("Git sent oversized CGI headers".to_string());
             }
         }
-    }
+        Ok((raw, header_end))
+    };
 
+    let (write_res, read_res) = tokio::join!(write_fut, read_fut);
     let _ = child.wait().await;
+    if let Err(code) = write_res
+        && code < 500
+    {
+        return Err(format!("HTTP {code}: malformed or truncated Git request body"));
+    }
+    let (raw, header_end) = read_res?;
+
     let Some((sep_idx, sep_len)) = header_end else {
         return Err("Git ended the response before sending CGI headers".to_string());
     };

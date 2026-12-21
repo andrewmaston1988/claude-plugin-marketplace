@@ -9,8 +9,10 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::runlog::run_liveness;
-use crate::wsl::git_http::serve_git;
-use crate::wsl::http_io::{percent_decode, read_http_request, refuse, write_json, write_response};
+use crate::wsl::git_http::serve_git_stream;
+use crate::wsl::http_io::{
+    percent_decode, read_http_body, read_http_head, refuse, write_json, write_response,
+};
 use crate::wsl::paths::host_id;
 use crate::wsl::protocol::{
     ExecFrame, MAX_BODY_BYTES, PROTOCOL, bearer_matches, host_allowed, strip_protocol_prefix,
@@ -29,6 +31,23 @@ pub type ExecHandler = Arc<
         + Sync,
 >;
 
+pub const SNAPSHOT_PRUNE_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(600);
+
+struct LiveGuard(Arc<AtomicUsize>);
+
+impl LiveGuard {
+    fn new(live: Arc<AtomicUsize>) -> Self {
+        live.fetch_add(1, Ordering::SeqCst);
+        Self(live)
+    }
+}
+
+impl Drop for LiveGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 #[derive(Clone)]
 pub struct ServiceConfig {
     pub port: u16,
@@ -36,6 +55,8 @@ pub struct ServiceConfig {
     pub version: String,
     pub clone_root: Option<PathBuf>,
     pub runs_root: Option<PathBuf>,
+    pub service_dir: Option<PathBuf>,
+    pub snapshot_min_age: std::time::Duration,
     pub heartbeat_ms: i64,
     pub exec_handler: ExecHandler,
 }
@@ -89,18 +110,9 @@ async fn handle_connection(
     cfg: Arc<ServiceConfig>,
     live: Arc<AtomicUsize>,
 ) {
-    let req = match read_http_request(&mut stream, MAX_BODY_BYTES).await {
+    let req = match read_http_head(&mut stream).await {
         Ok(Some(r)) => r,
         Ok(None) => return,
-        Err(413) => {
-            refuse(
-                &mut stream,
-                413,
-                &format!("exec body is over {MAX_BODY_BYTES} bytes"),
-            )
-            .await;
-            return;
-        }
         Err(code) => {
             refuse(&mut stream, code, "malformed HTTP request").await;
             return;
@@ -166,7 +178,24 @@ async fn handle_connection(
     }
 
     if req.method == "POST" && route == "/exec" {
-        let exec_req: Value = match serde_json::from_slice(&req.body) {
+        let body = match read_http_body(&mut stream, &req.headers, req.leftover, MAX_BODY_BYTES).await
+        {
+            Ok(b) => b,
+            Err(413) => {
+                refuse(
+                    &mut stream,
+                    413,
+                    &format!("exec body is over {MAX_BODY_BYTES} bytes"),
+                )
+                .await;
+                return;
+            }
+            Err(code) => {
+                refuse(&mut stream, code, "malformed HTTP request").await;
+                return;
+            }
+        };
+        let exec_req: Value = match serde_json::from_slice(&body) {
             Ok(v) => v,
             Err(_) => {
                 refuse(&mut stream, 400, "exec body is not JSON").await;
@@ -197,7 +226,29 @@ async fn handle_connection(
             let _ = stream.flush().await;
         }
         let code = exec_handle.await.unwrap_or(1);
-        live.fetch_sub(1, Ordering::SeqCst);
+        let prev_live = live.fetch_sub(1, Ordering::SeqCst);
+        if prev_live == 1
+            && active_run_count(cfg.runs_root.as_deref(), cfg.heartbeat_ms) == 0
+            && let Some(service_dir) = cfg.service_dir.clone()
+        {
+            let clone_root = cfg.clone_root.clone();
+            let runs_root = cfg.runs_root.clone();
+            let live_check = Arc::clone(&live);
+            let hb = cfg.heartbeat_ms;
+            let min_age = cfg.snapshot_min_age;
+            tokio::task::spawn_blocking(move || {
+                if live_check.load(Ordering::SeqCst) == 0
+                    && active_run_count(runs_root.as_deref(), hb) == 0
+                {
+                    let _ = crate::wsl::repos::prune_stale_snapshots(
+                        &service_dir,
+                        clone_root.as_deref(),
+                        &std::collections::HashSet::new(),
+                        min_age,
+                    );
+                }
+            });
+        }
         if !aborted {
             let end_line = ExecFrame::exit(code).to_ndjson_line();
             let _ = stream.write_all(end_line.as_bytes()).await;
@@ -278,11 +329,18 @@ async fn handle_connection(
             }
         };
         if req.method == "PUT" && endpoint.is_empty() && query.is_empty() {
-            if req.body.len() > 8192 {
-                refuse(&mut stream, 413, "Git clone registration is too large").await;
-                return;
-            }
-            let reg: Value = match serde_json::from_slice(&req.body) {
+            let body = match read_http_body(&mut stream, &req.headers, req.leftover, 8192).await {
+                Ok(b) => b,
+                Err(413) => {
+                    refuse(&mut stream, 413, "Git clone registration is too large").await;
+                    return;
+                }
+                Err(code) => {
+                    refuse(&mut stream, code, "malformed HTTP request").await;
+                    return;
+                }
+            };
+            let reg: Value = match serde_json::from_slice(&body) {
                 Ok(v) => v,
                 Err(_) => {
                     refuse(&mut stream, 400, "Git clone registration is not JSON").await;
@@ -309,9 +367,31 @@ async fn handle_connection(
             refuse(&mut stream, 404, "no Git endpoint for this clone").await;
             return;
         }
-        match serve_git(&req.method, &req.headers, &req.body, &physical, endpoint, query).await {
+        if req
+            .headers
+            .get("expect")
+            .is_some_and(|v| v.eq_ignore_ascii_case("100-continue"))
+        {
+            let _ = stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").await;
+            let _ = stream.flush().await;
+        }
+        let _live_guard = LiveGuard::new(Arc::clone(&live));
+        match serve_git_stream(
+            &req.method,
+            &req.headers,
+            &mut stream,
+            req.leftover,
+            &physical,
+            endpoint,
+            query,
+        )
+        .await
+        {
             Ok(cgi) => {
                 write_response(&mut stream, cgi.status, None, &cgi.headers, &cgi.body).await;
+            }
+            Err(e) if e.starts_with("HTTP 400:") => {
+                refuse(&mut stream, 400, &e).await;
             }
             Err(e) => {
                 refuse(&mut stream, 500, &e).await;
