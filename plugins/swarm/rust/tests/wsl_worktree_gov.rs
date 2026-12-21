@@ -202,7 +202,7 @@ fn stage_translated_manifest_maps_windows_worktree_cwd_to_snapshot_and_preserves
 fn confirm_key_and_task_key_stay_stable_across_different_snapshot_ids() {
     use swarm::task_key::task_key;
     use swarm::validated::{consume_token, issue_token, validation_key};
-    use swarm::wsl::exec::stage_translated_manifest;
+    use swarm::wsl::exec::{compute_wsl_confirm_key, stage_translated_manifest};
     use swarm::wsl::translate::{PathTranslator, RepoEntry};
 
     let tmp = swarm_temp_dir("wsl-confirm-roundtrip-").unwrap();
@@ -211,17 +211,33 @@ fn confirm_key_and_task_key_stay_stable_across_different_snapshot_ids() {
     fs::create_dir_all(&svc_dir).unwrap();
     fs::create_dir_all(&home).unwrap();
 
+    let child_path = tmp.join("child.json");
+    fs::write(
+        &child_path,
+        serde_json::to_string_pretty(&json!({
+            "tasks": [{ "id": "sub", "model": "gpt-5.4", "prompt": "v1" }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
     let manifest_path = tmp.join("review.json");
     fs::write(
         &manifest_path,
         serde_json::to_string_pretty(&json!({
-            "tasks": [{
-                "id": "walk-0",
-                "provider": "codex",
-                "model": "gpt-5.4",
-                "cwd": r"C:\code\.worktrees\aegis-noir\visual-language",
-                "prompt": "inspect"
-            }]
+            "tasks": [
+                {
+                    "id": "walk-0",
+                    "provider": "codex",
+                    "model": "gpt-5.4",
+                    "cwd": r"C:\code\.worktrees\aegis-noir\visual-language",
+                    "prompt": "inspect"
+                },
+                {
+                    "id": "sub-plan",
+                    "manifest": "child.json"
+                }
+            ]
         }))
         .unwrap(),
     )
@@ -252,19 +268,35 @@ fn confirm_key_and_task_key_stay_stable_across_different_snapshot_ids() {
     let (d1, f1) = stage_translated_manifest(&manifest_path, &svc_dir, &mut tr1).unwrap();
     let (d2, f2) = stage_translated_manifest(&manifest_path, &svc_dir, &mut tr2).unwrap();
 
-    // Staged files differ, so hashing staged files would fail confirm; hashing original matches.
+    // Staged files differ, so hashing staged files would fail confirm; compute_wsl_confirm_key stays stable.
     assert_ne!(
         validation_key(&[f1.clone()], None).unwrap(),
         validation_key(&[f2.clone()], None).unwrap()
     );
-    let key_preview = validation_key(&[manifest_path.clone()], None).unwrap();
-    let key_confirm = validation_key(&[manifest_path.clone()], None).unwrap();
+    let argv = vec![manifest_path.to_string_lossy().into_owned()];
+    let key_preview = compute_wsl_confirm_key(&manifest_path, &argv).unwrap();
+    let key_confirm = compute_wsl_confirm_key(&manifest_path, &argv).unwrap();
     assert_eq!(key_preview, key_confirm);
 
     let tok = issue_token(&home, &key_preview).unwrap();
     assert!(
         consume_token(&home, &key_confirm, &tok),
         "confirm token issued on preview must consume cleanly on confirm"
+    );
+
+    // Editing a child manifest MUST invalidate the confirm key.
+    fs::write(
+        &child_path,
+        serde_json::to_string_pretty(&json!({
+            "tasks": [{ "id": "sub", "model": "gpt-5.4", "prompt": "v2-tampered" }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let key_after_child_edit = compute_wsl_confirm_key(&manifest_path, &argv).unwrap();
+    assert_ne!(
+        key_preview, key_after_child_edit,
+        "editing a child manifest must change the WSL confirm key"
     );
 
     // task_key must ALSO be identical across different snapshot root cwds (for --redo / resume)

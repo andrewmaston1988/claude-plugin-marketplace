@@ -135,6 +135,30 @@ fn trusted_plugin_root(default_root: &Path, requested: Option<&str>) -> Result<P
     Ok(canon_req)
 }
 
+/// Compute the confirm key over the requester's ORIGINAL manifest file plus any child
+/// manifests (`tasks[*].manifest`) and `--args`, before staging a translated copy whose
+/// per-call snapshot path would otherwise change the hash between preview and `--confirm`.
+pub fn compute_wsl_confirm_key(manifest_path: &Path, argv: &[String]) -> Option<String> {
+    let mut files = vec![manifest_path.to_path_buf()];
+    if let Ok(raw) = std::fs::read_to_string(manifest_path)
+        && let Ok(doc) = serde_json::from_str::<Value>(&raw)
+        && let Some(tasks) = doc.get("tasks").and_then(Value::as_array)
+    {
+        let base = manifest_path.parent().unwrap_or_else(|| Path::new("."));
+        for t in tasks {
+            if let Some(rel) = t.get("manifest").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                let child = crate::paths::resolve_from(base, rel);
+                if child.is_file() {
+                    files.push(child);
+                }
+            }
+        }
+    }
+    let parsed_args: Option<Value> = crate::flags::get_flag("args", argv)
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+    crate::validated::validation_key(&files, parsed_args.as_ref()).ok()
+}
+
 /// Stage a copy of a manifest JSON with Windows paths (`cwd`, `mustRead`, `prompt`, etc.)
 /// translated via `PathTranslator::inbound_value` (repo paths -> WSL snapshot worktree,
 /// other Windows paths -> `/mnt/<drive>/...`), preserving the original filename so
@@ -306,17 +330,11 @@ pub fn make_default_exec_handler(
             if let (Some(tr), Some(sdir)) = (translator.as_mut(), svc_dir.as_deref())
                 && matches!(cmd.as_str(), "run" | "validate")
             {
-                let parsed_args: Option<Value> = crate::flags::get_flag("args", &argv)
-                    .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+                let argv_snapshot = argv.clone();
                 if let Some(arg) = argv.iter_mut().find(|a| !a.starts_with('-')) {
                     let mpath = Path::new(arg.as_str());
                     if mpath.is_file() {
-                        if let Ok(k) = crate::validated::validation_key(
-                            &[mpath.to_path_buf()],
-                            parsed_args.as_ref(),
-                        ) {
-                            service_confirm_key = Some(k);
-                        }
+                        service_confirm_key = compute_wsl_confirm_key(mpath, &argv_snapshot);
                         if let Some((dir, staged)) = stage_translated_manifest(mpath, sdir, tr) {
                             *arg = staged.to_string_lossy().into_owned();
                             staged_manifest_dir = Some(dir);
