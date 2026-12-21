@@ -37,63 +37,6 @@
       </div>
     }
 
-    <div class="card flush leaf-out">
-      @if (leaf()?.prompt) {
-        <div class="disc" (click)="promptOpen.set(!promptOpen())">
-          <span>Prompt</span>
-          <svg class="chev" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            @if (promptOpen()) { <path d="M3.5 6L8 10.5L12.5 6" /> } @else { <path d="M6 3.5L10.5 8L6 12.5" /> }
-          </svg>
-        </div>
-        @if (promptOpen()) {
-          <div class="dbody">
-            <pre class="out">{{ leaf()!.prompt }}</pre>
-          </div>
-        }
-      }
-
-      <div class="disc" (click)="outputOpen.set(!outputOpen())">
-        <span>{{ leaf()?.authored ? 'Authored output' : 'Output' }}</span>
-        <span style="display:flex;align-items:center;gap:10px">
-          @if (outputOpen() && hasStructuredOutput()) {
-            <button type="button" class="faint" style="font-size:11px" (click)="toggleRaw($event)">
-              {{ rawMode() ? 'prettify' : 'raw' }}
-            </button>
-          }
-          <svg class="chev" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            @if (outputOpen()) { <path d="M3.5 6L8 10.5L12.5 6" /> } @else { <path d="M6 3.5L10.5 8L6 12.5" /> }
-          </svg>
-        </span>
-      </div>
-      @if (outputOpen()) {
-        <div class="dbody">
-          @if (leaf()?.error) {
-            <pre class="out c-bad">{{ leaf()!.error }}</pre>
-          } @else if (rawMode()) {
-            <pre class="out">{{ rawOutputText() }}</pre>
-          } @else if (leaf()?.output !== undefined) {
-            <div class="json">
-              <swarm-json-viewer [value]="leaf()!.output" />
-            </div>
-          } @else if (textChunks().length > 0) {
-            @for (ch of textChunks(); track $index) {
-              @if (ch.kind === 'json') {
-                <div class="json"><swarm-json-viewer [value]="ch.value" /></div>
-              } @else {
-                <pre class="out">{{ ch.text }}</pre>
-              }
-            }
-          } @else {
-            <div class="empty">No output recorded yet.</div>
-          }
-        </div>
-      }
-
-      @if (citationsSummary(); as cite) {
-        <div class="cite">{{ cite }}</div>
-      }
-    </div>
-
     <div class="leaf-side">
       @if (task(); as t) {
         <div class="card">
@@ -118,6 +61,12 @@
               }
             }
           </div>
+          @if (t.activity) {
+            <div class="gr">
+              <span class="k">last</span>
+              <span class="act">{{ t.activity }}</span>
+            </div>
+          }
           <div class="cf">
             <span>{{ graphPosLabel() }}</span>
             <a class="show" [routerLink]="['/run', project(), runName()]" [queryParams]="{ focus: leafId() }">Show in tree ›</a>
@@ -128,8 +77,11 @@
       <div class="card">
         <div class="cl">
           <span>tokens</span>
-          @if (costLabel()) { <b>{{ costLabel() }}</b> } @else { <span>{{ totalTokensText() }}</span> }
+          <b>{{ totalTokensText() }}</b>
         </div>
+        @if (costLabel()) {
+          <div class="cf"><span>{{ costLabel() }}</span></div>
+        }
         @if (tokenSplit(); as sp) {
           <div class="segbar">
             <span style="background: var(--accent)" [style.width.%]="sp.inPct"></span>
@@ -140,14 +92,72 @@
             <span><i style="background: var(--ok)"></i>output {{ sp.outText }}</span>
           </div>
           @if (sp.cacheReadText) {
-            <div class="meta faint" style="margin-top: 6px">cache read {{ sp.cacheReadText }} (excluded from work)</div>
+            <div class="cf"><span>cache read {{ sp.cacheReadText }}</span></div>
           }
         } @else if (task()?.noSplit) {
-          <div class="meta faint">live split unavailable for this runner</div>
+          <div class="cf"><span>running total — the input / output / cache split arrives when the leaf finishes</span></div>
         } @else {
           <div class="meta faint">No token breakdown recorded yet.</div>
         }
       </div>
+    </div>
+
+    <div class="card flush leaf-out">
+      @if (leaf()?.prompt) {
+        <div class="disc" (click)="promptOpen.set(!promptOpen())">
+          <span>Prompt</span>
+          <small>
+            @if (leaf()?.authored) { as authored · still in flight }
+            <svg class="chev" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              @if (promptOpen()) { <path d="M3.5 6L8 10.5L12.5 6" /> } @else { <path d="M6 3.5L10.5 8L6 12.5" /> }
+            </svg>
+          </small>
+        </div>
+        @if (promptOpen()) {
+          <div class="dbody">
+            <pre class="out">{{ leaf()!.prompt }}</pre>
+          </div>
+        }
+      }
+
+      <div class="disc" (click)="outputOpen.set(!outputOpen())">
+        <span>Output</span>
+        <small>
+          @if (hasStructuredOutput()) {
+            <button type="button" class="chip" style="padding:4px 10px" (click)="toggleRaw($event)">
+              {{ rawMode() ? 'prettify' : 'raw' }}
+            </button>
+          } @else if (outputParts().length === 0 && !leaf()?.error) {
+            <span>appears when the leaf finishes</span>
+          }
+          <svg class="chev" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            @if (outputOpen()) { <path d="M3.5 6L8 10.5L12.5 6" /> } @else { <path d="M6 3.5L10.5 8L6 12.5" /> }
+          </svg>
+        </small>
+      </div>
+      @if (outputOpen()) {
+        <div class="dbody">
+          @if (leaf()?.error) {
+            <pre class="out c-bad">{{ leaf()!.error }}</pre>
+          } @else if (rawMode()) {
+            <pre class="out">{{ rawOutputText() }}</pre>
+          } @else if (outputParts().length > 0) {
+            @for (ch of outputParts(); track $index) {
+              @if (ch.kind === 'json') {
+                <div class="json"><swarm-json-viewer [value]="ch.value" /></div>
+              } @else {
+                <pre class="out">{{ ch.text }}</pre>
+              }
+            }
+          } @else {
+            <div class="empty">No output recorded yet.</div>
+          }
+        </div>
+      }
+
+      @if (citationsSummary(); as cite) {
+        <div class="cite">{{ cite }}</div>
+      }
     </div>
   }
 </div>

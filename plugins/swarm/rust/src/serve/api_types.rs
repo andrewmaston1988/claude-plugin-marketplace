@@ -226,6 +226,8 @@ pub struct LeafDetail {
     pub prompt: Option<String>,
     #[ts(optional, type = "unknown")]
     pub output: Option<Value>,
+    #[ts(optional, type = "unknown")]
+    pub output_json: Option<Value>,
     #[ts(optional)]
     pub text: Option<String>,
     #[ts(optional)]
