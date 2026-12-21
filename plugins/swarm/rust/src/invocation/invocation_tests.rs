@@ -20,8 +20,7 @@ fn empty_ctx<'a>(tmp: &'a Path, cfg: &'a Value, env: &'a HashMap<String, String>
 #[test]
 fn codex_common_dir_added_for_linked_worktree_writer_only() {
     let tmp = swarm_temp_dir("codex-cdir-").unwrap();
-    #[cfg(unix)]
-    let tmp = fs::canonicalize(&tmp).unwrap_or(tmp);
+    let tmp = crate::paths::normalize(&tmp).unwrap_or(tmp);
     let repo = tmp.join("repo");
     fs::create_dir_all(&repo).unwrap();
     assert_eq!(git(&["init", "-b", "main"], &repo).status, Some(0));
