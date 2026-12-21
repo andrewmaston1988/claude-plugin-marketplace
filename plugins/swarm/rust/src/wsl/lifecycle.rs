@@ -242,3 +242,24 @@ pub fn install_unit_in_distro(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::temp_dir::swarm_temp_dir;
+    use std::fs;
+
+    #[test]
+    fn wsl_lifecycle_unit_has_killmode_and_memorymax_and_token_is_idempotent() {
+        let unit = render_unit_text("/home/u/.swarm/copies/0.4.8", "/home/u/.swarm", "ubuntu", "/usr/bin");
+        assert!(unit.contains("KillMode=process"));
+        assert!(unit.contains("MemoryMax=75%"));
+
+        let tmp = swarm_temp_dir("wsl-tok-").unwrap();
+        let t1 = ensure_token(&tmp).unwrap();
+        assert_eq!(t1.len(), 64);
+        let t2 = ensure_token(&tmp).unwrap();
+        assert_eq!(t1, t2, "ensure_token must be idempotent");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

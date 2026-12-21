@@ -278,3 +278,31 @@ pub fn fetch_antigravity_live(cfg: &Value, state_dir: &Path) -> UsageSnapshot {
     );
     normalize_antigravity(&parsed, now)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::temp_dir::swarm_temp_dir;
+    use serde_json::json;
+    use std::fs;
+
+    #[test]
+    fn cursor_current_period_preserves_float_precision_and_cookie_validation() {
+        let raw = json!({
+            "planUsage": { "totalPercentUsed": 42.75 },
+            "billingCycleEnd": 1_800_000_000_000_u64
+        });
+        let (pct, resets) = parse_cursor_current_period(&raw).expect("parsed cursor period");
+        assert!((pct - 42.75).abs() < 1e-9, "got {pct}");
+        assert!(resets.contains("2027-"));
+
+        let tmp = swarm_temp_dir("cursor-cookie-").unwrap();
+        let cpath = tmp.join("cursor-cookie.txt");
+        assert!(save_cursor_cookie(&cpath, "other=1").is_err());
+        assert!(!cpath.exists());
+
+        save_cursor_cookie(&cpath, "Cookie: cursor-csrf-token=abc123; sid=xyz").unwrap();
+        assert_eq!(fs::read_to_string(&cpath).unwrap().trim(), "cursor-csrf-token=abc123; sid=xyz");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

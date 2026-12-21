@@ -346,3 +346,35 @@ pub fn fetch_ollama_live(cfg: &Value, state_dir: &Path) -> UsageSnapshot {
     }
     read_cached_or_none("ollama", cfg, state_dir, now)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn ollama_settings_html_parses_resets_and_per_bar_model_segments() {
+        let html = r#"
+          <section aria-label="Session usage">
+            <span>Session usage</span>
+            <span>35.5%</span>
+            <span data-time="2026-12-21T06:00:00Z">Resets in 4h</span>
+          </section>
+          <section aria-label="Weekly usage">
+            <span>Weekly usage</span>
+            <span>62.0%</span>
+            <span data-time="2026-12-27T00:00:00Z">Resets in 6d</span>
+            <div data-usage-segment data-model="minimax-m2.5:cloud" data-pct="60"></div>
+            <div data-usage-segment data-model="deepseek-v3.2:cloud" data-pct="40"></div>
+          </section>
+        "#;
+        let parsed = parse_ollama_settings_html(html).expect("parsed ollama html");
+        assert_eq!(parsed["sessionPctUsed"], json!(35.5));
+        assert_eq!(parsed["weeklyPctUsed"], json!(62.0));
+        assert_eq!(parsed["sessionResetsAt"], json!("2026-12-21T06:00:00Z"));
+        assert_eq!(parsed["weeklyResetsAt"], json!("2026-12-27T00:00:00Z"));
+        let models = parsed["weeklyModels"].as_object().expect("weeklyModels");
+        assert_eq!(models.get("minimax-m2.5:cloud"), Some(&json!(60.0)));
+        assert_eq!(models.get("deepseek-v3.2:cloud"), Some(&json!(40.0)));
+    }
+}

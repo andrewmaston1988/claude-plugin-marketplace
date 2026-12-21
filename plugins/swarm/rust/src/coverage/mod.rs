@@ -422,3 +422,7 @@ pub fn coverage_retry_block_for(cov: &CoverageReport, runner: &str) -> String {
 pub fn coverage_retry_block(cov: &CoverageReport) -> String {
     coverage_retry_block_for(cov, "claude")
 }
+
+#[cfg(test)]
+#[path = "coverage_tests.rs"]
+mod tests;

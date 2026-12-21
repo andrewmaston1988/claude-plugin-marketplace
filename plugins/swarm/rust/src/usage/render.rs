@@ -284,3 +284,36 @@ pub fn notable_lines(usages: &[UsageSnapshot], now: i64) -> Vec<String> {
     }
     lines
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::usage::normalize::{UsageLimit, none_snapshot};
+
+    #[test]
+    fn usage_notable_lines_prefers_account_wide_session_over_scoped_weekly() {
+        let mut snap = none_snapshot("claude", "claude-oauth-usage");
+        snap.state = "exhausted".into();
+        snap.provenance = "live".into();
+        snap.fetched_at = Some(1_797_800_000_000);
+        snap.limits = vec![
+            UsageLimit {
+                kind: "weekly".into(),
+                percent: 100.0,
+                resets_at: Some("2026-12-27T00:00:00Z".into()),
+                scope: Some("Opus".into()),
+                window: None,
+            },
+            UsageLimit {
+                kind: "session".into(),
+                percent: 100.0,
+                resets_at: Some("2026-12-21T06:00:00Z".into()),
+                scope: None,
+                window: None,
+            },
+        ];
+        let lines = notable_lines(&[snap], 1_797_800_000_000);
+        assert!(!lines.is_empty());
+        assert!(lines[0].to_ascii_lowercase().contains("session"), "got: {lines:?}");
+    }
+}

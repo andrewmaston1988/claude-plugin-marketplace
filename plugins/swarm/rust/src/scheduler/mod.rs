@@ -478,3 +478,7 @@ pub async fn run_plan(
         &started_iso,
     )
 }
+
+#[cfg(test)]
+#[path = "scheduler_tests.rs"]
+mod tests;

@@ -444,3 +444,7 @@ pub fn normalize_tasks(
 
     out
 }
+
+#[cfg(test)]
+#[path = "normalize_tests.rs"]
+mod tests;

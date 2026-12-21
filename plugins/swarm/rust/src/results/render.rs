@@ -321,3 +321,69 @@ pub fn render_read_run(
     lines.push(format!("results: {}", results_dir.display()));
     lines.join("\n")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runlog::read_run_with_quiet;
+    use crate::temp_dir::swarm_temp_dir;
+    use serde_json::json;
+    use std::fs;
+
+    #[test]
+    fn is_failed_state_covers_all_non_ok_terminal_states() {
+        for st in ["failed", "blocked", "quota", "rate-limited", "failed:timeout", "failed:stopped"] {
+            assert!(is_failed_state(st), "{st} must be recognized as failed");
+        }
+        for st in ["ok", "skipped", "pending", "running", "retrying"] {
+            assert!(!is_failed_state(st), "{st} must not be recognized as failed");
+        }
+    }
+
+    #[test]
+    fn closing_renders_report_missing_pages_error_coverage_gaps_and_failed_variants() {
+        let summary = json!({
+            "tasks": [
+                { "id": "a", "state": "ok", "model": "sonnet", "durationMs": 1200 },
+                { "id": "b", "state": "failed:stopped", "model": "sonnet", "durationMs": 500 },
+                { "id": "c", "state": "quota", "model": "codex", "durationMs": 100 }
+            ],
+            "reportMissing": true,
+            "pagesError": "disk full",
+            "coverageGaps": [
+                { "id": "a", "status": "incomplete", "required": 3, "read": 0, "missed": ["a.rs", "b.rs", "c.rs"] },
+                { "id": "b", "status": "unparseable", "required": 1, "read": 0, "missed": ["d.rs"] }
+            ]
+        });
+        let out = format_closing(&summary, "/tmp/run-1");
+        assert!(out.contains("2 failed"), "got:\n{out}");
+        assert!(out.contains("NOT WRITTEN"), "got:\n{out}");
+        assert!(out.contains("NOT RENDERED") && out.contains("disk full"), "got:\n{out}");
+        assert!(out.contains("engaged with none"), "got:\n{out}");
+        assert!(out.contains("transcript could not be parsed"), "got:\n{out}");
+    }
+
+    #[test]
+    fn render_read_run_shows_engine_dead_interrupted_and_tallies_failed_variants() {
+        let tmp = swarm_temp_dir("render-dead-").unwrap();
+        let run_dir = tmp.join("run-dead");
+        fs::create_dir_all(&run_dir).unwrap();
+        let run_log = [
+            json!({"ts":"2026-12-20T00:00:01.000Z","event":"run-start","pid":999999999,"tasks":[
+                {"id":"t1","model":"sonnet","provider":"claude"},
+                {"id":"t2","model":"sonnet","provider":"claude"}
+            ]}).to_string(),
+            json!({"ts":"2026-12-20T00:00:02.000Z","id":"t1","state":"running"}).to_string(),
+            json!({"ts":"2026-12-20T00:00:03.000Z","id":"t2","state":"failed:timeout","durationMs":1000}).to_string(),
+        ].join("\n") + "\n";
+        fs::write(run_dir.join("run.log"), run_log).unwrap();
+
+        let now = 1_797_800_000_000_i64;
+        let run = read_run_with_quiet(&run_dir, now, 60_000, 15_000).expect("read_run");
+        let out = render_read_run(&run, &run_dir, now, 60_000);
+        assert!(out.contains("engine dead"), "got:\n{out}");
+        assert!(out.contains("[interrupted]"), "got:\n{out}");
+        assert!(out.contains("1 failed"), "got:\n{out}");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

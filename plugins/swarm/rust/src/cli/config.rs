@@ -109,3 +109,44 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
     }
     Ok(0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::temp_dir::swarm_temp_dir;
+    use serde_json::json;
+    use std::ffi::OsString;
+    use std::fs;
+    use std::path::Path;
+
+    #[test]
+    fn config_init_preserves_sparse_claude_omission_and_refuses_broken_config_without_writing() {
+        let tmp = swarm_temp_dir("cfg-init-").unwrap();
+        let plugin_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+
+        let state1 = tmp.join("s1");
+        fs::create_dir_all(&state1).unwrap();
+        fs::write(
+            state1.join("config.json"),
+            r#"{ "allowedRoots": ["C:/code"], "providers": { "ollama": { "enabled": true } } }"#,
+        )
+        .unwrap();
+        let rc = run(&[OsString::from("config"), OsString::from("init")], plugin_root, &state1).unwrap();
+        assert_eq!(rc, 0);
+        let written: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(state1.join("config.json")).unwrap()).unwrap();
+        assert_ne!(written["providers"]["claude"]["enabled"], json!(false));
+        assert_eq!(written["providers"]["ollama"]["enabled"], json!(true));
+
+        let state2 = tmp.join("s2");
+        fs::create_dir_all(&state2).unwrap();
+        let broken = r#"{ "provider": { "enabled": true }, "allowedRoots": ["not/absolute"] }"#;
+        fs::write(state2.join("config.json"), broken).unwrap();
+        let res = run(&[OsString::from("config"), OsString::from("init")], plugin_root, &state2);
+        assert!(res.is_err());
+        assert_eq!(fs::read_to_string(state2.join("config.json")).unwrap(), broken);
+        assert!(!state2.join("config.json.bak").exists());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

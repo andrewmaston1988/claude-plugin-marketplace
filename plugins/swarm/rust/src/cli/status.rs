@@ -191,3 +191,33 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
     ui::out(&render_status_text(&dir, quiet_warn_ms, hb_ms));
     Ok(0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::results::lock::{claim_engine, release_engine};
+    use crate::temp_dir::swarm_temp_dir;
+    use std::fs;
+
+    #[test]
+    fn status_cli_reports_starting_for_live_engine_lock_without_run_log() {
+        let tmp = swarm_temp_dir("status-lock-").unwrap();
+        let run_dir = tmp.join("run-starting");
+        fs::create_dir_all(&run_dir).unwrap();
+        let claim = claim_engine(&run_dir, 15_000, "run").unwrap();
+
+        let text = render_status_text(&run_dir, 60_000, 15_000);
+        release_engine(&claim);
+
+        assert!(
+            text.contains("starting") && text.contains("check again in a few seconds"),
+            "got:\n{text}"
+        );
+
+        fs::write(run_dir.join("engine.lock"), "999999999\n1000\n").unwrap();
+        let dead_text = render_status_text(&run_dir, 60_000, 15_000);
+        assert!(!dead_text.contains("check again"), "got:\n{dead_text}");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

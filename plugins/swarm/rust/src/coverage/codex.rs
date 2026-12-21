@@ -392,3 +392,7 @@ fn parse_codex_read_statement(stmt: &str, base_dir: &Path) -> Option<ReadSpan> {
     let path = normalize_codex_path(raw_path, base_dir)?;
     Some(ReadSpan { path, start, end })
 }
+
+#[cfg(test)]
+#[path = "codex_tests.rs"]
+mod tests;

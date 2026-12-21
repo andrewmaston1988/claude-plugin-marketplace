@@ -417,3 +417,7 @@ pub fn wsl_settings(cfg: &Value) -> Option<WslSettings> {
         overrides,
     })
 }
+
+#[cfg(test)]
+#[path = "config_tests.rs"]
+mod tests;

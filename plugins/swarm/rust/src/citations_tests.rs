@@ -1,14 +1,7 @@
-//! Citations parity tests: schema detection, quote/drift verification, annotation & error caps.
-
+use super::*;
 use serde_json::json;
 use std::fs;
-
-use swarm::citations::{
-    annotate_citations, citation_error_lines, citation_paths, extract_schema_citations,
-    is_citation_schema, verify_citations,
-};
-use swarm::manifest::relations::validate_task_relations;
-use swarm::temp_dir::swarm_temp_dir;
+use crate::temp_dir::swarm_temp_dir;
 
 fn finding_schema() -> serde_json::Value {
     json!({
@@ -57,7 +50,6 @@ fn citation_schema_detection_and_paths() {
     });
     assert!(is_citation_schema(&num_line));
 
-    // Missing required key or wrong type
     let missing_req = json!({
         "type": "object",
         "required": ["file", "line"],
@@ -90,9 +82,9 @@ fn citation_schema_detection_and_paths() {
 
 #[test]
 fn verify_citations_exact_whitespace_multiline_drift_and_refutations() {
-    let tmp = swarm_temp_dir("parity-cites-").unwrap();
-    let other = swarm_temp_dir("parity-cites-other-").unwrap();
-    let outside = swarm_temp_dir("parity-cites-out-").unwrap();
+    let tmp = swarm_temp_dir("cites-").unwrap();
+    let other = swarm_temp_dir("cites-other-").unwrap();
+    let outside = swarm_temp_dir("cites-out-").unwrap();
 
     fs::create_dir_all(tmp.join("src")).unwrap();
     fs::write(
@@ -106,25 +98,15 @@ fn verify_citations_exact_whitespace_multiline_drift_and_refutations() {
     let schema = finding_schema();
     let mut val = json!({
         "findings": [
-            // Exact match + whitespace normalization
             { "file": "src/app.rs", "line": 2, "quote": "fn compute_total(x: i32)", "message": "exact" },
-            // Multi-line quote matches first line
             { "file": "src/app.rs", "line": 2, "quote": "fn compute_total(x: i32)\nignored second line", "message": "multi" },
-            // +2 drift (line 4 cited, quote is on line 2 -> matchedLine 2)
             { "file": "src/app.rs", "line": 4, "quote": "fn compute_total", "message": "drift2" },
-            // +3 beyond drift window -> refuted
             { "file": "src/app.rs", "line": 5, "quote": "fn compute_total", "message": "drift3" },
-            // Empty quote -> refuted
             { "file": "src/app.rs", "line": 1, "quote": "   ", "message": "empty" },
-            // Past EOF -> refuted
             { "file": "src/app.rs", "line": 99, "quote": "line1", "message": "eof" },
-            // Missing file -> refuted
             { "file": "src/missing.rs", "line": 1, "quote": "x", "message": "missing" },
-            // Path traversal outside cwd -> refuted unseen
             { "file": "../outside.txt", "line": 1, "quote": "x", "message": "escape" },
-            // Absolute path outside cwd -> refuted unseen
             { "file": outside.join("secret.txt").to_string_lossy(), "line": 1, "quote": "top secret", "message": "abs-out" },
-            // Second cwd fallback -> verified
             { "file": "fallback.rs", "line": 1, "quote": "FALLBACK: u32 = 42", "message": "fallback" }
         ]
     });
@@ -145,7 +127,6 @@ fn verify_citations_exact_whitespace_multiline_drift_and_refutations() {
     assert!(res.refuted[4].reason.contains("outside the task's cwd"));
     assert!(res.refuted[5].reason.contains("outside the task's cwd"));
 
-    // In-place annotation preserves every finding and stamps `citation`
     annotate_citations(&mut val, &schema, &res.verdicts);
     let findings = val["findings"].as_array().unwrap();
     assert_eq!(findings.len(), 10);
@@ -161,8 +142,8 @@ fn verify_citations_exact_whitespace_multiline_drift_and_refutations() {
 
 #[test]
 fn citation_error_lines_caps_at_ten_with_overflow_line() {
-    let refuted: Vec<swarm::citations::CitationRefutation> = (0..13)
-        .map(|i| swarm::citations::CitationRefutation {
+    let refuted: Vec<CitationRefutation> = (0..13)
+        .map(|i| CitationRefutation {
             path: format!("output.findings[{i}]"),
             file: "a.rs".to_string(),
             line: i + 1,
@@ -174,21 +155,4 @@ fn citation_error_lines_caps_at_ten_with_overflow_line() {
     assert_eq!(lines.len(), 11);
     assert!(lines[0].contains("correct the citation or withdraw the claim"));
     assert_eq!(lines[10], "…and 3 more");
-}
-
-#[test]
-fn manifest_validates_verify_citations_boolean() {
-    let tasks = vec![json!({
-        "id": "a",
-        "prompt": "check",
-        "provider": "claude",
-        "model": "sonnet",
-        "verifyCitations": "yes"
-    })];
-    let mut errs = Vec::new();
-    validate_task_relations(&tasks, &mut errs, &|_| "task 'a'".to_string(), false, None);
-    assert!(
-        errs.iter().any(|e| e.contains("verifyCitations") && e.contains("true or false")),
-        "expected verifyCitations boolean error, got: {errs:?}"
-    );
 }

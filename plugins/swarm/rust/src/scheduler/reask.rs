@@ -166,3 +166,28 @@ pub fn config_patterns(cfg: &Value, key: &str, defaults: &[&str]) -> Vec<String>
         })
         .unwrap_or_else(|| defaults.iter().map(|s| (*s).to_string()).collect())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::temp_dir::swarm_temp_dir;
+    use serde_json::json;
+    use std::fs;
+
+    #[test]
+    fn write_schema_file_omits_file_when_strict_schema_is_unexpressible() {
+        let tmp = swarm_temp_dir("reask-schema-").unwrap();
+        let non_obj = json!({ "type": "array", "items": { "type": "string" } });
+        let res = write_schema_file(&tmp, "arr_task", &non_obj);
+        assert!(res.is_err() && !tmp.join("arr_task.schema.json").exists());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn reask_extracts_fenced_json_inside_prose() {
+        let prose = "Here is the requested JSON:\n```json\n{\"items\": [1, 2], \"ok\": true}\n```\nHope that helps!";
+        let val = parse_json_detailed(prose).value.expect("fenced JSON inside prose must parse");
+        assert_eq!(val["ok"], json!(true));
+        assert_eq!(val["items"], json!([1, 2]));
+    }
+}

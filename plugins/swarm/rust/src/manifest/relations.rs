@@ -415,3 +415,26 @@ pub fn validate_task_relations(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn manifest_validates_verify_citations_boolean() {
+        let tasks = vec![json!({
+            "id": "a",
+            "prompt": "check",
+            "provider": "claude",
+            "model": "sonnet",
+            "verifyCitations": "yes"
+        })];
+        let mut errs = Vec::new();
+        validate_task_relations(&tasks, &mut errs, &|_| "task 'a'".to_string(), false, None);
+        assert!(
+            errs.iter().any(|e| e.contains("verifyCitations") && e.contains("true or false")),
+            "expected verifyCitations boolean error, got: {errs:?}"
+        );
+    }
+}

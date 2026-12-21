@@ -465,3 +465,7 @@ pub fn resolve_must_read(
     }
     out
 }
+
+#[cfg(test)]
+#[path = "must_read_tests.rs"]
+mod tests;

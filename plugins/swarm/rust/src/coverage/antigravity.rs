@@ -165,3 +165,85 @@ pub fn antigravity_range_lines(path: &str, a: usize, b: usize) -> Vec<String> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::coverage::parse_read_calls_for;
+    use crate::temp_dir::swarm_temp_dir;
+    use serde_json::json;
+    use std::fs;
+
+    #[test]
+    fn antigravity_coverage_respects_done_error_800_line_and_46080_byte_caps() {
+        let tmp = swarm_temp_dir("cov-agy-").unwrap();
+        let long_file = tmp.join("long.txt");
+        fs::write(&long_file, "a\n".repeat(1200)).unwrap();
+        let dense_file = tmp.join("dense.txt");
+        fs::write(&dense_file, format!("{}\n", "x".repeat(999)).repeat(100)).unwrap();
+
+        let lf = long_file.to_string_lossy().into_owned();
+        let df = dense_file.to_string_lossy().into_owned();
+
+        let tx = [
+            json!({"event":"init"}).to_string(),
+            json!({"event":"step_update","step_update":{"step_type":"tool","tool_name":"read_file","state":"ACTIVE","tool_info":{"parameters":{"Path":lf}}}}).to_string(),
+            json!({"event":"step_update","step_update":{"step_type":"tool","tool_name":"read_file","state":"DONE","tool_info":{"error":"not found","parameters":{"Path":lf}}}}).to_string(),
+            json!({"event":"step_update","step_update":{"step_type":"tool","tool_name":"read_file","state":"DONE","tool_info":{"output":"1200 lines, 2400 bytes","parameters":{"Path":lf}}}}).to_string(),
+            json!({"event":"step_update","step_update":{"step_type":"tool","tool_name":"read_file","state":"DONE","tool_info":{"output":"100 lines, 100000 bytes","parameters":{"Path":df}}}}).to_string(),
+        ].join("\n");
+
+        let spans = parse_read_calls_for(&tx, "antigravity", &tmp).unwrap();
+        assert_eq!(spans.len(), 2);
+        assert_eq!(spans[0].start, 1);
+        assert_eq!(spans[0].end, Some(ANTIGRAVITY_MAX_READ_LINES));
+        assert_eq!(spans[1].start, 1);
+        assert_eq!(spans[1].end, Some(ANTIGRAVITY_MAX_READ_BYTES / 1000));
+
+        let pages_long = antigravity_range_lines(&lf, 1, 1200);
+        assert_eq!(pages_long.len(), 2);
+        assert!(pages_long[0].contains("StartLine 1 EndLine 800"));
+        assert!(pages_long[1].contains("StartLine 801 EndLine 1200"));
+
+        let pages_dense = antigravity_range_lines(&df, 1, 100);
+        assert!(pages_dense.len() >= 3);
+        assert!(parse_read_calls_for("garbage", "antigravity", &tmp).is_none());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn antigravity_startline_gt_1_without_endline_and_oversized_single_line() {
+        let tmp = swarm_temp_dir("cov-agy2-").unwrap();
+        let f = tmp.join("long.txt");
+        fs::write(&f, "line\n".repeat(600)).unwrap();
+        let fp = f.to_string_lossy().into_owned();
+
+        let tx = [
+            json!({"event":"init"}).to_string(),
+            json!({"event":"step_update","step_update":{
+                "step_type":"tool","tool_name":"read_file","state":"DONE",
+                "tool_info":{"output":"20 lines, 100 bytes","parameters":{"Path":fp,"StartLine":500}}
+            }}).to_string(),
+        ].join("\n");
+        let spans = parse_read_calls_for(&tx, "antigravity", &tmp).unwrap();
+        assert_eq!(spans.len(), 1);
+        assert_eq!((spans[0].start, spans[0].end), (500, Some(519)));
+
+        let huge = tmp.join("huge.txt");
+        fs::write(&huge, format!("{}\n", "x".repeat(50_000))).unwrap();
+        let hp = huge.to_string_lossy().into_owned();
+        let tx_huge = [
+            json!({"event":"init"}).to_string(),
+            json!({"event":"step_update","step_update":{
+                "step_type":"tool","tool_name":"read_file","state":"DONE",
+                "tool_info":{"output":"1 lines, 50001 bytes","parameters":{"Path":hp,"StartLine":1}}
+            }}).to_string(),
+        ].join("\n");
+        let spans_huge = parse_read_calls_for(&tx_huge, "antigravity", &tmp).unwrap();
+        assert_eq!(spans_huge.len(), 1);
+        assert_eq!((spans_huge[0].start, spans_huge[0].end), (1, Some(1)));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

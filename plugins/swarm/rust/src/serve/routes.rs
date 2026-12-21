@@ -463,3 +463,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }
+
+#[cfg(test)]
+#[path = "routes_tests.rs"]
+mod extra_tests;

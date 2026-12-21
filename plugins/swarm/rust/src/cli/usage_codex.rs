@@ -386,3 +386,47 @@ mod tests {
         assert_eq!(normalize_codex(&reading).state, "exhausted");
     }
 }
+
+#[cfg(test)]
+mod extra_tests {
+    use super::*;
+    use crate::temp_dir::swarm_temp_dir;
+    use serde_json::json;
+    use std::fs;
+
+    #[test]
+    fn codex_usage_empty_cache_not_written_on_failure_and_partial_reading() {
+        let tmp = swarm_temp_dir("codex-bank-").unwrap();
+        let cfg = json!({ "providers": { "codex": { "path": "nonexistent-codex-binary-xyz" } } });
+        let snap = fetch_codex_live(&cfg, &tmp);
+        assert_eq!(snap.provenance, "none");
+        assert!(!tmp.join("codex-usage.json").exists());
+
+        let rl_100 = json!({
+            "rateLimitsByLimitId": {
+                "codex": {
+                    "limitId": "codex",
+                    "primary": { "usedPercent": 10, "windowDurationMins": 300 },
+                    "secondary": { "usedPercent": 100, "windowDurationMins": 10080 }
+                }
+            }
+        });
+        let r100 = build_codex_usage_reading(Some(&rl_100), None, Some("account err".into()), 1000).unwrap();
+        assert_eq!(r100["exhausted"], true);
+        assert_eq!(r100["provenance"], "partial");
+
+        let rl_99 = json!({
+            "rateLimitsByLimitId": {
+                "codex": {
+                    "limitId": "codex",
+                    "primary": { "usedPercent": 99, "windowDurationMins": 300 },
+                    "secondary": { "usedPercent": 99, "windowDurationMins": 10080 }
+                }
+            }
+        });
+        let r99 = build_codex_usage_reading(Some(&rl_99), None, None, 1000).unwrap();
+        assert_eq!(r99["exhausted"], false);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

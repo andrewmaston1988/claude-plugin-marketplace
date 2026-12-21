@@ -121,3 +121,38 @@ impl TaskRunResult {
         Value::Object(map)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn claude_result_stamps_real_model_as_model_and_manifest_as_model_alias() {
+        let res = TaskRunResult {
+            ok: true,
+            output: "hi".to_string(),
+            provider: Some("claude".to_string()),
+            model: Some("sonnet".to_string()),
+            real_model: Some("claude-sonnet-4-5-20250929".to_string()),
+            runner: Some("claude".to_string()),
+            ..TaskRunResult::default()
+        };
+        let row = res.to_json("t1", "ok");
+        assert_eq!(row["model"], json!("claude-sonnet-4-5-20250929"));
+        assert_eq!(row["modelAlias"], json!("sonnet"));
+
+        let ol = TaskRunResult {
+            ok: true,
+            output: "hi".to_string(),
+            provider: Some("ollama".to_string()),
+            model: Some("qwen3:cloud".to_string()),
+            real_model: Some("claude-fake".to_string()),
+            runner: Some("claude".to_string()),
+            ..TaskRunResult::default()
+        };
+        let ol_row = ol.to_json("t2", "ok");
+        assert_eq!(ol_row["model"], json!("qwen3:cloud"));
+        assert!(ol_row.get("modelAlias").is_none());
+    }
+}

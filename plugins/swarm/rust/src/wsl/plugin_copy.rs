@@ -270,3 +270,52 @@ pub fn prune_plugin_copies(copies_root: &Path, pinned: &HashSet<String>) -> Vec<
     }
     removed
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::temp_dir::swarm_temp_dir;
+    use std::fs;
+
+    #[test]
+    fn plugin_copy_redoes_incomplete_target_dir_lacking_complete_marker() {
+        let tmp = swarm_temp_dir("pcopy-").unwrap();
+        let src = tmp.join("src");
+        let copies = tmp.join("copies");
+        fs::create_dir_all(src.join("bin")).unwrap();
+        fs::write(src.join("package.json"), r#"{"name":"swarm","version":"0.4.9"}"#).unwrap();
+        fs::write(src.join("README.md"), "hello\n").unwrap();
+
+        let (id, target, complete) = ensure_plugin_copy(&src, &copies, None).unwrap();
+        assert!(!complete);
+        assert!(target.join("README.md").exists());
+        assert!(!target.join(COMPLETE_MARKER).exists());
+
+        fs::remove_file(target.join("README.md")).unwrap();
+
+        let (id2, target2, _) = ensure_plugin_copy(&src, &copies, None).unwrap();
+        assert_eq!(id, id2);
+        assert_eq!(target, target2);
+        assert!(target2.join("README.md").exists());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn plugin_copy_repairs_complete_marker_with_missing_binary() {
+        let tmp = swarm_temp_dir("pcopy-rep-").unwrap();
+        let src = tmp.join("src");
+        let copies = tmp.join("copies");
+        fs::create_dir_all(src.join("bin")).unwrap();
+        fs::write(src.join("package.json"), r#"{"name":"swarm","version":"0.4.9"}"#).unwrap();
+        fs::write(src.join("README.md"), "hello\n").unwrap();
+
+        let (_, target, _) = ensure_plugin_copy(&src, &copies, None).unwrap();
+        fs::write(target.join(COMPLETE_MARKER), "{}").unwrap();
+        fs::remove_file(target.join("README.md")).unwrap();
+
+        let (_, target2, _) = ensure_plugin_copy(&src, &copies, None).unwrap();
+        assert!(target2.join("README.md").exists());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

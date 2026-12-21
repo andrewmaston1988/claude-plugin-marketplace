@@ -433,3 +433,7 @@ mod tests {
         assert_eq!(citation_paths(&schema, "output"), vec!["output.findings[]"]);
     }
 }
+
+#[cfg(test)]
+#[path = "citations_tests.rs"]
+mod extra_tests;

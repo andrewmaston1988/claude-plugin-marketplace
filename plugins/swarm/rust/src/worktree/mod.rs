@@ -276,3 +276,68 @@ pub fn integrate(
         conflicts,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::git::git;
+    use crate::temp_dir::swarm_temp_dir;
+    use std::fs;
+    use std::path::Path;
+
+    fn init_repo(dir: &Path) -> String {
+        assert_eq!(git(&["init", "-b", "main"], dir).status, Some(0));
+        assert_eq!(git(&["config", "user.email", "t@t.local"], dir).status, Some(0));
+        assert_eq!(git(&["config", "user.name", "T"], dir).status, Some(0));
+        fs::write(dir.join("file.txt"), "base\n").unwrap();
+        assert_eq!(git(&["add", "."], dir).status, Some(0));
+        assert_eq!(git(&["commit", "-m", "init"], dir).status, Some(0));
+        git(&["rev-parse", "HEAD"], dir).stdout.trim().to_string()
+    }
+
+    #[test]
+    fn integrate_stops_on_first_conflict_leaves_markers_and_refuses_unfinished_merge() {
+        let tmp = swarm_temp_dir("wt-int-").unwrap();
+        let repo = tmp.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        let base = init_repo(&repo);
+
+        let wt_a = tmp.join("wt-a");
+        prepare_isolation(&repo, &wt_a, "swarm/a", &base, false).unwrap();
+        fs::write(wt_a.join("file.txt"), "from A\n").unwrap();
+        assert_eq!(git(&["add", "file.txt"], &wt_a).status, Some(0));
+        assert_eq!(git(&["commit", "-m", "A"], &wt_a).status, Some(0));
+
+        let wt_b = tmp.join("wt-b");
+        prepare_isolation(&repo, &wt_b, "swarm/b", &base, false).unwrap();
+        fs::write(wt_b.join("file.txt"), "from B\n").unwrap();
+        assert_eq!(git(&["add", "file.txt"], &wt_b).status, Some(0));
+        assert_eq!(git(&["commit", "-m", "B"], &wt_b).status, Some(0));
+
+        let wt_c = tmp.join("wt-c");
+        prepare_isolation(&repo, &wt_c, "swarm/c", &base, false).unwrap();
+        fs::write(wt_c.join("c.txt"), "from C\n").unwrap();
+        assert_eq!(git(&["add", "c.txt"], &wt_c).status, Some(0));
+        assert_eq!(git(&["commit", "-m", "C"], &wt_c).status, Some(0));
+
+        let into = tmp.join("into");
+        let out = integrate(
+            &repo,
+            &into,
+            "swarm/into",
+            &base,
+            &["swarm/a".into(), "swarm/b".into(), "swarm/c".into()],
+        )
+        .unwrap();
+        assert_eq!(out.merged, vec!["swarm/a"]);
+        assert_eq!(out.conflicts.len(), 1);
+        assert!(out.conflicts[0].contains("swarm/b") && out.conflicts[0].contains("file.txt"));
+        assert!(fs::read_to_string(into.join("file.txt")).unwrap().contains("<<<<<<<"));
+        assert!(!into.join("c.txt").exists());
+
+        let err = integrate(&repo, &into, "swarm/into", &base, &["swarm/c".into()]).unwrap_err();
+        assert!(err.contains("MERGE_HEAD"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}
