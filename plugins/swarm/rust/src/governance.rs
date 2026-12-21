@@ -36,20 +36,9 @@ pub fn logical_cwd_for_governance(cwd: &str, env: &HashMap<String, String>) -> S
         env.get("SWARM_LOGICAL_REPO").filter(|s| !s.trim().is_empty()),
         env.get("SWARM_SNAPSHOT_DIR").filter(|s| !s.trim().is_empty()),
     ) {
-        (Some(logical), Some(snap)) if is_under_root(cwd, snap) => {
-            let snap_norm = snap.replace('\\', "/");
-            let snap_trimmed = snap_norm.trim_end_matches('/');
-            let orig_norm = cwd.replace('\\', "/");
-            let suffix = orig_norm
-                .strip_prefix(snap_trimmed)
-                .unwrap_or("")
-                .trim_start_matches('/');
-            if suffix.is_empty() {
-                logical.clone()
-            } else {
-                format!("{}/{suffix}", logical.trim_end_matches(['/', '\\']))
-            }
-        }
+        (Some(logical), Some(snap)) => crate::wsl::translate::suffix_under(cwd, snap)
+            .map(|suffix| crate::wsl::translate::append_path(logical, &suffix))
+            .unwrap_or_else(|| cwd.to_string()),
         _ => cwd.to_string(),
     }
 }

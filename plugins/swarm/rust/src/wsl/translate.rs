@@ -56,7 +56,7 @@ fn is_path_field(field: &str) -> bool {
         || field.ends_with("Path")
 }
 
-fn suffix_under(path: &str, root: &str) -> Option<String> {
+pub(crate) fn suffix_under(path: &str, root: &str) -> Option<String> {
     let case_insensitive = is_windows_path(root) || is_unc(root);
     let norm = |s: &str| {
         let sl = slash(s);
@@ -76,7 +76,7 @@ fn suffix_under(path: &str, root: &str) -> Option<String> {
     }
 }
 
-fn append_path(root: &str, suffix: &str) -> String {
+pub(crate) fn append_path(root: &str, suffix: &str) -> String {
     if suffix.is_empty() {
         return root.to_string();
     }
