@@ -291,6 +291,7 @@ pub fn finalize_run(
 
     let mut summary_tasks = Vec::new();
     let mut worktrees_kept = Vec::new();
+    let mut coverage_gaps = Vec::new();
     let mut all_ok = stop_reason.is_none();
     let mut digest_failed = false;
     let mut total_tokens = crate::tokens::Tokens::default();
@@ -322,6 +323,13 @@ pub fn finalize_run(
         ) {
             worktrees_kept.push(json!({ "id": id, "name": id, "branch": branch, "path": path }));
         }
+        if let Some(cov) = row.get("coverage").and_then(Value::as_object)
+            && cov.get("status").and_then(Value::as_str) != Some("complete")
+        {
+            let mut gap = cov.clone();
+            gap.insert("id".to_string(), json!(id));
+            coverage_gaps.push(Value::Object(gap));
+        }
         summary_tasks.push(row);
     }
 
@@ -349,6 +357,9 @@ pub fn finalize_run(
     }
     if !truncations.is_empty() {
         summary["truncations"] = Value::Array(truncations.to_vec());
+    }
+    if !coverage_gaps.is_empty() {
+        summary["coverageGaps"] = Value::Array(coverage_gaps);
     }
     if let Some(reason) = stop_reason {
         summary["stopReason"] = json!(reason);

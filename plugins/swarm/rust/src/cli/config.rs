@@ -45,21 +45,22 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
     let mut changed = false;
 
     let (cfg_path, _written) = update_user_config(state_dir, |cur| {
-        existed = cur.as_object().is_some_and(|m| !m.is_empty());
-        let has_legacy = cur
-            .as_object()
-            .is_some_and(|m| m.contains_key("provider") || m.contains_key("codex"));
         let target_path = std::env::var_os("SWARM_CONFIG")
             .filter(|s| !s.is_empty())
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| state_dir.join("config.json"));
+        existed = target_path.exists();
+        let has_legacy = cur
+            .as_object()
+            .is_some_and(|m| m.contains_key("provider") || m.contains_key("codex"));
         let target_str = target_path.to_string_lossy().into_owned();
-        let mut next = normalize_config_input(&cur).map_err(|e| {
+        let fmt_err = |e: String| {
             format!(
                 "cannot {} {target_str}: {e}\nNothing was written.",
                 if has_legacy { "migrate" } else { "write" }
             )
-        })?;
+        };
+        let mut next = normalize_config_input(&cur).map_err(&fmt_err)?;
         let claude_was_omitted = existed && get_path(&next, "providers.claude.enabled").is_none();
         merge_missing_defaults(&mut next, &defaults);
         if claude_was_omitted
@@ -71,19 +72,8 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
         {
             claude.insert("enabled".to_string(), Value::Bool(true));
         }
-        // Re-validate merged config before writing.
-        let validated = normalize_config_input(&next).map_err(|e| {
-            format!(
-                "cannot {} {target_str}: {e}\nNothing was written.",
-                if has_legacy { "migrate" } else { "write" }
-            )
-        })?;
-        validate_config(&validated, &target_str).map_err(|e| {
-            format!(
-                "cannot {} {target_str}: {e}\nNothing was written.",
-                if has_legacy { "migrate" } else { "write" }
-            )
-        })?;
+        let validated = normalize_config_input(&next).map_err(&fmt_err)?;
+        validate_config(&validated, &target_str).map_err(&fmt_err)?;
         changed = validated != cur;
         legacy_migrated = has_legacy && changed;
         if legacy_migrated {
@@ -99,7 +89,8 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
         ui::out(&format!("config: created {}", cfg_path.display()));
     } else if legacy_migrated {
         ui::out(&format!(
-            "config: migrated legacy keys in {} (backup at config.json.bak)",
+            "config: migrated legacy keys in {} (backup at {}.bak)",
+            cfg_path.display(),
             cfg_path.display()
         ));
     } else if changed {
@@ -146,6 +137,14 @@ mod tests {
         assert!(res.is_err());
         assert_eq!(fs::read_to_string(state2.join("config.json")).unwrap(), broken);
         assert!(!state2.join("config.json.bak").exists());
+
+        let state3 = tmp.join("s3");
+        fs::create_dir_all(&state3).unwrap();
+        fs::write(state3.join("config.json"), "{}").unwrap();
+        assert_eq!(run(&[OsString::from("config"), OsString::from("init")], plugin_root, &state3).unwrap(), 0);
+        let w3: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(state3.join("config.json")).unwrap()).unwrap();
+        assert_eq!(w3["providers"]["claude"]["enabled"], json!(true));
 
         let _ = fs::remove_dir_all(&tmp);
     }

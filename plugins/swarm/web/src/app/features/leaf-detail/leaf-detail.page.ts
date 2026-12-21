@@ -214,9 +214,13 @@ export class LeafDetailPage implements OnInit, OnDestroy {
     if (!c) return null;
     if (Array.isArray(c)) return c.length ? `Citations: ${c.join(', ')}` : null;
     const parts: string[] = [];
+    const countOf = (v: unknown): number =>
+      Array.isArray(v) ? v.length : typeof v === 'number' ? v : 0;
     if (c.checked != null) parts.push(`${c.checked} checked`);
-    if (c.drifted) parts.push(`${c.drifted} drifted`);
-    if (c.refuted) parts.push(`${c.refuted} refuted`);
+    const drifted = countOf(c.drifted);
+    const refuted = countOf(c.refuted);
+    if (drifted) parts.push(`${drifted} drifted`);
+    if (refuted) parts.push(`${refuted} refuted`);
     return parts.length ? `Citations: ${parts.join(' · ')}` : null;
   });
 

@@ -51,18 +51,22 @@ pub fn affinity_for(results_dir: &Path, host: Option<&str>) -> Affinity {
     }
     let record = read_wsl_record(results_dir).ok().flatten();
     let lock_host = read_engine_lock(results_dir).and_then(|l| l.host);
-    let log_host = std::fs::read_to_string(results_dir.join("run.log"))
-        .ok()
-        .and_then(|raw| {
-            raw.lines().rev().find_map(|line| {
-                let v: Value = serde_json::from_str(line).ok()?;
-                if v.get("event").and_then(Value::as_str) == Some("run-start") {
-                    v.get("host").and_then(Value::as_str).map(str::to_string)
-                } else {
-                    None
-                }
+    let log_host = if record.is_none() && lock_host.is_none() {
+        std::fs::read_to_string(results_dir.join("run.log"))
+            .ok()
+            .and_then(|raw| {
+                raw.lines().rev().find_map(|line| {
+                    let v: Value = serde_json::from_str(line).ok()?;
+                    if v.get("event").and_then(Value::as_str) == Some("run-start") {
+                        v.get("host").and_then(Value::as_str).map(str::to_string)
+                    } else {
+                        None
+                    }
+                })
             })
-        });
+    } else {
+        None
+    };
     let started_wsl = record.is_some()
         || lock_host.as_deref().is_some_and(|h| h.starts_with("wsl:"))
         || log_host.as_deref().is_some_and(|h| h.starts_with("wsl:"));
