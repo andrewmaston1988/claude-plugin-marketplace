@@ -110,3 +110,29 @@ pub fn is_agentless(t: &Value) -> bool {
 pub fn is_sentinel_model(model: Option<&str>) -> bool {
     matches!(model, Some("compute") | Some("integrate") | Some("manifest"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn has_write_tools_is_case_insensitive_and_ignores_readers() {
+        assert!(has_write_tools(Some("Read,edit")));
+        assert!(has_write_tools(Some("WRITE")));
+        assert!(has_write_tools(Some("Bash")));
+        assert!(has_write_tools(Some("NotebookEdit")));
+        assert!(!has_write_tools(Some("Read,Grep,Glob")));
+        assert!(!has_write_tools(None));
+    }
+
+    #[test]
+    fn default_tools_for_includes_mcp_only_for_claude_and_ollama() {
+        let mcp = vec!["mcp__scout__search".to_string()];
+        let claude = default_tools_for(Some("claude"), &mcp);
+        assert!(claude.contains("Skill") && claude.contains("mcp__scout__search"));
+        let ollama = default_tools_for(Some("ollama"), &mcp);
+        assert!(ollama.contains("Skill") && ollama.contains("mcp__scout__search"));
+        let codex = default_tools_for(Some("codex"), &mcp);
+        assert!(!codex.contains("Skill") && !codex.contains("mcp__scout__search"));
+    }
+}

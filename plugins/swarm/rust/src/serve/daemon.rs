@@ -391,3 +391,53 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(test)]
+mod extra_tests {
+    use super::*;
+    use crate::temp_dir::swarm_temp_dir;
+    use serde_json::json;
+    use std::fs;
+
+    #[test]
+    fn is_stale_detects_version_mismatch() {
+        let rec = PidRecord {
+            pid: std::process::id(),
+            version: Some("0.4.8".to_string()),
+            port: Some(7331),
+            scheme: Some("https".to_string()),
+            listening: Some(true),
+            install_path: None,
+            started_ms: None,
+        };
+        assert!(is_stale(Some(&rec), Some("0.4.9")));
+        assert!(!is_stale(Some(&rec), Some("0.4.8")));
+    }
+
+    #[test]
+    fn clear_pid_is_idempotent_and_garbage_pid_returns_none() {
+        let tmp = swarm_temp_dir("daemon-pid-").unwrap();
+        fs::write(pid_path(&tmp), "not-a-pid-or-json").unwrap();
+        assert!(read_pid(&tmp).is_none());
+        clear_pid(&tmp);
+        clear_pid(&tmp);
+        assert!(!pid_path(&tmp).exists());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn set_dashboard_enabled_flips_only_enabled_preserving_other_keys() {
+        let tmp = swarm_temp_dir("daemon-cfg-").unwrap();
+        fs::write(
+            config_file_path(&tmp),
+            serde_json::to_string(&json!({ "allowedRoots": ["/code"], "dashboard": { "enabled": true, "port": 7331 } })).unwrap(),
+        )
+        .unwrap();
+        set_dashboard_enabled(&tmp, false).unwrap();
+        let after: serde_json::Value = serde_json::from_str(&fs::read_to_string(config_file_path(&tmp)).unwrap()).unwrap();
+        assert_eq!(after["dashboard"]["enabled"], json!(false));
+        assert_eq!(after["dashboard"]["port"], json!(7331));
+        assert_eq!(after["allowedRoots"], json!(["/code"]));
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

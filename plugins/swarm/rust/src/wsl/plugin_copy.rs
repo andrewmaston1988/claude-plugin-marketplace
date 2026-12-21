@@ -9,7 +9,7 @@ use crate::fsx;
 use crate::sha256::hex as sha256_hex;
 
 const SKIPPED: &[&str] = &[".git", "node_modules"];
-const GENERATED: &[&str] = &["bin/swarm", "bin/swarm.exe"];
+const GENERATED: &[&str] = &["bin/swarm", "bin/swarm.exe", "bin/.node-version"];
 
 pub const COMPLETE_MARKER: &str = ".swarm-copy-complete";
 pub const PENDING_MARKER: &str = ".swarm-copy-pending";
@@ -317,5 +317,22 @@ mod tests {
         let (_, target2, _) = ensure_plugin_copy(&src, &copies, None).unwrap();
         assert!(target2.join("README.md").exists());
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn ensure_plugin_copy_refuses_version_path_traversal() {
+        let tmp = swarm_temp_dir("pcopy-trav-").unwrap();
+        let src = tmp.join("src");
+        let copies = tmp.join("copies");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("package.json"), r#"{"name":"swarm","version":"../escape"}"#).unwrap();
+        let res = ensure_plugin_copy(&src, &copies, None);
+        assert!(res.is_err(), "path-traversal version must be refused; got: {res:?}");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn plugin_identity_excludes_bin_node_version() {
+        assert!(generated("bin/.node-version", None), "bin/.node-version must be treated as generated");
     }
 }

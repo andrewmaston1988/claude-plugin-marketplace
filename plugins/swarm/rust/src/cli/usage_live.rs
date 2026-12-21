@@ -142,6 +142,7 @@ pub fn read_cached_or_none(provider: &str, cfg: &Value, state_dir: &Path, now: i
         let as_of = cached.get("asOf").and_then(Value::as_str).map(str::to_string);
         return match provider {
             "claude" => normalize_claude(&cached, "stale", as_of, fetched, None, None),
+            "codex" => crate::usage::normalize::normalize_codex(&cached),
             "ollama" => normalize_ollama(&cached),
             "antigravity" => normalize_antigravity(&cached, now),
             "cursor" => cursor_snapshot_from_cached(&cached, "stale"),

@@ -111,3 +111,43 @@ fn codex_coverage_error_lines_emit_shell_read_command_not_claude_read() {
         lines[0]
     );
 }
+
+#[test]
+fn codex_coverage_shapes_guards_unterminated_quote_non_shell_and_multiline() {
+    let tmp = swarm_temp_dir("codex-shapes-").unwrap();
+    let f = tmp.join("a.rs");
+    fs::write(&f, "line1\nline2\nline3\n").unwrap();
+    let fp = f.to_string_lossy().into_owned();
+
+    let mk = |cmd: String| {
+        [
+            json!({"type": "thread.started"}).to_string(),
+            json!({
+                "type": "item.completed",
+                "item": {
+                    "type": "command_execution",
+                    "command": cmd,
+                    "aggregated_output": "line1\nline2\nline3\n",
+                    "exit_code": 0
+                }
+            })
+            .to_string(),
+        ]
+        .join("\n")
+    };
+
+    // Unterminated -Command quote must not credit
+    let unterm = mk(format!(r#"pwsh -Command "Get-Content '{fp}""#).trim_end_matches('"').to_string());
+    assert!(parse_read_calls_for(&unterm, "codex", &tmp).unwrap().is_empty(), "unterminated -Command quote must not credit");
+
+    // Non-shell executable with -c flag must not credit
+    let nonshell = mk(format!(r#"fetch.exe -c "cat '{fp}'""#));
+    assert!(parse_read_calls_for(&nonshell, "codex", &tmp).unwrap().is_empty(), "non-shell exe must not credit");
+
+    // Unwrapped (Get-Content ...)[0..0] without shell wrapper still rejected or handled consistently
+    let crlf_joined = mk(format!("bash -lc \"sed -n '1,2p' '{fp}'\r\nsed -n '3,3p' '{fp}'\""));
+    let spans = parse_read_calls_for(&crlf_joined, "codex", &tmp).unwrap();
+    assert_eq!(spans.len(), 2, "CRLF-joined statements must parse both reads; got: {spans:?}");
+
+    let _ = fs::remove_dir_all(&tmp);
+}

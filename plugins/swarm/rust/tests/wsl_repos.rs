@@ -293,10 +293,15 @@ async fn post_exec_prune_uses_explicit_service_dir_and_preserves_fresh_refs() {
     .await
     .unwrap();
     assert_eq!(code, 0);
-    // Allow spawn_blocking post-exec prune to complete
-    tokio::time::sleep(Duration::from_millis(250)).await;
-
-    let refs = run_git(&["for-each-ref", "--format=%(refname)", SNAPSHOT_REF_PREFIX]);
+    // Allow spawn_blocking post-exec prune to complete (git subprocesses on Windows can exceed 250ms)
+    let mut refs = String::new();
+    for _ in 0..20 {
+        refs = run_git(&["for-each-ref", "--format=%(refname)", SNAPSHOT_REF_PREFIX]);
+        if !refs.contains(&stale_ref) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     assert!(refs.contains(&fresh_ref), "fresh ref must survive live->0 prune");
     assert!(!refs.contains(&stale_ref), "aged ref must be pruned on live->0");
     assert!(wsl_orphan.exists(), "freshly created dir must survive 10m grace");

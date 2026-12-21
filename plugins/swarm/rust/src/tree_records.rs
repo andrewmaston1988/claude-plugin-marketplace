@@ -145,3 +145,53 @@ pub fn legacy_tree_dirs(results_dir: &Path) -> Vec<TreeRecord> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::temp_dir::swarm_temp_dir;
+    use serde_json::json;
+    use std::fs;
+
+    #[test]
+    fn tree_root_for_defaults_to_home_worktrees_and_honors_config_override() {
+        let home = Path::new("/tmp/swarm-home");
+        assert_eq!(tree_root_for(None, home), home.join(".worktrees"));
+        let cfg = json!({ "treeRoot": "/custom/trees" });
+        assert_eq!(tree_root_for(Some(&cfg), home), PathBuf::from("/custom/trees"));
+    }
+
+    #[test]
+    fn read_tree_record_tolerates_malformed_json_and_non_string_path() {
+        let tmp = swarm_temp_dir("trec-bad-").unwrap();
+        let bad = tmp.join("bad.json");
+        fs::write(&bad, "{ broken").unwrap();
+        assert!(read_tree_record(&bad).is_none());
+
+        let non_str = tmp.join("nonstr.json");
+        fs::write(&non_str, r#"{"path": 123, "branch": "b"}"#).unwrap();
+        assert!(read_tree_record(&non_str).is_none());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn legacy_tree_dirs_discovers_wt_prefixed_directories() {
+        let tmp = swarm_temp_dir("trec-leg-").unwrap();
+        fs::create_dir_all(tmp.join("wt-alpha")).unwrap();
+        fs::create_dir_all(tmp.join("results")).unwrap();
+        let found = legacy_tree_dirs(&tmp);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].path.ends_with("wt-alpha"));
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn write_and_list_tree_records_roundtrip() {
+        let tmp = swarm_temp_dir("trec-rt-").unwrap();
+        write_tree_record(&tmp, "leaf-a", Path::new("/tmp/t1"), "swarm/b1", Path::new("/tmp/r1")).unwrap();
+        let list = list_tree_records(&tmp);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].branch.as_deref(), Some("swarm/b1"));
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

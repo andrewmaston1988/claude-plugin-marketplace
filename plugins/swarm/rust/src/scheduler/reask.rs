@@ -190,4 +190,12 @@ mod tests {
         assert_eq!(val["ok"], json!(true));
         assert_eq!(val["items"], json!([1, 2]));
     }
+
+    #[test]
+    fn matches_any_pattern_is_case_insensitive() {
+        let pats = vec!["rate limit".to_string(), "429".to_string()];
+        assert!(matches_any_pattern("HTTP 429 Too Many Requests", &pats));
+        assert!(matches_any_pattern("RATE LIMIT exceeded", &pats));
+        assert!(!matches_any_pattern("all good", &pats));
+    }
 }

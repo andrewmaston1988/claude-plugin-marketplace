@@ -298,3 +298,32 @@ mod tests {
         assert_eq!(cov["cells"][1]["provisional"], true);
     }
 }
+
+#[cfg(test)]
+mod extra_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn leaders_excludes_outcomes_only_and_caps_at_k() {
+        let report = json!({
+            "aspects": [{
+                "aspect": "correctness",
+                "universal": true,
+                "cells": [
+                    { "model": "m1", "n": 10, "weighted": 9.2 },
+                    { "model": "m2", "n": 10, "weighted": 8.8 },
+                    { "model": "m3", "n": 10, "weighted": 8.1 },
+                    { "model": "m4", "n": 10, "weighted": 7.5 },
+                    { "model": "outcomes-only", "n": 0 }
+                ]
+            }]
+        });
+        let out = leaders(&report, 2, None, ":cloud");
+        assert_eq!(out.len(), 1);
+        let top = out[0]["top"].as_array().unwrap();
+        assert_eq!(top.len(), 2);
+        assert_eq!(top[0]["model"], json!("m1"));
+        assert_eq!(top[1]["model"], json!("m2"));
+    }
+}

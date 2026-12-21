@@ -149,3 +149,27 @@ pub fn cursor_shell_allow_line(home: Option<&Path>) -> String {
         shells.join(", ")
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parse_cursor_models_extracts_included_ids_and_drops_3p() {
+        let sample = "Available models:\ncomposer-2.5 - Composer\ngrok-4.7-high - Grok\ngpt-5.3-codex - Codex\n";
+        let ids = parse_cursor_models(sample);
+        assert_eq!(ids, vec!["composer-2.5".to_string(), "grok-4.7-high".to_string()]);
+    }
+
+    #[test]
+    fn validate_cursor_task_rejects_effort_context_window_and_settings() {
+        let probs = validate_cursor_task(
+            &json!({"id": "a", "effort": "high", "contextWindow": "1m", "settings": {"env": {}}}),
+            None,
+        );
+        assert!(probs.iter().any(|p| p.contains("effort")), "got: {probs:?}");
+        assert!(probs.iter().any(|p| p.contains("contextWindow")), "got: {probs:?}");
+        assert!(probs.iter().any(|p| p.contains("settings")), "got: {probs:?}");
+    }
+}

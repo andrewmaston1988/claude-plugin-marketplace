@@ -122,3 +122,37 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod extra_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn identity_of_handles_explicit_inferred_and_unknown() {
+        let explicit = identity_of(&json!({"provider": "codex", "model": "gpt-6.2-sol"}));
+        assert_eq!(explicit.provider.as_deref(), Some("codex"));
+        assert_eq!(explicit.model.as_deref(), Some("gpt-6.2-sol"));
+
+        let inferred = identity_of(&json!({"model": "claude-sonnet-4-6"}));
+        assert_eq!(inferred.provider.as_deref(), Some("claude"));
+
+        let bare = identity_of(&json!("minimax-m2.5:cloud"));
+        assert_eq!(bare.provider.as_deref(), Some("ollama"));
+    }
+
+    #[test]
+    fn identity_key_lowercases_provider_and_trims_whitespace() {
+        let a = identity_key(&json!({"provider": "Codex", "model": " gpt-6.2-sol "}));
+        let b = identity_key(&json!({"provider": "codex", "model": "gpt-6.2-sol"}));
+        assert_eq!(a, b);
+        let c = identity_key(&json!({"provider": "ollama", "model": "gpt-6.2-sol"}));
+        assert_ne!(a, c);
+    }
+
+    #[test]
+    fn display_identity_formats_provider_and_model() {
+        let d = display_identity(&json!({"provider": "codex", "model": "gpt-6.2-sol"}));
+        assert!(d.contains("gpt-6.2-sol"));
+    }
+}

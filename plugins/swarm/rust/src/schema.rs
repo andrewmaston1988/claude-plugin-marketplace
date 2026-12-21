@@ -205,3 +205,29 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod extra_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn validate_schema_shape_rejects_unsupported_type_and_empty_enum() {
+        let bad_type = json!({ "type": "tuple" });
+        assert!(!validate_schema_shape(&bad_type, "$").is_empty());
+
+        let empty_enum = json!({ "type": "string", "enum": [] });
+        assert!(!validate_schema_shape(&empty_enum, "$").is_empty());
+    }
+
+    #[test]
+    fn validate_value_caps_error_flood_at_thirty() {
+        let schema = json!({
+            "type": "array",
+            "items": { "type": "integer" }
+        });
+        let bad: Vec<serde_json::Value> = (0..50).map(|_| json!("nope")).collect();
+        let errs = validate_value(&json!(bad), &schema, "$");
+        assert!(errs.len() <= 31, "error list must cap at 30 + overflow; got {}", errs.len());
+    }
+}

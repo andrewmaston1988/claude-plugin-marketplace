@@ -340,4 +340,50 @@ mod tests {
 
         let _ = fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn sanitise_ref_strips_invalid_git_ref_characters() {
+        assert_eq!(sanitise_ref("node~child"), "node-child");
+        assert_eq!(sanitise_ref("a..b"), "a-b");
+        assert_eq!(sanitise_ref("ref.lock"), "ref-");
+        assert_eq!(sanitise_ref("foo@{0}"), "foo-0}");
+    }
+
+    #[test]
+    fn prepare_isolation_cuts_from_pinned_base_after_live_head_moves() {
+        let tmp = swarm_temp_dir("wt-base-").unwrap();
+        let repo = tmp.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        let base = init_repo(&repo);
+
+        // Advance live HEAD past pinned base
+        fs::write(repo.join("later.txt"), "later\n").unwrap();
+        assert_eq!(git(&["add", "later.txt"], &repo).status, Some(0));
+        assert_eq!(git(&["commit", "-m", "later"], &repo).status, Some(0));
+
+        let wt = tmp.join("wt");
+        prepare_isolation(&repo, &wt, "swarm/from-base", &base, false).unwrap();
+        assert!(!wt.join("later.txt").exists(), "worktree must be cut from pinned base, not moved HEAD");
+        assert_eq!(repo_head(&wt).as_deref(), Some(base.as_str()));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn measure_uncommitted_counts_nested_untracked_and_modified_files() {
+        let tmp = swarm_temp_dir("wt-uncom-").unwrap();
+        let repo = tmp.join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        let base = init_repo(&repo);
+        let wt = tmp.join("wt");
+        prepare_isolation(&repo, &wt, "swarm/uncom", &base, false).unwrap();
+
+        assert_eq!(measure_uncommitted(&wt).unwrap(), 0);
+        fs::write(wt.join("file.txt"), "edited\n").unwrap();
+        fs::create_dir_all(wt.join("nested/dir")).unwrap();
+        fs::write(wt.join("nested/dir/new.txt"), "u\n").unwrap();
+        assert_eq!(measure_uncommitted(&wt).unwrap(), 2);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }

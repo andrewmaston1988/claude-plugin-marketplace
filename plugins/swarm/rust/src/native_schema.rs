@@ -165,3 +165,52 @@ mod tests {
         assert_eq!(cleaned, json!({ "a": "x" }));
     }
 }
+
+#[cfg(test)]
+mod extra_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn strict_schema_closes_nested_array_items_and_widens_optional_enums() {
+        let schema = json!({
+            "type": "object",
+            "required": ["items"],
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["id"],
+                        "properties": {
+                            "id": { "type": "string" },
+                            "sev": { "type": "string", "enum": ["high", "low"] }
+                        }
+                    }
+                }
+            }
+        });
+        let strict = strict_schema(&schema).expect("strict schema");
+        let item = &strict["properties"]["items"]["items"];
+        assert_eq!(item["additionalProperties"], json!(false));
+        let req = item["required"].as_array().unwrap();
+        assert!(req.contains(&json!("sev")));
+        let sev_enum = item["properties"]["sev"]["enum"].as_array().unwrap();
+        assert!(sev_enum.contains(&Value::Null));
+    }
+
+    #[test]
+    fn drop_null_optionals_preserves_required_null_and_drops_optional_null() {
+        let schema = json!({
+            "type": "object",
+            "required": ["req"],
+            "properties": {
+                "req": { "type": ["string", "null"] },
+                "opt": { "type": "string" }
+            }
+        });
+        let cleaned = drop_null_optionals(&json!({"req": null, "opt": null}), &schema);
+        assert!(cleaned.get("req").is_some());
+        assert!(cleaned.get("opt").is_none());
+    }
+}

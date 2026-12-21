@@ -140,12 +140,45 @@ pub fn build_dispatch(
         additional_dirs: opts.additional_dirs,
         executable_override: opts.executable_override,
     };
+    let mut task_owned;
+    let effective_task = if task.get("isDigest").and_then(Value::as_bool) != Some(true)
+        && crate::manifest::task_policy::has_write_tools(
+            task.get("allowedTools").and_then(Value::as_str),
+        )
+        && let Some(out_dir) = task
+            .get("outputDir")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        task_owned = task.clone();
+        if let Some(obj) = task_owned.as_object_mut() {
+            let mut roots = obj
+                .get("writeRoots")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let norm_out = crate::roots::normalize_for_compare(out_dir);
+            let already = roots.iter().any(|r| {
+                r.get("path")
+                    .and_then(Value::as_str)
+                    .is_some_and(|p| crate::roots::normalize_for_compare(p) == norm_out)
+            });
+            if !already {
+                roots.push(serde_json::json!({ "path": out_dir, "kind": "directory" }));
+                obj.insert("writeRoots".to_string(), Value::Array(roots));
+            }
+        }
+        &task_owned
+    } else {
+        task
+    };
     let Invocation {
         argv,
         env,
         runner,
         parser,
-    } = build_invocation_for_provider(provider, task, prompt, &ctx).map_err(|message| {
+    } = build_invocation_for_provider(provider, effective_task, prompt, &ctx).map_err(|message| {
         DispatchError {
             message,
             code: None,
@@ -312,5 +345,42 @@ mod tests {
         }
         assert!(!dir.join(".cursor").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn codex_writer_with_output_dir_grants_add_dir_and_write_guard_root() {
+        let cfg = json!({
+            "allowedRoots": ["/repo"],
+            "providers": { "codex": { "enabled": true, "path": "/bin/codex" } }
+        });
+        let env = HashMap::new();
+        let gov = allow_all_io();
+        let opts = DispatchOptions {
+            plugin_root: Path::new("/plugin"),
+            env: &env,
+            schema_path: None,
+            additional_dirs: &[],
+            executable_override: None,
+            governance_io: &gov,
+        };
+        let gate = json!({
+            "id": "gate",
+            "provider": "codex",
+            "model": "gpt-6.2-sol",
+            "cwd": "/repo",
+            "allowedTools": "Read,Bash",
+            "outputDir": "/mnt/c/Users/Andrew/.code-review/bundles/r2"
+        });
+        let d = build_dispatch(&gate, "write report.md", &cfg, &opts).unwrap();
+        assert!(
+            d.argv.windows(2).any(|w| w == ["--add-dir", "/mnt/c/Users/Andrew/.code-review/bundles/r2"]),
+            "Codex writer with outputDir must pass --add-dir <outputDir>; got: {:?}",
+            d.argv
+        );
+        let guard = d.env.get("SWARM_WRITE_GUARD_ROOTS").map(String::as_str).unwrap_or("");
+        assert!(
+            guard.contains("/mnt/c/Users/Andrew/.code-review/bundles/r2"),
+            "Codex writer with outputDir must include outputDir in SWARM_WRITE_GUARD_ROOTS; got: {guard}"
+        );
     }
 }

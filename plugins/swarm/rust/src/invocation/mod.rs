@@ -257,7 +257,26 @@ pub fn build_codex_invocation(
     }
     args.push(prompt.to_string());
 
+    if let Some(settings) = task.get("settings")
+        && !settings.is_null()
+    {
+        let Some(obj) = settings.as_object() else {
+            return Err("codex task.settings must be an object".to_string());
+        };
+        for (k, v) in obj {
+            if k != "env" {
+                return Err(format!(
+                    "codex task.settings only supports 'env' (unsupported key '{k}')"
+                ));
+            }
+            if !v.is_null() && !v.is_object() {
+                return Err("codex task.settings.env must be an object".to_string());
+            }
+        }
+    }
+
     let mut out_env = merge_env_sources(&[
+        ctx.config.get("env"),
         codex_cfg.get("env"),
         task.get("settings").and_then(|s| s.get("env")),
     ]);
@@ -394,3 +413,7 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
     }
 }
+
+#[cfg(test)]
+#[path = "invocation_tests.rs"]
+mod extra_tests;

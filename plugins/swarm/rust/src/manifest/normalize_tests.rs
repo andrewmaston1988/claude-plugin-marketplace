@@ -110,3 +110,61 @@ fn wsl_manifest_normalize_does_not_flag_https_urls_as_windows_paths() {
     );
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn conflict_remedy_renders_real_paths_and_quotes_spaces() {
+    let dirs = vec![
+        std::path::PathBuf::from("/home/u/.swarm/output/repo/my run-1"),
+        std::path::PathBuf::from("/home/u/.swarm/runs/repo/my run-1"),
+    ];
+    let msg = crate::manifest::conflict_remedy(&dirs);
+    assert!(!msg.contains("<dir>"), "must substitute real dirs; got: {msg}");
+    assert!(msg.contains("my run-1"));
+    assert!(msg.contains("swarm status"));
+}
+
+#[test]
+fn load_manifest_rejects_invalid_digest_report_type() {
+    let tmp = swarm_temp_dir("dig-rep-").unwrap();
+    assert_eq!(crate::git::git(&["init", "-b", "main"], &tmp).status, Some(0));
+    let plan = tmp.join("plan.json");
+    fs::write(
+        &plan,
+        serde_json::to_string(&json!({
+            "resultsDir": tmp.join("out").to_string_lossy(),
+            "cwd": tmp.to_string_lossy(),
+            "digest": { "provider": "claude", "model": "sonnet", "report": 3 },
+            "tasks": [{ "id": "a", "compute": "1 == 1" }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let cfg = json!({ "allowedRoots": [tmp.to_string_lossy()], "providers": { "claude": { "enabled": true } } });
+    let env = HashMap::new();
+    let res = crate::manifest::loader::load_manifest(
+        &plan.to_string_lossy(),
+        &cfg,
+        &tmp,
+        &crate::manifest::loader::LoadOptions {
+            args: None,
+            from_registry: false,
+            ref_name: None,
+            cache: &[],
+            headroom: None,
+            preview_resume: false,
+            home: &tmp,
+            env: &env,
+            platform: "linux",
+        },
+    );
+    let err = match res {
+        Err(e) => e,
+        Ok(_) => panic!("digest.report=3 must fail validation"),
+    };
+    assert!(
+        err.errors.iter().any(|e| e.contains("digest.report")),
+        "expected digest.report error; got: {:?}",
+        err.errors
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}

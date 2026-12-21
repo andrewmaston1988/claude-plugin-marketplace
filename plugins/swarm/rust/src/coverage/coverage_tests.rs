@@ -134,3 +134,27 @@ fn coverage_wsl_index_windows_entries_match_mnt_reads() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn coverage_error_lines_splits_large_ranges_into_2000_line_pages() {
+    let gaps = vec![CoverageGap {
+        path: "src/big.rs".to_string(),
+        ranges: vec![(1, 4500)],
+    }];
+    let lines = coverage_error_lines(&gaps, "claude");
+    assert_eq!(lines.len(), 3, "4500-line gap must split into 3 pages of <=2000; got: {lines:?}");
+    assert!(lines[0].contains("offset 1") && lines[0].contains("limit 2000"));
+    assert!(lines[1].contains("offset 2001") && lines[1].contains("limit 2000"));
+    assert!(lines[2].contains("offset 4001") && lines[2].contains("limit 500"));
+}
+
+#[test]
+fn fixture_antigravity_read_write_stdout_parses_reads() {
+    let plugin_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let fx = plugin_root.join("tests/fixtures/antigravity/read-write.stdout");
+    if fx.exists() {
+        let raw = fs::read_to_string(&fx).unwrap();
+        let spans = parse_read_calls_for(&raw, "antigravity", plugin_root);
+        assert!(spans.is_some(), "antigravity read-write.stdout fixture must parse");
+    }
+}

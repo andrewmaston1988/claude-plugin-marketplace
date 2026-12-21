@@ -213,3 +213,37 @@ mod tests {
         assert!(!reusable(Some(&prior_legacy), &task_with_check));
     }
 }
+
+#[cfg(test)]
+mod wsl_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn task_key_masks_snapshot_ids_in_prompt_and_must_read() {
+        let t1 = json!({
+            "id": "a", "model": "sonnet", "provider": "claude",
+            "prompt": "Read /home/u/.swarm-service/snapshots/run-111-222/src/lib.rs",
+            "mustRead": ["/home/u/.swarm-service/snapshots/run-111-222/src/lib.rs"]
+        });
+        let t2 = json!({
+            "id": "a", "model": "sonnet", "provider": "claude",
+            "prompt": "Read /home/u/.swarm-service/snapshots/run-999-888/src/lib.rs",
+            "mustRead": ["/home/u/.swarm-service/snapshots/run-999-888/src/lib.rs"]
+        });
+        assert_eq!(task_key(&t1), task_key(&t2));
+    }
+
+    #[test]
+    fn task_key_separates_two_repos_under_one_snapshot() {
+        let t1 = json!({
+            "id": "a", "model": "sonnet", "provider": "claude", "prompt": "check",
+            "cwd": "/home/u/.swarm-service/snapshots/run-111-222/repo-a"
+        });
+        let t2 = json!({
+            "id": "a", "model": "sonnet", "provider": "claude", "prompt": "check",
+            "cwd": "/home/u/.swarm-service/snapshots/run-111-222/repo-b"
+        });
+        assert_ne!(task_key(&t1), task_key(&t2));
+    }
+}

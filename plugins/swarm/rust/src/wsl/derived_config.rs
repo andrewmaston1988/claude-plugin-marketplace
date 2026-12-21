@@ -110,3 +110,49 @@ pub fn write_derived_config(cfg: &Value, path: &Path) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn derive_config_errors_without_wsl_block() {
+        let res = derive_config(&json!({ "providers": {} }), "/home/u", "/mnt");
+        assert!(res.is_err());
+    }
+
+    #[test]
+    fn derive_config_preserves_urls_beside_drive_paths_in_notify_cmd() {
+        let win = json!({
+            "wsl": { "distro": "ubuntu", "cloneRoot": "~/code" },
+            "notifyCmd": r#"curl https://hooks.example.com/abc && C:\tools\beep.exe"#,
+            "providers": { "claude": { "enabled": true } }
+        });
+        let out = derive_config(&win, "/home/u", "/mnt").unwrap();
+        let cmd = out["notifyCmd"].as_str().unwrap();
+        assert!(cmd.contains("https://hooks.example.com/abc"), "URL mangled: {cmd}");
+        assert!(cmd.contains("/mnt/c/tools/beep.exe"), "drive path not translated: {cmd}");
+    }
+
+    #[test]
+    fn derive_config_applies_overrides_and_keeps_projects_verbatim() {
+        let win = json!({
+            "wsl": {
+                "distro": "ubuntu",
+                "cloneRoot": "~/code",
+                "overrides": {
+                    "notifyCmd": null,
+                    "projects": [{ "name": "app", "hooks": { "preToolUse": "/usr/local/bin/guard" } }]
+                }
+            },
+            "notifyCmd": "echo hi",
+            "providers": { "claude": { "enabled": true } }
+        });
+        let snapshot = win.clone();
+        let out = derive_config(&win, "/home/u", "/mnt").unwrap();
+        assert!(out["notifyCmd"].is_null());
+        assert_eq!(out["projects"][0]["hooks"]["preToolUse"], json!("/usr/local/bin/guard"));
+        assert_eq!(win, snapshot, "derive_config must not mutate input");
+    }
+}

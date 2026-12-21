@@ -88,3 +88,46 @@ async fn when_false_writes_no_result_file_and_run_start_uses_session_launcher() 
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[tokio::test]
+async fn scheduler_runs_compute_chain_in_dependency_order() {
+    let tmp = swarm_temp_dir("sched-chain-").unwrap();
+    let results_dir = tmp.join("run-chain");
+    let plugin_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let plan = json!({
+        "resultsDir": results_dir.to_string_lossy(),
+        "cwd": tmp.to_string_lossy(),
+        "concurrency": 2,
+        "tasks": [
+            { "id": "step1", "compute": "1 == 1" },
+            { "id": "step2", "after": ["step1"], "compute": "deps.step1 && true" }
+        ]
+    });
+    let cfg = json!({ "allowedRoots": [tmp.to_string_lossy()], "providers": {} });
+    let io = Io::live();
+    static LOOKUP: fn(&Path) -> RepoLookup = |_| RepoLookup::None("not-a-repo");
+    let gov = GovernanceIo {
+        home: PathBuf::from(&tmp),
+        tree_roots: vec![],
+        repo_lookup: &LOOKUP,
+        retry_delay_ms: 0,
+    };
+    let claim = claim_engine(&results_dir, 15_000, "run").unwrap();
+    let opts = RunPlanOptions {
+        plugin_root,
+        results_dir: &results_dir,
+        dispatch_cwd: &tmp,
+        force: false,
+        redo: &[],
+        skip_reclaim: true,
+        io: &io,
+        governance_io: &gov,
+    };
+    let summary = run_plan(&plan, &cfg, &opts).await.unwrap();
+    release_engine(&claim);
+    assert!(summary.ok);
+    let r2: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(results_dir.join("results/step2.json")).unwrap()).unwrap();
+    assert_eq!(r2["outputJson"], json!(true));
+    let _ = fs::remove_dir_all(&tmp);
+}

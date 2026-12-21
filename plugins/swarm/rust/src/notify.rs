@@ -65,3 +65,28 @@ pub fn notify_run_complete(cfg: &Value, status: &str, digest: &str, summary: &st
     }
     let _ = cmd.spawn();
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_notify_argv_substitutes_status_digest_and_summary() {
+        let (_cmd, argv) = build_notify_argv(
+            "notify --status {status} --digest {digest} --summary {summary}",
+            "ok",
+            "/tmp/d.md",
+            "/tmp/s.json",
+            "done",
+        )
+        .expect("notify argv");
+        assert!(argv.iter().any(|a| a.contains("ok")));
+        assert!(argv.iter().any(|a| a.contains("/tmp/d.md")));
+        assert!(argv.iter().any(|a| a.contains("/tmp/s.json")));
+    }
+
+    #[test]
+    fn build_notify_argv_returns_none_for_blank_command() {
+        assert!(build_notify_argv("   ", "ok", "", "", "").is_none());
+    }
+}
