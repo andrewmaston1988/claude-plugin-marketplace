@@ -43,11 +43,31 @@ pub fn normalize_for_compare(path: &str) -> String {
 }
 
 /// True when `dir` is `root` or lives underneath it (path-boundary aware).
+/// Normalizes WSL `/mnt/<drive>/...` paths to `<DRIVE>:\...` when comparing against a
+/// Windows drive root (and vice versa) so governance judges a WSL mount by its Windows
+/// logical path without widening `allowedRoots`.
 pub fn is_under_root(dir: &str, root: &str) -> bool {
-    let win = is_windows_path(root);
-    if win != is_windows_path(dir) {
-        return false;
+    let dir_cow: std::borrow::Cow<'_, str>;
+    let root_cow: std::borrow::Cow<'_, str>;
+    if is_windows_path(root) && !is_windows_path(dir) {
+        let Some(win_dir) = crate::wsl::paths::wsl_to_win(dir, "/mnt") else {
+            return false;
+        };
+        dir_cow = std::borrow::Cow::Owned(win_dir);
+        root_cow = std::borrow::Cow::Borrowed(root);
+    } else if is_windows_path(dir) && !is_windows_path(root) {
+        let Some(win_root) = crate::wsl::paths::wsl_to_win(root, "/mnt") else {
+            return false;
+        };
+        dir_cow = std::borrow::Cow::Borrowed(dir);
+        root_cow = std::borrow::Cow::Owned(win_root);
+    } else {
+        dir_cow = std::borrow::Cow::Borrowed(dir);
+        root_cow = std::borrow::Cow::Borrowed(root);
     }
+    let dir = dir_cow.as_ref();
+    let root = root_cow.as_ref();
+    let win = is_windows_path(root);
     let d = normalize_for_compare(dir);
     let r = normalize_for_compare(root);
     let sep = if !win && root.starts_with('/') {

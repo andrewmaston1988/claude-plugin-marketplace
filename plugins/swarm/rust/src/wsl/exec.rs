@@ -135,13 +135,72 @@ fn trusted_plugin_root(default_root: &Path, requested: Option<&str>) -> Result<P
     Ok(canon_req)
 }
 
+/// Compute the confirm key over the requester's ORIGINAL manifest file plus any child
+/// manifests (`tasks[*].manifest`) and `--args`, before staging a translated copy whose
+/// per-call snapshot path would otherwise change the hash between preview and `--confirm`.
+pub fn compute_wsl_confirm_key(manifest_path: &Path, argv: &[String]) -> Option<String> {
+    let mut files = vec![manifest_path.to_path_buf()];
+    if let Ok(raw) = std::fs::read_to_string(manifest_path)
+        && let Ok(doc) = serde_json::from_str::<Value>(&raw)
+        && let Some(tasks) = doc.get("tasks").and_then(Value::as_array)
+    {
+        let base = manifest_path.parent().unwrap_or_else(|| Path::new("."));
+        for t in tasks {
+            if let Some(rel) = t.get("manifest").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                let child = crate::paths::resolve_from(base, rel);
+                if child.is_file() {
+                    files.push(child);
+                }
+            }
+        }
+    }
+    let parsed_args: Option<Value> = crate::flags::get_flag("args", argv)
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+    crate::validated::validation_key(&files, parsed_args.as_ref()).ok()
+}
+
+/// Stage a copy of a manifest JSON with Windows paths (`cwd`, `mustRead`, `prompt`, etc.)
+/// translated via `PathTranslator::inbound_value` (repo paths -> WSL snapshot worktree,
+/// other Windows paths -> `/mnt/<drive>/...`), preserving the original filename so
+/// `default_results_dir` keeps `<stem>-<n>`.
+pub fn stage_translated_manifest(
+    manifest_path: &Path,
+    service_dir: &Path,
+    translator: &mut crate::wsl::translate::PathTranslator,
+) -> Option<(PathBuf, PathBuf)> {
+    let raw = std::fs::read_to_string(manifest_path).ok()?;
+    let doc: Value = serde_json::from_str(&raw).ok()?;
+    let translated = translator.inbound_value(&doc, "");
+    if translated == doc {
+        return None;
+    }
+    let stage_dir = crate::temp_dir::swarm_temp_dir_in(service_dir, "manifest-").ok()?;
+    let fname = manifest_path
+        .file_name()
+        .unwrap_or_else(|| std::ffi::OsStr::new("manifest.json"));
+    let staged_file = stage_dir.join(fname);
+    let body = crate::json::to_pretty_js(&translated);
+    if std::fs::write(&staged_file, body).is_err() {
+        let _ = std::fs::remove_dir_all(&stage_dir);
+        return None;
+    }
+    Some((stage_dir, staged_file))
+}
+
 /// Default in-process `/exec` handler wired into `ServiceConfig`.
 /// Performs command allowlist validation, plugin-root trust check, path-map
-/// argv translation, derived config staging, and confirm-token forwarding.
-pub fn make_default_exec_handler(plugin_root: PathBuf, state_dir: PathBuf) -> crate::wsl::service::ExecHandler {
+/// argv translation, snapshot worktree checkout, derived config staging, and confirm-token forwarding.
+pub fn make_default_exec_handler(
+    plugin_root: PathBuf,
+    state_dir: PathBuf,
+    clone_root: Option<PathBuf>,
+    service_dir: Option<PathBuf>,
+) -> crate::wsl::service::ExecHandler {
     std::sync::Arc::new(move |req: Value, emit, abort_rx| {
         let default_root = plugin_root.clone();
         let state = state_dir.clone();
+        let clones = clone_root.clone();
+        let svc_dir = service_dir.clone();
         Box::pin(async move {
             let cmd = req
                 .get("cmd")
@@ -210,11 +269,91 @@ pub fn make_default_exec_handler(plugin_root: PathBuf, state_dir: PathBuf) -> cr
                 argv.push("--confirm".to_string());
                 argv.push(tok.to_string());
             }
+            let mut created_snapshots: Vec<(PathBuf, PathBuf)> = Vec::new();
+            let mut repo_entries: Vec<crate::wsl::translate::RepoEntry> = Vec::new();
+            let mut primary_logical: Option<String> = None;
+            let mut primary_snapshot: Option<PathBuf> = None;
+            if let (Some(croot), Some(sdir), Some(repos)) = (
+                clones.as_deref(),
+                svc_dir.as_deref(),
+                req.get("repos").and_then(Value::as_array),
+            ) {
+                for r in repos {
+                    let (Some(name), Some(logical), Some(head), Some(snap_ref)) = (
+                        r.get("name").and_then(Value::as_str),
+                        r.get("logical").and_then(Value::as_str),
+                        r.get("head").and_then(Value::as_str),
+                        r.get("snapshot").and_then(Value::as_str),
+                    ) else {
+                        continue;
+                    };
+                    let Ok(physical) = crate::wsl::repos::clone_path(croot, name) else {
+                        continue;
+                    };
+                    let short = snap_ref
+                        .strip_prefix(crate::wsl::repos::SNAPSHOT_REF_PREFIX)
+                        .unwrap_or(snap_ref)
+                        .replace(['/', '\\'], "-");
+                    let snap_dir = sdir.join("snapshots").join(&short);
+                    if let Err(e) = crate::wsl::repos::build_snapshot(&physical, head, snap_ref, &snap_dir) {
+                        let _ = emit.send(ExecFrame::err(&format!(
+                            "swarm: could not check out WSL snapshot {short}: {e}"
+                        )));
+                        for (p, d) in &created_snapshots {
+                            let _ = crate::wsl::repos::remove_snapshot(p, d);
+                        }
+                        return 1;
+                    }
+                    let main_top = r
+                        .get("mainToplevel")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(logical);
+                    if primary_logical.is_none() {
+                        primary_logical = Some(main_top.to_string());
+                        primary_snapshot = Some(snap_dir.clone());
+                    }
+                    repo_entries.push(crate::wsl::translate::RepoEntry {
+                        logical: logical.to_string(),
+                        requester: logical.to_string(),
+                        physical: physical.to_string_lossy().into_owned(),
+                        snapshot: Some(snap_dir.to_string_lossy().into_owned()),
+                    });
+                    created_snapshots.push((physical, snap_dir));
+                }
+            }
+            let mut translator = (!repo_entries.is_empty()).then(|| {
+                crate::wsl::translate::PathTranslator::new(repo_entries, None, Some("/mnt".to_string()))
+            });
+            let mut staged_manifest_dir: Option<PathBuf> = None;
+            let mut service_confirm_key: Option<String> = None;
+            if let (Some(tr), Some(sdir)) = (translator.as_mut(), svc_dir.as_deref())
+                && matches!(cmd.as_str(), "run" | "validate")
+            {
+                let argv_snapshot = argv.clone();
+                if let Some(arg) = argv.iter_mut().find(|a| !a.starts_with('-')) {
+                    let mpath = Path::new(arg.as_str());
+                    if mpath.is_file() {
+                        service_confirm_key = compute_wsl_confirm_key(mpath, &argv_snapshot);
+                        if let Some((dir, staged)) = stage_translated_manifest(mpath, sdir, tr) {
+                            *arg = staged.to_string_lossy().into_owned();
+                            staged_manifest_dir = Some(dir);
+                        }
+                    }
+                }
+            }
             let cwd = req
                 .get("cwd")
                 .and_then(Value::as_str)
-                .map(PathBuf::from)
+                .map(|raw| {
+                    if let Some(tr) = translator.as_mut() {
+                        PathBuf::from(tr.inbound_path(raw, true))
+                    } else {
+                        PathBuf::from(raw)
+                    }
+                })
                 .filter(|p| p.exists())
+                .or_else(|| primary_snapshot.clone())
                 .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
             let mut env_pairs = Vec::new();
             const BLOCKED_ENV: &[&str] = &[
@@ -222,6 +361,8 @@ pub fn make_default_exec_handler(plugin_root: PathBuf, state_dir: PathBuf) -> cr
                 "SWARM_CONFIG",
                 "SWARM_CONFIRMED",
                 "SWARM_CONFIRM_KEY",
+                "SWARM_LOGICAL_REPO",
+                "SWARM_SNAPSHOT_DIR",
                 "PATH",
                 "LD_PRELOAD",
                 "LD_LIBRARY_PATH",
@@ -237,6 +378,16 @@ pub fn make_default_exec_handler(plugin_root: PathBuf, state_dir: PathBuf) -> cr
                 }
             }
             env_pairs.push(("SWARM_HOME".to_string(), state.to_string_lossy().into_owned()));
+            if let Some(ref key) = service_confirm_key {
+                env_pairs.push(("SWARM_CONFIRM_KEY".to_string(), key.clone()));
+            }
+            if let (Some(logical), Some(snap)) = (&primary_logical, &primary_snapshot) {
+                env_pairs.push(("SWARM_LOGICAL_REPO".to_string(), logical.clone()));
+                env_pairs.push((
+                    "SWARM_SNAPSHOT_DIR".to_string(),
+                    snap.to_string_lossy().into_owned(),
+                ));
+            }
             let mut temp_cfg: Option<PathBuf> = None;
             if let Some(win_cfg) = req.get("config").filter(|v| v.is_object()) {
                 let home_str = std::env::var("HOME").unwrap_or_else(|_| "/root".to_string());
@@ -256,6 +407,12 @@ pub fn make_default_exec_handler(plugin_root: PathBuf, state_dir: PathBuf) -> cr
                     .await;
             if let Some(p) = temp_cfg {
                 let _ = std::fs::remove_file(p);
+            }
+            if let Some(d) = staged_manifest_dir {
+                let _ = std::fs::remove_dir_all(d);
+            }
+            for (p, d) in &created_snapshots {
+                let _ = crate::wsl::repos::remove_snapshot(p, d);
             }
             code
         })

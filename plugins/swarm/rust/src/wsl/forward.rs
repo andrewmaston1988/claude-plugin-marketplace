@@ -155,9 +155,18 @@ pub fn try_wsl_forward(
         ))
         .is_ok();
     if !healthy {
-        let _ = Command::new("wsl.exe")
+        let mut start_cmd = Command::new("wsl.exe");
+        start_cmd
             .args(["-d", &settings.distro, "--exec", "systemctl", "--user", "start", "swarm-service"])
-            .status();
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            start_cmd.creation_flags(crate::process::CREATE_NO_WINDOW);
+        }
+        let _ = start_cmd.status();
         if let Err(e) = rt.block_on(crate::wsl::client::wait_for_health(
             &base,
             &token,
@@ -167,13 +176,13 @@ pub fn try_wsl_forward(
             return Some(1);
         }
     }
-    // Spawn keepalive BEFORE push_repo_snapshot so WSL stays awake during slow pushes
-    // as well as during the forwarded /v1/exec run itself.
+    // Spawn wsl.exe directly with CREATE_NO_WINDOW (no cmd.exe /C start) BEFORE
+    // push_repo_snapshot so WSL stays awake without opening a visible terminal window.
     let ka: Vec<OsString> = crate::wsl::client::keepalive_argv(&settings.distro)
         .into_iter()
         .map(OsString::from)
         .collect();
-    let _ = crate::process::spawn_detached(std::ffi::OsStr::new("cmd.exe"), &ka, &[], None);
+    let _ = crate::process::spawn_detached(std::ffi::OsStr::new("wsl.exe"), &ka, &[], None);
     if cmd == "run" {
         match rt.block_on(push_repo_snapshot(&cwd_path, &base, &token)) {
             Ok(Some(repo_entry)) => {
@@ -278,6 +287,8 @@ pub async fn push_repo_snapshot(
         return Ok(None);
     }
     let logical_path = Path::new(&logical_str);
+    let main_toplevel = crate::git::real_repo_toplevel(logical_path)
+        .unwrap_or_else(|| logical_str.clone());
     let head_res = git(&["rev-parse", "HEAD"], logical_path);
     if head_res.status != Some(0) {
         return Ok(None);
@@ -314,6 +325,7 @@ pub async fn push_repo_snapshot(
     Ok(Some(json!({
         "name": name,
         "logical": logical_str,
+        "mainToplevel": main_toplevel,
         "head": head,
         "snapshot": snapshot,
     })))

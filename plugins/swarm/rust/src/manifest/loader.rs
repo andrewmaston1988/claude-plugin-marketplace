@@ -124,7 +124,17 @@ pub fn load_manifest(
         raw["goal"] = carrier[0]["prompt"].clone();
     }
 
-    let Some(toplevel) = real_repo_toplevel(&cwd) else {
+    let logical_override = opts
+        .env
+        .get("SWARM_LOGICAL_REPO")
+        .filter(|s| !s.trim().is_empty())
+        .filter(|_| {
+            opts.env
+                .get("SWARM_SNAPSHOT_DIR")
+                .is_some_and(|snap| crate::roots::is_under_root(&cwd.to_string_lossy(), snap))
+        })
+        .cloned();
+    let Some(toplevel) = logical_override.or_else(|| real_repo_toplevel(&cwd)) else {
         return Err(ValidationError {
             errors: vec![format!(
                 "swarm: '{}' is not inside a git repository, so this run has no project to be filed under. Run from the repo the work belongs to and pass the manifest by absolute path: cd <repo>; swarm run \"<abs manifest path>\"",
