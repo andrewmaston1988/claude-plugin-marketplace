@@ -289,19 +289,11 @@ fn normalize_codex_path(raw: &str, base_dir: &Path) -> Option<String> {
     } else {
         collapsed.as_str()
     };
-    let candidate = if Path::new(cleaned).is_absolute()
-        || (cleaned.as_bytes().len() >= 3
-            && cleaned.as_bytes()[0].is_ascii_alphabetic()
-            && cleaned.as_bytes()[1] == b':'
-            && (cleaned.as_bytes()[2] == b'/' || cleaned.as_bytes()[2] == b'\\'))
-    {
-        Path::new(cleaned).to_path_buf()
-    } else {
-        base_dir.join(cleaned)
-    };
-    if !candidate.is_file() {
-        return None;
+    #[cfg(windows)]
+    if cleaned.starts_with('/') && !cleaned.starts_with("//") {
+        return Some(cleaned.to_string());
     }
+    let candidate = crate::paths::resolve_from(base_dir, cleaned);
     Some(candidate.to_string_lossy().into_owned())
 }
 
@@ -365,6 +357,25 @@ fn parse_codex_read_statement(stmt: &str, base_dir: &Path) -> Option<ReadSpan> {
                 }
                 (first_path(&[])?, 1, None)
             }
+        }
+        "nl" => {
+            // `nl -ba <path>`, `nl -b a -w 4 <path>`, etc. Skip value-taking flags.
+            let mut skip = Vec::new();
+            let mut i = 0;
+            while i < rest.len() {
+                let low = rest[i].to_ascii_lowercase();
+                if matches!(
+                    low.as_str(),
+                    "-b" | "-d" | "-f" | "-h" | "-i" | "-l" | "-n" | "-s" | "-v" | "-w"
+                ) {
+                    skip.push(i);
+                    skip.push(i + 1);
+                    i += 2;
+                    continue;
+                }
+                i += 1;
+            }
+            (first_path(&skip)?, 1, None)
         }
         "cat" | "type" => (first_path(&[])?, 1, None),
         _ => return None,

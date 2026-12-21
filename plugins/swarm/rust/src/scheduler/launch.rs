@@ -20,7 +20,7 @@ use crate::scheduler::commit_gate::{
 };
 use crate::scheduler::contract::{reask_leaf, run_leaf_contracts};
 use crate::scheduler::run_task::{TaskRunResult, run_task, substitute_templates};
-use crate::worktree::{branch_name_for, collect, is_dirty, prepare_isolation};
+use crate::worktree::{branch_name_for, collect, prepare_isolation};
 
 fn write_result_or_cancel(
     results_dir: &Path,
@@ -92,7 +92,8 @@ pub async fn launch_leaf(
                 .unwrap_or("."),
         );
         let branch = branch_name_for(task, cfg);
-        let tree_path = results_dir.join("trees").join(wt_name);
+        let tree_root = crate::tree_records::tree_root_for(Some(cfg), &governance_io.home);
+        let tree_path = crate::tree_records::tree_dir_for(results_dir, wt_name, &tree_root);
         match base_for(bases, &repo, Some(results_dir)) {
             Ok(Some(base_sha)) => {
                 match prepare_isolation(&repo, &tree_path, &branch, &base_sha, false) {
@@ -314,8 +315,8 @@ pub async fn launch_leaf(
     // 4. Commit gate & worktree collection
     if let Some((tree_path, branch, base_sha, repo)) = prepared_tree {
         if cur.ok && can_edit_files(&effective_task, &runner, cfg) {
-            match is_dirty(&tree_path) {
-                Ok(true) => {
+            match crate::worktree::measure_uncommitted(&tree_path) {
+                Ok(n) if n > 0 => {
                     let had_session = cur.session_id.is_some();
                     if cur.session_id.is_some() {
                         let _reask_guard = if runner == "cursor" {
@@ -323,7 +324,7 @@ pub async fn launch_leaf(
                         } else {
                             None
                         };
-                        let ask = commit_ask_prompt(Some(1), &[task_id.to_string()]);
+                        let ask = commit_ask_prompt(Some(n), &[task_id.to_string()]);
                         let (_next, combined) = reask_leaf(
                             &effective_task,
                             &cur,
@@ -338,22 +339,25 @@ pub async fn launch_leaf(
                         .await;
                         cur = combined;
                     }
-                    if is_dirty(&tree_path).unwrap_or(true) {
+                    let after_files = crate::worktree::measure_uncommitted(&tree_path).ok();
+                    let commits_ahead = crate::worktree::count_commits_ahead(&tree_path, &base_sha).unwrap_or(0);
+                    let reverted = after_files == Some(0) && commits_ahead == 0;
+                    if after_files.is_none_or(|c| c > 0) || reverted {
                         cur.ok = false;
                         cur.raw_output = Some(cur.output.clone());
                         cur.error_code = Some(UNCOMMITTED_WORK.to_string());
                         cur.output = uncommitted_failure_message(
                             &branch,
-                            Some(1),
-                            0,
-                            false,
+                            after_files,
+                            commits_ahead,
+                            reverted,
                             false,
                             had_session,
                             &[task_id.to_string()],
                         );
                     }
                 }
-                Ok(false) => {}
+                Ok(_) => {}
                 Err(e) => {
                     cur.ok = false;
                     cur.error_code = Some("worktree".to_string());

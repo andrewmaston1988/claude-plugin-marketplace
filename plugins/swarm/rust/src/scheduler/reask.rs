@@ -52,17 +52,19 @@ pub fn write_schema_file(results_dir: &Path, task_id: &str, schema: &Value) -> R
 }
 
 fn strip_markdown_fence(s: &str) -> &str {
-    let Some(rest) = s.strip_prefix("```") else {
+    // Match first ```[json]\n...\n``` block anywhere inside prose (`src/scheduler/reask-file.mjs:12-22`).
+    let Some(start) = s.find("```") else {
         return s;
     };
-    let Some(nl) = rest.find('\n') else {
+    let after_open = &s[start + 3..];
+    let Some(nl) = after_open.find('\n') else {
         return s;
     };
-    let body = &rest[nl + 1..];
-    match body.trim_end().strip_suffix("```") {
-        Some(inner) => inner.trim(),
-        None => s,
-    }
+    let body = &after_open[nl + 1..];
+    let Some(end) = body.find("```") else {
+        return s;
+    };
+    body[..end].trim()
 }
 
 /// Expand `{{result:<id>}}`, `{{resultPath:<id>}}`, `{{dep.<id>.output}}`, `{{dep.<id>.json.<path>}}`,

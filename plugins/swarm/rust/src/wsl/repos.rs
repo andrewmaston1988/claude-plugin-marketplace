@@ -92,6 +92,7 @@ pub fn ensure_clone(
             .map_err(|e| CloneError::Git(format!("mkdtemp: {e}")))?;
         let init_res = (|| -> Result<(), CloneError> {
             git_or_err(&temp, &["init", "--quiet"])?;
+            git_or_err(&temp, &["config", "--local", "core.filemode", "false"])?;
             git_or_err(&temp, &["config", "--local", "swarm.logicalRepo", logical])?;
             fs::rename(&temp, &physical)
                 .map_err(|e| CloneError::Git(format!("rename clone: {e}")))?;

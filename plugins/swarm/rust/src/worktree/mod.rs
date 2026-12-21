@@ -177,8 +177,13 @@ pub fn count_commits_ahead(tree: &Path, base_sha: &str) -> Result<usize, String>
         .map_err(|e| format!("invalid commit count '{}': {e}", r.stdout.trim()))
 }
 
-pub fn is_dirty(tree: &Path) -> Result<bool, String> {
-    let r = git(&["status", "--porcelain"], tree);
+pub fn measure_uncommitted(tree: &Path) -> Result<usize, String> {
+    let s = tree.to_string_lossy();
+    let r = if s.starts_with("/mnt/") {
+        git(&["-c", "core.filemode=false", "status", "--porcelain", "--untracked-files=all"], tree)
+    } else {
+        git(&["status", "--porcelain", "--untracked-files=all"], tree)
+    };
     if r.status != Some(0) {
         return Err(format!(
             "git status --porcelain failed in {}: {}",
@@ -186,7 +191,11 @@ pub fn is_dirty(tree: &Path) -> Result<bool, String> {
             r.stderr.trim()
         ));
     }
-    Ok(!r.stdout.trim().is_empty())
+    Ok(r.stdout.lines().filter(|l| !l.trim().is_empty()).count())
+}
+
+pub fn is_dirty(tree: &Path) -> Result<bool, String> {
+    Ok(measure_uncommitted(tree)? > 0)
 }
 
 /// Inspect a leaf's worktree after completion; remove ONLY when probes succeed and prove
