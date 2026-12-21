@@ -385,7 +385,42 @@ pub fn normalize_tasks(
         if !plugins_off.is_empty() {
             norm.insert("pluginsOff".to_string(), json!(plugins_off));
         }
-        let _ = in_distro;
+        if in_distro {
+            let distro_host = host_id(ctx.env);
+            let prompt_has_win = norm
+                .get("prompt")
+                .and_then(Value::as_str)
+                .is_some_and(|p| p.contains(":\\") || p.contains(":/"));
+            let check_has_win = norm
+                .get("check")
+                .and_then(Value::as_array)
+                .is_some_and(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .any(crate::wsl::paths::is_windows_path)
+                });
+            if prompt_has_win || check_has_win {
+                ctx.warnings.push(format!(
+                    "{l}: references a Windows drive path while running on {distro_host} — use repo-relative or /mnt/<drive>/ paths"
+                ));
+            }
+            if let Some(tools) = norm.get("allowedTools").and_then(Value::as_str) {
+                for tok in tools.split(',').map(str::trim).filter(|s| s.starts_with("mcp__")) {
+                    if tok.starts_with("mcp__claude_ai_") {
+                        continue;
+                    }
+                    if tok.starts_with("mcp__plugin_") {
+                        ctx.warnings.push(format!(
+                            "{l}: allowedTools names '{tok}' (a plugin-provided server) on {distro_host} — ensure the plugin is enabled inside WSL"
+                        ));
+                    } else if !get_mcp().iter().any(|m| m == tok) {
+                        ctx.errors.push(format!(
+                            "{l}: allowedTools names '{tok}' which is unavailable on {distro_host} — drop it or set \"host\": \"windows\" on the manifest"
+                        ));
+                    }
+                }
+            }
+        }
         out.push(Value::Object(norm));
     }
 

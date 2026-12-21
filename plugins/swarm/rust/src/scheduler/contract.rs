@@ -3,9 +3,15 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use crate::citations::extract_citations;
+use crate::citations::{
+    annotate_citations, citation_error_lines, citation_paths, extract_citations,
+    extract_schema_citations, verify_citations,
+};
 use crate::clock;
-use crate::coverage::{CoverageReport, compute_coverage, coverage_retry_block, parse_read_calls};
+use crate::coverage::{
+    CoverageReport, compute_coverage, compute_coverage_opt, coverage_retry_block_for,
+    parse_read_calls, parse_read_calls_for,
+};
 use crate::governance::GovernanceIo;
 use crate::io::Io;
 use crate::native_schema::drop_null_optionals;
@@ -97,6 +103,16 @@ pub fn evaluate_citations(output_json: &Value, base_dir: &Path) -> CitationEval 
 pub fn evaluate_coverage(must_read: &[Value], transcript: &str, base_dir: &Path) -> CoverageReport {
     let spans = parse_read_calls(transcript, base_dir);
     compute_coverage(must_read, &spans, base_dir)
+}
+
+pub fn evaluate_coverage_for(
+    must_read: &[Value],
+    transcript: &str,
+    runner: &str,
+    base_dir: &Path,
+) -> CoverageReport {
+    let spans = parse_read_calls_for(transcript, runner, base_dir);
+    compute_coverage_opt(must_read, spans.as_deref(), base_dir)
 }
 
 fn merge_reask(cur: &TaskRunResult, next: &TaskRunResult) -> TaskRunResult {
@@ -210,22 +226,84 @@ pub async fn run_leaf_contracts(
         }
     }
 
+    let verify_cites_enabled = effective_task
+        .get("verifyCitations")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let schema_opt = effective_task
+        .get("returns")
+        .filter(|v| !v.is_null())
+        .cloned();
     if cur.ok
-        && let Some(ref oj) = cur.output_json
+        && verify_cites_enabled
+        && let Some(ref schema) = schema_opt
+        && !citation_paths(schema, "output").is_empty()
+        && cur.output_json.is_some()
     {
-        let cites = evaluate_citations(oj, task_cwd);
-        if !cites.refuted.is_empty() {
-            let _ = append_run_log(
-                results_dir,
-                &json!({
-                    "ts": clock::ms_to_iso(clock::now_ms()),
-                    "event": "citations",
-                    "id": task_id,
-                    "verified": cites.verified,
-                    "refuted": cites.refuted,
-                }),
+        let orig_cwd = effective_task
+            .get("originalCwd")
+            .and_then(Value::as_str)
+            .map(Path::new);
+        let cwds: Vec<&Path> = match orig_cwd {
+            Some(orig) => vec![task_cwd, orig],
+            None => vec![task_cwd],
+        };
+        let mut cite_res = verify_citations(
+            &extract_schema_citations(cur.output_json.as_ref().unwrap(), schema, "output"),
+            &cwds,
+        );
+        if !cite_res.refuted.is_empty() && cur.session_id.is_some() {
+            let lines = citation_error_lines(&cite_res.refuted);
+            let corr = format!(
+                "Some citations in your output could not be verified:\n  - {}\nRe-check the files and return ONLY valid JSON matching the schema with corrected citations or withdrawn claims.",
+                lines.join("\n  - ")
             );
+            let (next, combined) = reask_leaf(
+                effective_task,
+                cur,
+                &corr,
+                cfg,
+                io,
+                plugin_root,
+                results_dir,
+                governance_io,
+                cancelled.clone(),
+            )
+            .await;
+            *cur = combined;
+            if next.ok {
+                let reeval = evaluate_schema(&next.output, schema);
+                if reeval.valid
+                    && let Some(parsed) = reeval.parsed
+                {
+                    cur.output = next.output;
+                    cur.output_json = Some(parsed);
+                    cite_res = verify_citations(
+                        &extract_schema_citations(
+                            cur.output_json.as_ref().unwrap(),
+                            schema,
+                            "output",
+                        ),
+                        &cwds,
+                    );
+                }
+            }
         }
+        if let Some(ref mut oj) = cur.output_json {
+            annotate_citations(oj, schema, &cite_res.verdicts);
+        }
+        cur.citations = Some(cite_res.to_stamp());
+        let _ = append_run_log(
+            results_dir,
+            &json!({
+                "ts": clock::ms_to_iso(clock::now_ms()),
+                "event": "citations",
+                "id": task_id,
+                "checked": cite_res.checked,
+                "drifted": cite_res.drifted.len(),
+                "refuted": cite_res.refuted.len(),
+            }),
+        );
     }
 
     if cur.ok
@@ -237,11 +315,17 @@ pub async fn run_leaf_contracts(
             .map(|entry| expand_must_read_entry(entry, results_dir))
             .collect();
         let must_read = &resolved_must_read;
+        let runner = cur
+            .runner
+            .as_deref()
+            .or_else(|| effective_task.get("runner").and_then(Value::as_str))
+            .unwrap_or("claude")
+            .to_string();
         let mut attempts = 0usize;
         loop {
             let tx =
                 std::fs::read_to_string(transcript_path(results_dir, task_id)).unwrap_or_default();
-            let cov = evaluate_coverage(must_read, &tx, task_cwd);
+            let cov = evaluate_coverage_for(must_read, &tx, &runner, task_cwd);
             if cov.missed_items == 0
                 || attempts >= CONTRACT_COVERAGE_REASKS
                 || cur.session_id.is_none()
@@ -258,7 +342,7 @@ pub async fn run_leaf_contracts(
                 break;
             }
             attempts += 1;
-            let retry_msg = coverage_retry_block(&cov);
+            let retry_msg = coverage_retry_block_for(&cov, &runner);
             let (next, combined) = reask_leaf(
                 effective_task,
                 cur,

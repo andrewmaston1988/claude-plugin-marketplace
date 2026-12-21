@@ -62,6 +62,10 @@ pub fn render_status_row(task: &Value) -> String {
     }
 }
 
+fn is_failed_state(st: &str) -> bool {
+    matches!(st, "failed" | "blocked" | "quota" | "rate-limited") || st.starts_with("failed:")
+}
+
 /// Render the closing summary block printed at the end of a run (`src/results-render.mjs`).
 pub fn format_closing(summary: &Value, results_dir: &str) -> String {
     let mut lines = Vec::new();
@@ -76,7 +80,11 @@ pub fn format_closing(summary: &Value, results_dir: &str) -> String {
         .count();
     let fail_count = tasks
         .iter()
-        .filter(|t| t.get("state").and_then(Value::as_str) == Some("failed"))
+        .filter(|t| {
+            t.get("state")
+                .and_then(Value::as_str)
+                .is_some_and(is_failed_state)
+        })
         .count();
     let skip_count = tasks
         .iter()
@@ -115,6 +123,44 @@ pub fn format_closing(summary: &Value, results_dir: &str) -> String {
             lines.push("digest failed".to_string());
         }
         _ => {}
+    }
+    if summary.get("reportMissing").and_then(Value::as_bool) == Some(true) {
+        lines.push("report: NOT WRITTEN".to_string());
+    }
+    if let Some(err) = summary
+        .get("pagesError")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        lines.push(format!("pages: NOT RENDERED ({err})"));
+    }
+    if let Some(gaps) = summary.get("coverageGaps").and_then(Value::as_array)
+        && !gaps.is_empty()
+    {
+        lines.push("coverage gaps:".to_string());
+        for g in gaps {
+            let id = g.get("id").and_then(Value::as_str).unwrap_or("?");
+            let st = g.get("status").and_then(Value::as_str).unwrap_or("");
+            let req = g.get("required").and_then(Value::as_u64).unwrap_or(0);
+            let read = g.get("read").and_then(Value::as_u64).unwrap_or(0);
+            if st == "unparseable" {
+                lines.push(format!("  - {id}: transcript could not be parsed"));
+            } else if read == 0 && req > 0 {
+                lines.push(format!("  - {id}: engaged with none (0/{req})"));
+            } else {
+                let missed: Vec<&str> = g
+                    .get("missed")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(Value::as_str).collect())
+                    .unwrap_or_default();
+                let preview = if missed.len() > 3 {
+                    format!("{} +{} more", missed[..3].join(", "), missed.len() - 3)
+                } else {
+                    missed.join(", ")
+                };
+                lines.push(format!("  - {id}: {read}/{req} ({preview})"));
+            }
+        }
     }
     lines.push(format!("resultsDir: {results_dir}"));
     lines.join("\n")
@@ -183,10 +229,11 @@ pub fn render_read_run(
             (end - s).max(0) as u64
         })
         .unwrap_or(0);
+    let engine_dead = run.aborted_ms.is_some();
     let status_tag = if run.stopped_ms.is_some() {
         "stopped"
-    } else if run.aborted_ms.is_some() {
-        "aborted"
+    } else if engine_dead {
+        "engine dead"
     } else if run.finished_ms.is_some() {
         "finished"
     } else {
@@ -208,23 +255,24 @@ pub fn render_read_run(
     let mut pend_n = 0usize;
     let mut total_tok = 0u64;
     for t in &leaves {
-        let icon = match t.state.as_str() {
+        let (icon, dead_tag) = match t.state.as_str() {
             "ok" => {
                 ok_n += 1;
-                "✓"
+                ("✓", "")
             }
+            "running" | "retrying" if engine_dead => ("✗", "  [interrupted]"),
             "running" | "retrying" => {
                 run_n += 1;
-                "◐"
+                ("◐", "")
             }
-            "failed" | "blocked" => {
+            s if is_failed_state(s) => {
                 fail_n += 1;
-                "✗"
+                ("✗", "")
             }
-            "skipped" => "⊘",
+            "skipped" => ("⊘", ""),
             _ => {
                 pend_n += 1;
-                "·"
+                ("·", "")
             }
         };
         let dur = t
@@ -238,14 +286,18 @@ pub fn render_read_run(
                 format_tokens(tk.total())
             })
             .unwrap_or_else(|| "—".to_string());
-        let quiet = if matches!(t.state.as_str(), "running" | "retrying")
+        let quiet = if !engine_dead
+            && matches!(t.state.as_str(), "running" | "retrying")
             && t.quiet_ms.is_some_and(|q| q >= quiet_warn_ms)
         {
             format!("  ⚠ quiet {}s", t.quiet_ms.unwrap_or(0) / 1000)
         } else {
             String::new()
         };
-        lines.push(format!("  {icon}  {:<24} {:<20} {:>6} {:>7}{quiet}", t.id, t.model, dur, tok));
+        lines.push(format!(
+            "  {icon}  {:<24} {:<20} {:>6} {:>7}{quiet}{dead_tag}",
+            t.id, t.model, dur, tok
+        ));
     }
     let mut counts = Vec::new();
     if ok_n > 0 {

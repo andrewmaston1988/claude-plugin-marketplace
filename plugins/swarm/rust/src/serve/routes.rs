@@ -164,6 +164,10 @@ fn try_static_dist_route(req: &Request, cfg: &RouteConfig, p: &str) -> Option<Re
         let bytes = assets::brand_bytes("swarm.svg")?;
         return Some(send_asset(req, cfg, "image/svg+xml", &bytes));
     }
+    if p == "/swarm-32.png" {
+        let bytes = assets::brand_bytes("swarm-32.png").or_else(|| assets::dist_get(p))?;
+        return Some(send_asset(req, cfg, "image/png", &bytes));
+    }
     if let Some(resp) = try_icon_route(req, cfg, p) {
         return Some(resp);
     }

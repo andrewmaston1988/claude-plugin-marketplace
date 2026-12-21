@@ -11,6 +11,43 @@ use crate::reap::{ReapOptions, fallback_warning, reap_and_log};
 use crate::reclaim::run_end_cleanup;
 use crate::results::log::append_run_log;
 
+pub fn emit_run_start(
+    results_dir: &Path,
+    started_iso: &str,
+    pid: u32,
+    tasks: &[Value],
+) -> Result<(), String> {
+    let task_meta: Vec<Value> = tasks
+        .iter()
+        .filter_map(|t| {
+            let id = t.get("id").and_then(Value::as_str)?;
+            let mut m = serde_json::Map::new();
+            m.insert("id".to_string(), json!(id));
+            if let Some(model) = t.get("model").and_then(Value::as_str) {
+                m.insert("model".to_string(), json!(model));
+            }
+            if let Some(provider) = t.get("provider").and_then(Value::as_str) {
+                m.insert("provider".to_string(), json!(provider));
+            }
+            Some(Value::Object(m))
+        })
+        .collect();
+    let mut evt = json!({
+        "ts": started_iso,
+        "event": "run-start",
+        "pid": pid,
+        "tasks": task_meta,
+    });
+    if let Some(launcher) = std::env::var("CODEX_SESSION_ID")
+        .ok()
+        .or_else(|| std::env::var("CLAUDE_CODE_SESSION_ID").ok())
+        .filter(|s| !s.trim().is_empty())
+    {
+        evt["launcher"] = json!(launcher);
+    }
+    append_run_log(results_dir, &evt).map_err(|e| e.to_string())
+}
+
 pub(crate) fn log_task_state(results_dir: &Path, id: &str, st: &str, res: Option<&TaskRunResult>) {
     let mut ev = json!({ "ts": clock::ms_to_iso(clock::now_ms()), "id": id, "state": st });
     if let Some(r) = res {
@@ -225,14 +262,14 @@ pub fn finalize_run(
                 continue;
             };
             if states.get(id).map(String::as_str) == Some("pending") {
-                states.insert(id.to_string(), "failed".to_string());
+                states.insert(id.to_string(), "failed:stopped".to_string());
                 let r = TaskRunResult {
                     ok: false,
                     output: "stopped".to_string(),
                     error_code: Some("stopped".to_string()),
                     ..TaskRunResult::default()
                 };
-                let val = r.to_json(id, "failed");
+                let val = r.to_json(id, "failed:stopped");
                 write_result(results_dir, id, &val).map_err(|e| e.to_string())?;
                 results.insert(id.to_string(), val);
             }

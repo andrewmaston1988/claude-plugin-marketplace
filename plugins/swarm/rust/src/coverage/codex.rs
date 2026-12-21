@@ -23,12 +23,21 @@ fn count_lines(s: &str) -> usize {
     if s.ends_with('\n') { nl } else { nl + 1 }
 }
 
-fn apply_output_truncation(span: ReadSpan, output: Option<&str>) -> Vec<ReadSpan> {
-    let Some(out) = output.filter(|s| !s.is_empty()) else {
+fn apply_output_truncation(mut span: ReadSpan, output: Option<&str>) -> Vec<ReadSpan> {
+    let Some(out) = output else {
         return vec![span];
     };
+    if out.is_empty() {
+        return Vec::new();
+    }
     let bytes = out.as_bytes();
     if bytes.len() <= CODEX_MODEL_OUTPUT_BYTES {
+        let actual_lines = count_lines(out);
+        if actual_lines == 0 {
+            return Vec::new();
+        }
+        let max_end = span.start.saturating_add(actual_lines).saturating_sub(1);
+        span.end = Some(span.end.map_or(max_end, |e| e.min(max_end)));
         return vec![span];
     }
     let half = CODEX_MODEL_OUTPUT_BYTES / 2;

@@ -1,0 +1,115 @@
+use serde_json::{Map, Value, json};
+
+use crate::stream::ShellRefusal;
+use crate::tokens::Tokens;
+
+#[derive(Debug, Clone, Default)]
+pub struct TaskRunResult {
+    pub ok: bool,
+    pub exit_code: Option<i32>,
+    pub duration_ms: u64,
+    pub output: String,
+    pub raw_output: Option<String>,
+    pub output_json: Option<Value>,
+    pub session_id: Option<String>,
+    pub real_model: Option<String>,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub runner: Option<String>,
+    pub tokens: Tokens,
+    pub cost_usd: Option<f64>,
+    pub num_turns: Option<u64>,
+    pub error_code: Option<String>,
+    pub stop_reason: Option<String>,
+    pub shell_refused: Vec<ShellRefusal>,
+    pub quota_hit: bool,
+    pub rate_limited: bool,
+    pub branch: Option<String>,
+    pub worktree: Option<String>,
+    pub commits: usize,
+    pub claim_lost: Option<String>,
+    pub citations: Option<Value>,
+}
+
+impl TaskRunResult {
+    pub fn terminal_state(&self) -> &'static str {
+        if self.ok {
+            "ok"
+        } else if self.quota_hit {
+            "quota"
+        } else if self.rate_limited {
+            "rate-limited"
+        } else if self.error_code.as_deref() == Some("timeout") {
+            "failed:timeout"
+        } else if self.error_code.as_deref() == Some("stopped") {
+            "failed:stopped"
+        } else {
+            "failed"
+        }
+    }
+
+    pub fn to_json(&self, task_id: &str, state: &str) -> Value {
+        let mut map = Map::new();
+        map.insert("id".to_string(), json!(task_id));
+        map.insert("state".to_string(), json!(state));
+        map.insert("ok".to_string(), json!(self.ok));
+        if let Some(c) = self.exit_code {
+            map.insert("exit".to_string(), json!(c));
+        }
+        map.insert("durationMs".to_string(), json!(self.duration_ms));
+        if let Some(ref p) = self.provider {
+            map.insert("provider".to_string(), json!(p));
+        }
+        if self.provider.as_deref() == Some("claude")
+            && let Some(ref rm) = self.real_model
+            && !rm.is_empty()
+        {
+            map.insert("model".to_string(), json!(rm));
+            if let Some(ref m) = self.model
+                && m != rm
+            {
+                map.insert("modelAlias".to_string(), json!(m));
+            }
+        } else if let Some(ref m) = self.model {
+            map.insert("model".to_string(), json!(m));
+        }
+        if let Some(ref r) = self.runner {
+            map.insert("runner".to_string(), json!(r));
+        }
+        if let Some(ref sid) = self.session_id {
+            map.insert("sessionId".to_string(), json!(sid));
+        }
+        if self.tokens.total() > 0 {
+            map.insert("tokens".to_string(), self.tokens.to_value());
+        }
+        if let Some(c) = self.cost_usd {
+            map.insert("costUsd".to_string(), json!(c));
+        }
+        if let Some(nt) = self.num_turns {
+            map.insert("numTurns".to_string(), json!(nt));
+        }
+        if let Some(ref ec) = self.error_code {
+            map.insert("errorCode".to_string(), json!(ec));
+        }
+        if let Some(ref sr) = self.stop_reason {
+            map.insert("stopReason".to_string(), json!(sr));
+        }
+        if let Some(ref b) = self.branch {
+            map.insert("branch".to_string(), json!(b));
+        }
+        if let Some(ref w) = self.worktree {
+            map.insert("worktree".to_string(), json!(w));
+        }
+        if let Some(ref oj) = self.output_json {
+            map.insert("outputJson".to_string(), oj.clone());
+        }
+        if let Some(ref ci) = self.citations {
+            map.insert("citations".to_string(), ci.clone());
+        }
+        map.insert("output".to_string(), json!(self.output));
+        if let Some(ref raw) = self.raw_output {
+            map.insert("rawOutput".to_string(), json!(raw));
+        }
+        Value::Object(map)
+    }
+}

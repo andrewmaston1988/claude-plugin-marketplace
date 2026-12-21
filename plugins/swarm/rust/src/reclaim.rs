@@ -61,8 +61,18 @@ pub fn reclaim_tree(tree_path: &Path, names: &[String]) -> Result<ReclaimResult,
         if !names.iter().any(|n| n == base) {
             continue;
         }
-        let full = tree_path.join(rel);
-        if !full.starts_with(tree_path) {
+        if Path::new(rel).components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        }) {
+            continue;
+        }
+        let full = crate::paths::resolve_from(tree_path, rel);
+        if !crate::roots::is_under_root(&full.to_string_lossy(), &tree_path.to_string_lossy()) {
             continue;
         }
         let bytes = dir_size(&full);

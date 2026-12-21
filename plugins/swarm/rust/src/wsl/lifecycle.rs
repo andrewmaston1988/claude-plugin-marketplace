@@ -45,6 +45,8 @@ Environment=\"PATH={}\"\n\
 ExecStart=\"{}\" service run\n\
 Restart=on-failure\n\
 RestartSec=2\n\
+KillMode=process\n\
+MemoryMax=75%\n\
 \n\
 [Install]\n\
 WantedBy=default.target\n",

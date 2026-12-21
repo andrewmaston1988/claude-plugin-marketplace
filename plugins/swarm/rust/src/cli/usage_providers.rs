@@ -61,7 +61,7 @@ pub fn parse_cursor_current_period(raw: &Value) -> Option<(f64, String)> {
     if !pct.is_finite() || !end_ms.is_finite() {
         return None;
     }
-    Some((pct.round().clamp(0.0, 100.0), ms_to_iso(end_ms as i64)))
+    Some((pct.clamp(0.0, 100.0), ms_to_iso(end_ms as i64)))
 }
 
 pub fn cursor_snapshot_from_cached(cached: &Value, provenance: &str) -> UsageSnapshot {

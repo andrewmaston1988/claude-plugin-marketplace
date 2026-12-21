@@ -330,12 +330,11 @@ pub fn fetch_codex_live(cfg: &Value, state_dir: &Path) -> UsageSnapshot {
         Err(e) => e,
     };
     let cache_path = usage_cache_path("codex", state_dir);
-    let mut existing = crate::fsx::read_json(&cache_path)
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
-    existing.insert("lastError".into(), Value::String(err_msg));
-    existing.insert("lastErrorAt".into(), Value::Number(now.into()));
-    let _ = write_json_atomic(&cache_path, &Value::Object(existing));
+    if let Some(mut existing) = crate::fsx::read_json(&cache_path).and_then(|v| v.as_object().cloned()) {
+        existing.insert("lastError".into(), Value::String(err_msg));
+        existing.insert("lastErrorAt".into(), Value::Number(now.into()));
+        let _ = write_json_atomic(&cache_path, &Value::Object(existing));
+    }
     read_cached_or_none("codex", cfg, state_dir, now)
 }
 

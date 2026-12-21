@@ -4,6 +4,7 @@ pub mod commit_gate;
 pub mod contract;
 pub mod launch;
 pub mod reask;
+pub mod result;
 pub mod run_task;
 pub mod steps;
 
@@ -84,32 +85,7 @@ pub async fn run_plan(
     write_heartbeat(results_dir, pid).map_err(|e| e.to_string())?;
 
     let started_iso = clock::ms_to_iso(clock::now_ms());
-    let task_meta: Vec<Value> = tasks
-        .iter()
-        .filter_map(|t| {
-            let id = t.get("id").and_then(Value::as_str)?;
-            let mut m = serde_json::Map::new();
-            m.insert("id".to_string(), json!(id));
-            if let Some(model) = t.get("model").and_then(Value::as_str) {
-                m.insert("model".to_string(), json!(model));
-            }
-            if let Some(provider) = t.get("provider").and_then(Value::as_str) {
-                m.insert("provider".to_string(), json!(provider));
-            }
-            Some(Value::Object(m))
-        })
-        .collect();
-    append_run_log(
-        results_dir,
-        &json!({
-            "ts": started_iso,
-            "event": "run-start",
-            "launcher": "rust",
-            "pid": pid,
-            "tasks": task_meta,
-        }),
-    )
-    .map_err(|e| e.to_string())?;
+    closing::emit_run_start(results_dir, &started_iso, pid, &tasks)?;
 
     let concurrency = plan
         .get("concurrency")
@@ -226,10 +202,16 @@ pub async fn run_plan(
                             ..TaskRunResult::default()
                         };
                         let val = r.to_json(id, "skipped");
-                        if let Err(e) = write_result(results_dir, id, &val) {
-                            claim_lost_err = Some(e.to_string());
-                            break;
-                        }
+                        let _ = append_run_log(
+                            results_dir,
+                            &json!({
+                                "ts": clock::ms_to_iso(clock::now_ms()),
+                                "event": "state",
+                                "id": id,
+                                "state": "skipped",
+                                "note": "when: false",
+                            }),
+                        );
                         results.insert(id.to_string(), val);
                         progressed = true;
                         continue;
@@ -466,7 +448,7 @@ pub async fn run_plan(
                         log_task_state(results_dir, &id, "pending", None);
                         states.insert(id, "pending".to_string());
                     } else {
-                        let st = if res.ok { "ok" } else { "failed" };
+                        let st = res.terminal_state();
                         log_task_state(results_dir, &id, st, Some(&res));
                         results.insert(id.clone(), res.to_json(&id, st));
                         states.insert(id, st.to_string());

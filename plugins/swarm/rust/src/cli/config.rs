@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::cli::mcp::update_user_config;
-use crate::config::normalize_config_input;
+use crate::config::{get_path, normalize_config_input, validate_config};
 use crate::error::Error;
 use crate::ui;
 
@@ -49,18 +49,45 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
         let has_legacy = cur
             .as_object()
             .is_some_and(|m| m.contains_key("provider") || m.contains_key("codex"));
-        let mut next = normalize_config_input(&cur)?;
+        let target_path = std::env::var_os("SWARM_CONFIG")
+            .filter(|s| !s.is_empty())
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| state_dir.join("config.json"));
+        let target_str = target_path.to_string_lossy().into_owned();
+        let claude_was_omitted = existed && get_path(&cur, "providers.claude.enabled").is_none();
+        let mut next = normalize_config_input(&cur).map_err(|e| {
+            format!(
+                "cannot {} {target_str}: {e}\nNothing was written.",
+                if has_legacy { "migrate" } else { "write" }
+            )
+        })?;
         merge_missing_defaults(&mut next, &defaults);
+        if claude_was_omitted
+            && let Some(claude) = next
+                .get_mut("providers")
+                .and_then(Value::as_object_mut)
+                .and_then(|p| p.get_mut("claude"))
+                .and_then(Value::as_object_mut)
+        {
+            claude.insert("enabled".to_string(), Value::Bool(true));
+        }
         // Re-validate merged config before writing.
-        let validated = normalize_config_input(&next)?;
+        let validated = normalize_config_input(&next).map_err(|e| {
+            format!(
+                "cannot {} {target_str}: {e}\nNothing was written.",
+                if has_legacy { "migrate" } else { "write" }
+            )
+        })?;
+        validate_config(&validated, &target_str).map_err(|e| {
+            format!(
+                "cannot {} {target_str}: {e}\nNothing was written.",
+                if has_legacy { "migrate" } else { "write" }
+            )
+        })?;
         changed = validated != cur;
         legacy_migrated = has_legacy && changed;
         if legacy_migrated {
-            let bak = std::env::var_os("SWARM_CONFIG")
-                .filter(|s| !s.is_empty())
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| state_dir.join("config.json"))
-                .with_extension("json.bak");
+            let bak = std::path::PathBuf::from(format!("{target_str}.bak"));
             crate::fsx::write_text_atomic(&bak, &crate::json::to_pretty_js(&cur))
                 .map_err(|e| format!("write backup {}: {e}", bak.display()))?;
         }

@@ -79,7 +79,8 @@ pub fn same_definition(prior: &Value, task: &Value) -> bool {
         .or_else(|| prior.get("cwd"))
         .and_then(Value::as_str)
         .unwrap_or("");
-    if let Some(cap) = snapshot_id_re().captures(cwd) {
+    let cwd_slash = format!("{cwd}/");
+    if let Some(cap) = snapshot_id_re().captures(&cwd_slash) {
         if let Some(id) = cap.get(2).map(|m| m.as_str()) {
             return prior_key == hash_key(task, id);
         }

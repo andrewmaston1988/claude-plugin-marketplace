@@ -160,13 +160,23 @@ pub fn ensure_plugin_copy(
     state_root: Option<&Path>,
 ) -> Result<(String, PathBuf, bool), String> {
     let identity = plugin_identity(src_root, state_root)?;
+    if identity.is_empty()
+        || identity == "."
+        || identity == ".."
+        || identity.contains('/')
+        || identity.contains('\\')
+        || identity.contains("..")
+    {
+        return Err(format!("invalid plugin copy identity: {identity}"));
+    }
     let target = copies_root.join(&identity);
     let complete = target.join(COMPLETE_MARKER);
     if complete.exists() && has_executable_binary(&target) {
         return Ok((identity, target, true));
     }
     let sr = state_root.and_then(|s| state_subtree(src_root, s));
-    if !target.exists() {
+    if !complete.exists() {
+        let _ = fs::remove_dir_all(&target);
         fs::create_dir_all(copies_root)
             .map_err(|e| format!("mkdir {}: {e}", copies_root.display()))?;
         let tmp = copies_root.join(format!(".tmp-{identity}-{}", std::process::id()));

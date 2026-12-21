@@ -40,9 +40,11 @@ pub fn parse_json_detailed(raw: &str) -> ParsedJson {
 }
 
 pub fn write_schema_file(results_dir: &Path, task_id: &str, schema: &Value) -> Result<PathBuf, String> {
+    let Some(strict) = strict_schema(schema) else {
+        return Err("schema cannot be expressed as a strict object schema".to_string());
+    };
     let path = results_dir.join(format!("{task_id}.schema.json"));
-    let strict = strict_schema(schema);
-    let body = crate::json::to_pretty_js(strict.as_ref().unwrap_or(schema));
+    let body = crate::json::to_pretty_js(&strict);
     crate::results::lock::with_engine_mutation(results_dir, true, || {
         crate::fsx::write_text_atomic(&path, &body)
             .map_err(|e| crate::results::lock::LockError::Io(e.to_string()))

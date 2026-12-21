@@ -237,6 +237,14 @@ pub fn integrate(
     source_branches: &[String],
 ) -> Result<IntegrateOutcome, String> {
     prepare_isolation(repo, into_tree, into_branch, base_sha, false)?;
+    // Refuse to start if an earlier merge left MERGE_HEAD unresolved.
+    let mh = git(&["rev-parse", "--verify", "-q", "MERGE_HEAD"], into_tree);
+    if mh.status == Some(0) {
+        return Err(format!(
+            "integrate target {} already has an unfinished merge (MERGE_HEAD present)",
+            into_tree.display()
+        ));
+    }
     let mut merged = Vec::new();
     let mut conflicts = Vec::new();
     for src in source_branches {
@@ -244,8 +252,21 @@ pub fn integrate(
         if r.status == Some(0) {
             merged.push(src.clone());
         } else {
-            let _ = git(&["merge", "--abort"], into_tree);
-            conflicts.push(format!("{src}: {}", r.stderr.trim()));
+            // Stop at the first conflict and leave conflict markers in place for resolution.
+            let unmerged = git(&["diff", "--name-only", "--diff-filter=U"], into_tree);
+            let paths: Vec<&str> = unmerged
+                .stdout
+                .lines()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
+            let detail = if paths.is_empty() {
+                r.stderr.trim().to_string()
+            } else {
+                paths.join(", ")
+            };
+            conflicts.push(format!("{src}: {detail}"));
+            break;
         }
     }
     Ok(IntegrateOutcome {

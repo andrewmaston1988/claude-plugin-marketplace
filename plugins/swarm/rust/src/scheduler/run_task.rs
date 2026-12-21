@@ -1,4 +1,4 @@
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
@@ -20,94 +20,10 @@ use crate::scheduler::reask::{
     config_patterns, decode_utf8_capped, matches_any_pattern, write_schema_file,
 };
 pub use crate::scheduler::reask::substitute_templates;
-use crate::stream::{ShellRefusal, create_runner_parser};
-use crate::tokens::Tokens;
+use crate::stream::create_runner_parser;
 
 pub use crate::io::EXIT_DRAIN_MS;
-
-#[derive(Debug, Clone, Default)]
-pub struct TaskRunResult {
-    pub ok: bool,
-    pub exit_code: Option<i32>,
-    pub duration_ms: u64,
-    pub output: String,
-    pub raw_output: Option<String>,
-    pub output_json: Option<Value>,
-    pub session_id: Option<String>,
-    pub real_model: Option<String>,
-    pub provider: Option<String>,
-    pub model: Option<String>,
-    pub runner: Option<String>,
-    pub tokens: Tokens,
-    pub cost_usd: Option<f64>,
-    pub num_turns: Option<u64>,
-    pub error_code: Option<String>,
-    pub stop_reason: Option<String>,
-    pub shell_refused: Vec<ShellRefusal>,
-    pub quota_hit: bool,
-    pub rate_limited: bool,
-    pub branch: Option<String>,
-    pub worktree: Option<String>,
-    pub commits: usize,
-    pub claim_lost: Option<String>,
-}
-
-impl TaskRunResult {
-    pub fn to_json(&self, task_id: &str, state: &str) -> Value {
-        let mut map = Map::new();
-        map.insert("id".to_string(), json!(task_id));
-        map.insert("state".to_string(), json!(state));
-        map.insert("ok".to_string(), json!(self.ok));
-        if let Some(c) = self.exit_code {
-            map.insert("exit".to_string(), json!(c));
-        }
-        map.insert("durationMs".to_string(), json!(self.duration_ms));
-        if let Some(ref p) = self.provider {
-            map.insert("provider".to_string(), json!(p));
-        }
-        if let Some(ref m) = self.model {
-            map.insert("model".to_string(), json!(m));
-        }
-        if let Some(ref rm) = self.real_model {
-            map.insert("realModel".to_string(), json!(rm));
-        }
-        if let Some(ref r) = self.runner {
-            map.insert("runner".to_string(), json!(r));
-        }
-        if let Some(ref sid) = self.session_id {
-            map.insert("sessionId".to_string(), json!(sid));
-        }
-        if self.tokens.total() > 0 {
-            map.insert("tokens".to_string(), self.tokens.to_value());
-        }
-        if let Some(c) = self.cost_usd {
-            map.insert("costUsd".to_string(), json!(c));
-        }
-        if let Some(nt) = self.num_turns {
-            map.insert("numTurns".to_string(), json!(nt));
-        }
-        if let Some(ref ec) = self.error_code {
-            map.insert("errorCode".to_string(), json!(ec));
-        }
-        if let Some(ref sr) = self.stop_reason {
-            map.insert("stopReason".to_string(), json!(sr));
-        }
-        if let Some(ref b) = self.branch {
-            map.insert("branch".to_string(), json!(b));
-        }
-        if let Some(ref w) = self.worktree {
-            map.insert("worktree".to_string(), json!(w));
-        }
-        if let Some(ref oj) = self.output_json {
-            map.insert("outputJson".to_string(), oj.clone());
-        }
-        map.insert("output".to_string(), json!(self.output));
-        if let Some(ref raw) = self.raw_output {
-            map.insert("rawOutput".to_string(), json!(raw));
-        }
-        Value::Object(map)
-    }
-}
+pub use crate::scheduler::result::TaskRunResult;
 
 /// Spawn one provider CLI leaf, stream stdout through the runner parser and filtered leaf log,
 /// enforce timeout + 2 s exit drain, and return a normalized `TaskRunResult`.
@@ -495,5 +411,6 @@ pub async fn run_task(
         worktree: None,
         commits: 0,
         claim_lost: None,
+        citations: None,
     }
 }
