@@ -14,7 +14,7 @@ use swarm::temp_dir::swarm_temp_dir;
 use swarm::wsl::plugin_copy::{COMPLETE_MARKER, ensure_plugin_copy};
 
 #[test]
-fn p0_1_is_failed_state_shared_and_covers_all_non_ok_terminal_states() {
+fn is_failed_state_covers_all_non_ok_terminal_states() {
     for st in ["failed", "blocked", "quota", "rate-limited", "failed:timeout", "failed:stopped"] {
         assert!(is_failed_state(st), "{st} must be recognized as failed");
     }
@@ -24,7 +24,7 @@ fn p0_1_is_failed_state_shared_and_covers_all_non_ok_terminal_states() {
 }
 
 #[test]
-fn p0_2_antigravity_startline_gt_1_without_endline_and_oversized_single_line() {
+fn antigravity_startline_gt_1_without_endline_and_oversized_single_line() {
     let tmp = swarm_temp_dir("parity-rev-agy-").unwrap();
     let f = tmp.join("long.txt");
     fs::write(&f, "line\n".repeat(600)).unwrap();
@@ -61,7 +61,7 @@ fn p0_2_antigravity_startline_gt_1_without_endline_and_oversized_single_line() {
 }
 
 #[test]
-fn p0_3_wsl_manifest_normalize_does_not_flag_https_urls_as_windows_paths() {
+fn wsl_manifest_normalize_does_not_flag_https_urls_as_windows_paths() {
     let tmp = swarm_temp_dir("parity-rev-url-").unwrap();
     let mut env = HashMap::new();
     env.insert("WSL_DISTRO_NAME".to_string(), "ubuntu".to_string());
@@ -107,7 +107,7 @@ fn p0_3_wsl_manifest_normalize_does_not_flag_https_urls_as_windows_paths() {
 }
 
 #[test]
-fn p1_1_cursor_resolves_relative_paths_against_base_dir() {
+fn cursor_resolves_relative_paths_against_base_dir() {
     let tmp = swarm_temp_dir("parity-rev-cur-").unwrap();
     let tx = [
         json!({"type":"system"}).to_string(),
@@ -127,7 +127,7 @@ fn p1_1_cursor_resolves_relative_paths_against_base_dir() {
 }
 
 #[test]
-fn p1_2_codex_coverage_error_lines_emit_shell_read_command_not_claude_read() {
+fn codex_coverage_error_lines_emit_shell_read_command_not_claude_read() {
     let gaps = vec![CoverageGap {
         path: "src/main.rs".to_string(),
         ranges: vec![(1, 50)],
@@ -142,7 +142,7 @@ fn p1_2_codex_coverage_error_lines_emit_shell_read_command_not_claude_read() {
 }
 
 #[test]
-fn p1_3_plugin_copy_repairs_complete_marker_with_missing_binary() {
+fn plugin_copy_repairs_complete_marker_with_missing_binary() {
     let tmp = swarm_temp_dir("parity-rev-pcopy-").unwrap();
     let src = tmp.join("src");
     let copies = tmp.join("copies");
