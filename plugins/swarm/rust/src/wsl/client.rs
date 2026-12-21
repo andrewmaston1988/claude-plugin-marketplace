@@ -12,15 +12,10 @@ pub fn service_base_url(port: u16) -> String {
     format!("http://127.0.0.1:{port}/{PROTOCOL}")
 }
 
-/// Spawn `start "" /b wsl.exe -d <distro> --exec bash -lc "swarm-service hold"` on Windows
-/// so the distro stays awake while the service has live runs (`src/wsl/client.mjs:44-58`).
+/// Arguments for `wsl.exe` spawned directly with `DETACHED_PROCESS | CREATE_NO_WINDOW`
+/// so the distro stays awake while the service has live runs without flashing a console window.
 pub fn keepalive_argv(distro: &str) -> Vec<String> {
     vec![
-        "/C".to_string(),
-        "start".to_string(),
-        "".to_string(),
-        "/b".to_string(),
-        "wsl.exe".to_string(),
         "-d".to_string(),
         distro.to_string(),
         "--exec".to_string(),

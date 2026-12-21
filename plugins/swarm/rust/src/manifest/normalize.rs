@@ -129,12 +129,23 @@ pub fn normalize_tasks(
             None => ctx.cwd.to_path_buf(),
         };
         let original_cwd_str = original_cwd.to_string_lossy().into_owned();
+        let governance_cwd = match (
+            ctx.env.get("SWARM_LOGICAL_REPO").filter(|s| !s.trim().is_empty()),
+            ctx.env.get("SWARM_SNAPSHOT_DIR").filter(|s| !s.trim().is_empty()),
+        ) {
+            (Some(logical), Some(snap))
+                if crate::roots::is_under_root(&original_cwd_str, snap) =>
+            {
+                logical.clone()
+            }
+            _ => original_cwd_str.clone(),
+        };
 
         let (provider, fallback_provider, resolved_effort) = if is_leaf {
             let res = validate_leaf_seats(
                 t,
                 &l,
-                &original_cwd_str,
+                &governance_cwd,
                 ctx.cfg,
                 ctx.env,
                 ctx.cache,

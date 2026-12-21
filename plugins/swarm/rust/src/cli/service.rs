@@ -241,14 +241,16 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
                 port,
                 read_token: read_tok,
                 version: plugin_version(plugin_root),
-                clone_root,
+                clone_root: clone_root.clone(),
                 runs_root,
-                service_dir: Some(service_dir),
+                service_dir: Some(service_dir.clone()),
                 snapshot_min_age: SNAPSHOT_PRUNE_MIN_AGE,
                 heartbeat_ms: heartbeat_ms(&cfg),
                 exec_handler: make_default_exec_handler(
                     plugin_root.to_path_buf(),
                     state_dir.to_path_buf(),
+                    clone_root,
+                    Some(service_dir),
                 ),
             };
             let rt = tokio::runtime::Runtime::new()
