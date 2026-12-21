@@ -312,3 +312,134 @@ fn confirm_key_and_task_key_stay_stable_across_different_snapshot_ids() {
     let _ = fs::remove_dir_all(&d2);
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn dispatch_governance_allows_wsl_snapshot_cwd_via_logical_repo_and_rejects_outside_roots() {
+    use swarm::dispatch::validate_dispatch_policy;
+    use swarm::git::RepoLookup;
+    use swarm::governance::GovernanceIo;
+
+    let snap = "/home/ubuntu/.swarm-service/snapshots/run-66920-1797815813758";
+    let cfg = json!({
+        "allowedRoots": ["C:/code"],
+        "providers": {
+            "codex": {
+                "enabled": true,
+                "allowedRoots": ["C:/code"],
+                "models": ["gpt-6.1-terra"]
+            }
+        }
+    });
+    let task = json!({
+        "id": "walk-0",
+        "provider": "codex",
+        "model": "gpt-6.1-terra",
+        "originalCwd": snap,
+        "cwd": snap
+    });
+    let mut env = HashMap::new();
+    env.insert("SWARM_LOGICAL_REPO".to_string(), "C:/code/aegis-noir".to_string());
+    env.insert("SWARM_SNAPSHOT_DIR".to_string(), snap.to_string());
+
+    let no_lookup = |_: &std::path::Path| RepoLookup::None("not a repo");
+    let gov_io = GovernanceIo {
+        home: std::path::PathBuf::from("/mnt/c/Users/Andrew/.swarm"),
+        tree_roots: vec![],
+        repo_lookup: &no_lookup,
+        retry_delay_ms: 0,
+    };
+
+    validate_dispatch_policy(&task, "codex", "gpt-6.1-terra", &cfg, &env, &gov_io)
+        .expect("dispatch-time governance must map WSL snapshot cwd via SWARM_LOGICAL_REPO");
+
+    // Negative check: logical repo outside allowedRoots must STILL be refused
+    env.insert("SWARM_LOGICAL_REPO".to_string(), "D:/secret/repo".to_string());
+    assert!(
+        validate_dispatch_policy(&task, "codex", "gpt-6.1-terra", &cfg, &env, &gov_io).is_err(),
+        "snapshot mapped to a logical repo outside allowedRoots must be refused"
+    );
+}
+
+#[test]
+fn dispatch_governance_allows_swarm_writer_tree_cut_from_wsl_clone() {
+    use swarm::dispatch::validate_dispatch_policy;
+    use swarm::git::repo_lookup;
+    use swarm::governance::GovernanceIo;
+    use swarm::wsl::repos::ensure_clone;
+
+    let tmp = swarm_temp_dir("wsl-writer-tree-gov-").unwrap();
+    let clone_root = tmp.join("clones");
+    let swarm_home = tmp.join("swarm-home");
+    let writer_tree = swarm_home.join("output/C--code-aegis-noir/run-1/trees/find-scope");
+    fs::create_dir_all(&clone_root).unwrap();
+    fs::create_dir_all(&swarm_home).unwrap();
+
+    // Create a WSL clone registered for C:/code/aegis-noir, and cut a writer worktree from it
+    let physical = ensure_clone("aegis-noir-1234", "C:/code/aegis-noir", &clone_root, true).unwrap();
+    let run_git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(&physical)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {:?} failed", args);
+    };
+    run_git(&["config", "user.email", "test@example.com"]);
+    run_git(&["config", "user.name", "Test"]);
+    fs::write(physical.join("README.md"), "hi\n").unwrap();
+    run_git(&["add", "README.md"]);
+    run_git(&["commit", "-m", "init", "--quiet"]);
+    let wt_s = writer_tree.to_string_lossy().into_owned();
+    run_git(&["worktree", "add", "--detach", &wt_s, "HEAD"]);
+
+    let cfg = json!({
+        "allowedRoots": ["C:/code"],
+        "providers": {
+            "codex": {
+                "enabled": true,
+                "allowedRoots": ["C:/code"],
+                "models": ["gpt-6.1-terra"]
+            }
+        }
+    });
+    let task = json!({
+        "id": "find-scope",
+        "provider": "codex",
+        "model": "gpt-6.1-terra",
+        "originalCwd": wt_s,
+        "cwd": wt_s
+    });
+    let gov_io = GovernanceIo {
+        home: swarm_home.clone(),
+        tree_roots: vec![],
+        repo_lookup: &repo_lookup,
+        retry_delay_ms: 0,
+    };
+
+    validate_dispatch_policy(
+        &task,
+        "codex",
+        "gpt-6.1-terra",
+        &cfg,
+        &HashMap::new(),
+        &gov_io,
+    )
+    .expect("writer worktree under SWARM_HOME cut from a WSL clone of C:/code/aegis-noir must pass dispatch governance");
+
+    // Negative check: a clone whose swarm.logicalRepo is outside C:/code must be refused
+    run_git(&["config", "--local", "swarm.logicalRepo", "D:/other/secret"]);
+    assert!(
+        validate_dispatch_policy(
+            &task,
+            "codex",
+            "gpt-6.1-terra",
+            &cfg,
+            &HashMap::new(),
+            &gov_io,
+        )
+        .is_err(),
+        "writer tree from clone outside allowedRoots must be refused"
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
+}

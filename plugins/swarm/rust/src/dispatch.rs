@@ -72,7 +72,8 @@ pub fn validate_dispatch_policy(
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty());
     if root_gate {
-        let result = match (cwd, allowed.roots.as_deref()) {
+        let mapped_cwd = cwd.map(|c| crate::governance::logical_cwd_for_governance(c, env));
+        let result = match (mapped_cwd.as_deref(), allowed.roots.as_deref()) {
             (Some(c), Some(roots)) => cwd_allowed(c, roots, governance_io),
             _ => CwdAllowed::OutsideRoots,
         };

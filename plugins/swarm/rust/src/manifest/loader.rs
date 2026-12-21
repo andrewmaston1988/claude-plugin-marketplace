@@ -334,7 +334,11 @@ pub fn load_manifest(
                     repo_lookup: &repo_lookup,
                     retry_delay_ms: 1000,
                 };
-                check_governance(id.provider.id(), dmodel, &cwd.to_string_lossy(), "digest", cfg, &mut errors, &gov_io);
+                let digest_cwd = crate::governance::logical_cwd_for_governance(
+                    &cwd.to_string_lossy(),
+                    opts.env,
+                );
+                check_governance(id.provider.id(), dmodel, &digest_cwd, "digest", cfg, &mut errors, &gov_io);
                 check_headroom(id.provider.id(), dmodel, "digest", opts.headroom, &mut errors, &mut warnings, None);
                 check_model_identity(&id.model, id.provider.id(), opts.cache, catalog_fetched_at, "digest", crate::clock::now_ms(), &mut errors, &mut warnings);
                 Some(id.provider)
