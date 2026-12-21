@@ -396,7 +396,9 @@ pub fn run_integrate(
         .and_then(Value::as_str)
         .unwrap_or("integrated");
     let into_branch = format!("{}{into_name}", crate::config::worktree_branch_prefix(Some(cfg)));
-    let into_tree = results_dir.join("trees").join(into_name);
+    let home = crate::paths::home().unwrap_or_default();
+    let tree_root = crate::tree_records::tree_root_for(Some(cfg), &home);
+    let into_tree = crate::tree_records::tree_dir_for(results_dir, into_name, &tree_root);
 
     let mut sources = Vec::new();
     if let Some(from) = spec.get("from").and_then(Value::as_array) {

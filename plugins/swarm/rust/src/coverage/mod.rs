@@ -8,7 +8,9 @@ use std::path::Path;
 
 use crate::coverage::codex::extract_codex_read_spans;
 use crate::jsonl::parse_json_object_line;
+use crate::paths::resolve_from;
 use crate::roots::normalize_for_compare;
+use crate::wsl::paths::wsl_to_win;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadSpan {
@@ -196,16 +198,19 @@ fn span_covers(spans: &[&ReadSpan], req_start: usize, req_end: usize) -> bool {
     false
 }
 
+fn coverage_path_key(p: &str) -> String {
+    match wsl_to_win(p, "/mnt") {
+        Some(win) => normalize_for_compare(&win),
+        None => normalize_for_compare(p),
+    }
+}
+
 fn expand_must_read_entries(must_read: &[Value], base_dir: &Path) -> Vec<(String, Option<(usize, usize)>)> {
     let mut out = Vec::new();
     for entry in must_read {
         if let Some(idx_path) = entry.get("index").and_then(Value::as_str) {
             let lane = entry.get("lane").and_then(Value::as_u64).map(|l| l as usize);
-            let full_idx = if Path::new(idx_path).is_absolute() {
-                Path::new(idx_path).to_path_buf()
-            } else {
-                base_dir.join(idx_path)
-            };
+            let full_idx = resolve_from(base_dir, idx_path);
             let idx_dir = full_idx.parent().unwrap_or(base_dir);
             if let Ok(text) = fs::read_to_string(&full_idx)
                 && let Ok(val) = serde_json::from_str::<Value>(&text)
@@ -238,11 +243,7 @@ fn expand_must_read_entries(must_read: &[Value], base_dir: &Path) -> Vec<(String
                         continue;
                     }
                     for (p, r) in parse_must_read_entries(item) {
-                        let resolved = if Path::new(&p).is_absolute() {
-                            p
-                        } else {
-                            idx_dir.join(&p).to_string_lossy().into_owned()
-                        };
+                        let resolved = resolve_from(idx_dir, &p).to_string_lossy().into_owned();
                         out.push((resolved, r));
                     }
                 }
@@ -265,7 +266,7 @@ pub fn compute_coverage(
     let mut by_key: HashMap<String, Vec<&ReadSpan>> = HashMap::new();
     for s in read_spans {
         by_key
-            .entry(normalize_for_compare(&s.path))
+            .entry(coverage_path_key(&s.path))
             .or_default()
             .push(s);
     }
@@ -277,17 +278,13 @@ pub fn compute_coverage(
 
     for (raw_path, range) in expand_must_read_entries(must_read, base_dir) {
         required += 1;
-        let full = if Path::new(&raw_path).is_absolute() {
-            Path::new(&raw_path).to_path_buf()
-        } else {
-            base_dir.join(&raw_path)
-        };
+        let full = resolve_from(base_dir, &raw_path);
         if !full.exists() {
             uncoverable.push(raw_path.clone());
             missed.push(raw_path);
             continue;
         }
-        let key = normalize_for_compare(&full.to_string_lossy());
+        let key = coverage_path_key(&full.to_string_lossy());
         let spans = by_key.get(&key).map(Vec::as_slice).unwrap_or(&[]);
         let (req_start, req_end) = match range {
             Some((s, e)) => (s.max(1), e.max(s.max(1))),

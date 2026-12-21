@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use super::relations::find_template_refs;
 use crate::json::{as_int, to_string_js};
 use crate::paths::resolve_from;
-use crate::roots::is_abs_or_win_drive;
 
 pub const MUST_READ_MAX_ENTRIES: usize = 500;
 const KNOWN_MUST_READ_KEYS: &[&str] = &["path", "lines", "index", "lane"];
@@ -322,11 +321,7 @@ pub fn resolve_must_read(
     let mut out = ResolvedMustRead::default();
 
     fn resolve_entry_path(cwd: &Path, p: &str) -> PathBuf {
-        if is_abs_or_win_drive(p) {
-            PathBuf::from(p)
-        } else {
-            resolve_from(cwd, p)
-        }
+        resolve_from(cwd, p)
     }
 
     fn handle(
