@@ -228,8 +228,8 @@ A lane ported into a branch other than the default also counts as landed once th
 work is proved on the default branch, even if later review edits rewrote the lane's lines. A
 branch that was pushed but not merged does not count.
 
-When the engine reuses or resets one of its own worktrees, it never force-resets a branch
-that has not landed. It refuses instead of losing the work.
+Without `--force`, the engine never resets a branch that has not landed. `--force` resets each
+worktree the run uses, once, and discards any commits on its branch that have not landed.
 
 `swarm prune <resultsDir>` deletes at once, so run `--dry-run` first to preview. It is not
 the way to reset a run. It removes each kept tree with its branch, plus every branch of the
