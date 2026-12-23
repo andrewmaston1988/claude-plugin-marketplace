@@ -69,7 +69,7 @@ async fn fan_out_children_show_and_only_unfinished_ones_run_again() {
     let list = seed_list(&dir, &json!(["ALPHA one", "BETA two"]));
     let mut each = leaf(&dir, "each", "{{item}}");
     each["forEach"] = json!({ "from": "list" });
-    let tasks = json!([list, each]);
+    let tasks = json!([list, each, { "id": "tally", "after": ["each"], "compute": "true" }]);
     let io = Io::live();
 
     run(&dir, &shim, &tasks, &io, false, &[]).await;
@@ -86,6 +86,7 @@ async fn fan_out_children_show_and_only_unfinished_ones_run_again() {
     let second = shown(&dir);
     assert_eq!(row(&second, "each[0]").state, "skipped");
     assert_eq!(row(&second, "each").state, "ok");
+    assert_eq!(row(&second, "tally").state, "ok", "a finished compute step must not read as pending");
     assert_eq!(settled_code(&second), 0, "a clean fan-out must settle clean");
 
     run(&dir, &shim, &tasks, &io, false, &["each".to_string()]).await;
