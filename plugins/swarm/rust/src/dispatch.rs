@@ -103,6 +103,38 @@ pub fn validate_dispatch_policy(
     Ok(())
 }
 
+/// The worktree a leaf was given, set at launch.
+pub const TREE_ROOT_FIELD: &str = "treeRoot";
+
+/// Let a leaf that writes reach its whole tree and its `outputDir`: it may start in a subfolder,
+/// and Codex's sandbox otherwise allows only that folder. Added after validation, because Cursor
+/// and Antigravity refuse roots an author declares.
+fn with_write_roots(task: &Value) -> Value {
+    let mut out = task.clone();
+    if task.get("isDigest").and_then(Value::as_bool) == Some(true)
+        || !crate::manifest::task_policy::has_write_tools(task.get("allowedTools").and_then(Value::as_str))
+    {
+        return out;
+    }
+    let mut roots = task.get("writeRoots").and_then(Value::as_array).cloned().unwrap_or_default();
+    for field in [TREE_ROOT_FIELD, "outputDir"] {
+        let Some(dir) = task.get(field).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let key = crate::roots::normalize_for_compare(dir);
+        let held = |r: &Value| {
+            r.get("path").and_then(Value::as_str).is_some_and(|p| crate::roots::normalize_for_compare(p) == key)
+        };
+        if !roots.iter().any(held) {
+            roots.push(serde_json::json!({ "path": dir, "kind": "directory" }));
+        }
+    }
+    if !roots.is_empty() {
+        out["writeRoots"] = Value::Array(roots);
+    }
+    out
+}
+
 /// Port of `buildDispatch` (`src/dispatch.mjs:68-97`).
 pub fn build_dispatch(
     task: &Value,
@@ -140,39 +172,8 @@ pub fn build_dispatch(
         additional_dirs: opts.additional_dirs,
         executable_override: opts.executable_override,
     };
-    let mut task_owned;
-    let effective_task = if task.get("isDigest").and_then(Value::as_bool) != Some(true)
-        && crate::manifest::task_policy::has_write_tools(
-            task.get("allowedTools").and_then(Value::as_str),
-        )
-        && let Some(out_dir) = task
-            .get("outputDir")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-    {
-        task_owned = task.clone();
-        if let Some(obj) = task_owned.as_object_mut() {
-            let mut roots = obj
-                .get("writeRoots")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            let norm_out = crate::roots::normalize_for_compare(out_dir);
-            let already = roots.iter().any(|r| {
-                r.get("path")
-                    .and_then(Value::as_str)
-                    .is_some_and(|p| crate::roots::normalize_for_compare(p) == norm_out)
-            });
-            if !already {
-                roots.push(serde_json::json!({ "path": out_dir, "kind": "directory" }));
-                obj.insert("writeRoots".to_string(), Value::Array(roots));
-            }
-        }
-        &task_owned
-    } else {
-        task
-    };
+    let task_owned = with_write_roots(task);
+    let effective_task = &task_owned;
     let Invocation {
         argv,
         env,
@@ -382,5 +383,37 @@ mod tests {
             guard.contains("/mnt/c/Users/Andrew/.code-review/bundles/r2"),
             "Codex writer with outputDir must include outputDir in SWARM_WRITE_GUARD_ROOTS; got: {guard}"
         );
+    }
+
+    #[test]
+    fn a_leaf_in_a_subfolder_dispatches_on_every_runner_with_its_whole_tree_writable() {
+        for (provider, model) in
+            [("codex", "gpt-6.2-sol"), ("cursor", "composer-2"), ("antigravity", "gemini-3-pro"), ("claude", "claude-sonnet-5-6")]
+        {
+            let cfg = json!({
+                "allowedRoots": ["/repo"],
+                "providers": { provider: { "enabled": true, "path": "/bin/x", "allowedRoots": ["/repo"] } }
+            });
+            let env = HashMap::new();
+            let gov = allow_all_io();
+            let opts = DispatchOptions {
+                plugin_root: Path::new("/plugin"),
+                env: &env,
+                schema_path: None,
+                additional_dirs: &[],
+                executable_override: Some("/bin/x"),
+                governance_io: &gov,
+            };
+            let task = json!({
+                "id": "t", "provider": provider, "model": model, "allowedTools": "Read,Edit",
+                "cwd": "/repo/tree/sub", TREE_ROOT_FIELD: "/repo/tree"
+            });
+            let d = build_dispatch(&task, "go", &cfg, &opts)
+                .unwrap_or_else(|e| panic!("{provider} refused: {}", e.message));
+            // Cursor and Antigravity take no roots, so for them dispatching at all is the check.
+            let granted = format!("{:?} {:?}", d.argv, d.env);
+            let confined = matches!(provider, "codex" | "claude");
+            assert!(!confined || granted.replace('\\', "").contains(r#""/repo/tree""#), "{provider}: {granted}");
+        }
     }
 }

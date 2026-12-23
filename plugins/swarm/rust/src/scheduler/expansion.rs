@@ -12,20 +12,9 @@ use crate::results::log::append_run_log;
 use crate::results::store::write_result;
 use crate::scheduler::closing::{deps_of, emit_skipped_run_log, log_task_state, reusable_result};
 use crate::scheduler::run_task::TaskRunResult;
+use crate::scheduler::stale::mark_stale;
 use crate::scheduler::steps::{expand_child_plan, expand_for_each};
 use crate::task_key::{dependents_closure, task_key};
-
-/// What the run was asked to do again: an expanded child follows its parent.
-pub struct ReusePolicy {
-    pub force: bool,
-    pub redone: HashSet<String>,
-}
-
-impl ReusePolicy {
-    pub fn new(tasks: &[Value], force: bool, redo: &[String]) -> Self {
-        Self { force, redone: dependents_closure(tasks, &redo.iter().cloned().collect()) }
-    }
-}
 
 fn identity_fields(task: &Value) -> Map<String, Value> {
     let who = identity_of(task);
@@ -66,22 +55,14 @@ fn expansion_row(kind: InlineKind, id: &str, t: &Value, children: &[Value], tota
     Value::Object(row)
 }
 
-/// Mark the children whose earlier ok result still stands, and record the reuse.
+/// Keep the children whose earlier ok result still stands, and record the reuse. A child whose
+/// input was replaced is already marked stale, by the run that replaced it.
 fn reuse_children(
-    parent: &Value,
     children: &[Value],
-    policy: &ReusePolicy,
     results_dir: &Path,
     results: &mut HashMap<String, Value>,
     states: &mut HashMap<String, String>,
 ) -> Result<(), String> {
-    let parent_id = parent.get("id").and_then(Value::as_str).unwrap_or("");
-    // A child can name an upstream result only by template, which its key does not see, so one
-    // that ran in this run makes every child stale.
-    let input_changed = deps_of(parent).iter().any(|d| states.get(d).is_some_and(|s| s == "ok"));
-    if policy.force || policy.redone.contains(parent_id) || input_changed {
-        return Ok(());
-    }
     let mut stale: HashSet<String> = HashSet::new();
     let mut kept: Vec<(String, Value)> = Vec::new();
     for c in children {
@@ -96,6 +77,12 @@ fn reuse_children(
         }
     }
     let stale = dependents_closure(children, &stale);
+    let replaced = children
+        .iter()
+        .filter(|c| deps_of(c).iter().any(|d| stale.contains(d)))
+        .filter_map(|c| c.get("id").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    mark_stale(results_dir, &replaced)?;
     for (id, prior) in kept.into_iter().filter(|(id, _)| !stale.contains(id)) {
         states.insert(id.clone(), "skipped".to_string());
         results.insert(id, prior);
@@ -112,7 +99,6 @@ pub fn apply_expansion(
     kind: InlineKind,
     id: &str,
     t: &Value,
-    policy: &ReusePolicy,
     results_dir: &Path,
     results: &mut HashMap<String, Value>,
     states: &mut HashMap<String, String>,
@@ -145,7 +131,7 @@ pub fn apply_expansion(
                 truncations.push(json!({ "kind": "forEach", "id": id, "kept": children.len(), "total": total }));
             }
             append_run_log(results_dir, &expansion_row(kind, id, t, &children, total)).map_err(|e| e.to_string())?;
-            reuse_children(t, &children, policy, results_dir, results, states)?;
+            reuse_children(&children, results_dir, results, states)?;
             let mut morphed = t.as_object().cloned().unwrap_or_default();
             for k in ["forEach", "maxItems", "childPlan", "manifest", "dependsOn"] {
                 morphed.remove(k);

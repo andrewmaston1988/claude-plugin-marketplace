@@ -13,7 +13,7 @@ use crate::results::log::append_run_log;
 use crate::results::store::read_result;
 use crate::scheduler::result::TaskRunResult;
 use crate::stream::RunnerEvent;
-use crate::task_key::dependents_closure;
+use crate::task_key::{STALE_FIELD, dependents_closure};
 
 /// Each append takes the engine mutation lock, and a busy leaf emits events far faster than
 /// a watcher needs them.
@@ -104,6 +104,11 @@ fn reset_covers(marker: &Value, id: &str) -> bool {
     let Some(target) = marker.get("id").and_then(Value::as_str) else {
         return true;
     };
+    covers(target, id)
+}
+
+/// Whether `id` is `target` or one of the children it expands to.
+pub fn covers(target: &str, id: &str) -> bool {
     id.strip_prefix(target)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(['[', '~']))
 }
@@ -157,7 +162,8 @@ fn completed_no_turns(prior: &Value) -> bool {
 pub fn choose_resume(results_dir: &Path, task: &Value) -> ResumeChoice {
     let id = task.get("id").and_then(Value::as_str).unwrap_or("leaf");
     let prior = read_result(results_dir, id);
-    if prior.as_ref().and_then(|p| p.get("ok")).and_then(Value::as_bool) == Some(true) {
+    let current = prior.as_ref().filter(|p| p.get(STALE_FIELD).is_none());
+    if current.and_then(|p| p.get("ok")).and_then(Value::as_bool) == Some(true) {
         return ResumeChoice::default();
     }
     // The stored result can predate a reset, or a newer attempt whose engine died before settling.

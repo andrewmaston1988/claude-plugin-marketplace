@@ -331,7 +331,12 @@ async fn post_exec_prune_uses_explicit_service_dir_and_preserves_fresh_refs() {
     )
     .await
     .unwrap();
-    tokio::time::sleep(Duration::from_millis(250)).await;
+    for _ in 0..40 {
+        if !wsl_orphan.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     assert!(!wsl_orphan.exists(), "explicit service_dir/snapshots must be pruned");
     assert!(win_other.exists(), "runs_root.parent()/snapshots must NOT be touched");
     running2.shutdown();

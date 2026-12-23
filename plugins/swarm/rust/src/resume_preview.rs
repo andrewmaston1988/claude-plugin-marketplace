@@ -37,7 +37,9 @@ fn rerun_reason(prior: Option<&Value>, task: &Value) -> Option<String> {
     if reusable(Some(p), task) {
         return None;
     }
-    if p.get("ok").and_then(Value::as_bool) != Some(true) {
+    if p.get(crate::task_key::STALE_FIELD).is_some() {
+        Some("built on a replaced result".to_string())
+    } else if p.get("ok").and_then(Value::as_bool) != Some(true) {
         Some("previous run failed".to_string())
     } else {
         Some("definition changed".to_string())

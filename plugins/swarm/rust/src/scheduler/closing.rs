@@ -71,6 +71,7 @@ use crate::results::render::format_closing;
 use crate::results::store::{read_result, write_summary};
 use crate::scheduler::RunPlanSummary;
 use crate::scheduler::run_task::TaskRunResult;
+use crate::scheduler::stale::mark_stale;
 use crate::task_key::{dependents_closure, reusable};
 
 pub use crate::task_key::deps_of;
@@ -126,6 +127,15 @@ pub fn seed_initial_states(
             states.insert(id, "pending".to_string());
         }
     }
+    let redone = dependents_closure(tasks, &redo_seeds);
+    let reruns = |id: &str| states.get(id).is_some_and(|s| s == "pending");
+    let replaced: HashSet<String> = tasks
+        .iter()
+        .filter_map(|t| Some((t.get("id").and_then(Value::as_str)?, t)))
+        .filter(|(id, t)| force || redone.contains(*id) || deps_of(t).iter().any(|d| reruns(d)))
+        .map(|(id, _)| id.to_string())
+        .collect();
+    mark_stale(results_dir, &replaced)?;
     Ok((results, states))
 }
 

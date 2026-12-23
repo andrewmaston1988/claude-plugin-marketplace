@@ -20,7 +20,7 @@ use crate::scheduler::commit_gate::{
 };
 use crate::scheduler::contract::{reask_leaf, run_leaf_contracts};
 use crate::contracts::identity_of;
-use crate::manifest::task_policy::has_write_tools;
+use crate::dispatch::TREE_ROOT_FIELD;
 use crate::scheduler::closing::log_task_state;
 use crate::scheduler::session::{carry_session, choose_resume};
 use crate::worktree::cwd::tree_cwd;
@@ -79,21 +79,6 @@ pub fn tree_name(task: &Value) -> Option<String> {
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
-}
-
-/// Let a leaf that edits write anywhere in its own tree: it may start in a subfolder, and
-/// Codex's sandbox otherwise allows only that folder.
-fn allow_tree_writes(task: &mut Value, tree: &Path) {
-    if task.get("isDigest").and_then(Value::as_bool) == Some(true)
-        || !has_write_tools(task.get("allowedTools").and_then(Value::as_str))
-    {
-        return;
-    }
-    let root = json!({ "path": tree.to_string_lossy(), "kind": "directory" });
-    match task.get_mut("writeRoots").and_then(Value::as_array_mut) {
-        Some(roots) => roots.push(root),
-        None => task["writeRoots"] = json!([root]),
-    }
 }
 
 /// Launch one agent leaf from seat to settle: isolation, notices, retry/fallback ladder,
@@ -166,7 +151,7 @@ pub async fn launch_leaf(
                             let _ = append_run_log(results_dir, &row);
                         }
                         effective_task["cwd"] = json!(cwd.to_string_lossy().into_owned());
-                        allow_tree_writes(&mut effective_task, &prep.path);
+                        effective_task[TREE_ROOT_FIELD] = json!(prep.path.to_string_lossy());
                         prepared_tree = Some((prep.path, prep.branch, prep.base_sha, repo));
                     }
                     Err(e) => {

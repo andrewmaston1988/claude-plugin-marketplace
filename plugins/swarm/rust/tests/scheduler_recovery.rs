@@ -95,6 +95,51 @@ async fn fan_out_children_show_and_only_unfinished_ones_run_again() {
 }
 
 #[tokio::test]
+async fn a_result_built_on_replaced_input_is_never_reused_after_a_stop() {
+    let (dir, shim) = scratch("sched-stale", &json!({ "beta": ["ok", "hang"] }));
+    let list = leaf(&dir, "list", "ALPHA list");
+    let mut mid = leaf(&dir, "mid", "BETA");
+    mid["after"] = json!(["list"]);
+    let mut last = leaf(&dir, "last", "ALPHA last");
+    last["after"] = json!(["mid"]);
+    let tasks = json!([list, mid, last]);
+    let io = Io::live();
+    run(&dir, &shim, &tasks, &io, false, &[]).await;
+    assert_eq!(calls(&dir).len(), 3);
+
+    let (log, run_dir) = (dir.join("calls.jsonl"), dir.join("run"));
+    let stopper = tokio::spawn(async move {
+        while rows(&log).len() < 5 {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        write_stop(&run_dir, "test").unwrap();
+    });
+    run(&dir, &shim, &tasks, &io, false, &["list".to_string()]).await;
+    stopper.await.unwrap();
+    assert_eq!(result(&dir, "last")["ok"], true, "the earlier output is kept");
+
+    run(&dir, &shim, &tasks, &io, false, &[]).await;
+    assert_eq!(calls(&dir).len(), 7, "`mid` and `last` must both run on the new input");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn fan_out_children_run_again_when_what_they_read_was_replaced() {
+    let (dir, shim) = scratch("sched-stale-children", &json!({}));
+    let list = seed_list(&dir, &json!(["ALPHA one", "ALPHA two"]));
+    let mut each = leaf(&dir, "each", "{{item}} {{result:notes}}");
+    each["forEach"] = json!({ "from": "list" });
+    each["after"] = json!(["list", "notes"]);
+    let tasks = json!([list, leaf(&dir, "notes", "ALPHA notes"), each]);
+    let io = Io::live();
+    run(&dir, &shim, &tasks, &io, false, &[]).await;
+    assert_eq!(calls(&dir).len(), 3);
+    run(&dir, &shim, &tasks, &io, false, &["notes".to_string()]).await;
+    assert_eq!(calls(&dir).len(), 6, "same items, but the notes they quote are new");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn child_plan_leaves_show_and_a_dependent_of_a_rerun_child_runs_again() {
     let (dir, shim) = scratch("sched-child-plan", &json!({}));
     let child = |c: &str, deps: Value| {
@@ -160,6 +205,27 @@ async fn force_resets_a_tree_at_its_first_use_and_never_again() {
         [(false, false), (false, false), (true, true)],
         "a forced run must drop the old attempt's files, then keep what this run's leaves pass on"
     );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn force_keeps_what_an_integrate_step_just_merged() {
+    let (dir, shim) = scratch("sched-force-integrate", &json!({ "alpha": ["leave-committed"] }));
+    let repo = dir.join("repo");
+    init_repo(&repo);
+    let into = format!("merged-{}", std::process::id());
+    let mut beta = tree_leaf(&repo, "beta", "BETA", &into);
+    beta["after"] = json!(["join"]);
+    let mut join = json!({ "id": "join", "after": ["alpha"], "integrate": { "from": ["alpha"], "into": into } });
+    join["originalCwd"] = beta["originalCwd"].clone();
+    join["cwd"] = beta["cwd"].clone();
+    let tasks = json!([tree_leaf(&repo, "alpha", "ALPHA", "work"), join, beta]);
+    run(&dir, &shim, &tasks, &Io::live(), true, &[]).await;
+    for step in ["join", "beta"] {
+        assert_eq!(result(&dir, step)["ok"], true, "{step}: {}", result(&dir, step)["output"]);
+    }
+    let last = calls(&dir).pop().unwrap();
+    assert_eq!((last["beta"] == true, last["sawLeftover"] == true), (true, true), "the merge was wiped");
     let _ = fs::remove_dir_all(&dir);
 }
 

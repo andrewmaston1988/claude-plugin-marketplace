@@ -8,6 +8,7 @@ pub mod reask;
 pub mod result;
 pub mod run_task;
 pub mod session;
+pub mod stale;
 pub mod steps;
 
 use serde_json::{Value, json};
@@ -31,7 +32,7 @@ use crate::results::store::{
 };
 use crate::run_bases::capture_bases;
 use crate::scheduler::closing::{deps_of, finalize_run, log_task_state, seed_initial_states};
-use crate::scheduler::expansion::{ReusePolicy, apply_expansion};
+use crate::scheduler::expansion::apply_expansion;
 use crate::scheduler::launch::{launch_leaf, tree_name};
 use crate::scheduler::run_task::TaskRunResult;
 use crate::scheduler::session::reset_sessions;
@@ -103,7 +104,6 @@ pub async fn run_plan(
     let (mut results, mut states) = seed_initial_states(&tasks, results_dir, opts.force, opts.redo)?;
     closing::emit_skipped_run_log(&tasks, &states, &results, results_dir);
     reset_sessions(results_dir, &tasks, opts.force, opts.redo)?;
-    let reuse = ReusePolicy::new(&tasks, opts.force, opts.redo);
     let mut opened_trees: HashSet<String> = HashSet::new();
     let mut executed_any = false;
 
@@ -252,7 +252,6 @@ pub async fn run_plan(
                                 kind,
                                 id,
                                 t,
-                                &reuse,
                                 results_dir,
                                 &mut results,
                                 &mut states,
@@ -270,7 +269,7 @@ pub async fn run_plan(
                                 InlineKind::Compute => run_compute(t, &results),
                                 InlineKind::Aggregate => run_aggregate(t, &results),
                                 InlineKind::Integrate => {
-                                    run_integrate(t, &results, &bases, cfg, results_dir, opts.dispatch_cwd)
+                                    run_integrate(t, &results, &bases, cfg, results_dir, opts.dispatch_cwd, &opts.governance_io.home)
                                 }
                                 _ => unreachable!(),
                             };
