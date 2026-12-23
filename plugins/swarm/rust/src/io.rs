@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::clock;
@@ -13,7 +15,7 @@ pub struct Io {
     pub env: HashMap<String, String>,
     pub http: HttpClient,
     pub now_override: Option<i64>,
-    pub free_mem_mb_override: Option<u64>,
+    pub free_mem_mb_override: Option<Arc<AtomicU64>>,
     pub exit_drain_ms: u64,
     pub max_lines: Option<usize>,
 }
@@ -57,8 +59,8 @@ impl Io {
     /// strictly-free pages; returns `u64::MAX` when the OS probe is unavailable
     /// so the memory valve fails open rather than false-parking).
     pub fn available_mem_mb(&self) -> u64 {
-        if let Some(v) = self.free_mem_mb_override {
-            return v;
+        if let Some(v) = &self.free_mem_mb_override {
+            return v.load(Ordering::Relaxed);
         }
         os_available_mem_mb().unwrap_or(u64::MAX)
     }

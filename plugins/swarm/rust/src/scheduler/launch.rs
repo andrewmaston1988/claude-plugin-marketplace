@@ -19,6 +19,7 @@ use crate::scheduler::commit_gate::{
     UNCOMMITTED_WORK, can_edit_files, commit_ask_prompt, uncommitted_failure_message,
 };
 use crate::scheduler::contract::{reask_leaf, run_leaf_contracts};
+use crate::scheduler::session::{carry_session, choose_resume};
 use crate::scheduler::run_task::{TaskRunResult, run_task, substitute_templates};
 use crate::worktree::{branch_name_for, collect, prepare_isolation};
 
@@ -77,6 +78,10 @@ pub async fn launch_leaf(
     let task_id = task.get("id").and_then(Value::as_str).unwrap_or("leaf");
     let mut runner = runner_of(task, cfg);
     let mut effective_task = task.clone();
+    let resume = choose_resume(results_dir, task);
+    if let Some(sid) = &resume.session_id {
+        effective_task["resume"] = json!(sid);
+    }
 
     // 1. Prepare worktree isolation if the task owns a worktree
     let mut prepared_tree: Option<(PathBuf, String, String, PathBuf)> = None;
@@ -105,6 +110,18 @@ pub async fn launch_leaf(
                             &prep.branch,
                             &repo,
                         );
+                        if prep.reused {
+                            let mut row = json!({
+                                "ts": clock::ms_to_iso(clock::now_ms()),
+                                "event": "worktree-resume",
+                                "id": task_id,
+                                "session": if resume.session_id.is_some() { "resumed" } else { "fresh" },
+                            });
+                            if let Some(why) = resume.declined {
+                                row["declined"] = json!(why);
+                            }
+                            let _ = append_run_log(results_dir, &row);
+                        }
                         effective_task["cwd"] = json!(prep.path.to_string_lossy().into_owned());
                         prepared_tree = Some((prep.path, prep.branch, prep.base_sha, repo));
                     }
@@ -209,6 +226,7 @@ pub async fn launch_leaf(
         }
         if cur.rate_limited && rl_tries < max_rl_retries {
             rl_tries += 1;
+            carry_session(&mut effective_task, &cur);
             let sleep = tokio::time::sleep(Duration::from_millis(rl_backoff_ms));
             tokio::pin!(sleep);
             loop {
@@ -260,6 +278,7 @@ pub async fn launch_leaf(
                 map.remove("fallbackModel");
                 map.remove("fallbackProvider");
             }
+            carry_session(&mut effective_task, &cur);
             runner = runner_of(&effective_task, cfg);
             prompt = with_leaf_notices(&expanded, &effective_task, cfg, &runner, &[], 0);
             let _ = append_run_log(

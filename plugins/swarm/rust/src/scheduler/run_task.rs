@@ -16,6 +16,7 @@ use crate::io::Io;
 use crate::log_line_filter::filter_log_line;
 use crate::reap::kill_leaf_process_tree;
 use crate::results::log::append_run_log;
+use crate::scheduler::session::StreamLog;
 use crate::scheduler::reask::{
     config_patterns, decode_utf8_capped, matches_any_pattern, write_schema_file,
 };
@@ -182,6 +183,8 @@ pub async fn run_task(
     let stderr_ring = Arc::new(Mutex::new(StderrRing::default()));
     let stderr_ring_c = Arc::clone(&stderr_ring);
 
+    let mut stream_log = StreamLog::new(task_id, &dispatch.provider, &dispatch.runner);
+    let run_dir = results_dir.to_path_buf();
     let out_handle = tokio::spawn(async move {
         const MAX_PLAIN_HEAD_BYTES: usize = 64 * 1024;
         let mut log_file = OpenOptions::new().create(true).append(true).open(&log_path_clone).ok();
@@ -209,8 +212,12 @@ pub async fn run_task(
             if !st.rate_limited && matches_any_pattern(line, &rate_pats_c) {
                 st.rate_limited = true;
             }
-            st.parser.feed(line, &mut |_| {});
+            let mut rows: Vec<Value> = Vec::new();
+            st.parser.feed(line, &mut |ev| rows.extend(stream_log.row(ev, clock::now_ms())));
             drop(st);
+            for row in &rows {
+                let _ = append_run_log(&run_dir, row);
+            }
             if let (Some(f), Some(filtered)) = (&mut log_file, filter_log_line(line)) {
                 let _ = f.write_all(filtered.as_bytes());
             }

@@ -6,6 +6,7 @@ pub mod launch;
 pub mod reask;
 pub mod result;
 pub mod run_task;
+pub mod session;
 pub mod steps;
 
 use serde_json::{Value, json};
@@ -31,6 +32,7 @@ use crate::run_bases::capture_bases;
 use crate::scheduler::closing::{apply_expansion, deps_of, finalize_run, log_task_state, seed_initial_states};
 use crate::scheduler::launch::launch_leaf;
 use crate::scheduler::run_task::TaskRunResult;
+use crate::scheduler::session::reset_sessions;
 use crate::scheduler::steps::{eval_when, run_aggregate, run_compute, run_integrate};
 use crate::task_key::task_key;
 
@@ -98,6 +100,7 @@ pub async fn run_plan(
 
     let (mut results, mut states) = seed_initial_states(&tasks, results_dir, opts.force, opts.redo)?;
     closing::emit_skipped_run_log(&tasks, &states, &results, results_dir);
+    reset_sessions(results_dir, &tasks, opts.force, opts.redo)?;
     let mut executed_any = false;
 
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -391,7 +394,7 @@ pub async fn run_plan(
                     env: opts.io.env.clone(),
                     http: opts.io.http.clone(),
                     now_override: opts.io.now_override,
-                    free_mem_mb_override: opts.io.free_mem_mb_override,
+                    free_mem_mb_override: opts.io.free_mem_mb_override.clone(),
                     exit_drain_ms: opts.io.exit_drain_ms,
                     max_lines: opts.io.max_lines,
                 };
