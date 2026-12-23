@@ -63,6 +63,17 @@ fn tree_leaf(cwd: &Path, id: &str, prompt: &str, tree: &str) -> Value {
     t
 }
 
+/// Stop the run once the provider has been called `n` times in all.
+fn stop_after_calls(dir: &Path, n: usize) -> tokio::task::JoinHandle<()> {
+    let (log, run_dir) = (dir.join("calls.jsonl"), dir.join("run"));
+    tokio::spawn(async move {
+        while rows(&log).len() < n {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        write_stop(&run_dir, "test").unwrap();
+    })
+}
+
 #[tokio::test]
 async fn fan_out_children_show_and_only_unfinished_ones_run_again() {
     let (dir, shim) = scratch("sched-fan-out", &json!({ "beta": ["fail"] }));
@@ -94,33 +105,65 @@ async fn fan_out_children_show_and_only_unfinished_ones_run_again() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// `list` is edited and finishes; two edited leaves hold both seats, so its dependent never starts.
 #[tokio::test]
 async fn a_result_built_on_replaced_input_is_never_reused_after_a_stop() {
-    let (dir, shim) = scratch("sched-stale", &json!({ "beta": ["ok", "hang"] }));
-    let list = leaf(&dir, "list", "ALPHA list");
-    let mut mid = leaf(&dir, "mid", "BETA");
-    mid["after"] = json!(["list"]);
-    let mut last = leaf(&dir, "last", "ALPHA last");
-    last["after"] = json!(["mid"]);
-    let tasks = json!([list, mid, last]);
-    let io = Io::live();
-    run(&dir, &shim, &tasks, &io, false, &[]).await;
-    assert_eq!(calls(&dir).len(), 3);
+    for in_child_plan in [false, true] {
+        let (dir, shim) = scratch("sched-stale", &json!({ "beta": ["ok", "ok", "hang", "hang"] }));
+        let plan = |edit: &str| {
+            let mut dependent = leaf(&dir, "last", "ALPHA last");
+            dependent["after"] = json!(["list"]);
+            let mut tasks = json!([
+                leaf(&dir, "list", &format!("ALPHA list {edit}")),
+                leaf(&dir, "hold-1", &format!("BETA {edit}")),
+                leaf(&dir, "hold-2", &format!("BETA {edit}")),
+                dependent,
+            ]);
+            if !in_child_plan {
+                return tasks;
+            }
+            for t in tasks.as_array_mut().unwrap() {
+                if t["after"].is_null() {
+                    t["after"] = json!([]);
+                }
+            }
+            json!([{ "id": "node", "after": [], "childPlan": { "tasks": tasks } }])
+        };
+        let io = Io::live();
+        run(&dir, &shim, &plan("v1"), &io, false, &[]).await;
+        assert_eq!(calls(&dir).len(), 4);
 
-    let (log, run_dir) = (dir.join("calls.jsonl"), dir.join("run"));
-    let stopper = tokio::spawn(async move {
-        while rows(&log).len() < 5 {
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-        write_stop(&run_dir, "test").unwrap();
-    });
-    run(&dir, &shim, &tasks, &io, false, &["list".to_string()]).await;
-    stopper.await.unwrap();
-    assert_eq!(result(&dir, "last")["ok"], true, "the earlier output is kept");
+        let stopper = stop_after_calls(&dir, 7);
+        run(&dir, &shim, &plan("v2"), &io, false, &[]).await;
+        stopper.await.unwrap();
+        let kept = if in_child_plan { "node~last" } else { "last" };
+        assert_eq!(result(&dir, kept)["ok"], true, "the earlier output is kept");
 
-    run(&dir, &shim, &tasks, &io, false, &[]).await;
-    assert_eq!(calls(&dir).len(), 7, "`mid` and `last` must both run on the new input");
-    let _ = fs::remove_dir_all(&dir);
+        run(&dir, &shim, &plan("v2"), &io, false, &[]).await;
+        let alphas: Vec<Value> = calls(&dir).into_iter().filter(|c| c["beta"] == false).collect();
+        assert_eq!(alphas.len(), 4, "in_child_plan={in_child_plan}: `last` must run on the new list, once");
+        let args = alphas[3]["args"].as_array().unwrap();
+        assert!(!args.contains(&json!("resume")), "`last` must not continue the session that answered the old list");
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[tokio::test]
+async fn a_forced_or_redone_leaf_the_stop_left_waiting_still_runs_next_time() {
+    for force in [true, false] {
+        let (dir, shim) = scratch("sched-stale-asked", &json!({ "beta": ["ok", "ok", "hang", "hang"] }));
+        let tasks = json!([leaf(&dir, "one", "BETA"), leaf(&dir, "two", "BETA"), leaf(&dir, "waiting", "ALPHA")]);
+        let io = Io::live();
+        run(&dir, &shim, &tasks, &io, false, &[]).await;
+        let stopper = stop_after_calls(&dir, 5);
+        let redo = if force { vec![] } else { ["one", "two", "waiting"].map(String::from).to_vec() };
+        run(&dir, &shim, &tasks, &io, force, &redo).await;
+        stopper.await.unwrap();
+        run(&dir, &shim, &tasks, &io, false, &[]).await;
+        let waited = calls(&dir).iter().filter(|c| c["beta"] == false).count();
+        assert_eq!(waited, 2, "force={force}: the leaf that never got a seat was passed off as done");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 #[tokio::test]
