@@ -59,7 +59,9 @@ fn init_repo(repo: &Path) {
     fs::write(repo.join("sub/seed.txt"), "seed").unwrap();
     git(repo, &["init", "-q"]);
     git(repo, &["add", "."]);
-    git(repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "seed"]);
+    git(repo, &["config", "user.name", "t"]);
+    git(repo, &["config", "user.email", "t@t"]);
+    git(repo, &["commit", "-qm", "seed"]);
 }
 
 /// A leaf that works in the worktree `tree`, cut from `cwd`'s repo.
