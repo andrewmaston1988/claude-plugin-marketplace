@@ -40,7 +40,7 @@ fn rerun_reason(prior: Option<&Value>, task: &Value) -> Option<String> {
     if p.get("ok").and_then(Value::as_bool) != Some(true) {
         Some("previous run failed".to_string())
     } else if p.get(STALE_FIELD).is_some() {
-        Some("its input was replaced".to_string())
+        Some("its last result is out of date".to_string())
     } else {
         Some("definition changed".to_string())
     }

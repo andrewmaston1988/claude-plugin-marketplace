@@ -76,7 +76,8 @@ use crate::task_key::{dependents_closure, reusable};
 
 pub use crate::task_key::deps_of;
 
-/// The stored ok result a task can reuse, noting in `run.log` when an edited task cannot.
+/// The stored ok result a task can reuse. One an edited task cannot reuse is noted in `run.log`
+/// and marked stale, and its session is reset.
 pub(crate) fn reusable_result(results_dir: &Path, id: &str, t: &Value) -> Result<Option<Value>, String> {
     let Some(mut prior) = read_result(results_dir, id) else {
         return Ok(None);

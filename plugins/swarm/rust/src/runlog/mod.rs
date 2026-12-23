@@ -18,6 +18,7 @@ use crate::fsx;
 use crate::markers::{now_ms, parse_iso_ms};
 use crate::results::log::read_heartbeat;
 use crate::results::store::read_summary;
+use crate::task_key::STALE_FIELD;
 
 pub const ALIVE_STATES: &[&str] = &["pending", "running", "retrying"];
 
@@ -28,10 +29,12 @@ pub fn result_superseded(state: Option<&str>) -> bool {
     }
 }
 
-/// Whether the stored result belongs to an earlier run than the state shown: a leaf that was
-/// blocked or stopped before it launched keeps its last ok result on disk.
-pub fn result_outdated(state: Option<&str>, result_ok: bool) -> bool {
-    result_superseded(state) || (result_ok && state.is_some_and(|s| s == "blocked" || s == "failed:stopped"))
+/// Whether the stored result belongs to an earlier run than the state shown: it is marked stale,
+/// or the leaf was blocked or stopped before it launched and kept its last ok result on disk.
+pub fn result_outdated(state: Option<&str>, result: Option<&Value>) -> bool {
+    let stale = result.is_some_and(|r| r.get(STALE_FIELD).is_some());
+    let ok = result.and_then(|r| r.get("ok")).and_then(Value::as_bool) == Some(true);
+    result_superseded(state) || stale || (ok && state.is_some_and(|s| s == "blocked" || s == "failed:stopped"))
 }
 
 #[derive(Debug, Clone, Default)]

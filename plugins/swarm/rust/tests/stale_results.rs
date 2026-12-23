@@ -11,6 +11,7 @@ use swarm::resume_preview::changed_finished;
 use swarm::runlog::{read_run, result_outdated};
 use swarm::scheduler::closing::seed_initial_states;
 use swarm::scheduler::session::choose_resume;
+use swarm::scheduler::stale::mark_one;
 use swarm::task_key::task_key;
 
 fn task(id: &str, prompt: &str, after: &[&str]) -> Value {
@@ -96,9 +97,46 @@ fn a_settled_leaf_drops_its_live_note_and_an_unlaunched_one_hides_its_old_result
         assert!(run.tasks.iter().find(|t| t.id == "one").unwrap().activity.is_none());
         assert!(run.tasks.iter().find(|t| t.id == "two").unwrap().activity.is_some());
     });
+    let (ok, failed) = (json!({ "ok": true }), json!({ "ok": false }));
     for state in ["blocked", "failed:stopped"] {
-        assert!(result_outdated(Some(state), true));
-        assert!(!result_outdated(Some(state), false), "its own failure is worth reading");
+        assert!(result_outdated(Some(state), Some(&ok)));
+        assert!(!result_outdated(Some(state), Some(&failed)), "its own failure is worth reading");
     }
-    assert!(!result_outdated(Some("ok"), true));
+    assert!(!result_outdated(Some("ok"), Some(&ok)));
+    for state in ["skipped", "blocked"] {
+        assert!(result_outdated(Some(state), Some(&json!({ "ok": state == "skipped", "stale": true }))));
+    }
+}
+
+#[test]
+fn a_session_from_an_attempt_that_died_is_dropped_when_its_input_is_replaced() {
+    for stored in [None, Some(false), Some(true)] {
+        with_run("stale-died", |dir| {
+            let (list, last) = (task("list", "list", &[]), task("last", "last", &["list"]));
+            let rerun = || seed_initial_states(&[list.clone(), last.clone()], dir, false, &[]).unwrap();
+            let session = || choose_resume(dir, &last).session_id;
+            write_result(dir, "list", &settled(&list, false, "s1")).unwrap();
+            if let Some(ok) = stored {
+                write_result(dir, "last", &settled(&last, ok, "s2")).unwrap();
+                rerun();
+            }
+            log_session(dir, "last", "died");
+            assert_eq!(session().as_deref(), Some("died"));
+            rerun();
+            assert_eq!(session(), None, "stored result: {stored:?}");
+        });
+    }
+}
+
+#[test]
+fn a_session_is_reset_even_when_its_result_cannot_be_marked() {
+    with_run("stale-crash", |dir| {
+        let last = task("last", "last", &[]);
+        log_session(dir, "last", "s2");
+        assert_eq!(choose_resume(dir, &last).session_id.as_deref(), Some("s2"));
+        // A file where the results folder belongs makes the mark fail, as a crash there would.
+        fs::write(dir.join("results"), "").unwrap();
+        assert!(mark_one(dir, "last", &mut settled(&last, true, "s2")).is_err());
+        assert_eq!(choose_resume(dir, &last).session_id, None);
+    });
 }

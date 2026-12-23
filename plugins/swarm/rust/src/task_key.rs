@@ -88,7 +88,8 @@ pub fn same_definition(prior: &Value, task: &Value) -> bool {
     false
 }
 
-/// Set on a stored result whose input has since been replaced; see `scheduler::stale`.
+/// Set on a stored result that no longer counts, because its input was replaced or its task was
+/// edited; see `scheduler::stale`.
 pub const STALE_FIELD: &str = "stale";
 
 /// Port of `reusable(prior, task)` (`src/task-key.mjs:78-82`).
