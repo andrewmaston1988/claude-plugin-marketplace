@@ -32,6 +32,13 @@ fn result(dir: &Path, id: &str) -> Value {
     serde_json::from_str(&fs::read_to_string(dir.join("run/results").join(format!("{id}.json"))).unwrap()).unwrap()
 }
 
+/// The stored result without its `stale` mark, which a later run may add.
+fn unmarked(dir: &Path, id: &str) -> Value {
+    let mut r = result(dir, id);
+    r.as_object_mut().unwrap().remove("stale");
+    r
+}
+
 /// A settled `list` step whose output is `items`, for a forEach to expand.
 fn seed_list(dir: &Path, items: &Value) -> Value {
     let results = dir.join("run/results");
@@ -306,7 +313,7 @@ async fn blocked_and_stopped_leaves_keep_their_earlier_result() {
     assert_eq!(before["sessionId"], "b-1");
 
     run(&dir, &shim, &plan("ALPHA, edited"), &io, false, &[]).await;
-    assert_eq!(result(&dir, "beta"), before, "blocked");
+    assert_eq!(unmarked(&dir, "beta"), before, "blocked");
     assert_eq!(row(&shown(&dir), "beta").state, "blocked");
 
     let (log, run_dir) = (dir.join("calls.jsonl"), dir.join("run"));
@@ -321,7 +328,7 @@ async fn blocked_and_stopped_leaves_keep_their_earlier_result() {
     let stopped = run(&dir, &shim, &tasks, &io, false, &[]);
     tokio::time::timeout(Duration::from_secs(30), stopped).await.expect("the run must stop");
     stopper.await.unwrap();
-    assert_eq!(result(&dir, "beta"), before, "stopped");
+    assert_eq!(unmarked(&dir, "beta"), before, "stopped");
     assert_eq!(row(&shown(&dir), "beta").state, "failed:stopped");
     let _ = fs::remove_dir_all(&dir);
 }

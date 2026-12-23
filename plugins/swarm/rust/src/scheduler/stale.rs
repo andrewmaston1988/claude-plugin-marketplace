@@ -12,7 +12,7 @@ use crate::results::store::{read_result, write_result};
 use crate::scheduler::session::covers;
 use crate::task_key::STALE_FIELD;
 
-/// Mark the ok results of `ids`, and of the children they expand to, as built on input this run
+/// Mark the results of `ids`, and of the children they expand to, as built on input this run
 /// is replacing. Written before anything launches: a task that never gets its turn, because the
 /// run stopped or crashed first, must not pass its old result off as current next time.
 pub fn mark_stale(results_dir: &Path, ids: &HashSet<String>) -> Result<(), String> {
@@ -30,14 +30,19 @@ pub fn mark_stale(results_dir: &Path, ids: &HashSet<String>) -> Result<(), Strin
         let Some(mut prior) = read_result(results_dir, id) else {
             continue;
         };
-        if prior.get("ok").and_then(Value::as_bool) != Some(true) || prior.get(STALE_FIELD).is_some() {
-            continue;
-        }
-        prior[STALE_FIELD] = json!(true);
-        write_result(results_dir, id, &prior).map_err(|e| e.to_string())?;
-        // The session that produced it answered the old input, so it is not one to continue.
-        let row = json!({ "ts": clock::ms_to_iso(clock::now_ms()), "event": "session-reset", "id": id });
-        append_run_log(results_dir, &row).map_err(|e| e.to_string())?;
+        mark_one(results_dir, id, &mut prior)?;
     }
     Ok(())
+}
+
+/// Mark one stored result, and reset its session: that conversation answered the old input or
+/// definition, whether it ended ok or failed.
+pub fn mark_one(results_dir: &Path, id: &str, prior: &mut Value) -> Result<(), String> {
+    if prior.get(STALE_FIELD).is_some() {
+        return Ok(());
+    }
+    prior[STALE_FIELD] = json!(true);
+    write_result(results_dir, id, prior).map_err(|e| e.to_string())?;
+    let row = json!({ "ts": clock::ms_to_iso(clock::now_ms()), "event": "session-reset", "id": id });
+    append_run_log(results_dir, &row).map_err(|e| e.to_string())
 }

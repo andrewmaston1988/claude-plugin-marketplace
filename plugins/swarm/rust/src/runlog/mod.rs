@@ -28,6 +28,12 @@ pub fn result_superseded(state: Option<&str>) -> bool {
     }
 }
 
+/// Whether the stored result belongs to an earlier run than the state shown: a leaf that was
+/// blocked or stopped before it launched keeps its last ok result on disk.
+pub fn result_outdated(state: Option<&str>, result_ok: bool) -> bool {
+    result_superseded(state) || (result_ok && state.is_some_and(|s| s == "blocked" || s == "failed:stopped"))
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Liveness {
     pub finished_ms: Option<i64>,

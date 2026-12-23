@@ -340,6 +340,8 @@ pub fn read_run_log(content: &str, now: i64) -> RunLogSnapshot {
                 if was.as_deref() != Some("retrying") {
                     running_since.insert(id.to_string(), ts);
                 }
+            } else if !super::ALIVE_STATES.contains(&st) {
+                activity.remove(id);
             }
             if let Some(d) = entry.get("durationMs").and_then(Value::as_i64) {
                 durations.insert(id.to_string(), d);

@@ -71,14 +71,14 @@ use crate::results::render::format_closing;
 use crate::results::store::{read_result, write_summary};
 use crate::scheduler::RunPlanSummary;
 use crate::scheduler::run_task::TaskRunResult;
-use crate::scheduler::stale::mark_stale;
+use crate::scheduler::stale::{mark_one, mark_stale};
 use crate::task_key::{dependents_closure, reusable};
 
 pub use crate::task_key::deps_of;
 
 /// The stored ok result a task can reuse, noting in `run.log` when an edited task cannot.
 pub(crate) fn reusable_result(results_dir: &Path, id: &str, t: &Value) -> Result<Option<Value>, String> {
-    let Some(prior) = read_result(results_dir, id) else {
+    let Some(mut prior) = read_result(results_dir, id) else {
         return Ok(None);
     };
     if reusable(Some(&prior), t) {
@@ -87,6 +87,7 @@ pub(crate) fn reusable_result(results_dir: &Path, id: &str, t: &Value) -> Result
     if prior.get("ok").and_then(Value::as_bool) == Some(true) {
         let row = json!({ "ts": clock::ms_to_iso(clock::now_ms()), "event": "cache-miss", "id": id });
         append_run_log(results_dir, &row).map_err(|e| e.to_string())?;
+        mark_one(results_dir, id, &mut prior)?;
     }
     Ok(None)
 }

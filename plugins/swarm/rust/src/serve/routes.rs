@@ -328,7 +328,10 @@ fn handle_run_route(p: &str, cfg: &RouteConfig, model: &ModelHost) -> Response {
         let leaf_row = run
             .as_ref()
             .and_then(|r| r.tasks.iter().find(|t| t.id == *leaf_id));
-        let superseded = runlog::result_superseded(leaf_row.map(|t| t.state.as_str()));
+        let result_ok = leaf_row
+            .and_then(|t| crate::results::store::read_result(Path::new(&dir), &t.id))
+            .is_some_and(|r| r.get("ok").and_then(Value::as_bool) == Some(true));
+        let superseded = runlog::result_outdated(leaf_row.map(|t| t.state.as_str()), result_ok);
         return match model.call(
             "leaf",
             json!({ "dir": dir, "leafId": leaf_id, "superseded": superseded }),
