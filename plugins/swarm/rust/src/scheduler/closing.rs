@@ -3,7 +3,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use crate::clock;
-use crate::inline_steps::InlineKind;
 use crate::leaf_records::read_leaf_records;
 use crate::md_to_html::render_run_pages;
 use crate::notify::notify_run_complete;
@@ -69,13 +68,27 @@ pub(crate) fn log_task_state(results_dir: &Path, id: &str, st: &str, res: Option
     let _ = append_run_log(results_dir, &ev);
 }
 use crate::results::render::format_closing;
-use crate::results::store::{read_result, write_result, write_summary};
+use crate::results::store::{read_result, write_summary};
 use crate::scheduler::RunPlanSummary;
 use crate::scheduler::run_task::TaskRunResult;
-use crate::scheduler::steps::{expand_child_plan, expand_for_each};
-use crate::task_key::{dependents_closure, reusable, task_key};
+use crate::task_key::{dependents_closure, reusable};
 
 pub use crate::task_key::deps_of;
+
+/// The stored ok result a task can reuse, noting in `run.log` when an edited task cannot.
+pub(crate) fn reusable_result(results_dir: &Path, id: &str, t: &Value) -> Result<Option<Value>, String> {
+    let Some(prior) = read_result(results_dir, id) else {
+        return Ok(None);
+    };
+    if reusable(Some(&prior), t) {
+        return Ok(Some(prior));
+    }
+    if prior.get("ok").and_then(Value::as_bool) == Some(true) {
+        let row = json!({ "ts": clock::ms_to_iso(clock::now_ms()), "event": "cache-miss", "id": id });
+        append_run_log(results_dir, &row).map_err(|e| e.to_string())?;
+    }
+    Ok(None)
+}
 
 /// Seed initial `results` and `states` from cached ok rows, invalidating `--redo` and its
 /// full transitive dependent closure (regardless of task declaration order).
@@ -97,23 +110,11 @@ pub fn seed_initial_states(
         if !force && !cold.contains(id) {
             let deps_cold = deps_of(t).iter().any(|d| cold.contains(d));
             if !deps_cold
-                && let Some(prior) = read_result(results_dir, id)
+                && let Some(prior) = reusable_result(results_dir, id, t)?
             {
-                if reusable(Some(&prior), t) {
-                    results.insert(id.to_string(), prior);
-                    states.insert(id.to_string(), "skipped".to_string());
-                    continue;
-                } else if prior.get("ok").and_then(Value::as_bool) == Some(true) {
-                    append_run_log(
-                        results_dir,
-                        &json!({
-                            "ts": clock::ms_to_iso(clock::now_ms()),
-                            "event": "cache-miss",
-                            "id": id,
-                        }),
-                    )
-                    .map_err(|e| e.to_string())?;
-                }
+                results.insert(id.to_string(), prior);
+                states.insert(id.to_string(), "skipped".to_string());
+                continue;
             }
         }
         cold.insert(id.to_string());
@@ -162,86 +163,6 @@ pub fn emit_skipped_run_log(
     }
 }
 
-/// Expand a `forEach` or `childPlan` task and morph the parent into a waiting aggregate while
-/// preserving its original definition key (`_originalKey`). Returns `Ok(true)` on progress,
-/// `Err(msg)` on claim/write failure.
-pub fn apply_expansion(
-    kind: InlineKind,
-    id: &str,
-    t: &Value,
-    results_dir: &Path,
-    results: &mut HashMap<String, Value>,
-    states: &mut HashMap<String, String>,
-    newly_expanded: &mut Vec<Value>,
-    truncations: &mut Vec<Value>,
-) -> Result<(), String> {
-    let orig_key = t
-        .get("_originalKey")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .unwrap_or_else(|| task_key(t));
-    let outcome = match kind {
-        InlineKind::ForEach => expand_for_each(t, results).map(|(ids, children, trunc)| {
-            if let Some((kept, total)) = trunc {
-                truncations.push(json!({ "kind": "forEach", "id": id, "kept": kept, "total": total }));
-                let _ = append_run_log(
-                    results_dir,
-                    &json!({
-                        "ts": clock::ms_to_iso(clock::now_ms()),
-                        "event": "expand",
-                        "id": id,
-                        "selected": kept,
-                        "total": total,
-                        "truncated": true,
-                    }),
-                );
-            }
-            (ids, None, children)
-        }),
-        InlineKind::Manifest => expand_child_plan(t).map(|(sink_map, children)| {
-            let ids: Vec<String> = children
-                .iter()
-                .filter_map(|c| c.get("id").and_then(Value::as_str).map(str::to_string))
-                .collect();
-            (ids, Some(sink_map), children)
-        }),
-        _ => return Ok(()),
-    };
-    match outcome {
-        Ok((child_ids, sink_map, children)) => {
-            let mut morphed = t.as_object().cloned().unwrap_or_default();
-            for k in ["forEach", "maxItems", "childPlan", "manifest", "dependsOn"] {
-                morphed.remove(k);
-            }
-            morphed.insert("aggregate".to_string(), json!(true));
-            morphed.insert("after".to_string(), json!(child_ids));
-            morphed.insert("_originalKey".to_string(), json!(orig_key));
-            if let Some(sm) = sink_map {
-                morphed.insert("_sinkMap".to_string(), Value::Object(sm));
-            }
-            newly_expanded.push(Value::Object(morphed));
-            newly_expanded.extend(children);
-            states.insert(id.to_string(), "morphed".to_string());
-        }
-        Err(e) => {
-            let tag = if kind == InlineKind::ForEach { "forEach" } else { "manifest" };
-            let r = TaskRunResult {
-                ok: false,
-                output: e,
-                model: Some(tag.to_string()),
-                error_code: Some(tag.to_string()),
-                ..TaskRunResult::default()
-            };
-            let mut val = r.to_json(id, "failed");
-            val["key"] = json!(orig_key);
-            write_result(results_dir, id, &val).map_err(|e| e.to_string())?;
-            results.insert(id.to_string(), val);
-            states.insert(id.to_string(), "failed".to_string());
-        }
-    }
-    Ok(())
-}
-
 /// Finalize a run while `engine.lock` is still held: mark remaining pending tasks stopped,
 /// reap stragglers, write `summary.json`, append `run-end`/`run-stop`, render pages, and reclaim.
 #[allow(clippy::too_many_arguments)]
@@ -274,7 +195,8 @@ pub fn finalize_run(
                     ..TaskRunResult::default()
                 };
                 let val = r.to_json(id, "failed:stopped");
-                write_result(results_dir, id, &val).map_err(|e| e.to_string())?;
+                // Never a result file: this leaf did not run, and it may hold an earlier attempt's output.
+                log_task_state(results_dir, id, "failed:stopped", None);
                 results.insert(id.to_string(), val);
             }
         }
