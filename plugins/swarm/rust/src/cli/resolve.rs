@@ -78,6 +78,7 @@ pub fn run(argv: Vec<OsString>) -> i32 {
     }
 
     let mut child = cmd.unwrap();
+    crate::process::keep_std_handles_private();
     match child.status() {
         Ok(status) => match status.code() {
             Some(code) => code,

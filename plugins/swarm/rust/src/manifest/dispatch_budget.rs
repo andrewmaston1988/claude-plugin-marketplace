@@ -11,10 +11,7 @@ pub const FOREACH_ITEM_MAX: usize = 4_000;
 
 /// Port of `measurablePrompt` (`src/manifest-dispatch-budget.mjs:26-31`).
 pub fn measurable_prompt(prompt: &str, cfg: &Value) -> String {
-    let result_cap = cfg
-        .get("resultInlineCap")
-        .and_then(Value::as_u64)
-        .unwrap_or(4000) as usize;
+    let result_cap = crate::config::result_inline_cap(cfg);
     let mut s = prompt.to_string();
     for (whole, kind, _) in find_template_refs(prompt) {
         let len = if kind == "result" {

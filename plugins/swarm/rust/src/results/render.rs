@@ -1,6 +1,76 @@
 use serde_json::Value;
+use std::collections::HashMap;
+use std::path::Path;
 
 use crate::text::format_tokens;
+
+use crate::results::closing_block::cut_line;
+pub use crate::results::closing_block::{format_closing, is_failed_state};
+
+/// Paints the roster `status` prints while a run works. A paint re-reads `run.log`, so it
+/// happens only when a leaf's state changed or a heartbeat is due, never on each activity row.
+pub struct RosterPrinter {
+    painted_states: HashMap<String, String>,
+    painted_at_ms: i64,
+    painted_text: Option<String>,
+}
+
+impl RosterPrinter {
+    pub fn new() -> Self {
+        Self {
+            painted_states: HashMap::new(),
+            painted_at_ms: 0,
+            painted_text: None,
+        }
+    }
+
+    /// The roster text to print, or `None` when no leaf state changed since the last paint
+    /// and no heartbeat is due.
+    pub fn paint(
+        &mut self,
+        dir: &Path,
+        states: &HashMap<String, String>,
+        now_ms: i64,
+        quiet_warn_ms: i64,
+        heartbeat_ms: i64,
+    ) -> Option<String> {
+        let heartbeat_due = self.painted_at_ms == 0 || now_ms - self.painted_at_ms >= heartbeat_ms;
+        if *states == self.painted_states && !heartbeat_due {
+            return None;
+        }
+        let run = crate::runlog::read_run_with_quiet(dir, now_ms, quiet_warn_ms, heartbeat_ms)?;
+        let text = render_read_run(&run, dir, now_ms, quiet_warn_ms);
+        self.painted_states.clone_from(states);
+        self.painted_at_ms = now_ms;
+        if self.painted_text.as_deref() == Some(text.as_str()) {
+            return None;
+        }
+        self.painted_text = Some(text.clone());
+        Some(text)
+    }
+
+    /// Paint to standard output, as the run's stdout contract promises.
+    pub fn print(
+        &mut self,
+        dir: &Path,
+        states: &HashMap<String, String>,
+        now_ms: i64,
+        quiet_warn_ms: i64,
+        heartbeat_ms: i64,
+    ) -> bool {
+        let Some(text) = self.paint(dir, states, now_ms, quiet_warn_ms, heartbeat_ms) else {
+            return false;
+        };
+        crate::ui::out(&text);
+        true
+    }
+}
+
+impl Default for RosterPrinter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// Format a compact duration (`1.2s`, `3m12s`) matching `src/results-render.mjs`.
 pub fn format_duration_ms(ms: u64) -> String {
@@ -33,7 +103,7 @@ pub fn render_status_row(task: &Value) -> String {
     let tok_total = task
         .get("tokens")
         .and_then(crate::tokens::Tokens::from_value)
-        .map(|t| format_tokens(t.total()))
+        .map(|t| format_tokens(t.work()))
         .unwrap_or_default();
     let cost = task
         .get("costUsd")
@@ -62,123 +132,12 @@ pub fn render_status_row(task: &Value) -> String {
     }
 }
 
-pub fn is_failed_state(st: &str) -> bool {
-    matches!(st, "failed" | "blocked" | "quota" | "rate-limited") || st.starts_with("failed:")
-}
-
-/// Render the closing summary block printed at the end of a run (`src/results-render.mjs`).
-pub fn format_closing(summary: &Value, results_dir: &str) -> String {
-    let mut lines = Vec::new();
-    let tasks = summary
-        .get("tasks")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
-    let ok_count = tasks
-        .iter()
-        .filter(|t| t.get("state").and_then(Value::as_str) == Some("ok"))
-        .count();
-    let fail_count = tasks
-        .iter()
-        .filter(|t| {
-            t.get("state")
-                .and_then(Value::as_str)
-                .is_some_and(is_failed_state)
-        })
-        .count();
-    let skip_count = tasks
-        .iter()
-        .filter(|t| t.get("state").and_then(Value::as_str) == Some("skipped"))
-        .count();
-
-    let stopped = summary.get("stopped").and_then(Value::as_bool) == Some(true);
-    let header = if stopped {
-        let reason = summary
-            .get("stopReason")
-            .and_then(Value::as_str)
-            .unwrap_or("stopped");
-        format!("swarm stopped ({reason}): {ok_count} ok, {fail_count} failed, {skip_count} skipped")
-    } else {
-        format!("swarm complete: {ok_count} ok, {fail_count} failed, {skip_count} skipped")
-    };
-    lines.push(header);
-    for t in tasks {
-        lines.push(render_status_row(t));
-    }
-    if let Some(kept) = summary.get("worktreesKept").and_then(Value::as_array)
-        && !kept.is_empty()
-    {
-        lines.push(format!("worktrees kept ({}):", kept.len()));
-        for wt in kept {
-            let branch = wt.get("branch").and_then(Value::as_str).unwrap_or("?");
-            let path = wt.get("path").and_then(Value::as_str).unwrap_or("?");
-            lines.push(format!("  - {branch} ({path})"));
-        }
-    }
-    match summary.get("digestFailed") {
-        Some(Value::String(msg)) if !msg.is_empty() => {
-            lines.push(format!("digest failed: {msg}"));
-        }
-        Some(Value::Bool(true)) => {
-            lines.push("digest failed".to_string());
-        }
-        _ => {}
-    }
-    if summary.get("reportMissing").and_then(Value::as_bool) == Some(true) {
-        lines.push("report: NOT WRITTEN".to_string());
-    }
-    if let Some(err) = summary
-        .get("pagesError")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
-        lines.push(format!("pages: NOT RENDERED ({err})"));
-    }
-    if let Some(gaps) = summary.get("coverageGaps").and_then(Value::as_array)
-        && !gaps.is_empty()
-    {
-        lines.push("coverage gaps:".to_string());
-        for g in gaps {
-            let id = g.get("id").and_then(Value::as_str).unwrap_or("?");
-            let st = g.get("status").and_then(Value::as_str).unwrap_or("");
-            let req = g.get("required").and_then(Value::as_u64).unwrap_or(0);
-            let read = g.get("read").and_then(Value::as_u64).unwrap_or(0);
-            if st == "unparseable" {
-                lines.push(format!("  - {id}: transcript could not be parsed"));
-            } else if read == 0 && req > 0 {
-                lines.push(format!("  - {id}: engaged with none (0/{req})"));
-            } else {
-                let missed: Vec<&str> = g
-                    .get("missed")
-                    .and_then(Value::as_array)
-                    .map(|a| a.iter().filter_map(Value::as_str).collect())
-                    .unwrap_or_default();
-                let preview = if missed.len() > 3 {
-                    format!("{} +{} more", missed[..3].join(", "), missed.len() - 3)
-                } else {
-                    missed.join(", ")
-                };
-                lines.push(format!("  - {id}: {read}/{req} ({preview})"));
-            }
-        }
-    }
-    lines.push(format!("resultsDir: {results_dir}"));
-    lines.join("\n")
-}
-
 /// Format the report provenance footnote (`src/results-render.mjs:renderProvenance`).
 pub fn render_provenance_footnote(summary: &Value) -> String {
     let mut lines = vec!["---".to_string(), String::new()];
     if let Some(truncs) = summary.get("truncations").and_then(Value::as_array) {
         for tr in truncs {
-            let id = tr.get("id").and_then(Value::as_str).unwrap_or("?");
-            let kept = tr
-                .get("kept")
-                .or_else(|| tr.get("selected"))
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            let total = tr.get("total").and_then(Value::as_u64).unwrap_or(0);
-            lines.push(format!("- **Truncated**: `{id}` kept {kept} of {total} items"));
+            lines.push(format!("- ⚠ {}", cut_line(tr)));
         }
         if !truncs.is_empty() {
             lines.push(String::new());
@@ -286,8 +245,8 @@ pub fn render_read_run(
         let tok = t
             .tokens
             .map(|tk| {
-                total_tok += tk.total();
-                format_tokens(tk.total())
+                total_tok += tk.work();
+                format_tokens(tk.work())
             })
             .unwrap_or_else(|| "—".to_string());
         let doing = match t.quiet_ms.filter(|q| live && *q >= quiet_warn_ms) {
@@ -337,6 +296,32 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn status_totals_leave_out_cached_reads() {
+        let dir = swarm_temp_dir("render-work-").unwrap();
+        let raw = [
+            json!({"ts":"2026-12-20T00:00:00.000Z","event":"run-start","pid":11,"tasks":[{"id":"a","model":"m"}]}),
+            json!({"ts":"2026-12-20T00:00:01.000Z","id":"a","state":"ok","durationMs":500,
+                   "tokens":{"input":1000,"output":500,"cacheCreation":250,"cacheRead":9000}}),
+        ]
+        .map(|r| r.to_string())
+        .join("\n")
+            + "\n";
+        fs::write(dir.join("run.log"), raw).unwrap();
+        fs::write(dir.join("heartbeat"), "2026-12-20T00:00:04.000Z 11\n").unwrap();
+        let now = crate::markers::parse_iso_ms("2026-12-20T00:00:05.000Z").unwrap();
+        let run = read_run_with_quiet(&dir, now, 60_000, 15_000).expect("read_run");
+        let out = render_read_run(&run, &dir, now, 60_000);
+        assert!(out.contains("1.8k"), "work tokens are the headline:\n{out}");
+        assert!(!out.contains("10.8k"), "cached reads stay out of the total:\n{out}");
+
+        let tokens = json!({"input":1000,"output":500,"cacheCreation":250,"cacheRead":9000});
+        let row = render_status_row(&json!({"id":"a","state":"ok","tokens":tokens}));
+        assert!(row.contains("1.8k tok"), "got:\n{row}");
+        assert!(!row.contains("10.8k"), "got:\n{row}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn is_failed_state_covers_all_non_ok_terminal_states() {
         for st in ["failed", "blocked", "quota", "rate-limited", "failed:timeout", "failed:stopped"] {
             assert!(is_failed_state(st), "{st} must be recognized as failed");
@@ -344,29 +329,6 @@ mod tests {
         for st in ["ok", "skipped", "pending", "running", "retrying"] {
             assert!(!is_failed_state(st), "{st} must not be recognized as failed");
         }
-    }
-
-    #[test]
-    fn closing_renders_report_missing_pages_error_coverage_gaps_and_failed_variants() {
-        let summary = json!({
-            "tasks": [
-                { "id": "a", "state": "ok", "model": "sonnet", "durationMs": 1200 },
-                { "id": "b", "state": "failed:stopped", "model": "sonnet", "durationMs": 500 },
-                { "id": "c", "state": "quota", "model": "codex", "durationMs": 100 }
-            ],
-            "reportMissing": true,
-            "pagesError": "disk full",
-            "coverageGaps": [
-                { "id": "a", "status": "incomplete", "required": 3, "read": 0, "missed": ["a.rs", "b.rs", "c.rs"] },
-                { "id": "b", "status": "unparseable", "required": 1, "read": 0, "missed": ["d.rs"] }
-            ]
-        });
-        let out = format_closing(&summary, "/tmp/run-1");
-        assert!(out.contains("2 failed"), "got:\n{out}");
-        assert!(out.contains("NOT WRITTEN"), "got:\n{out}");
-        assert!(out.contains("NOT RENDERED") && out.contains("disk full"), "got:\n{out}");
-        assert!(out.contains("engaged with none"), "got:\n{out}");
-        assert!(out.contains("transcript could not be parsed"), "got:\n{out}");
     }
 
     #[test]

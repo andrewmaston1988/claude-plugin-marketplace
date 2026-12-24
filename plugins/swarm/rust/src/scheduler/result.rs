@@ -19,11 +19,15 @@ pub struct TaskRunResult {
     pub runner: Option<String>,
     pub tokens: Tokens,
     pub cost_usd: Option<f64>,
+    /// The provider's stream says where the bill went: a real key or a subscription.
+    pub api_key_source: Option<String>,
     pub num_turns: Option<u64>,
     pub error_code: Option<String>,
     pub stop_reason: Option<String>,
     pub shell_refused: Vec<ShellRefusal>,
     pub quota_hit: bool,
+    /// When the provider's limit resets: an instant, or the provider's own words.
+    pub quota_resets_at: Option<String>,
     pub rate_limited: bool,
     pub branch: Option<String>,
     pub worktree: Option<String>,
@@ -31,6 +35,12 @@ pub struct TaskRunResult {
     pub claim_lost: Option<String>,
     pub citations: Option<Value>,
     pub coverage: Option<Value>,
+    pub prompt_truncations: Vec<Value>,
+    /// The part of `tokens` and `cost_usd` an earlier run paid for. Not stored.
+    pub carried_tokens: crate::tokens::Tokens,
+    pub carried_usd: f64,
+    /// The provider's message when a quota limit was met but an earlier answer stood. Not stored.
+    pub kept_on_quota: Option<String>,
 }
 
 impl TaskRunResult {
@@ -87,11 +97,20 @@ impl TaskRunResult {
         if let Some(c) = self.cost_usd {
             map.insert("costUsd".to_string(), json!(c));
         }
+        if let Some(ref src) = self.api_key_source {
+            map.insert("apiKeySource".to_string(), json!(src));
+        }
         if let Some(nt) = self.num_turns {
             map.insert("numTurns".to_string(), json!(nt));
         }
         if let Some(ref ec) = self.error_code {
             map.insert("errorCode".to_string(), json!(ec));
+        }
+        if matches!(state, "quota" | "rate-limited") {
+            map.insert("failureClass".to_string(), json!(state));
+        }
+        if let Some(ref at) = self.quota_resets_at {
+            map.insert("quotaResetsAt".to_string(), json!(at));
         }
         if let Some(ref sr) = self.stop_reason {
             map.insert("stopReason".to_string(), json!(sr));
@@ -110,6 +129,12 @@ impl TaskRunResult {
         }
         if let Some(ref cov) = self.coverage {
             map.insert("coverage".to_string(), cov.clone());
+        }
+        if !self.prompt_truncations.is_empty() {
+            map.insert(
+                "promptTruncations".to_string(),
+                Value::Array(self.prompt_truncations.clone()),
+            );
         }
         if let Some(ref pr) = self.prompt {
             map.insert("prompt".to_string(), json!(pr));

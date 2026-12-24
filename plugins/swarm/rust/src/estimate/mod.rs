@@ -36,10 +36,14 @@ pub fn input_bytes_of(t: &Value) -> Option<usize> {
     Some(prompt_bytes + sized.bytes)
 }
 
-fn for_each_leaf_slot(
-    tasks: &[Value],
-    digest: Option<&Value>,
-    mut f: impl FnMut(&Value, usize),
+/// Clones a fan-out makes at most when it names no `maxItems`.
+pub const DEFAULT_MAX_ITEMS: u64 = 50;
+
+/// Every model leaf with the most copies it can expand to, fan-outs and child plans included.
+pub fn for_each_leaf_slot<'a>(
+    tasks: &'a [Value],
+    digest: Option<&'a Value>,
+    mut f: impl FnMut(&'a Value, usize),
 ) {
     for t in tasks {
         if is_agentless(t) {
@@ -47,9 +51,9 @@ fn for_each_leaf_slot(
         }
         let mult = t
             .get("forEach")
-            .and_then(|f| f.get("maxItems"))
-            .and_then(Value::as_u64)
-            .unwrap_or(1) as usize;
+            .filter(|f| !f.is_null())
+            .map_or(1, |f| f.get("maxItems").and_then(Value::as_u64).unwrap_or(DEFAULT_MAX_ITEMS))
+            as usize;
         if let Some(children) = t
             .get("childPlan")
             .and_then(|c| c.get("tasks"))
@@ -351,6 +355,14 @@ mod tests {
     use crate::runlog::read_roots;
     use serde_json::json;
     use std::fs;
+
+    #[test]
+    fn a_fan_out_with_no_cap_counts_at_the_default_one() {
+        let mut slots = 0;
+        let tasks = [json!({ "id": "f", "model": "m", "forEach": { "from": "a" } })];
+        for_each_leaf_slot(&tasks, None, |_, copies| slots += copies);
+        assert_eq!(slots, 50);
+    }
 
     #[test]
     fn loads_output_only_history_corpus_and_formats_estimate() {

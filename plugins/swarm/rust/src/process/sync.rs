@@ -237,9 +237,29 @@ pub fn wait_for_exit(pid: u32, timeout: Duration) -> bool {
 }
 
 #[cfg(windows)]
-pub(crate) const DETACHED_PROCESS: u32 = 0x0000_0008;
-#[cfg(windows)]
 pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Stops children inheriting this process's own stdio handles. A child that shares our stdio
+/// still gets its copies; without this it also gets the originals, which it cannot see to
+/// close, and a daemon it starts then holds the caller's pipe open.
+pub fn keep_std_handles_private() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+        use windows_sys::Win32::System::Console::{
+            GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+        };
+        for std_id in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            // SAFETY: both calls only read or flag a handle this process owns.
+            unsafe {
+                let h = GetStdHandle(std_id);
+                if !h.is_null() {
+                    SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0);
+                }
+            }
+        }
+    }
+}
 
 pub fn spawn_detached(
     program: &std::ffi::OsStr,
@@ -266,22 +286,13 @@ pub fn spawn_detached(
     } else {
         cmd.stdout(Stdio::null()).stderr(Stdio::null());
     }
+    keep_std_handles_private();
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
-        use windows_sys::Win32::System::Console::{
-            GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
-        };
-        unsafe {
-            for std_id in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
-                let h = GetStdHandle(std_id);
-                if !h.is_null() {
-                    SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0);
-                }
-            }
-        }
-        cmd.creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW);
+        // Never add DETACHED_PROCESS: Windows then ignores CREATE_NO_WINDOW, the child has no
+        // console, and anything it starts (wsl.exe starts a second wsl.exe) opens a visible one.
+        cmd.creation_flags(CREATE_NO_WINDOW);
     }
     #[cfg(unix)]
     {

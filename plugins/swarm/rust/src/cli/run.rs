@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::env;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::ask::{AskOptions, ask_leaf};
 use crate::config::{heartbeat_ms, load as load_config};
@@ -9,11 +10,69 @@ use crate::error::Error;
 use crate::flags::{get_flag, get_flags};
 use crate::governance::GovernanceIo;
 use crate::io::Io;
-use crate::results::lock::{check_migrate_lock, claim_engine, release_engine};
+use crate::results::lock::{RUN_VERB, check_migrate_lock, claim_engine, release_engine};
 use crate::scheduler::{RunPlanOptions, run_plan};
 use crate::ui;
 use crate::validate_plan::validate_plan;
 use crate::validated::{confirm_line, consume_token, issue_token, validation_key};
+
+#[derive(Debug, PartialEq, Eq)]
+enum SignalAction {
+    StopWritten,
+    ExitNow,
+}
+
+/// One stop path for every signal: the first writes the stop file the run loop already
+/// polls, a second exits at once.
+fn request_signal_stop(results_dir: &Path, reason: &str, stopped: &AtomicBool) -> SignalAction {
+    if stopped.swap(true, Ordering::SeqCst) {
+        return SignalAction::ExitNow;
+    }
+    let _ = crate::results::log::write_stop(results_dir, reason);
+    SignalAction::StopWritten
+}
+
+#[cfg(unix)]
+fn spawn_signal_handlers(rt: &tokio::runtime::Runtime, results_dir: &Path) {
+    use tokio::signal::unix::{SignalKind, signal};
+    let dir = results_dir.to_path_buf();
+    rt.spawn(async move {
+        let (Ok(mut interrupt), Ok(mut terminate), Ok(mut hangup)) = (
+            signal(SignalKind::interrupt()),
+            signal(SignalKind::terminate()),
+            signal(SignalKind::hangup()),
+        ) else {
+            return;
+        };
+        let stopped = AtomicBool::new(false);
+        loop {
+            let reason = tokio::select! {
+                _ = interrupt.recv() => "signal:SIGINT",
+                _ = terminate.recv() => "signal:SIGTERM",
+                _ = hangup.recv() => "signal:SIGHUP",
+            };
+            if request_signal_stop(&dir, reason, &stopped) == SignalAction::ExitNow {
+                std::process::exit(130);
+            }
+        }
+    });
+}
+
+#[cfg(not(unix))]
+fn spawn_signal_handlers(rt: &tokio::runtime::Runtime, results_dir: &Path) {
+    let dir = results_dir.to_path_buf();
+    rt.spawn(async move {
+        let stopped = AtomicBool::new(false);
+        loop {
+            if tokio::signal::ctrl_c().await.is_err() {
+                return;
+            }
+            if request_signal_stop(&dir, "signal:SIGINT", &stopped) == SignalAction::ExitNow {
+                std::process::exit(130);
+            }
+        }
+    });
+}
 
 fn confirm_key(
     env_map: &HashMap<String, String>,
@@ -184,13 +243,19 @@ pub fn run_dispatch(
         .map_err(|e| Error::with_code(e, 1))?;
     let hb_ms = heartbeat_ms(&cfg);
 
-    let claim = match claim_engine(&results_dir, hb_ms, "run") {
+    let claim = match claim_engine(&results_dir, hb_ms, RUN_VERB) {
         Ok(c) => c,
         Err(e) => {
             ui::err(&e.to_string());
             return Ok(1);
         }
     };
+
+    if let Ok(raw) = std::env::var(crate::wsl::run_record::RECORD_ENV)
+        && let Err(e) = crate::wsl::run_record::file_record(&results_dir, &raw)
+    {
+        ui::err(&format!("swarm: could not record where this run executes: {e}"));
+    }
 
     let io = Io::live();
     let lookup = |p: &Path| crate::git::repo_lookup(p);
@@ -203,6 +268,9 @@ pub fn run_dispatch(
 
     let rt = tokio::runtime::Runtime::new()
         .map_err(|e| Error::with_code(format!("tokio runtime: {e}"), 1))?;
+    spawn_signal_handlers(&rt, &results_dir);
+    // After the handlers, so a signal during a slow read still stops the run in order.
+    crate::scheduler::preflight::refresh_usage(&cfg, state_dir, &plan);
     let run_res = rt.block_on(run_plan(
         &plan,
         &cfg,
@@ -226,6 +294,8 @@ pub fn run_dispatch(
         }
         Err(msg) => {
             ui::err(&msg);
+            // The WSL service reads this line to find the branches finished before the error.
+            ui::out(&format!("resultsDir: {}", results_dir.display()));
             Ok(1)
         }
     }
@@ -319,4 +389,28 @@ pub fn run_validate(
         .unwrap_or("<manifest.json>");
     ui::err(&format!("swarm: validate is gone — run `swarm run {target}`"));
     Ok(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_signal_writes_the_stop_file_and_a_second_exits() {
+        let dir = crate::temp_dir::swarm_temp_dir("signal-stop").unwrap();
+        let stopped = AtomicBool::new(false);
+        assert_eq!(
+            request_signal_stop(&dir, "signal:SIGINT", &stopped),
+            SignalAction::StopWritten
+        );
+        assert_eq!(
+            crate::results::log::stop_requested(&dir).as_deref(),
+            Some("signal:SIGINT")
+        );
+        assert_eq!(
+            request_signal_stop(&dir, "signal:SIGINT", &stopped),
+            SignalAction::ExitNow
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

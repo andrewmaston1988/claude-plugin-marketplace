@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::cost::{cloud_suffix_of, ollama_cloud_cost_rows, read_snapshots, usage_history_path};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -256,6 +259,60 @@ pub fn format_cost(cost: &RunCost, money: bool) -> String {
         parts.push(format!("{}% of week", fmt_pct(pct)));
     }
     parts.join(" · ")
+}
+
+fn load_rate_cards(home: &Path) -> BTreeMap<String, RateCard> {
+    let mut cards = BTreeMap::new();
+    let Some(raw) = crate::fsx::read_json(&home.join("rate-cards.json")) else {
+        return cards;
+    };
+    let Some(obj) = raw.as_object() else {
+        return cards;
+    };
+    for (prov, entry) in obj {
+        let Some(prices_obj) = entry.get("prices").and_then(Value::as_object) else {
+            continue;
+        };
+        let mut prices = BTreeMap::new();
+        for (model, p) in prices_obj {
+            if let Ok(rp) = serde_json::from_value::<RatePrice>(p.clone()) {
+                prices.insert(model.clone(), rp);
+            }
+        }
+        cards.insert(
+            prov.clone(),
+            RateCard {
+                prices,
+                suffix_re_source: entry
+                    .get("suffixReSource")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+            },
+        );
+    }
+    cards
+}
+
+/// What prices a leaf: the stored rate cards, and the Ollama meter derived from usage history.
+pub fn cost_deps(home: &Path, cloud_suffix: &str) -> CostDeps {
+    let snaps = read_snapshots(&usage_history_path(home));
+    let meter_rows = ollama_cloud_cost_rows(&snaps, cloud_suffix)
+        .into_iter()
+        .filter_map(|r| {
+            Some(MeterRow {
+                model: r.get("model")?.as_str()?.to_string(),
+                pts_per_req: r.get("ptsPerReq").and_then(Value::as_f64),
+            })
+        })
+        .collect();
+    CostDeps { cards: load_rate_cards(home), meter_rows }
+}
+
+/// The cost shown beside a run's tokens, each unit on its own; dollars only with `display.money`.
+pub fn cost_text(rows: &Value, cfg: &Value, home: &Path) -> String {
+    let money = cfg.pointer("/display/money").and_then(Value::as_bool) == Some(true);
+    let deps = cost_deps(home, &cloud_suffix_of(cfg));
+    format_cost(&run_cost(rows.as_array().map_or(&[], Vec::as_slice), &deps), money)
 }
 
 #[cfg(test)]

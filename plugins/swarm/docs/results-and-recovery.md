@@ -29,8 +29,8 @@ hit quota or left worktrees behind.
   trees/<name>.json          # { name, path, branch, repo, state } — the run's own record of where it
                               # put that tree; written before `worktree add` ("creating"), rewritten
                               # after ("ready")
-  wsl.json                   # WSL-mode runs only — { pathMap, pushed, failures, host }: the run's path map,
-                              # the branches it pushed back, push failures, and the host
+  wsl.json                   # WSL-mode runs only — { host, pathMap }: where the run executed and the clones
+                              # it used; written when the run starts
 ```
 
 `swarm report <resultsDir>` renders a run's `digest.md`/`report.md` as
@@ -233,7 +233,8 @@ branch that was pushed but not merged does not count.
 
 Without `--force`, the engine never resets a branch that has not landed. `--force` resets each
 worktree once, when the first leaf uses it, and discards any commits on its branch that have not
-landed. It keeps the tree an `integrate` step merges into, so one left mid-merge refuses to run.
+landed. The tree an `integrate` step merges into is reset too, unless it was left mid-merge: that
+one is kept, and the step refuses to run.
 If a `--force` run stops before a leaf launches, that leaf's worktree was not reset: repeat
 `--force` to reset it.
 
@@ -387,7 +388,7 @@ Short-lived failures recover within the run. Failures that last longer stop quic
 name how to recover.
 
 **Rate limits** retry with exponential backoff: `retry.rateLimited`, 2 attempts by default,
-with `retry.backoffMs` of 30s. The slot is freed during the wait.
+with `retry.backoffMs` of 30s, each wait three times the last up to 15 minutes. The leaf keeps its slot while it waits.
 
 **Other failures and timing.**
 

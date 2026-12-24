@@ -1,5 +1,6 @@
 //! How the readers of a run dir treat a result whose input was replaced, or that an earlier run left.
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -9,10 +10,21 @@ use swarm::results::log::append_run_log;
 use swarm::results::store::{read_result, write_result};
 use swarm::resume_preview::changed_finished;
 use swarm::runlog::{read_run, result_outdated};
-use swarm::scheduler::closing::seed_initial_states;
 use swarm::scheduler::session::choose_resume;
 use swarm::scheduler::stale::mark_one;
 use swarm::task_key::task_key;
+
+/// Seed and mark, as `run_plan` does once the run is sure to start.
+fn seed_initial_states(
+    tasks: &[Value],
+    dir: &Path,
+    force: bool,
+    redo: &[String],
+) -> Result<(HashMap<String, Value>, HashMap<String, String>), String> {
+    let seed = swarm::scheduler::closing::seed_initial_states(tasks, dir, force, redo);
+    seed.mark(tasks, dir)?;
+    Ok((seed.results, seed.states))
+}
 
 fn task(id: &str, prompt: &str, after: &[&str]) -> Value {
     json!({ "id": id, "prompt": prompt, "provider": "claude", "model": "claude-sonnet-5-6", "after": after })
@@ -80,6 +92,25 @@ fn a_rerun_that_died_is_resumed_over_the_ok_result_it_was_replacing() {
 }
 
 #[test]
+fn a_leaf_held_for_memory_before_it_ran_shows_its_running_time() {
+    with_run("stale-held", |dir| {
+        let now = swarm::clock::now_ms();
+        let at = |ago: i64| swarm::clock::ms_to_iso(now - ago);
+        for r in [
+            json!({ "ts": at(60_000), "event": "run-start", "tasks": [{ "id": "one", "model": "m" }] }),
+            json!({ "ts": at(50_000), "id": "one", "state": "retrying" }),
+            json!({ "ts": at(30_000), "id": "one", "state": "running" }),
+            json!({ "ts": at(20_000), "id": "one", "state": "retrying" }),
+            json!({ "ts": at(10_000), "id": "one", "state": "running" }),
+        ] {
+            append_run_log(dir, &r).unwrap();
+        }
+        let run = read_run(dir, now, 15_000).unwrap();
+        assert_eq!(run.tasks[0].started_ms, Some(now - 30_000), "counted from its first launch");
+    });
+}
+
+#[test]
 fn a_settled_leaf_drops_its_live_note_and_an_unlaunched_one_hides_its_old_result() {
     with_run("stale-note", |dir| {
         let rows = [
@@ -142,6 +173,66 @@ fn a_session_is_reset_even_when_its_result_cannot_be_marked() {
 }
 
 #[test]
+fn a_finished_leaf_below_a_still_skipped_step_is_reused() {
+    with_run("stale-when-skipped", |dir| {
+        let list = task("list", "list", &[]);
+        let mut extra = task("extra", "extra", &["list"]);
+        extra["when"] = json!({ "from": "list", "expr": "false" });
+        let last = task("last", "last", &["extra"]);
+        write_result(dir, "list", &settled(&list, true, "s1")).unwrap();
+        write_result(dir, "last", &settled(&last, true, "s2")).unwrap();
+
+        let (results, states) =
+            seed_initial_states(&[list, extra, last.clone()], dir, false, &[]).unwrap();
+
+        assert_eq!(states["extra"], "skipped");
+        assert_eq!(results["extra"]["output"], "", "a skipped step reads as nothing");
+        assert_eq!(states["last"], "skipped", "a finished leaf below a skipped step is reused");
+        assert!(read_result(dir, "last").unwrap().get("stale").is_none());
+        assert_eq!(choose_resume(dir, &last).session_id, None, "nothing below it changed");
+    });
+}
+
+#[test]
+fn a_when_that_turns_true_reruns_what_is_below_it() {
+    with_run("stale-when-true", |dir| {
+        let list = task("list", "list", &[]);
+        let mut extra = task("extra", "extra", &["list"]);
+        extra["when"] = json!({ "from": "list", "expr": "value == true" });
+        let last = task("last", "last", &["extra"]);
+        let done = task("done", "done", &["extra"]);
+        let mut list_row = settled(&list, true, "s1");
+        list_row["outputJson"] = json!(false);
+        write_result(dir, "list", &list_row).unwrap();
+        log_session(dir, "last", "died");
+        write_result(dir, "done", &settled(&done, true, "s2")).unwrap();
+        let tasks = [list, extra, last.clone(), done.clone()];
+
+        let (_, states) = seed_initial_states(&tasks, dir, false, &[]).unwrap();
+        assert_eq!(states["extra"], "skipped");
+        assert_eq!(choose_resume(dir, &last).session_id.as_deref(), Some("died"));
+
+        // Its input is still reused, but the value it reads has changed since the last run.
+        list_row["outputJson"] = json!(true);
+        write_result(dir, "list", &list_row).unwrap();
+        let (_, states) = seed_initial_states(&tasks, dir, false, &[]).unwrap();
+
+        assert_eq!(states["extra"], "pending", "the step now runs");
+        assert_eq!(states["last"], "pending");
+        assert_eq!(
+            choose_resume(dir, &last).session_id.as_deref(),
+            Some("died"),
+            "an interrupted leaf below keeps its session"
+        );
+        assert!(
+            read_result(dir, "done").unwrap().get("stale").is_some(),
+            "a finished leaf below starts cold"
+        );
+        assert_eq!(choose_resume(dir, &done).session_id, None);
+    });
+}
+
+#[test]
 fn an_interrupted_leaf_below_a_skipped_step_still_resumes() {
     with_run("stale-when", |dir| {
         let list = task("list", "list", &[]);
@@ -163,7 +254,10 @@ fn an_interrupted_leaf_below_a_skipped_step_still_resumes() {
         seed_initial_states(&tasks, dir, false, &[]).unwrap();
         log_session(dir, "last", "again");
         seed_initial_states(&tasks, dir, false, &[]).unwrap();
-        assert_eq!(choose_resume(dir, &last).session_id.as_deref(), Some("again"), "a re-run of it resumes too");
+        assert_eq!(
+            choose_resume(dir, &last).session_id, None,
+            "a finished leaf below a still-skipped step is reused, not re-run"
+        );
 
         write_result(dir, "list", &settled(&list, false, "s1")).unwrap();
         seed_initial_states(&tasks, dir, false, &[]).unwrap();

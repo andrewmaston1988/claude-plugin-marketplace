@@ -97,7 +97,13 @@ pub fn reusable(prior: Option<&Value>, task: &Value) -> bool {
     let Some(prior) = prior else {
         return false;
     };
-    if prior.get("ok").and_then(Value::as_bool) != Some(true) || prior.get(STALE_FIELD).is_some() {
+    prior.get(STALE_FIELD).is_none() && answered(prior, task)
+}
+
+/// Whether `prior` finished ok on this same task. Its input may have been replaced since.
+/// One stored without a key cannot show that a `check` ever judged it.
+pub fn answered(prior: &Value, task: &Value) -> bool {
+    if prior.get("ok").and_then(Value::as_bool) != Some(true) {
         return false;
     }
     if prior.get("key").or_else(|| prior.get("taskKey")).is_none() {
@@ -215,6 +221,8 @@ mod tests {
         let prior_legacy = json!({ "ok": true });
         assert!(reusable(Some(&prior_legacy), &task_no_check));
         assert!(!reusable(Some(&prior_legacy), &task_with_check));
+        assert!(answered(&prior_legacy, &task_no_check));
+        assert!(!answered(&prior_legacy, &task_with_check), "its check never ran");
     }
 }
 

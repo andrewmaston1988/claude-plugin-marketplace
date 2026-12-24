@@ -434,12 +434,19 @@ pub fn read_run_with_quiet(
 ) -> Option<ReadRun> {
     let log_path = dir.join("run.log");
     let content = fs::read_to_string(&log_path).ok()?;
-    let snap = read_run_log(&content, now);
+    let mut snap = read_run_log(&content, now);
+    let liveness = run_liveness_at(dir, now, heartbeat_ms);
+    // An ask that was killed never put its leaf's state back; the run itself is still over.
+    if (liveness.finished_ms.is_some() || liveness.stopped_ms.is_some())
+        && let Some((id, before)) = snap.before_ask.take()
+        && let Some(t) = snap.tasks.iter_mut().find(|t| t.id == id && matches!(t.state.as_str(), "running" | "retrying"))
+    {
+        t.state = before;
+    }
     let manifest = fs::read_to_string(dir.join("manifest.json"))
         .ok()
         .and_then(|s| serde_json::from_str::<Value>(&s).ok());
     let topo = topology(snap.tasks, manifest.as_ref());
-    let liveness = run_liveness_at(dir, now, heartbeat_ms);
     let optional = |name: &str| {
         let p = dir.join(name);
         p.exists().then_some(p)

@@ -2,7 +2,6 @@
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 use swarm::cli::wait::settled_code;
@@ -12,13 +11,9 @@ use swarm::runlog::{ReadRun, TaskRow, read_run};
 
 #[path = "common/codex_shim.rs"]
 mod codex_shim;
-use codex_shim::{beta_resumes, calls, leaf, rows, run, write_shim};
-
-fn scratch(name: &str, script: &Value) -> (PathBuf, PathBuf) {
-    let dir = swarm::temp_dir::swarm_temp_dir(name).unwrap();
-    let shim = write_shim(&dir, script);
-    (dir, shim)
-}
+use codex_shim::{
+    beta_resumes, calls, git, init_repo, leaf, result, rows, run, scratch, seed_list, tree_leaf, write_shim,
+};
 
 fn shown(dir: &Path) -> ReadRun {
     read_run(&dir.join("run"), swarm::clock::now_ms(), 15_000).expect("a readable run")
@@ -28,48 +23,11 @@ fn row<'a>(run: &'a ReadRun, id: &str) -> &'a TaskRow {
     run.tasks.iter().find(|t| t.id == id).unwrap_or_else(|| panic!("no {id} row"))
 }
 
-fn result(dir: &Path, id: &str) -> Value {
-    serde_json::from_str(&fs::read_to_string(dir.join("run/results").join(format!("{id}.json"))).unwrap()).unwrap()
-}
-
 /// The stored result without its `stale` mark, which a later run may add.
 fn unmarked(dir: &Path, id: &str) -> Value {
     let mut r = result(dir, id);
     r.as_object_mut().unwrap().remove("stale");
     r
-}
-
-/// A settled `list` step whose output is `items`, for a forEach to expand.
-fn seed_list(dir: &Path, items: &Value) -> Value {
-    let results = dir.join("run/results");
-    fs::create_dir_all(&results).unwrap();
-    let done = json!({ "id": "list", "ok": true, "state": "ok", "output": items.to_string(), "outputJson": items });
-    fs::write(results.join("list.json"), done.to_string()).unwrap();
-    json!({ "id": "list", "compute": "true" })
-}
-
-fn git(repo: &Path, args: &[&str]) -> String {
-    let out = Command::new("git").args(args).current_dir(repo).output().unwrap();
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
-
-fn init_repo(repo: &Path) {
-    fs::create_dir_all(repo.join("sub")).unwrap();
-    fs::write(repo.join("sub/seed.txt"), "seed").unwrap();
-    git(repo, &["init", "-q"]);
-    git(repo, &["add", "."]);
-    git(repo, &["config", "user.name", "t"]);
-    git(repo, &["config", "user.email", "t@t"]);
-    git(repo, &["commit", "-qm", "seed"]);
-}
-
-/// A leaf that works in the worktree `tree`, cut from `cwd`'s repo.
-fn tree_leaf(cwd: &Path, id: &str, prompt: &str, tree: &str) -> Value {
-    let mut t = leaf(cwd, id, prompt);
-    t["worktreeName"] = json!(tree);
-    t["originalCwd"] = t["cwd"].clone();
-    t
 }
 
 /// Stop the run once the provider has been called `n` times in all.
@@ -86,7 +44,7 @@ fn stop_after_calls(dir: &Path, n: usize) -> tokio::task::JoinHandle<()> {
 #[tokio::test]
 async fn fan_out_children_show_and_only_unfinished_ones_run_again() {
     let (dir, shim) = scratch("sched-fan-out", &json!({ "beta": ["fail"] }));
-    let list = seed_list(&dir, &json!(["ALPHA one", "BETA two"]));
+    let list = seed_list(&dir.join("run"), &json!(["ALPHA one", "BETA two"]));
     let mut each = leaf(&dir, "each", "{{item}}");
     each["forEach"] = json!({ "from": "list" });
     let tasks = json!([list, each, { "id": "tally", "after": ["each"], "compute": "true" }]);
@@ -178,7 +136,7 @@ async fn a_forced_or_redone_leaf_the_stop_left_waiting_still_runs_next_time() {
 #[tokio::test]
 async fn fan_out_children_run_again_when_what_they_read_was_replaced() {
     let (dir, shim) = scratch("sched-stale-children", &json!({}));
-    let list = seed_list(&dir, &json!(["ALPHA one", "ALPHA two"]));
+    let list = seed_list(&dir.join("run"), &json!(["ALPHA one", "ALPHA two"]));
     let mut each = leaf(&dir, "each", "{{item}} {{result:notes}}");
     each["forEach"] = json!({ "from": "list" });
     each["after"] = json!(["list", "notes"]);
@@ -355,7 +313,7 @@ async fn a_leaf_below_a_skipped_step_resumes() {
 #[tokio::test]
 async fn a_guard_inside_an_expansion_leaves_its_siblings_alone() {
     let (dir, shim) = scratch("sched-when-siblings", &json!({ "beta": ["fail", "ok", "fail", "ok"] }));
-    let list = seed_list(&dir, &json!(["ALPHA one", "BETA two"]));
+    let list = seed_list(&dir.join("run"), &json!(["ALPHA one", "BETA two"]));
     let mut each = leaf(&dir, "each", "{{item}}");
     each["forEach"] = json!({ "from": "list" });
     each["after"] = json!(["list"]);

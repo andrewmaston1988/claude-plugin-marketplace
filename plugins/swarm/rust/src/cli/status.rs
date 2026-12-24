@@ -153,11 +153,7 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
     let cfg = load_config(plugin_root, state_dir, cfg_override.as_deref())
         .unwrap_or_else(|_| serde_json::json!({}));
     let hb_ms = heartbeat_ms(&cfg);
-    let quiet_warn_ms = cfg
-        .get("quietWarnSecs")
-        .and_then(serde_json::Value::as_i64)
-        .unwrap_or(60)
-        * 1_000;
+    let quiet_warn_ms = crate::config::quiet_warn_ms(&cfg);
 
     if rest.iter().any(|a| a == "--watch") {
         let secs = get_flag("interval", &rest)
