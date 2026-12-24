@@ -227,3 +227,37 @@ async fn a_merge_conflict_leaves_the_step_ok_naming_the_paths_and_what_is_still_
     assert!(calls(&dir).iter().any(|c| c["beta"] == true), "the resolving leaf never ran");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn two_runs_of_one_manifest_integrate_on_their_own_branches() {
+    let (dir, shim) = scratch("steps-a6", &json!({ "alpha": ["leave-committed", "leave-committed"] }));
+    let repo = dir.join("repo");
+    init_repo(&repo);
+    let plan = |results: &Path| {
+        let scope = swarm::paths::run_scope_key(results);
+        let mut alpha = tree_leaf(&repo, "alpha", "ALPHA alpha", "work");
+        alpha["branchScope"] = json!(scope);
+        let mut join = integrate(&repo, "join", "feat", &["alpha"]);
+        join["worktreeName"] = json!("feat");
+        join["branchScope"] = json!(swarm::paths::run_scope_key(results));
+        json!([alpha, join])
+    };
+    let (first_run, second_run) = (dir.join("run-one"), dir.join("run-two"));
+    run_in(&dir, &shim, &first_run, &plan(&first_run), false, &[]).await;
+    run_in(&dir, &shim, &second_run, &plan(&second_run), false, &[]).await;
+
+    let first = result(&first_run, "join");
+    let second = result(&second_run, "join");
+    let (b1, b2) = (
+        first["branch"].as_str().unwrap_or_else(|| panic!("first join: {first}")),
+        second["branch"].as_str().unwrap_or_else(|| panic!("second join: {second}")),
+    );
+    assert_ne!(b1, b2, "two runs integrated onto one branch");
+    let ancestor = Command::new("git")
+        .args(["merge-base", "--is-ancestor", b1, b2])
+        .current_dir(&repo)
+        .status()
+        .unwrap();
+    assert!(!ancestor.success(), "{b2} still holds the first run's commits");
+    let _ = fs::remove_dir_all(&dir);
+}

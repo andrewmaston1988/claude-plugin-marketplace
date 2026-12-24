@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use crate::leaf_ids::clone_id;
 use crate::run_bases::base_for;
 use crate::scheduler::run_task::TaskRunResult;
-use crate::worktree::integrate;
+use crate::worktree::{branch_name_for, integrate};
 
 /// The branches one `integrate.from` entry resolves to. A `forEach` parent owns no branch of
 /// its own: its clones do, in index order. An id that recorded no branch merged nothing.
@@ -81,7 +81,17 @@ pub fn run_integrate(
         .get("into")
         .and_then(Value::as_str)
         .unwrap_or("integrated");
-    let into_branch = format!("{}{into_name}", crate::config::worktree_branch_prefix(Some(cfg)));
+    // An integrate node owns the `into` tree, so its branch carries the run scope like a
+    // writer's does; two runs that start the same `into` must not share a branch.
+    let mut branch_task = task.clone();
+    if branch_task
+        .get("worktreeName")
+        .and_then(Value::as_str)
+        .is_none_or(str::is_empty)
+    {
+        branch_task["worktreeName"] = json!(into_name);
+    }
+    let into_branch = branch_name_for(&branch_task, cfg);
     let tree_root = crate::tree_records::tree_root_for(Some(cfg), home);
     let into_tree = crate::tree_records::tree_dir_for(results_dir, into_name, &tree_root);
 
