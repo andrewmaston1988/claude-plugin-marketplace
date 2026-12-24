@@ -206,12 +206,7 @@ pub async fn run_plan(
                 match eval_when(t, &results) {
                     Ok(false) => {
                         states.insert(id.to_string(), "skipped".to_string());
-                        let r = TaskRunResult {
-                            ok: true,
-                            output: "skipped (when=false)".to_string(),
-                            model: Some("skipped".to_string()),
-                            ..TaskRunResult::default()
-                        };
+                        let r = closing::skipped_result();
                         let val = r.to_json(id, "skipped");
                         let _ = append_run_log(
                             results_dir,

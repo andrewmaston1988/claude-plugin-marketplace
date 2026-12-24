@@ -51,6 +51,18 @@ pub fn emit_run_start(
     append_run_log(results_dir, &evt).map_err(|e| e.to_string())
 }
 
+/// A step its `when` skipped carries nothing: `{{result:}}` inlines an empty string and an
+/// expression over it sees `null`, as if the task had never produced a value.
+pub fn skipped_result() -> TaskRunResult {
+    TaskRunResult {
+        ok: true,
+        output: String::new(),
+        output_json: Some(Value::Null),
+        model: Some("skipped".to_string()),
+        ..TaskRunResult::default()
+    }
+}
+
 pub(crate) fn log_task_state(results_dir: &Path, id: &str, st: &str, res: Option<&TaskRunResult>) {
     let mut ev = json!({ "ts": clock::ms_to_iso(clock::now_ms()), "id": id, "state": st });
     if let Some(r) = res {
