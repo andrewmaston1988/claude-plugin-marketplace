@@ -29,6 +29,23 @@ fn dispatched_text(dir: &Path) -> String {
 }
 
 #[tokio::test]
+async fn a_leaf_output_dir_exists_before_the_leaf_starts() {
+    let dir = swarm::temp_dir::swarm_temp_dir("loop-output-dir").unwrap();
+    let shim = write_shim(&dir, &json!({ "alpha": ["ok"] }));
+    let out_dir = dir.join("out").join("deep");
+    let mut t = leaf(&dir, "alpha", "ALPHA");
+    t["cwd"] = json!(out_dir.to_string_lossy().replace('\\', "/"));
+    t["outputDir"] = json!(out_dir.to_string_lossy().replace('\\', "/"));
+    let out = run(&dir, &shim, &json!([t]), &Io::live(), false, &[]).await;
+
+    assert!(out.ok, "the leaf must run with its outputDir as its cwd");
+    assert!(out_dir.is_dir());
+    assert_eq!(calls(&dir).len(), 1, "the leaf started, so the directory existed when it did");
+    assert!(calls(&dir)[0]["cwd"].as_str().unwrap().ends_with("out/deep"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn a_skipped_step_reads_as_nothing() {
     let dir = swarm::temp_dir::swarm_temp_dir("loop-skip-value").unwrap();
     let shim = write_shim(&dir, &json!({ "alpha": ["ok"] }));

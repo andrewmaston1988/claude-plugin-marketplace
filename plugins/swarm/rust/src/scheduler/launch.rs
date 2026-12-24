@@ -87,6 +87,23 @@ pub async fn launch_leaf(
     cancelled: Option<Arc<AtomicBool>>,
 ) -> TaskRunResult {
     let task_id = task.get("id").and_then(Value::as_str).unwrap_or("leaf");
+    // The prompt names the output directory; it must exist when the leaf starts.
+    if let Some(out_dir) = task
+        .get("outputDir")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        && let Err(e) = std::fs::create_dir_all(out_dir)
+    {
+        let mut res = TaskRunResult {
+            ok: false,
+            output: format!("outputDir setup failed: {e}"),
+            error_code: Some("outputDir".to_string()),
+            ..TaskRunResult::default()
+        };
+        let row = res.to_json(task_id, "failed");
+        persist_leaf_result(results_dir, task_id, &row, &mut res, &cancelled);
+        return res;
+    }
     let mut runner = runner_of(task, cfg);
     let mut effective_task = task.clone();
     let resume = choose_resume(results_dir, task);
