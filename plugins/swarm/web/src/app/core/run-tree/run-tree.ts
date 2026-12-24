@@ -1,0 +1,233 @@
+import { TaskRow } from '../api/models';
+import { StateFilter, filterOf } from '../live/agent-state';
+import { reduceEdges } from '../live/graph-layout';
+
+export type RowKind = 'agent' | 'branch' | 'more' | 'stretch';
+
+export interface TreeRow {
+  key: string;
+  kind: RowKind;
+  level: 0 | 1;
+  name: string;
+  /** The agents this row stands for, in order. */
+  tasks: TaskRow[];
+  /** One entry per line drawn inside a folded row. */
+  chains: TaskRow[][];
+  open: boolean;
+  /** The id to fold or unfold, when the row is a button. */
+  fold: string | null;
+  top: number;
+  height: number;
+}
+
+export interface RunTree {
+  rows: TreeRow[];
+  height: number;
+  rail: string;
+}
+
+export interface TreeOptions {
+  /** Only what the operator folded or unfolded by hand. */
+  folds: ReadonlyMap<string, boolean>;
+  compact: boolean;
+  filter: StateFilter;
+  find: string;
+  picked: string | null;
+}
+
+export const RAIL_X = [9, 31] as const;
+export const BIG_RUN = 60;
+/** Only a main rail longer than this has its calm stretches folded, so opening a branch never folds its neighbours. */
+export const LONG_RAIL = 15;
+export const STRETCH_MIN = 9;
+export const FILL = { gap: 6, line: 4 } as const;
+
+interface Branch {
+  root: TaskRow;
+  chains: TaskRow[][];
+  /** The root and everything after it is one straight line, so it is a single row. */
+  straight: boolean;
+}
+
+const isBad = (t: TaskRow) => filterOf(t) === 'failed';
+const isLive = (t: TaskRow) => filterOf(t) === 'working';
+const count = (tasks: readonly TaskRow[], test: (t: TaskRow) => boolean) => tasks.filter(test).length;
+
+function branches(tasks: readonly TaskRow[]): Branch[] {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const parents = reduceEdges(
+    new Map(tasks.map((t) => [t.id, (t.after ?? t.dependsOn ?? []).filter((id) => id !== t.id && byId.has(id))])),
+  );
+  const kids = new Map<string, TaskRow[]>();
+  const roots: TaskRow[] = [];
+  for (const t of tasks) {
+    const up = parents.get(t.id) ?? [];
+    if (up.length !== 1) roots.push(t);
+    else kids.set(up[0], [...(kids.get(up[0]) ?? []), t]);
+  }
+
+  const seen = new Set<string>();
+  const line = (from: TaskRow): TaskRow[] => {
+    const out: TaskRow[] = [];
+    for (let at: TaskRow | undefined = from; at && !seen.has(at.id); ) {
+      seen.add(at.id);
+      out.push(at);
+      const next: TaskRow[] = kids.get(at.id) ?? [];
+      at = next.length === 1 ? next[0] : undefined;
+    }
+    return out;
+  };
+  const below = (t: TaskRow): TaskRow[][] =>
+    (kids.get(t.id) ?? []).flatMap((k) => {
+      const chain = line(k);
+      return chain.length ? [chain, ...below(chain[chain.length - 1])] : [];
+    });
+
+  const build = (root: TaskRow): Branch => {
+    const after = kids.get(root.id) ?? [];
+    // A join keeps a row to itself: what follows it hangs below, so the join stays easy to find.
+    if (after.length <= 1 && (parents.get(root.id) ?? []).length === 0) {
+      const chain = line(root);
+      const rest = below(chain[chain.length - 1]);
+      return rest.length ? { root, chains: [chain.slice(1), ...rest].filter((c) => c.length), straight: false } : { root, chains: [chain], straight: true };
+    }
+    seen.add(root.id);
+    const chains = below(root);
+    return { root, chains: chains.length ? chains : [[root]], straight: !chains.length };
+  };
+  const out = roots.map(build);
+  // Agents that only depend on each other in a circle have no root; show them rather than lose them.
+  for (const t of tasks) if (!seen.has(t.id)) out.push({ root: t, chains: [line(t)], straight: true });
+  return out;
+}
+
+/** "correctness-1" for find-correctness-1 then verify-correctness-1; otherwise the first name and how many follow. */
+export function chainName(chain: readonly TaskRow[]): string {
+  if (chain.length === 1) return chain[0].id;
+  const parts = chain.map((t) => t.id.split('-'));
+  let same = 0;
+  while (parts.every((p) => p.length > same + 1 && p[p.length - 1 - same] === parts[0][parts[0].length - 1 - same])) same++;
+  const shared = parts[0].slice(parts[0].length - same).join('-');
+  return same && /[a-z]/i.test(shared) ? shared : `${chain[0].id} +${chain.length - 1}`;
+}
+
+const members = (b: Branch): TaskRow[] => (b.straight ? b.chains[0] : [b.root, ...b.chains.flat()]);
+
+export function buildRunTree(tasks: readonly TaskRow[], o: TreeOptions): RunTree {
+  const find = o.find.trim().toLowerCase();
+  const narrowed = o.filter !== 'all' || find !== '';
+  const matches = (t: TaskRow) => (o.filter === 'all' || filterOf(t) === o.filter) && t.id.toLowerCase().includes(find);
+  const all = branches(tasks);
+
+  const folding = all.filter((b) => !b.straight);
+  const failed = folding.filter((b) => members(b).some(isBad));
+  const busiest = [...folding].sort((a, b) => count(members(b), isLive) - count(members(a), isLive))[0];
+  const automatic = new Set(
+    tasks.length > BIG_RUN
+      ? failed.length
+        ? failed
+        : busiest && members(busiest).some(isLive) ? [busiest] : []
+      : folding.filter((b) => members(b).some((t) => isBad(t) || isLive(t))),
+  );
+
+  const rowH = o.compact ? 44 : 32;
+  const rows: TreeRow[] = [];
+  let top = 0;
+  const push = (r: Omit<TreeRow, 'top' | 'height'>, height = rowH) => {
+    rows.push({ ...r, top, height });
+    top += height;
+  };
+  const agentRow = (chain: TaskRow[], level: 0 | 1) =>
+    push({ key: chain[0].id, kind: 'agent', level, name: chainName(chain), tasks: chain, chains: [chain], open: false, fold: null });
+  const foldedRow = (key: string, kind: 'branch' | 'stretch', name: string, of: TaskRow[], chains: TaskRow[][]) => {
+    // A stretch of dozens keeps its height: its lines share the space instead of growing the row.
+    const strip = Math.min(chains.length, 24) * FILL.line + FILL.gap;
+    push({ key, kind, level: 0, name, tasks: of, chains, open: false, fold: key }, Math.max(o.compact ? 68 : 48, strip + (o.compact ? 38 : 14)));
+  };
+
+  const foldedBranch = (b: Branch) =>
+    b.straight ? agentRow(b.chains[0], 0) : foldedRow(b.root.id, 'branch', b.root.id, members(b), [[b.root], ...b.chains]);
+
+  let calm: Branch[] = [];
+  const flushCalm = () => {
+    if (calm.length < STRETCH_MIN) {
+      calm.forEach(foldedBranch);
+    } else {
+      const key = `stretch:${calm[0].root.id}`;
+      const name = `${calm.length} rows`;
+      const of = calm.flatMap(members);
+      if (o.folds.get(key) ?? of.some((t) => t.id === o.picked)) {
+        push({ key, kind: 'stretch', level: 0, name, tasks: [], chains: [], open: true, fold: key });
+        calm.forEach(foldedBranch);
+      } else {
+        foldedRow(key, 'stretch', name, of, calm.map(members));
+      }
+    }
+    calm = [];
+  };
+  /** All done or all waiting: nothing here needs a look. */
+  const mood = (b: Branch) => {
+    const kinds = new Set(members(b).map(filterOf));
+    return kinds.size === 1 && (kinds.has('done') || kinds.has('waiting')) ? [...kinds][0] : null;
+  };
+  const settle = (b: Branch) => {
+    const m = all.length > LONG_RAIL && !narrowed ? mood(b) : null;
+    if (calm.length && mood(calm[0]) !== m) flushCalm();
+    if (m) calm.push(b);
+    else foldedBranch(b);
+  };
+
+  for (const b of all) {
+    const of = members(b);
+    if (narrowed && !of.some(matches)) continue;
+    if (b.straight) {
+      settle(b);
+      continue;
+    }
+    const id = b.root.id;
+    const byHand = o.folds.get(id);
+    const holdsPicked = byHand === undefined && b.chains.some((c) => c.some((t) => t.id === o.picked));
+    if (!(narrowed || (byHand ?? (automatic.has(b) || holdsPicked)))) {
+      settle(b);
+      continue;
+    }
+    flushCalm();
+    push({ key: id, kind: 'branch', level: 0, name: id, tasks: [b.root], chains: [[b.root]], open: true, fold: id }, o.compact ? 48 : 40);
+    const urgent = (c: TaskRow[]) => c.some((t) => isBad(t) || isLive(t) || t.id === o.picked);
+    const moreKey = `more:${id}`;
+    const shown = narrowed
+      ? b.chains.filter((c) => c.some(matches))
+      : b.chains.length > 3 && b.chains.some(urgent) && !o.folds.get(moreKey)
+        ? b.chains.filter(urgent)
+        : b.chains;
+    for (const c of shown) agentRow(c, 1);
+    const hidden = narrowed ? [] : b.chains.filter((c) => !shown.includes(c));
+    if (hidden.length) {
+      push({ key: moreKey, kind: 'more', level: 1, name: `Show ${hidden.length} more`, tasks: hidden.flat(), chains: hidden, open: false, fold: moreKey });
+    }
+  }
+  flushCalm();
+  return { rows, height: top, rail: railPath(rows) };
+}
+
+/** Where a row's dot sits. A folded phone row has its name on top and its lines below, so the dot follows the name. */
+export function dotY(row: TreeRow): number {
+  const tall = row.kind !== 'agent' && row.kind !== 'more' && !row.open;
+  return row.top + (tall ? 18 : row.height / 2);
+}
+
+function railPath(rows: readonly TreeRow[]): string {
+  const main = rows.filter((r) => r.level === 0);
+  if (!main.length) return '';
+  const [x0, x1] = RAIL_X;
+  let d = main.length > 1 ? `M${x0} ${dotY(main[0])}V${dotY(main[main.length - 1])}` : '';
+  let from = 0;
+  for (const r of rows) {
+    if (r.level === 0) from = dotY(r);
+    else if (r.kind === 'agent') {
+      const y = dotY(r);
+      d += `M${x0} ${from}V${y - 9}q0 9 9 9H${x1}`;
+    }
+  }
+  return d;
+}
