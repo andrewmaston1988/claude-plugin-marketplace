@@ -375,6 +375,56 @@ pub async fn run_leaf_contracts(
     }
 }
 
+/// Re-enter the contract loop from a stored answer so a corrective re-run sends only the
+/// correction. The caller has already decided the answer still stands and the session can
+/// resume; anything else must send the whole task instead.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_corrective(
+    task: &Value,
+    prior: &Value,
+    task_cwd: &Path,
+    cfg: &Value,
+    io: &Io,
+    plugin_root: &Path,
+    results_dir: &Path,
+    governance_io: &GovernanceIo<'_>,
+    cancelled: &Option<Arc<AtomicBool>>,
+) -> TaskRunResult {
+    let task_id = task.get("id").and_then(Value::as_str).unwrap_or("leaf");
+    let mut cur = TaskRunResult {
+        ok: true,
+        exit_code: prior.get("exit").and_then(Value::as_i64).map(|c| c as i32),
+        output: prior
+            .get("rawOutput")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        session_id: prior.get("sessionId").and_then(Value::as_str).map(str::to_string),
+        provider: prior.get("provider").and_then(Value::as_str).map(str::to_string),
+        runner: prior.get("runner").and_then(Value::as_str).map(str::to_string),
+        model: prior.get("model").and_then(Value::as_str).map(str::to_string),
+        ..TaskRunResult::default()
+    };
+    let mut effective = task.clone();
+    if let Some(sid) = &cur.session_id {
+        effective["resume"] = json!(sid);
+    }
+    run_leaf_contracts(
+        &mut cur,
+        task_id,
+        &effective,
+        task_cwd,
+        cfg,
+        io,
+        plugin_root,
+        results_dir,
+        governance_io,
+        cancelled,
+    )
+    .await;
+    cur
+}
+
 fn expand_result_path_str(raw: &str, results_dir: &Path) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw;
