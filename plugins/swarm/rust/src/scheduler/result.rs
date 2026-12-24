@@ -36,6 +36,11 @@ pub struct TaskRunResult {
     pub citations: Option<Value>,
     pub coverage: Option<Value>,
     pub prompt_truncations: Vec<Value>,
+    /// The part of `tokens` and `cost_usd` an earlier run paid for. Not stored.
+    pub carried_tokens: crate::tokens::Tokens,
+    pub carried_usd: f64,
+    /// The provider's message when a quota limit was met but an earlier answer stood. Not stored.
+    pub kept_on_quota: Option<String>,
 }
 
 impl TaskRunResult {

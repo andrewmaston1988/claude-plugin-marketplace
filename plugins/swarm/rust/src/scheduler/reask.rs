@@ -104,6 +104,7 @@ pub fn substitute_templates(
                 let kept: String = val.chars().take(cap).collect();
                 truncations.push(serde_json::json!({
                     "depId": id,
+                    "token": token,
                     "kept": kept.chars().count(),
                     "total": val.chars().count(),
                 }));
@@ -237,10 +238,10 @@ mod tests {
     #[test]
     fn both_spellings_of_a_dependency_answer_are_capped_and_reported() {
         let deps = HashMap::from([("a".to_string(), json!({ "output": "0123456789" }))]);
-        for token in ["{{result:a}}", "{{dep.a.output}}"] {
-            let out = substitute_templates(token, &deps, None, 4);
+        for token in ["result:a", "dep.a.output"] {
+            let out = substitute_templates(&format!("{{{{{token}}}}}"), &deps, None, 4);
             assert_eq!(out.text, "0123", "{token}");
-            assert_eq!(out.truncations, vec![json!({ "depId": "a", "kept": 4, "total": 10 })]);
+            assert_eq!(out.truncations, vec![json!({ "depId": "a", "token": token, "kept": 4, "total": 10 })]);
         }
     }
 

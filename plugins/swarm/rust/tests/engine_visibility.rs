@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 
 use swarm::ask::{AskOptions, ask_leaf};
 use swarm::clock;
-use swarm::governance::GovernanceIo;
 use swarm::io::Io;
 use swarm::results::render::RosterPrinter;
 use swarm::results::store::write_summary;
@@ -16,7 +15,7 @@ use swarm::runlog::{read_run_log, run_liveness_at};
 
 #[path = "common/codex_shim.rs"]
 mod codex_shim;
-use codex_shim::{leaf, run, write_shim};
+use codex_shim::{binary_run, leaf, merged_config, no_repo_gov, run, write_shim};
 
 fn write_log(dir: &Path, lines: &[Value]) {
     let body: Vec<String> = lines.iter().map(Value::to_string).collect();
@@ -131,6 +130,19 @@ fn a_finished_run_reads_finished_once_an_ask_heartbeat_ages() {
     };
     assert_eq!(shown(clock::now_ms()), "running");
     assert_eq!(shown(clock::now_ms() + hb * 10), "ok", "a killed ask does not leave its leaf running");
+
+    let log = fs::read_to_string(dir.join("run.log")).unwrap();
+    let again = [
+        json!({ "ts": ts(8), "event": "run-start", "pid": 4243, "launcher": "rust", "ask": "a" }),
+        json!({ "ts": ts(9), "id": "a", "state": "running" }),
+    ];
+    fs::write(dir.join("run.log"), format!("{log}{}\n{}\n", again[0], again[1])).unwrap();
+    assert_eq!(shown(clock::now_ms() + hb * 10), "ok", "nor does a second killed ask");
+
+    let ended = json!({ "ts": ts(10), "event": "run-end", "ask": "a", "ok": true });
+    fs::write(dir.join("run.log"), format!("{log}{ended}\n")).unwrap();
+    let live = run_liveness_at(&dir, clock::now_ms(), hb);
+    assert!(live.finished_ms.is_some(), "an ask that ended is over while its last heartbeat is fresh");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -216,28 +228,6 @@ fn the_confirm_line_names_the_manifest_the_caller_passed() {
     assert!(!line.contains(staged), "the staged copy is not:\n{line}");
 }
 
-fn shim_cfg(dir: &Path, shim: &Path) -> Value {
-    let root = dir.to_string_lossy().replace('\\', "/");
-    json!({
-        "concurrency": 2,
-        "valveFreeMemMb": 512,
-        "retry": { "backoffMs": 0 },
-        "allowedRoots": [root],
-        "providers": { "codex": { "enabled": true, "path": shim.to_string_lossy(), "allowedRoots": [root] } }
-    })
-}
-
-fn allow_gov(home: &Path) -> GovernanceIo<'static> {
-    static LOOKUP: fn(&Path) -> swarm::git::RepoLookup =
-        |_| swarm::git::RepoLookup::None("not-a-repo");
-    GovernanceIo {
-        home: home.to_path_buf(),
-        tree_roots: vec![],
-        repo_lookup: &LOOKUP,
-        retry_delay_ms: 0,
-    }
-}
-
 fn assert_ask_rows(rows: &[Value]) {
     let start = rows
         .iter()
@@ -278,8 +268,8 @@ async fn an_ask_logs_the_asked_leaf_running_then_restores_its_state() {
     .await;
 
     let results_dir = dir.join("run");
-    let cfg = shim_cfg(&dir, &shim);
-    let gov = allow_gov(&dir.join("home"));
+    let cfg = merged_config(&dir, &shim, &json!({}));
+    let gov = no_repo_gov(&dir.join("home"));
     let opts = AskOptions {
         plugin_root: &dir,
         state_dir: &dir.join("state"),
@@ -332,36 +322,9 @@ async fn an_ask_logs_the_asked_leaf_running_then_restores_its_state() {
 fn a_run_prints_its_roster_while_a_leaf_works() {
     let dir = swarm::temp_dir::swarm_temp_dir("vis-live-").unwrap();
     let shim = write_shim(&dir, &json!({ "alpha": ["wait"] }));
-    let slashed = |p: &Path| p.to_string_lossy().replace('\\', "/");
     assert!(Command::new("git").args(["init", "-q"]).current_dir(&dir).status().unwrap().success());
-    let state = dir.join("state");
-    fs::create_dir_all(&state).unwrap();
-    let cfg_path = dir.join("config.json");
-    let cfg = json!({
-        "allowedRoots": [slashed(&dir)],
-        "providers": { "codex": { "enabled": true, "path": shim.to_string_lossy() } },
-        "heartbeatSecs": 1
-    });
-    fs::write(&cfg_path, cfg.to_string()).unwrap();
-    let manifest = dir.join("plan.json");
-    let plan = json!({
-        "goal": "live", "cwd": slashed(&dir), "resultsDir": slashed(&dir.join("run")),
-        "tasks": [{ "id": "held", "prompt": "ALPHA", "provider": "codex", "model": "gpt-6-luna" }]
-    });
-    fs::write(&manifest, plan.to_string()).unwrap();
     let printed = dir.join("stdout.txt");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_swarm"))
-        .arg("--plugin-root")
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
-        .arg("--state-dir")
-        .arg(&state)
-        .arg("run")
-        .arg(&manifest)
-        .args(["--confirm", "test"])
-        .env("SWARM_CONFIRMED", "1")
-        .env("SWARM_CONFIG", &cfg_path)
-        .env("SWARM_HOME", &state)
-        .current_dir(&dir)
+    let mut child = binary_run(&dir, &dir, &shim)
         .stdout(Stdio::from(fs::File::create(&printed).unwrap()))
         .stderr(Stdio::null())
         .spawn()
@@ -375,7 +338,7 @@ fn a_run_prints_its_roster_while_a_leaf_works() {
     let still_open = child.try_wait().unwrap().is_none();
     fs::write(dir.join("release"), "").unwrap();
     let ended = child.wait().unwrap();
-    assert!(live.contains("held") && live.contains("1 running"), "printed while held:\n{live}");
+    assert!(live.contains("alpha") && live.contains("1 running"), "printed while held:\n{live}");
     assert!(still_open, "the run ended before its leaf was released");
     assert!(!live.contains("swarm complete"), "{live}");
     assert!(ended.success() && shown().contains("swarm complete"), "{}", shown());
@@ -394,9 +357,9 @@ fn a_piped_dashboard_restart_returns() {
     let plugin = dir.join("plugin");
     fs::create_dir_all(plugin.join("bin")).unwrap();
     fs::create_dir_all(&state).unwrap();
-    let free_port =
-        || std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let (port, asked_port) = (free_port(), free_port());
+    // Both are held until both are known, so they differ.
+    let free = [(); 2].map(|()| std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+    let [port, asked_port] = free.map(|l| l.local_addr().unwrap().port());
     let cfg = json!({ "dashboard": { "port": port, "bind": "127.0.0.1", "tray": false } });
     fs::write(state.join("config.json"), cfg.to_string()).unwrap();
     let defaults = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("config.default.json");

@@ -4,39 +4,13 @@ use serde_json::{json, Value};
 use std::fs;
 use std::path::Path;
 
-use swarm::git::RepoLookup;
-use swarm::governance::GovernanceIo;
 use swarm::io::Io;
 use swarm::results::lock::{ENGINE_LOCK_FILE, claim_engine, release_engine};
 use swarm::scheduler::run_task::run_task;
 
 #[path = "common/codex_shim.rs"]
 mod codex_shim;
-use codex_shim::{calls, leaf, rows, run, write_shim};
-
-fn result(dir: &Path, id: &str) -> Value {
-    let p = dir.join("run/results").join(format!("{id}.json"));
-    serde_json::from_str(&fs::read_to_string(&p).unwrap_or_default()).unwrap_or(Value::Null)
-}
-
-fn gov(home: &Path) -> GovernanceIo<'static> {
-    static LOOKUP: fn(&Path) -> RepoLookup = |_| RepoLookup::None("not-a-repo");
-    GovernanceIo {
-        home: home.to_path_buf(),
-        tree_roots: vec![],
-        repo_lookup: &LOOKUP,
-        retry_delay_ms: 0,
-    }
-}
-
-fn codex_cfg(dir: &Path, shim: &Path) -> Value {
-    let root = dir.to_string_lossy().replace('\\', "/");
-    json!({
-        "concurrency": 2,
-        "allowedRoots": [root],
-        "providers": { "codex": { "enabled": true, "path": shim.to_string_lossy(), "allowedRoots": [root] } }
-    })
-}
+use codex_shim::{calls, leaf, merged_config, no_repo_gov, result, rows, run, write_shim};
 
 fn ten_lines() -> String {
     (1..=10).map(|i| format!("l{i}\n")).collect()
@@ -177,8 +151,8 @@ async fn a_lost_claim_starts_no_leaf_process() {
     fs::remove_file(results_dir.join(ENGINE_LOCK_FILE)).unwrap();
 
     let io = Io::live();
-    let gov = gov(&dir);
-    let cfg = codex_cfg(&dir, &shim);
+    let gov = no_repo_gov(&dir);
+    let cfg = merged_config(&dir, &shim, &json!({}));
     let res = run_task(
         &leaf(&dir, "alpha", "hello"),
         "hello",
@@ -263,5 +237,16 @@ async fn json_quoted_as_examples_in_prose_is_not_the_answer() {
     let row = result(&dir, "src");
     assert_eq!(row["ok"], json!(true));
     assert!(row.get("outputJson").is_none(), "{row}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The answer is the JSON itself; the blocks are text inside it.
+#[tokio::test]
+async fn a_json_answer_that_quotes_code_blocks_is_still_parsed() {
+    let dir = swarm::temp_dir::swarm_temp_dir("contract-json-blocks").unwrap();
+    let answer = json!({ "note": "```a\none\n``` then ```b\ntwo\n```" });
+    let shim = write_shim(&dir, &json!({ "alpha": [format!("answer:{answer}")] }));
+    run(&dir, &shim, &json!([leaf(&dir, "one", "ALPHA")]), &Io::live(), false, &[]).await;
+    assert_eq!(result(&dir, "one")["outputJson"], answer);
     let _ = fs::remove_dir_all(&dir);
 }

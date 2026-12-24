@@ -294,55 +294,16 @@ fn wait_exit(child: &mut std::process::Child, secs: u64) -> bool {
 #[cfg(unix)]
 #[test]
 fn a_signal_stops_the_leaves_and_the_run_resumes() {
-    use std::process::{Command as Process, Stdio};
+    use std::process::Stdio;
 
-    let plugin_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     for (signal, reason) in [(libc::SIGINT, "signal:SIGINT"), (libc::SIGTERM, "signal:SIGTERM")] {
         let dir = swarm::temp_dir::swarm_temp_dir("loop-signal").unwrap();
         let repo = codex_shim::repo_with_commit(&dir);
         // A leaf that outlives any sane wait, then succeeds when its run is resumed.
         let shim = write_shim(&dir, &json!({ "alpha": ["hang", "ok"] }));
-        let state = dir.join("state");
-        fs::create_dir_all(&state).unwrap();
-        let cfg_path = dir.join("config.json");
-        fs::write(
-            &cfg_path,
-            json!({
-                "allowedRoots": [dir.to_string_lossy().replace('\\', "/")],
-                "providers": { "codex": { "enabled": true, "path": shim.to_string_lossy() } },
-                "retry": { "backoffMs": 0 },
-                "heartbeatSecs": 1
-            })
-            .to_string(),
-        )
-        .unwrap();
         let results = dir.join("run");
-        let manifest = dir.join("plan.json");
-        fs::write(
-            &manifest,
-            json!({
-                "goal": "signal",
-                "cwd": repo.to_string_lossy().replace('\\', "/"),
-                "resultsDir": results.to_string_lossy().replace('\\', "/"),
-                "tasks": [{ "id": "alpha", "prompt": "ALPHA", "provider": "codex", "model": "gpt-6-luna" }]
-            })
-            .to_string(),
-        )
-        .unwrap();
-
         let launch = || {
-            Process::new(env!("CARGO_BIN_EXE_swarm"))
-                .arg("--plugin-root")
-                .arg(plugin_root)
-                .arg("--state-dir")
-                .arg(&state)
-                .arg("run")
-                .arg(&manifest)
-                .args(["--confirm", "test"])
-                .env("SWARM_CONFIRMED", "1")
-                .env("SWARM_CONFIG", &cfg_path)
-                .env("SWARM_HOME", &state)
-                .current_dir(&dir)
+            codex_shim::binary_run(&dir, &repo, &shim)
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()

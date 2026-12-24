@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use tokio::sync::mpsc;
 
+use crate::tree_records::list_tree_records;
 use crate::wsl::protocol::ExecFrame;
 use crate::wsl_record::{read_wsl_record, write_wsl_record};
 
@@ -49,12 +50,9 @@ pub fn branch_transfers(results_dir: &Path, clone_root: &Path) -> Result<Vec<Val
         .flatten()
         .filter_map(|w| w.get("branch").and_then(Value::as_str).map(str::to_string))
         .collect();
-    // A run that ended in an engine error wrote no summary; its leaves' results still name theirs.
-    for file in std::fs::read_dir(results_dir.join("results")).into_iter().flatten().flatten() {
-        if let Some(branch) = crate::fsx::read_json(&file.path())
-            .and_then(|r| r.get("branch").and_then(Value::as_str).map(str::to_string))
-            && !kept.contains(&branch)
-        {
+    // A run that ended in an engine error wrote no summary; its tree records still name theirs.
+    for branch in list_tree_records(results_dir).into_iter().filter_map(|t| t.branch) {
+        if !kept.contains(&branch) {
             kept.push(branch);
         }
     }
@@ -69,14 +67,15 @@ pub fn branch_transfers(results_dir: &Path, clone_root: &Path) -> Result<Vec<Val
         let clone = crate::wsl::repos::clone_path(clone_root, name).map_err(|e| e.to_string())?;
         // The clone's own tag says whose it is; the record is a file anyone can edit.
         let logical = crate::wsl::repos::clone_identity(&clone).unwrap_or_else(|| logical.to_string());
+        let refs = crate::git::git(&["for-each-ref", "--format=%(objectname) %(refname)", "refs/heads"], &clone);
+        let tips: std::collections::HashMap<&str, &str> = refs
+            .stdout
+            .lines()
+            .filter_map(|l| l.split_once(" refs/heads/").map(|(sha, branch)| (branch, sha)))
+            .collect();
         let branches: Vec<Value> = kept
             .iter()
-            .filter_map(|branch| {
-                let full = format!("refs/heads/{branch}");
-                let found = crate::git::git(&["rev-parse", "--verify", "--quiet", &full], &clone);
-                (found.status == Some(0))
-                    .then(|| json!({ "branch": branch, "sha": found.stdout.trim() }))
-            })
+            .filter_map(|b| tips.get(b.as_str()).map(|sha| json!({ "branch": b, "sha": sha })))
             .collect();
         if !branches.is_empty() {
             out.push(json!({ "repo": name, "logical": logical, "branches": branches }));

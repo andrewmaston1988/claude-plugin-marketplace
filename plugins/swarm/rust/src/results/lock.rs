@@ -421,6 +421,10 @@ pub fn claim_engine(dir: &Path, heartbeat_ms: i64, verb: &str) -> Result<EngineC
                     .lock()
                     .unwrap()
                     .insert(compare_key(dir), claim.clone());
+                // An old stop was for the last run. Clearing it later could erase a new one.
+                if verb == "run" {
+                    crate::results::log::clear_stop(dir);
+                }
                 return Ok(claim);
             }
 

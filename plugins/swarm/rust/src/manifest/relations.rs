@@ -119,10 +119,15 @@ pub fn detect_cycle(tasks: &[Value]) -> Option<Vec<String>> {
 
 /// Port of `makeReaches` (`src/manifest-relations.mjs:43-53`).
 pub fn reaches(tasks: &[Value], from_id: &str, to_id: &str) -> bool {
-    let by_id: HashMap<&str, &Value> = tasks
-        .iter()
-        .filter_map(|t| t.get("id").and_then(Value::as_str).map(|id| (id, t)))
-        .collect();
+    reaches_in(&tasks_by_id(tasks), from_id, to_id)
+}
+
+pub fn tasks_by_id(tasks: &[Value]) -> HashMap<&str, &Value> {
+    tasks.iter().filter_map(|t| t.get("id").and_then(Value::as_str).map(|id| (id, t))).collect()
+}
+
+/// `reaches` for a caller that asks about many pairs of the same tasks.
+pub fn reaches_in<'a>(by_id: &HashMap<&'a str, &'a Value>, from_id: &'a str, to_id: &str) -> bool {
     let mut seen: HashSet<&str> = HashSet::new();
     fn dfs<'a>(
         cur: &'a str,
@@ -147,7 +152,7 @@ pub fn reaches(tasks: &[Value], from_id: &str, to_id: &str) -> bool {
                     .any(|a| dfs(a, target, by_id, seen))
             })
     }
-    dfs(from_id, to_id, &by_id, &mut seen)
+    dfs(from_id, to_id, by_id, &mut seen)
 }
 
 /// Port of `validateTaskRelations` (`src/manifest-relations.mjs:137-302`).

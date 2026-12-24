@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use crate::inline_steps::inline_kind;
-use crate::manifest::relations::reaches;
+use crate::manifest::relations::{reaches_in, tasks_by_id};
 use crate::scheduler::launch::tree_name;
 
 #[derive(Default)]
@@ -24,12 +24,13 @@ impl TreeGroups {
                 members.entry(name).or_default().push(id.to_string());
             }
         }
+        let by_id = tasks_by_id(tasks);
         let mut owners = HashMap::new();
         for (name, ids) in &members {
             // The member no other member runs after: only it sees the tree's final state.
             let owner = ids
                 .iter()
-                .find(|id| !ids.iter().any(|other| other != *id && reaches(tasks, other.as_str(), id.as_str())))
+                .find(|id| !ids.iter().any(|other| other != *id && reaches_in(&by_id, other.as_str(), id.as_str())))
                 .cloned()
                 .or_else(|| ids.last().cloned())
                 .unwrap_or_default();

@@ -46,7 +46,7 @@ fn quota_line(tasks: &[Value]) -> Option<String> {
         return None;
     }
     let mut providers: Vec<String> = Vec::new();
-    let mut resets: Vec<(String, String)> = Vec::new();
+    let mut resets: Vec<(String, String, String)> = Vec::new();
     for t in &quota {
         let Some(provider) = t
             .get("provider")
@@ -62,9 +62,10 @@ fn quota_line(tasks: &[Value]) -> Option<String> {
             .get("quotaResetsAt")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
-            && !resets.iter().any(|(p, r)| p == provider && r == reset)
+            && !resets.iter().any(|(p, r, _)| p == provider && r == reset)
         {
-            resets.push((provider.to_string(), reset.to_string()));
+            let model = t.get("model").and_then(Value::as_str).unwrap_or("");
+            resets.push((provider.to_string(), reset.to_string(), model.to_string()));
         }
     }
     let names = if providers.is_empty() {
@@ -79,9 +80,12 @@ fn quota_line(tasks: &[Value]) -> Option<String> {
     if !resets.is_empty() {
         let shown: Vec<String> = resets
             .iter()
-            .map(|(provider, reset)| {
+            .map(|(provider, reset, model)| {
                 let text = format_reset_time(Some(reset)).unwrap_or_else(|| reset.clone());
-                if providers.len() > 1 {
+                // One provider with two resets has a limit per model, so name the model.
+                if resets.iter().filter(|(p, _, _)| p == provider).count() > 1 {
+                    format!("{text} ({provider} {model})")
+                } else if providers.len() > 1 {
                     format!("{text} ({provider})")
                 } else {
                     text
@@ -166,8 +170,9 @@ pub fn cut_line(cut: &Value) -> String {
     let total = count("total").unwrap_or(0);
     if cut.get("kind").and_then(Value::as_str) == Some("prompt") {
         let dep = text("depId");
+        let token = cut.get("token").and_then(Value::as_str).map_or_else(|| format!("result:{dep}"), str::to_string);
         return format!(
-            "{id}: {{{{result:{dep}}}}} inlined {kept} of {total} chars — the rest was NOT seen by this leaf; use {{{{resultPath:{dep}}}}} to pass the whole result"
+            "{id}: {{{{{token}}}}} inlined {kept} of {total} chars — the rest was NOT seen by this leaf; use {{{{resultPath:{dep}}}}} to pass the whole result"
         );
     }
     format!("{id}: truncated to {kept} of {total} items (maxItems cap)")
@@ -326,13 +331,20 @@ mod tests {
 
     #[test]
     fn two_reset_times_on_one_provider_are_both_shown() {
-        let row = |id: &str, iso: &str| json!({ "id": id, "state": "quota", "provider": "claude", "quotaResetsAt": iso });
+        let row = |id: &str, iso: &str| json!({ "id": id, "state": "quota", "provider": "claude", "model": format!("model-{id}"), "quotaResetsAt": iso });
         let (early, late) = ("2026-12-20T03:00:00.000Z", "2026-12-24T09:00:00.000Z");
         let line = quota_line(&[row("a", early), row("b", late), row("c", late)]).unwrap();
         for iso in [early, late] {
             let shown = format_reset_time(Some(iso)).unwrap();
             assert_eq!(line.matches(&shown).count(), 1, "{line}");
         }
+        assert!(line.contains("model-a") && line.contains("model-b"), "which time is whose: {line}");
+    }
+
+    #[test]
+    fn a_cut_names_the_spelling_the_prompt_used() {
+        let cut = json!({ "kind": "prompt", "id": "r", "depId": "w", "token": "dep.w.output", "kept": 1, "total": 2 });
+        assert!(cut_line(&cut).starts_with("r: {{dep.w.output}} inlined 1 of 2"), "{}", cut_line(&cut));
     }
 
     #[test]

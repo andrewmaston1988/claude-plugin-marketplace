@@ -391,19 +391,17 @@ pub async fn run_task(
     let (parsed, plain_head, starts_with_brace, out_quota_hit, out_rate_limited) = {
         let mut st = out_state.lock().unwrap();
         st.parser.end(&mut |_| {});
-        (
-            st.parser.result(),
-            std::mem::take(&mut st.plain_head),
-            st.starts_with_brace,
-            st.quota_hit,
-            st.rate_limited,
-        )
+        let head = std::mem::take(&mut st.plain_head);
+        (st.parser.result(), head, st.starts_with_brace, st.quota_hit, st.rate_limited)
     };
 
     let err_and_out = format!("{raw_stderr}\n{}", parsed.output);
-    let quota_hit = out_quota_hit || matches_quota(&err_and_out, &quota_pats, Some(&dispatch.provider));
-    let rate_limited = !quota_hit
-        && (out_rate_limited || matches_rate_limit(&err_and_out, &rate_pats, Some(&dispatch.provider)));
+    // The runner gave up on the answer's format: a stray 429 in the transcript is no limit.
+    let bad_format = parsed.error.as_ref().is_some_and(|e| e.code == "schema_error");
+    let who = Some(dispatch.provider.as_str());
+    let quota_hit = !bad_format && (out_quota_hit || matches_quota(&err_and_out, &quota_pats, who));
+    let rate_limited = !(bad_format || quota_hit)
+        && (out_rate_limited || matches_rate_limit(&err_and_out, &rate_pats, who));
 
     let quota_resets_at = quota_hit
         .then(|| {

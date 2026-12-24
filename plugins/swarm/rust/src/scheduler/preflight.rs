@@ -9,17 +9,17 @@ use serde_json::{Value, json};
 use crate::cli::usage_cmd::read_all_provider_usage;
 use crate::cli::usage_live::read_cached_or_none;
 use crate::clock;
-use crate::contracts::identity_of;
+use crate::contracts::{RETIRED_SHORTHANDS, identity_of};
 use crate::estimate::for_each_leaf_slot;
 use crate::inline_steps::{InlineKind, inline_kind};
-use crate::leaf_ids::child_id;
 use crate::results::log::append_run_log;
 use crate::results::store::read_result;
 use crate::scheduler::closing::log_task_state;
+use crate::scheduler::for_each::expand_child_plan;
+use crate::task_key::{answered, dependents_closure, reusable};
 use crate::usage::normalize::UsageSnapshot;
 
 const DEFAULT_WARN_PCT: f64 = 80.0;
-const FAMILIES: [&str; 4] = ["fable", "opus", "sonnet", "haiku"];
 
 fn enabled(cfg: &Value) -> bool {
     cfg.get("quotaPreflight").and_then(Value::as_bool) != Some(false)
@@ -49,21 +49,21 @@ pub fn refresh_usage(cfg: &Value, home: &Path, plan: &Value) {
 }
 
 /// The leaves `task` will launch, by id. A child-plan leaf that already finished is left out.
-fn leaves_of<'a>(task: &'a Value, results_dir: &Path) -> Vec<(String, &'a Value)> {
-    let id = task.get("id").and_then(Value::as_str).unwrap_or("");
+/// The children are read as the run will make them, so the same ones count as finished.
+fn leaves_of(task: &Value, results_dir: &Path) -> Vec<(String, Value)> {
+    let id_of = |t: &Value| t.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+    let made = expand_child_plan(task).map(|(_, children)| children).unwrap_or_default();
+    let tasks = if made.is_empty() { std::slice::from_ref(task) } else { made.as_slice() };
+    let unfinished: HashSet<String> = tasks
+        .iter()
+        .filter(|t| made.is_empty() || !reusable(read_result(results_dir, &id_of(t)).as_ref(), t))
+        .map(id_of)
+        .collect();
+    let will_run = dependents_closure(tasks, &unfinished);
     let mut leaves = Vec::new();
-    for_each_leaf_slot(std::slice::from_ref(task), None, |leaf, _| {
-        if std::ptr::eq(leaf, task) {
-            leaves.push((id.to_string(), leaf));
-            return;
-        }
-        let child = child_id(id, leaf.get("id").and_then(Value::as_str).unwrap_or(""));
-        let finished = read_result(results_dir, &child).is_some_and(|r| {
-            r.get("ok").and_then(Value::as_bool) == Some(true)
-                && r.get("stale").and_then(Value::as_bool) != Some(true)
-        });
-        if !finished {
-            leaves.push((child, leaf));
+    for_each_leaf_slot(tasks, None, |leaf, _| {
+        if will_run.contains(&id_of(leaf)) {
+            leaves.push((id_of(leaf), leaf.clone()));
         }
     });
     leaves
@@ -75,7 +75,7 @@ fn has_fallback(task: &Value) -> bool {
 
 fn model_family(model: &str) -> Option<&'static str> {
     let lower = model.to_ascii_lowercase();
-    FAMILIES.into_iter().find(|f| lower.contains(f))
+    RETIRED_SHORTHANDS.iter().copied().find(|f| lower.contains(f))
 }
 
 /// Families whose own Claude limit is used up; empty means the whole provider is out.
@@ -106,7 +106,7 @@ fn blocked_by(snap: &UsageSnapshot, provider: &str, task: &Value) -> bool {
     model_family(model).is_some_and(|f| families.contains(&f))
 }
 
-fn warn(results_dir: &Path, snap: &UsageSnapshot, detail: &str) {
+fn warning(snap: &UsageSnapshot, detail: &str) -> Value {
     let percent = snap
         .limits
         .iter()
@@ -116,19 +116,24 @@ fn warn(results_dir: &Path, snap: &UsageSnapshot, detail: &str) {
         "⚠ provider '{}' usage {} ({}) — carrying on",
         snap.provider, detail, snap.provenance
     );
-    crate::ui::out(&text);
-    let _ = append_run_log(
-        results_dir,
-        &json!({
-            "ts": clock::ms_to_iso(clock::now_ms()),
-            "event": "quota-warn",
-            "provider": snap.provider,
-            "state": snap.state,
-            "provenance": snap.provenance,
-            "percent": percent,
-            "text": text,
-        }),
-    );
+    json!({
+        "ts": clock::ms_to_iso(clock::now_ms()),
+        "event": "quota-warn",
+        "provider": snap.provider,
+        "state": snap.state,
+        "provenance": snap.provenance,
+        "percent": percent,
+        "text": text,
+    })
+}
+
+/// Print and log what `check` returned, once the run is sure to start: a `run.log` left by a
+/// refused run would read as an engine that died.
+pub fn show_warnings(results_dir: &Path, warnings: &[Value]) {
+    for row in warnings {
+        crate::ui::out(row.get("text").and_then(Value::as_str).unwrap_or(""));
+        let _ = append_run_log(results_dir, row);
+    }
 }
 
 /// Refuse the run on a live exhausted reading that leaves a leaf without a fallback; warn on a
@@ -139,16 +144,17 @@ pub fn check(
     tasks: &[Value],
     states: &HashMap<String, String>,
     results_dir: &Path,
-) -> Result<(), String> {
+) -> Result<Vec<Value>, String> {
+    let mut warnings = Vec::new();
     if !enabled(cfg) {
-        return Ok(());
+        return Ok(warnings);
     }
     let warn_pct = cfg
         .get("quotaWarnPct")
         .and_then(Value::as_f64)
         .unwrap_or(DEFAULT_WARN_PCT);
 
-    let mut by_provider: Vec<(String, Vec<(String, &Value)>)> = Vec::new();
+    let mut by_provider: Vec<(String, Vec<(String, Value)>)> = Vec::new();
     for t in tasks {
         let Some(id) = t.get("id").and_then(Value::as_str) else {
             continue;
@@ -157,7 +163,7 @@ pub fn check(
             continue;
         }
         for leaf in leaves_of(t, results_dir) {
-            let Some(provider) = identity_of(leaf.1).provider else {
+            let Some(provider) = identity_of(&leaf.1).provider else {
                 continue;
             };
             match by_provider.iter_mut().find(|(p, _)| *p == provider) {
@@ -182,11 +188,7 @@ pub fn check(
             continue;
         }
         if snap.provenance == "stale" {
-            warn(
-                results_dir,
-                &snap,
-                &format!("reads {} on a stale reading", snap.state),
-            );
+            warnings.push(warning(&snap, &format!("reads {} on a stale reading", snap.state)));
             continue;
         }
         if snap.state == "exhausted" {
@@ -204,14 +206,10 @@ pub fn check(
         }
         let over = snap.limits.iter().any(|l| l.percent >= warn_pct);
         if over {
-            warn(
-                results_dir,
-                &snap,
-                &format!("is at or above {warn_pct:.0}%"),
-            );
+            warnings.push(warning(&snap, &format!("is at or above {warn_pct:.0}%")));
         }
     }
-    Ok(())
+    Ok(warnings)
 }
 
 /// A leaf on `source` has hit its provider's limit: every waiting leaf in the same scope without
@@ -255,7 +253,7 @@ pub fn mark_waiting_on_quota(
             }
         }
         let prior = (!cold.contains(id)).then(|| read_result(results_dir, id)).flatten();
-        if let Some(prior) = prior.filter(|p| p.get("ok").and_then(Value::as_bool) == Some(true)) {
+        if let Some(prior) = prior.filter(|p| answered(p, t)) {
             states.insert(id.to_string(), "ok".to_string());
             log_task_state(results_dir, id, "ok", None);
             results.insert(id.to_string(), prior);

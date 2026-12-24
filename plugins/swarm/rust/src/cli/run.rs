@@ -266,13 +266,11 @@ pub fn run_dispatch(
         retry_delay_ms: 1_000,
     };
 
-    crate::scheduler::preflight::refresh_usage(&cfg, state_dir, &plan);
-
     let rt = tokio::runtime::Runtime::new()
         .map_err(|e| Error::with_code(format!("tokio runtime: {e}"), 1))?;
-    // Before the handlers: clearing it later would erase a stop the operator has just asked for.
-    crate::results::log::clear_stop(&results_dir);
     spawn_signal_handlers(&rt, &results_dir);
+    // After the handlers, so a signal during a slow read still stops the run in order.
+    crate::scheduler::preflight::refresh_usage(&cfg, state_dir, &plan);
     let run_res = rt.block_on(run_plan(
         &plan,
         &cfg,
@@ -296,7 +294,7 @@ pub fn run_dispatch(
         }
         Err(msg) => {
             ui::err(&msg);
-            // The Ubuntu service reads this line to find the branches finished before the error.
+            // The WSL service reads this line to find the branches finished before the error.
             ui::out(&format!("resultsDir: {}", results_dir.display()));
             Ok(1)
         }

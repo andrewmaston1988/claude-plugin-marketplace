@@ -2,7 +2,6 @@
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 use std::sync::Arc;
 
 use swarm::wsl::forward::fetch_run_branches;
@@ -11,12 +10,9 @@ use swarm::wsl::run_record::{branch_transfers, file_record, hands_back};
 use swarm::wsl::service::{ServiceConfig, start_service};
 use swarm::wsl_record::read_wsl_record;
 
-fn git(dir: &Path, args: &[&str]) -> String {
-    let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
-    let out = Command::new("git").args(who).args(args).current_dir(dir).output().unwrap();
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
+#[path = "common/codex_shim.rs"]
+mod codex_shim;
+use codex_shim::git;
 
 fn record(name: &str, logical: &Path) -> String {
     let map = json!([{ "name": name, "logical": logical.to_string_lossy() }]);
@@ -63,10 +59,11 @@ async fn finished_branches_reach_the_requesters_repo() {
     assert_eq!(all.len(), 1);
     assert_eq!(all[0]["branches"], json!([{ "branch": "swarm/feat", "sha": tip }]));
 
-    // A run that ended in an engine error has results but no summary.
+    // A run that ended in an engine error has tree records but no summary.
     fs::remove_file(run.join("summary.json")).unwrap();
-    fs::create_dir_all(run.join("results")).unwrap();
-    fs::write(run.join("results/a.json"), json!({ "branch": "swarm/feat" }).to_string()).unwrap();
+    fs::create_dir_all(run.join("trees")).unwrap();
+    let tree = json!({ "name": "a", "path": "/gone", "branch": "swarm/feat", "repo": "/gone" });
+    fs::write(run.join("trees/a.json"), tree.to_string()).unwrap();
     assert_eq!(branch_transfers(&run, &clones).unwrap(), all);
 
     let running = start_service(ServiceConfig {

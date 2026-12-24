@@ -71,7 +71,7 @@ pub struct RunPlanSummary {
     pub nothing_reexecuted: bool,
 }
 
-/// Execute a normalized plan graph. Caller MUST have cleared any old stop file and MUST hold `engine.lock` before calling and
+/// Execute a normalized plan graph. Caller MUST hold `engine.lock` before calling and
 /// release it ONLY after `run_plan` returns (all closing writes stay fenced under the claim).
 pub async fn run_plan(
     plan: &Value,
@@ -93,12 +93,12 @@ pub async fn run_plan(
     {
         tasks.push(build_digest_task(plan));
     }
-    let bases = capture_bases(&tasks, results_dir, opts.dispatch_cwd, opts.force)?;
-    write_manifest_snapshot(results_dir, plan).map_err(|e| e.to_string())?;
-
     let (mut results, mut states) = seed_initial_states(&tasks, results_dir, opts.force, opts.redo)?;
     // Judged before the run announces itself: a refused run must not replace the last one in `status`.
-    preflight::check(cfg, &opts.governance_io.home, &tasks, &states, results_dir)?;
+    let warnings = preflight::check(cfg, &opts.governance_io.home, &tasks, &states, results_dir)?;
+    let bases = capture_bases(&tasks, results_dir, opts.dispatch_cwd, opts.force)?;
+    write_manifest_snapshot(results_dir, plan).map_err(|e| e.to_string())?;
+    preflight::show_warnings(results_dir, &warnings);
 
     let pid = std::process::id();
     let hb_ms = heartbeat_ms(cfg);
@@ -134,8 +134,10 @@ pub async fn run_plan(
     let mut join_set: JoinSet<(String, TaskRunResult)> = JoinSet::new();
     let mut last_hb = clock::now_ms();
     let mut roster = RosterPrinter::new();
-    let quiet_warn_ms = cfg.get("quietWarnSecs").and_then(Value::as_i64).unwrap_or(60) * 1_000;
+    let quiet_warn_ms = crate::config::quiet_warn_ms(cfg);
     let mut truncations: Vec<Value> = Vec::new();
+    // Each leaf that met a quota limit, with the provider's message.
+    let mut quota_hits: Vec<(String, String)> = Vec::new();
 
     loop {
         if claim_lost_err.is_none()
@@ -213,7 +215,7 @@ pub async fn run_plan(
                 }
                 let all_done = deps
                     .iter()
-                    .all(|d| matches!(states.get(d).map(String::as_str), Some("ok" | "skipped")));
+                    .all(|d| admit::settled_ok(&states, d));
                 if !all_done || stop_reason.is_some() {
                     continue;
                 }
@@ -310,6 +312,7 @@ pub async fn run_plan(
             if claim_lost_err.is_some() {
                 break;
             }
+            let expanded = !newly_expanded.is_empty();
             for c in newly_expanded {
                 if let Some(cid) = c.get("id").and_then(Value::as_str).map(str::to_string) {
                     if states.get(&cid).map(String::as_str) == Some("morphed") {
@@ -327,6 +330,18 @@ pub async fn run_plan(
                 }
                 tasks.push(c);
                 progressed = true;
+            }
+            // Leaves that have just come into being wait on the same limits as the rest.
+            for (hit, message) in quota_hits.iter().filter(|_| expanded) {
+                preflight::mark_waiting_on_quota(
+                    &tasks,
+                    &mut states,
+                    &mut results,
+                    results_dir,
+                    hit,
+                    message,
+                    &cold_ids,
+                );
             }
         }
         if claim_lost_err.is_some() {
@@ -386,16 +401,18 @@ pub async fn run_plan(
                         let st = res.terminal_state();
                         log_task_state(results_dir, &id, st, Some(&res));
                         results.insert(id.clone(), res.to_json(&id, st));
-                        if st == "quota" {
+                        let limit = if st == "quota" { Some(res.output.clone()) } else { res.kept_on_quota.clone() };
+                        if let Some(message) = limit {
                             preflight::mark_waiting_on_quota(
                                 &tasks,
                                 &mut states,
                                 &mut results,
                                 results_dir,
                                 &id,
-                                &res.output,
+                                &message,
                                 &cold_ids,
                             );
+                            quota_hits.push((id.clone(), message));
                         }
                         states.insert(id, st.to_string());
                         spend.observe(&res, cfg, &tasks, &states, results_dir);

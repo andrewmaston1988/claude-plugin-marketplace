@@ -59,6 +59,7 @@ pub struct Valve {
     requeued: HashSet<String>,
     parks: usize,
     parked: bool,
+    shown: bool,
     last_stop_ms: Option<i64>,
 }
 
@@ -108,8 +109,8 @@ impl Valve {
         }
     }
 
-    /// Whether a leaf must wait for free memory; a hold is counted once per stop.
-    fn hold(&mut self, low: bool) -> bool {
+    /// Whether leaf `id` must wait for free memory; a hold is counted, and shown, once per spell.
+    fn hold(&mut self, results_dir: &Path, id: &str, low: bool) -> bool {
         if !low {
             return false;
         }
@@ -117,8 +118,19 @@ impl Valve {
             self.parks += 1;
             self.parked = true;
         }
+        if !self.shown {
+            self.shown = true;
+            log_task_state(results_dir, id, "retrying", None);
+            let row = json!({ "ts": clock::ms_to_iso(clock::now_ms()), "id": id, "event": "activity", "activity": "⏸ low memory" });
+            let _ = append_run_log(results_dir, &row);
+        }
         true
     }
+}
+
+/// Whether a dependency finished in a way that lets what follows it start.
+pub fn settled_ok(states: &HashMap<String, String>, id: &str) -> bool {
+    matches!(states.get(id).map(String::as_str), Some("ok" | "skipped"))
 }
 
 /// Pending leaves whose dependencies have all settled.
@@ -133,7 +145,7 @@ pub fn ready_tasks(tasks: &[Value], states: &HashMap<String, String>) -> Vec<Val
                 && inline_kind(t).is_none()
                 && deps_of(t)
                     .iter()
-                    .all(|d| matches!(states.get(d).map(String::as_str), Some("ok" | "skipped")))
+                    .all(|d| settled_ok(states, d))
         })
         .cloned()
         .collect()
@@ -162,6 +174,7 @@ pub fn admit_ready(
     let mut avail_mb = limits.avail_mb(opts.io, !running.is_empty());
     if !limits.low(avail_mb) {
         valve.parked = false;
+        valve.shown = false;
     }
     valve.check(
         opts.results_dir,
@@ -183,7 +196,7 @@ pub fn admit_ready(
             if avail_mb.is_none() {
                 avail_mb = limits.avail_mb(opts.io, true);
             }
-            if valve.hold(limits.low(avail_mb)) {
+            if valve.hold(opts.results_dir, t["id"].as_str().unwrap_or("leaf"), limits.low(avail_mb)) {
                 break;
             }
         }

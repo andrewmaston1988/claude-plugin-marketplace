@@ -127,3 +127,22 @@ async fn an_integrate_step_can_name_a_middle_member_of_a_shared_tree() {
     assert!(tree.join("left.txt").exists(), "the middle member's commits reached the merge");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn an_integrate_tree_cleared_away_unchanged_is_not_reported_as_kept() {
+    let dir = swarm::temp_dir::swarm_temp_dir("trees-cleared").unwrap();
+    let shim = write_shim(&dir, &json!({}));
+    let repo = repo_with_commit(&dir);
+    let cwd = repo.to_string_lossy().replace('\\', "/");
+    let seed = json!({ "id": "seed", "after": ["first"], "cwd": cwd, "originalCwd": cwd,
+                       "integrate": { "from": ["first"], "into": "joined" } });
+    let mut last = codex_shim::tree_leaf(&repo, "last", "ALPHA", "joined");
+    last["after"] = json!(["seed"]);
+    let first = codex_shim::tree_leaf(&repo, "first", "ALPHA", "first-tree");
+    let out = run(&dir, &shim, &json!([first, seed, last]), &swarm::io::Io::live(), false, &[]).await;
+    assert!(out.ok, "{}", out.summary);
+    let tree = codex_shim::result(&dir, "seed")["worktree"].as_str().map(PathBuf::from).expect("a seeded tree");
+    assert!(!tree.exists(), "the unchanged tree should be gone");
+    assert_eq!(out.summary["worktreesKept"], json!([]));
+    let _ = fs::remove_dir_all(&dir);
+}

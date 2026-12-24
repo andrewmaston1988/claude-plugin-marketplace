@@ -91,6 +91,8 @@ pub fn last_run_start_timing(log_path: &Path) -> Option<i64> {
 struct StartInfo {
     ms: Option<i64>,
     ask: bool,
+    /// The ask wrote its end, so a heartbeat that still looks fresh is only its last one.
+    ask_ended: bool,
 }
 
 fn last_run_start_info(log_path: &Path) -> Option<StartInfo> {
@@ -99,6 +101,16 @@ fn last_run_start_info(log_path: &Path) -> Option<StartInfo> {
     Some(StartInfo {
         ms: event.get("ts").and_then(Value::as_str).and_then(parse_iso_ms),
         ask: event.get("ask").and_then(Value::as_str).is_some(),
+        ask_ended: text
+            .lines()
+            .rev()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .find_map(|e| match e.get("event").and_then(Value::as_str) {
+                Some("run-end") => Some(e.get("ask").is_some()),
+                Some("run-start") => Some(false),
+                _ => None,
+            })
+            .unwrap_or(false),
     })
 }
 
@@ -132,11 +144,11 @@ pub fn run_liveness_at(dir: &Path, now: i64, heartbeat_ms: i64) -> Liveness {
                 let superseded = summary_superseded(fin_ms, start.as_ref().and_then(|s| s.ms));
                 if !superseded {
                     summary = Some(cand);
-                } else if start.is_some_and(|s| s.ask) {
+                } else if let Some(start) = start.filter(|s| s.ask) {
                     // An ask supersedes the finish only while it works; when its heartbeat
                     // ages the run is finished again, not an engine that died.
                     summary = Some(cand);
-                    after_ask = true;
+                    after_ask = !start.ask_ended;
                 }
             }
         }

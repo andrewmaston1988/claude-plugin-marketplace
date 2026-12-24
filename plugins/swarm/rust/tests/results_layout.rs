@@ -119,3 +119,15 @@ fn concurrent_heartbeat_write_and_read_never_tears_or_eperms() {
     release_engine(&claim);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_run_clears_an_old_stop_as_it_claims_and_an_ask_does_not() {
+    let dir = swarm::temp_dir::swarm_temp_dir("claim-stop").unwrap();
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("stop"), "earlier").unwrap();
+    release_engine(&claim_engine(&dir, 15_000, "ask").unwrap());
+    assert!(dir.join("stop").exists());
+    release_engine(&claim_engine(&dir, 15_000, "run").unwrap());
+    assert!(!dir.join("stop").exists());
+    let _ = fs::remove_dir_all(&dir);
+}

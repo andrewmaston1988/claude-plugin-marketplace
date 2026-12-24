@@ -98,7 +98,7 @@ pub async fn launch_leaf(
     let prior = (!cold).then(|| read_result(results_dir, task_id)).flatten();
     let keep_prior = prior
         .as_ref()
-        .is_some_and(|p| p.get("ok").and_then(Value::as_bool) == Some(true));
+        .is_some_and(|p| crate::task_key::answered(p, task));
     // The prompt names the output directory; it must exist when the leaf starts.
     if let Some(out_dir) = task
         .get("outputDir")
@@ -215,7 +215,7 @@ pub async fn launch_leaf(
         .get("prompt")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let cap = cfg.get("resultInlineCap").and_then(Value::as_u64).unwrap_or(4000) as usize;
+    let cap = crate::config::result_inline_cap(cfg);
     let sub = substitute_templates(raw_prompt, dep_results, Some(results_dir), cap);
     let prompt_truncations: Vec<Value> = sub
         .truncations
@@ -417,6 +417,7 @@ pub async fn launch_leaf(
         );
         if let Some(prior) = prior {
             let mut kept = cur;
+            kept.kept_on_quota = kept.quota_hit.then(|| kept.output.clone());
             kept.ok = true;
             kept.error_code = None;
             kept.stop_reason = None;

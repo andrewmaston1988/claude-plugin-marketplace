@@ -315,7 +315,9 @@ pub fn finalize_run(
                 row.get("branch").and_then(Value::as_str),
                 row.get("worktree").and_then(Value::as_str),
             )
-            // An `integrate` step and the leaves after it can share one tree.
+            // An `integrate` step and the leaves after it can share one tree, and one of them
+            // may have cleared it away unchanged.
+            && Path::new(path).exists()
             && !worktrees_kept.iter().any(|w: &Value| w["path"] == path)
         {
             worktrees_kept.push(json!({ "id": id, "name": id, "branch": branch, "path": path }));

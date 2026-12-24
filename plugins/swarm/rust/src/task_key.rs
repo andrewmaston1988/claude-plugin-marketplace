@@ -110,6 +110,12 @@ pub fn reusable(prior: Option<&Value>, task: &Value) -> bool {
     same_definition(prior, task)
 }
 
+/// Whether `prior` finished ok on this same task. Its input may have been replaced since.
+pub fn answered(prior: &Value, task: &Value) -> bool {
+    prior.get("ok").and_then(Value::as_bool) == Some(true)
+        && (prior.get("key").or_else(|| prior.get("taskKey")).is_none() || same_definition(prior, task))
+}
+
 /// Collect every declared upstream task ID referenced by `task` (`after`, `dependsOn`, `when.from`, `forEach.from`).
 pub fn deps_of(task: &Value) -> Vec<String> {
     let mut deps = Vec::new();

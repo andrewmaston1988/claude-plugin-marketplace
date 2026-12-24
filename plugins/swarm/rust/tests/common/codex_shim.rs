@@ -75,23 +75,67 @@ else done();
 
 /// `script` lists what each successive launch of a leaf does; past its end a launch succeeds.
 pub fn write_shim(dir: &Path, script: &Value) -> PathBuf {
-    let js = dir.join("shim.mjs");
-    fs::write(&js, SHIM).unwrap();
     fs::write(dir.join("script.json"), script.to_string()).unwrap();
+    write_command(dir, "shim", SHIM)
+}
+
+/// A command that runs `js`, for a config that names a provider's program.
+pub fn write_command(dir: &Path, name: &str, js: &str) -> PathBuf {
+    let file = dir.join(format!("{name}.mjs"));
+    fs::write(&file, js).unwrap();
     #[cfg(windows)]
     {
-        let p = dir.join("shim.cmd");
-        fs::write(&p, format!("@ECHO off\r\nnode \"{}\" %*\r\n", js.display())).unwrap();
+        let p = dir.join(format!("{name}.cmd"));
+        fs::write(&p, format!("@ECHO off\r\nnode \"{}\" %*\r\n", file.display())).unwrap();
         p
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let p = dir.join("shim.sh");
-        fs::write(&p, format!("#!/bin/sh\nexec node \"{}\" \"$@\"\n", js.display())).unwrap();
+        let p = dir.join(format!("{name}.sh"));
+        fs::write(&p, format!("#!/bin/sh\nexec node \"{}\" \"$@\"\n", file.display())).unwrap();
         fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
         p
     }
+}
+
+/// A new directory with a scripted provider in it.
+pub fn scratch(name: &str, script: &Value) -> (PathBuf, PathBuf) {
+    let dir = swarm::temp_dir::swarm_temp_dir(name).unwrap();
+    let shim = write_shim(&dir, script);
+    (dir, shim)
+}
+
+pub fn no_repo_gov(home: &Path) -> GovernanceIo<'static> {
+    static LOOKUP: fn(&Path) -> RepoLookup = |_| RepoLookup::None("not-a-repo");
+    GovernanceIo { home: home.to_path_buf(), tree_roots: vec![], repo_lookup: &LOOKUP, retry_delay_ms: 0 }
+}
+
+/// `swarm run` through the real binary, on a one-leaf plan in `cwd`. Its state is `dir/home`.
+pub fn binary_run(dir: &Path, cwd: &Path, shim: &Path) -> std::process::Command {
+    let slashed = |p: &Path| p.to_string_lossy().replace('\\', "/");
+    let state = dir.join("home");
+    fs::create_dir_all(&state).unwrap();
+    let cfg = merged_config(dir, shim, &json!({ "heartbeatSecs": 1 }));
+    fs::write(dir.join("config.json"), cfg.to_string()).unwrap();
+    let plan = json!({
+        "goal": "live", "cwd": slashed(cwd), "resultsDir": slashed(&dir.join("run")),
+        "tasks": [{ "id": "alpha", "prompt": "ALPHA", "provider": "codex", "model": "gpt-6-luna" }]
+    });
+    fs::write(dir.join("plan.json"), plan.to_string()).unwrap();
+    let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_swarm"));
+    c.arg("--plugin-root")
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
+        .arg("--state-dir")
+        .arg(&state)
+        .arg("run")
+        .arg(dir.join("plan.json"))
+        .args(["--confirm", "test"])
+        .env("SWARM_CONFIRMED", "1")
+        .env("SWARM_CONFIG", dir.join("config.json"))
+        .env("SWARM_HOME", &state)
+        .current_dir(dir);
+    c
 }
 
 pub fn rows(path: &Path) -> Vec<Value> {
@@ -152,15 +196,28 @@ pub async fn run_cfg(
     redo: &[String],
     extra: &Value,
 ) -> Result<RunPlanSummary, String> {
-    static LOOKUP: fn(&Path) -> RepoLookup = |_| RepoLookup::None("not-a-repo");
-    let gov = GovernanceIo { home: dir.join("home"), tree_roots: vec![], repo_lookup: &LOOKUP, retry_delay_ms: 0 };
+    run_in(dir, shim, &dir.join("run"), tasks, io, force, redo, extra).await
+}
+
+/// `run_cfg` with a results directory of the test's choosing.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_in(
+    dir: &Path,
+    shim: &Path,
+    results_dir: &Path,
+    tasks: &Value,
+    io: &Io,
+    force: bool,
+    redo: &[String],
+    extra: &Value,
+) -> Result<RunPlanSummary, String> {
+    let gov = no_repo_gov(&dir.join("home"));
     let cfg = merged_config(dir, shim, extra);
-    let results_dir = dir.join("run");
-    let claim = claim_engine(&results_dir, 15_000, "run").unwrap();
+    let claim = claim_engine(results_dir, 15_000, "run").unwrap();
     let plan = json!({ "goal": "resume", "concurrency": cfg["concurrency"], "tasks": tasks });
     let opts = RunPlanOptions {
         plugin_root: dir,
-        results_dir: &results_dir,
+        results_dir,
         dispatch_cwd: dir,
         force,
         redo,
@@ -168,7 +225,6 @@ pub async fn run_cfg(
         io,
         governance_io: &gov,
     };
-    swarm::results::log::clear_stop(&results_dir);
     let out = run_plan(&plan, &cfg, &opts).await;
     release_engine(&claim);
     out
@@ -220,27 +276,66 @@ pub fn call_with_prompt(dir: &Path, needle: &str) -> Value {
         .unwrap_or_else(|| panic!("no dispatch carried {needle}"))
 }
 
-pub fn git(dir: &Path, args: &[&str]) {
-    let out = std::process::Command::new("git").args(args).current_dir(dir).output().unwrap();
-    assert!(
-        out.status.success(),
-        "git {:?}: {}",
-        args,
-        String::from_utf8_lossy(&out.stderr)
-    );
+pub fn git(dir: &Path, args: &[&str]) -> String {
+    let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
+    let out = std::process::Command::new("git").args(who).args(args).current_dir(dir).output().unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
-/// A git repo with one commit, for leaves that share a worktree.
+/// Make `repo` a git repo with one commit, holding `sub/seed.txt`, and return that commit.
+pub fn init_repo(repo: &Path) -> String {
+    fs::create_dir_all(repo.join("sub")).unwrap();
+    fs::write(repo.join("sub/seed.txt"), "seed\n").unwrap();
+    git(repo, &["init", "-q"]);
+    git(repo, &["config", "user.name", "t"]);
+    git(repo, &["config", "user.email", "t@t"]);
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-qm", "seed"]);
+    git(repo, &["rev-parse", "HEAD"])
+}
+
 pub fn repo_with_commit(dir: &Path) -> PathBuf {
     let repo = dir.join("repo");
-    fs::create_dir_all(&repo).unwrap();
-    git(&repo, &["init", "-q"]);
-    git(&repo, &["config", "user.email", "t@t.local"]);
-    git(&repo, &["config", "user.name", "T"]);
-    fs::write(repo.join("README.md"), "hello\n").unwrap();
-    git(&repo, &["add", "."]);
-    git(&repo, &["commit", "-q", "-m", "init"]);
+    init_repo(&repo);
     repo
+}
+
+/// A leaf that works in the worktree `tree`, cut from `cwd`'s repo.
+pub fn tree_leaf(cwd: &Path, id: &str, prompt: &str, tree: &str) -> Value {
+    let mut t = leaf(cwd, id, prompt);
+    t["worktreeName"] = json!(tree);
+    t["originalCwd"] = t["cwd"].clone();
+    t
+}
+
+/// The stored result of `id`, or null when there is none.
+pub fn result_in(results_dir: &Path, id: &str) -> Value {
+    let p = results_dir.join("results").join(format!("{id}.json"));
+    serde_json::from_str(&fs::read_to_string(p).unwrap_or_default()).unwrap_or(Value::Null)
+}
+
+pub fn result(dir: &Path, id: &str) -> Value {
+    result_in(&dir.join("run"), id)
+}
+
+pub fn store_result(results_dir: &Path, id: &str, row: &Value) {
+    fs::create_dir_all(results_dir.join("results")).unwrap();
+    fs::write(results_dir.join("results").join(format!("{id}.json")), row.to_string()).unwrap();
+}
+
+/// Say that the input of finished leaf `id` was replaced, so the next run does it again.
+pub fn mark_stale(dir: &Path, id: &str) {
+    let mut row = result(dir, id);
+    row["stale"] = json!(true);
+    store_result(&dir.join("run"), id, &row);
+}
+
+/// A settled `list` step whose output is `items`, for a forEach to expand.
+pub fn seed_list(results_dir: &Path, items: &Value) -> Value {
+    let done = json!({ "id": "list", "ok": true, "state": "ok", "output": items.to_string(), "outputJson": items });
+    store_result(results_dir, "list", &done);
+    json!({ "id": "list", "compute": "true" })
 }
 
 pub fn dispatched_text(dir: &Path) -> String {

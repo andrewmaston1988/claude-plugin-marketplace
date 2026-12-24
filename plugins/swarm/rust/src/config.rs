@@ -52,6 +52,16 @@ pub fn heartbeat_ms(cfg: &Value) -> i64 {
     ((secs * 1000.0) as i64).max(50)
 }
 
+/// How long a running leaf may stay silent before it reads as quiet.
+pub fn quiet_warn_ms(cfg: &Value) -> i64 {
+    cfg.get("quietWarnSecs").and_then(Value::as_i64).unwrap_or(60) * 1_000
+}
+
+/// How many characters of a dependency's answer one inlined copy may carry.
+pub fn result_inline_cap(cfg: &Value) -> usize {
+    cfg.get("resultInlineCap").and_then(Value::as_u64).unwrap_or(4_000) as usize
+}
+
 pub fn runs_key_for(toplevel: &str) -> String {
     toplevel
         .chars()

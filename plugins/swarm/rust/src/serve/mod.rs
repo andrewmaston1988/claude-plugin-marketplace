@@ -377,17 +377,8 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
         return Ok(1);
     }
 
-    let quiet_warn_ms = cfg
-        .get("quietWarnSecs")
-        .and_then(Value::as_i64)
-        .unwrap_or(60)
-        * 1000;
-    let heartbeat_ms = (cfg
-        .get("heartbeatSecs")
-        .and_then(Value::as_i64)
-        .unwrap_or(15)
-        * 1000)
-        .max(50);
+    let quiet_warn_ms = crate::config::quiet_warn_ms(&cfg);
+    let heartbeat_ms = crate::config::heartbeat_ms(&cfg);
     let poll_ms = dash
         .get("livenessPollMs")
         .and_then(Value::as_u64)

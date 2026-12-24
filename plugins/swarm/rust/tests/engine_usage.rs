@@ -6,7 +6,10 @@ use swarm::io::Io;
 
 #[path = "common/codex_shim.rs"]
 mod codex_shim;
-use codex_shim::{calls, leaf, log_events, merged_config, run_cfg, task_row, write_shim};
+use codex_shim::{
+    binary_run, calls, init_repo, leaf, log_events, mark_stale, merged_config, result, run_cfg, seed_list,
+    store_result, task_row, write_shim,
+};
 
 fn write_claude_usage(dir: &std::path::Path, fetched_at: i64, exhausted: bool, percent: f64) {
     let home = dir.join("home");
@@ -245,5 +248,99 @@ async fn an_old_claude_reading_warns_and_a_refused_run_leaves_the_log_alone() {
     write_claude_usage(&dir, swarm::clock::now_ms(), true, 100.0);
     run_cfg(&dir, &shim, &tasks, &Io::live(), false, &[], &extra).await.unwrap_err();
     assert_eq!(log_events(&dir, "run-start").len(), starts, "a refused run never started");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn swarm_run_reads_usage_again_before_it_judges_the_run() {
+    let dir = swarm::temp_dir::swarm_temp_dir("usage-binary").unwrap();
+    let shim = write_shim(&dir, &json!({}));
+    init_repo(&dir.join("repo"));
+    write_codex_usage(&dir, swarm::clock::now_ms() - 600_000, 10.0);
+    fs::write(dir.join("usage.json"), "100").unwrap();
+    let out = binary_run(&dir, &dir.join("repo"), &shim).output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("usage is exhausted"), "{said}");
+    assert!(calls(&dir).is_empty());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_refused_run_writes_nothing_even_after_a_warning() {
+    let dir = swarm::temp_dir::swarm_temp_dir("usage-refused").unwrap();
+    let shim = write_shim(&dir, &json!({}));
+    write_codex_usage(&dir, swarm::clock::now_ms(), 85.0);
+    write_claude_usage(&dir, swarm::clock::now_ms(), true, 100.0);
+    let tasks = json!([leaf(&dir, "warned", "ALPHA"), claude_task(&dir, "refused", "claude-sonnet-5-6")]);
+    run_cfg(&dir, &shim, &tasks, &Io::live(), false, &[], &json!({})).await.unwrap_err();
+    for file in ["run.log", "manifest.json"] {
+        assert!(!dir.join("run").join(file).exists(), "a refused run left {file}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn an_edited_child_plan_leaf_counts_as_unfinished() {
+    let dir = swarm::temp_dir::swarm_temp_dir("usage-child-edit").unwrap();
+    let shim = write_shim(&dir, &json!({}));
+    write_claude_usage(&dir, swarm::clock::now_ms(), true, 100.0);
+    let mut plan = json!({ "id": "kids", "childPlan": { "tasks": [claude_task(&dir, "c", "claude-sonnet-5-6")] } });
+    let (_, made) = swarm::scheduler::for_each::expand_child_plan(&plan).unwrap();
+    let id = made[0]["id"].as_str().unwrap();
+    let done = json!({ "id": id, "ok": true, "state": "ok", "output": "x", "key": swarm::task_key::task_key(&made[0]) });
+    store_result(&dir.join("run"), id, &done);
+    let extra = json!({ "claudePath": dir.join("no-claude").to_string_lossy() });
+    run_cfg(&dir, &shim, &json!([plan]), &Io::live(), false, &[], &extra).await.expect("a finished child needs no usage");
+
+    plan["childPlan"]["tasks"][0]["prompt"] = json!("other work");
+    let err = run_cfg(&dir, &shim, &json!([plan]), &Io::live(), false, &[], &extra).await.unwrap_err();
+    assert!(err.contains(id), "{err}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_child_plan_expanded_after_a_quota_hit_starts_no_leaf() {
+    let dir = swarm::temp_dir::swarm_temp_dir("usage-child-late").unwrap();
+    let shim = write_shim(&dir, &json!({ "alpha": ["quota"], "beta": ["slow:1500"] }));
+    let kids = json!({ "id": "kids", "after": ["slow"], "childPlan": { "tasks": [leaf(&dir, "c", "ALPHA")] } });
+    let tasks = json!([leaf(&dir, "slow", "BETA"), leaf(&dir, "hit", "ALPHA"), kids]);
+    run_cfg(&dir, &shim, &tasks, &Io::live(), false, &[], &json!({})).await.unwrap();
+    assert_eq!(calls(&dir).len(), 2, "the child met the same limit again");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_leaf_that_keeps_its_answer_on_quota_still_holds_the_others_back() {
+    let dir = swarm::temp_dir::swarm_temp_dir("usage-kept-holds").unwrap();
+    let shim = write_shim(&dir, &json!({ "alpha": ["ok", "fail"], "beta": ["ok", "quota"] }));
+    let after_a = |id: &str, prompt: &str| {
+        let mut t = leaf(&dir, id, prompt);
+        t["after"] = json!(["a"]);
+        t
+    };
+    let tasks = json!([leaf(&dir, "a", "ALPHA"), after_a("b", "BETA"), after_a("c", "GAMMA")]);
+    let cfg = json!({ "concurrency": 1 });
+    run_cfg(&dir, &shim, &tasks, &Io::live(), false, &[], &cfg).await.unwrap();
+    mark_stale(&dir, "a");
+    let before = calls(&dir).len();
+    let out = run_cfg(&dir, &shim, &tasks, &Io::live(), false, &[], &cfg).await.unwrap();
+    assert_eq!(task_row(&out.summary, "b")["state"], "ok");
+    assert_eq!(task_row(&out.summary, "c")["state"], "quota");
+    assert_eq!(calls(&dir).len() - before, 2, "`c` was started into the limit `b` had met");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn an_answer_to_an_earlier_item_is_not_kept_for_a_new_one() {
+    let dir = swarm::temp_dir::swarm_temp_dir("usage-new-item").unwrap();
+    let shim = write_shim(&dir, &json!({ "alpha": ["ok", "quota"] }));
+    let mut each = leaf(&dir, "each", "{{item}}");
+    each["forEach"] = json!({ "from": "list" });
+    for (item, state) in [("ALPHA one", "ok"), ("ALPHA two", "quota")] {
+        let list = seed_list(&dir.join("run"), &json!([item]));
+        run_cfg(&dir, &shim, &json!([list, each]), &Io::live(), false, &[], &json!({})).await.unwrap();
+        assert_eq!(result(&dir, "each[0]")["state"], state, "for {item}");
+        mark_stale(&dir, "each");
+    }
     let _ = fs::remove_dir_all(&dir);
 }

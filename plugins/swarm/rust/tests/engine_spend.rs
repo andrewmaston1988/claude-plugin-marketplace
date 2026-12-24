@@ -6,7 +6,7 @@ use swarm::io::Io;
 
 #[path = "common/codex_shim.rs"]
 mod codex_shim;
-use codex_shim::{calls, leaf, log_events, run_cfg, task_row, write_shim};
+use codex_shim::{calls, leaf, log_events, mark_stale, result, run_cfg, task_row, write_command, write_shim};
 
 fn retry_notes(dir: &std::path::Path) -> Vec<String> {
     log_events(dir, "activity")
@@ -16,30 +16,11 @@ fn retry_notes(dir: &std::path::Path) -> Vec<String> {
         .collect()
 }
 
+/// A Claude CLI stand-in whose transcript says it was billed on a real key.
 const CLAUDE_SHIM: &str = r#"
 console.log(JSON.stringify({ type: "system", subtype: "init", session_id: process.argv.includes("resume") ? process.argv[process.argv.indexOf("resume") + 1] : "c-1", model: "claude-sonnet-5-6", apiKeySource: "api_key" }));
 console.log(JSON.stringify({ type: "result", subtype: "success", result: "worked", num_turns: 1, usage: { input_tokens: 1, output_tokens: 1 }, total_cost_usd: 0.02, apiKeySource: "api_key" }));
 "#;
-
-/// A Claude CLI stand-in whose transcript says it was billed on a real key.
-fn write_claude_shim(dir: &std::path::Path) -> std::path::PathBuf {
-    let js = dir.join("claude_shim.mjs");
-    fs::write(&js, CLAUDE_SHIM).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let p = dir.join("claude_shim.sh");
-        fs::write(&p, format!("#!/bin/sh\nexec node \"{}\" \"$@\"\n", js.display())).unwrap();
-        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
-        p
-    }
-    #[cfg(windows)]
-    {
-        let p = dir.join("claude_shim.cmd");
-        fs::write(&p, format!("@ECHO off\r\nnode \"{}\" %*\r\n", js.display())).unwrap();
-        p
-    }
-}
 
 fn claude_leaf(dir: &std::path::Path, id: &str) -> Value {
     json!({
@@ -139,7 +120,7 @@ async fn a_leaf_that_used_nothing_does_not_lower_the_projection() {
 #[tokio::test]
 async fn cost_warn_false_and_a_real_key_bill_choose_the_unit() {
     let dir = swarm::temp_dir::swarm_temp_dir("spend-cost-usd").unwrap();
-    let claude = write_claude_shim(&dir);
+    let claude = write_command(&dir, "claude_shim", CLAUDE_SHIM);
     let tasks = json!([claude_leaf(&dir, "one"), claude_leaf(&dir, "two")]);
     let base = json!({
         "concurrency": 1,
@@ -164,7 +145,7 @@ async fn cost_warn_false_and_a_real_key_bill_choose_the_unit() {
 
     // Without display.money the same bill is reported in tokens.
     let dir = swarm::temp_dir::swarm_temp_dir("spend-cost-nomoney").unwrap();
-    let claude = write_claude_shim(&dir);
+    let claude = write_command(&dir, "claude_shim", CLAUDE_SHIM);
     let tasks = json!([claude_leaf(&dir, "one"), claude_leaf(&dir, "two")]);
     let mut cfg = base.clone();
     cfg["claudePath"] = json!(claude.to_string_lossy());
@@ -234,6 +215,8 @@ async fn one_leaf_of_a_batch_starts_below_the_memory_floor() {
         "a batch below the floor runs one leaf at a time: {:?}",
         started.elapsed()
     );
+    let held = log_events(&dir, "activity").iter().filter(|r| r["activity"] == "⏸ low memory").count();
+    assert!(held > 0, "a held leaf reads as pending with no reason given");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -262,7 +245,7 @@ async fn a_new_good_answer_that_mentions_a_limit_replaces_the_old_one() {
     run_cfg(&dir, &shim, &tasks, &Io::live(), false, &[], &cfg).await.unwrap();
     mark_stale(&dir, "a");
     run_cfg(&dir, &shim, &tasks, &Io::live(), false, &[], &cfg).await.unwrap();
-    assert_eq!(stored(&dir, "b")["output"], "the docs say usage limit reached");
+    assert_eq!(result(&dir, "b")["output"], "the docs say usage limit reached");
     assert!(log_events(&dir, "kept-ok-on-quota").is_empty());
     let _ = fs::remove_dir_all(&dir);
 }
@@ -334,18 +317,6 @@ async fn the_valve_stops_at_most_one_leaf_per_heartbeat() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-fn mark_stale(dir: &std::path::Path, id: &str) {
-    let path = dir.join("run").join("results").join(format!("{id}.json"));
-    let mut row: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    row["stale"] = json!(true);
-    fs::write(&path, row.to_string()).unwrap();
-}
-
-fn stored(dir: &std::path::Path, id: &str) -> Value {
-    let path = dir.join("run").join("results").join(format!("{id}.json"));
-    serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap()
-}
-
 #[tokio::test]
 async fn a_finished_leaf_that_reruns_into_quota_keeps_its_answer() {
     let dir = swarm::temp_dir::swarm_temp_dir("spend-kept-ok").unwrap();
@@ -366,7 +337,7 @@ async fn a_finished_leaf_that_reruns_into_quota_keeps_its_answer() {
     run_cfg(&dir, &shim, &tasks, &io, false, &[], &json!({ "concurrency": 1 }))
         .await
         .unwrap();
-    assert_eq!(stored(&dir, "b")["output"], "worked");
+    assert_eq!(result(&dir, "b")["output"], "worked");
     let calls_after_first = calls(&dir).len();
 
     // Its input re-runs, so the finished leaf runs again — and meets its provider's limit.
@@ -377,8 +348,8 @@ async fn a_finished_leaf_that_reruns_into_quota_keeps_its_answer() {
 
     assert!(second.ok);
     assert_eq!(task_row(&second.summary, "b")["state"], "ok", "a finished leaf keeps its ok result");
-    assert_eq!(stored(&dir, "b")["output"], "worked", "its good answer stays on disk");
-    assert_eq!(stored(&dir, "b")["stale"], json!(true), "the stale mark stays, so the next run tries it");
+    assert_eq!(result(&dir, "b")["output"], "worked", "its good answer stays on disk");
+    assert_eq!(result(&dir, "b")["stale"], json!(true), "the stale mark stays, so the next run tries it");
     assert_eq!(log_events(&dir, "kept-ok-on-quota").len(), 1);
     assert!(cost_warn_rows(&dir).is_empty(), "a kept answer is not a finished leaf to project from");
     assert_eq!(log_events(&dir, "fallback").len(), 0, "no fallback is spent on a finished leaf");
@@ -389,7 +360,7 @@ async fn a_finished_leaf_that_reruns_into_quota_keeps_its_answer() {
         .await
         .unwrap();
     assert_eq!(task_row(&forced.summary, "b")["state"], "quota", "--force replaces the result");
-    assert_eq!(stored(&dir, "b")["ok"], json!(false));
+    assert_eq!(result(&dir, "b")["ok"], json!(false));
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -406,14 +377,14 @@ async fn a_leaf_named_by_redo_ends_quota_instead_of_keeping_its_answer() {
     run_cfg(&dir, &shim, &tasks, &io, false, &[], &json!({ "concurrency": 1 }))
         .await
         .unwrap();
-    assert_eq!(stored(&dir, "b")["ok"], json!(true));
+    assert_eq!(result(&dir, "b")["ok"], json!(true));
 
     let out = run_cfg(&dir, &shim, &tasks, &io, false, &["b".to_string()], &json!({ "concurrency": 1 }))
         .await
         .unwrap();
 
     assert_eq!(task_row(&out.summary, "b")["state"], "quota", "a redo is cold");
-    assert_eq!(stored(&dir, "b")["ok"], json!(false));
+    assert_eq!(result(&dir, "b")["ok"], json!(false));
     assert_eq!(log_events(&dir, "kept-ok-on-quota").len(), 0);
     let _ = fs::remove_dir_all(&dir);
 }
@@ -478,5 +449,26 @@ async fn repeated_rate_limits_reach_the_fallback_with_growing_waits() {
         ["retry 1/2 in 1s", "retry 2/2 in 3s"],
         "each wait is three times the last"
     );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The transcript holds a bare 429, as a file listing or an id can.
+const BAD_FORMAT_SHIM: &str = r#"
+console.log(JSON.stringify({ type: "system", subtype: "init", session_id: "c-1", model: "claude-sonnet-5-6" }));
+console.log(JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: "429 let x = 1;" }] } }));
+console.log(JSON.stringify({ type: "result", subtype: "error_max_structured_output_retries", is_error: true, num_turns: 5, usage: { input_tokens: 1, output_tokens: 1 } }));
+process.exitCode = 1;
+"#;
+
+#[tokio::test]
+async fn an_answer_the_runner_could_not_format_is_failed_not_rate_limited() {
+    let dir = swarm::temp_dir::swarm_temp_dir("spend-bad-format").unwrap();
+    let claude = write_command(&dir, "claude_shim", BAD_FORMAT_SHIM);
+    let shim = write_shim(&dir, &json!({}));
+    let extra = json!({ "claudePath": claude.to_string_lossy() });
+    let tasks = json!([claude_leaf(&dir, "one")]);
+    let out = run_cfg(&dir, &shim, &tasks, &Io::live(), false, &[], &extra).await.unwrap();
+    assert_eq!(task_row(&out.summary, "one")["state"], "failed", "{}", out.summary);
+    assert!(retry_notes(&dir).is_empty(), "a retry only fails the same way again");
     let _ = fs::remove_dir_all(&dir);
 }

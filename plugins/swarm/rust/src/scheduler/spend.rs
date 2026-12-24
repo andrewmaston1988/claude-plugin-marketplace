@@ -66,12 +66,14 @@ impl Spend {
         results_dir: &Path,
     ) -> Option<Value> {
         // A leaf that never got to work says nothing about the rate.
-        if res.tokens.work() == 0 && res.cost_usd.is_none() {
+        let tokens = res.tokens.work().saturating_sub(res.carried_tokens.work());
+        let usd = res.cost_usd.unwrap_or(0.0) - res.carried_usd;
+        if tokens == 0 && usd <= 0.0 {
             return None;
         }
         self.completed += 1;
-        self.tokens = self.tokens.saturating_add(res.tokens.work());
-        self.usd += res.cost_usd.unwrap_or(0.0);
+        self.tokens = self.tokens.saturating_add(tokens);
+        self.usd += usd;
         self.every_leaf_billed &= res.cost_usd.is_some() && Self::real_key(res);
 
         if cfg.get("costWarn").and_then(Value::as_bool) == Some(false) || self.fired {
@@ -129,5 +131,27 @@ impl Spend {
         });
         let _ = append_run_log(results_dir, &row);
         Some(row)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spend_carried_from_an_earlier_run_is_not_projected() {
+        let dir = crate::temp_dir::swarm_temp_dir("spend-carried").unwrap();
+        let tokens = |n: u64| crate::tokens::Tokens { input: n, ..Default::default() };
+        let res = TaskRunResult { ok: true, tokens: tokens(1_010), carried_tokens: tokens(1_000), ..Default::default() };
+        let cfg = json!({ "costWarnTokens": 500 });
+        let tasks = [json!({ "id": "a" }), json!({ "id": "b" }), json!({ "id": "c", "model": "m" })];
+        let states = HashMap::from([("c".to_string(), "pending".to_string())]);
+        let mut spend = Spend::new();
+        for _ in 0..2 {
+            assert!(spend.observe(&res, &cfg, &tasks, &states, &dir).is_none(), "10 tokens each, not 1,010");
+        }
+        let fresh = TaskRunResult { ok: true, tokens: tokens(1_010), ..Default::default() };
+        assert!(spend.observe(&fresh, &cfg, &tasks, &states, &dir).is_some(), "this run's own spend still counts");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

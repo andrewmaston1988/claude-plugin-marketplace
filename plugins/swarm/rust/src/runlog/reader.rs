@@ -183,6 +183,12 @@ pub fn read_run_log(content: &str, now: i64) -> RunLogSnapshot {
             // run, so the roster, states and totals carry over and only the pid changes.
             let ask = entry.get("ask").and_then(Value::as_str);
             engine_pid = entry.get("pid").and_then(Value::as_i64);
+            // An earlier ask that was killed left its leaf reading as running.
+            if let Some((id, was)) = before_ask.take()
+                && matches!(state.get(&id).map(String::as_str), Some("running" | "retrying"))
+            {
+                state.insert(id, was);
+            }
             before_ask = ask.and_then(|id| Some((id.to_string(), state.get(id)?.clone())));
             if ask.is_some() {
                 continue;

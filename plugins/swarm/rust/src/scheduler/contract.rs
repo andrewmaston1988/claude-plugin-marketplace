@@ -303,10 +303,7 @@ pub async fn run_leaf_contracts(
             .map(str::to_string)
             .collect();
         if !check_argv.is_empty() {
-            let cap = cfg
-                .get("resultInlineCap")
-                .and_then(Value::as_u64)
-                .unwrap_or(4000) as usize;
+            let cap = crate::config::result_inline_cap(cfg);
             let mut attempts = 0usize;
             loop {
                 let chk = run_check(
@@ -371,12 +368,11 @@ pub async fn run_leaf_contracts(
     // A dependency's answer is data: expose it parsed whenever it is JSON, so a `forEach`,
     // `when` or `compute` over a leaf that declared no `returns` is not handed plain text.
     // One block among several is an example the leaf quoted, not its answer.
-    if cur.ok
-        && cur.output_json.is_none()
-        && cur.output.matches("```").count() <= 2
-        && let Some(value) = parse_json_detailed(&cur.output).value
-    {
-        cur.output_json = Some(value);
+    if cur.ok && cur.output_json.is_none() {
+        let one_block = cur.output.matches("```").count() <= 2;
+        cur.output_json = serde_json::from_str(cur.output.trim())
+            .ok()
+            .or_else(|| parse_json_detailed(&cur.output).value.filter(|_| one_block));
     }
 }
 
@@ -429,6 +425,7 @@ pub async fn run_corrective(
         num_turns: prior.get("numTurns").and_then(Value::as_u64),
         ..TaskRunResult::default()
     };
+    (cur.carried_tokens, cur.carried_usd) = (cur.tokens, cur.cost_usd.unwrap_or(0.0));
     let mut effective = task.clone();
     if let Some(sid) = &cur.session_id {
         effective["resume"] = json!(sid);

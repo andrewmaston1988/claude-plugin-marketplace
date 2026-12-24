@@ -9,6 +9,9 @@ use crate::leaf_ids::{child_id, clone_id};
 use crate::scheduler::reask::ITEM_OPEN_TOKEN;
 use crate::scheduler::steps::{build_scope, value_of};
 
+/// Clones a fan-out makes at most when it names no `maxItems`.
+const DEFAULT_MAX_ITEMS: u64 = 50;
+
 fn escape_item(text: &str) -> String {
     text.replace("{{", &format!("{{{{{ITEM_OPEN_TOKEN}}}}}"))
 }
@@ -112,12 +115,12 @@ pub fn expand_for_each(
             .get("maxItems")
             .or_else(|| task.get("maxItems"))
             .and_then(Value::as_u64)
-            .unwrap_or(50) as usize;
+            .unwrap_or(DEFAULT_MAX_ITEMS) as usize;
         (sel, cap)
     } else if let Some(expr_src) = fe.as_str() {
         let scope = build_scope(task, dep_results);
         let v = eval_expr(expr_src, &scope)?;
-        let cap = task.get("maxItems").and_then(Value::as_u64).unwrap_or(50) as usize;
+        let cap = task.get("maxItems").and_then(Value::as_u64).unwrap_or(DEFAULT_MAX_ITEMS) as usize;
         (v, cap)
     } else {
         return Err("forEach must be an object or expression string".to_string());

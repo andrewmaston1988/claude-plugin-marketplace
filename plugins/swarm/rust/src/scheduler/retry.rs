@@ -22,6 +22,12 @@ use crate::scheduler::session::carry_session;
 /// The longest a tripled wait may grow to: a leaf holds its seat while it waits.
 const MAX_TRIPLED_WAIT_MS: u64 = 15 * 60 * 1000;
 
+/// Up to a quarter more, by leaf, so leaves limited together do not all come back together.
+fn spread(wait_ms: u64, id: &str) -> u64 {
+    let sum: u64 = id.bytes().fold(7, |h, b| h.wrapping_mul(31).wrapping_add(b.into()));
+    wait_ms.saturating_add(wait_ms / 400 * (sum % 101))
+}
+
 /// Each wait is three times the last, up to the cap. A longer configured `backoffMs` stands.
 fn rate_limit_wait_ms(backoff_ms: u64, attempt: usize) -> u64 {
     let tripled = backoff_ms.saturating_mul(3u64.saturating_pow(attempt as u32 - 1));
@@ -141,7 +147,7 @@ pub async fn run_with_retries(
         }
         if cur.rate_limited && rl_tries < max_rl_retries {
             rl_tries += 1;
-            let delay_ms = rate_limit_wait_ms(rl_backoff_ms, rl_tries);
+            let delay_ms = spread(rate_limit_wait_ms(rl_backoff_ms, rl_tries), task_id);
             carry_session(effective_task, &cur);
             log_retry(results_dir, task_id, rl_tries, max_rl_retries, delay_ms);
             let sleep = tokio::time::sleep(Duration::from_millis(delay_ms));
@@ -245,6 +251,14 @@ mod tests {
         let waits: Vec<u64> = (1..=6).map(|n| rate_limit_wait_ms(30_000, n)).collect();
         assert_eq!(waits, [30_000, 90_000, 270_000, 810_000, 900_000, 900_000]);
         assert_eq!(rate_limit_wait_ms(3_600_000, 2), 3_600_000, "a longer setting is kept");
+    }
+
+    #[test]
+    fn leaves_limited_together_come_back_apart() {
+        let waits: std::collections::BTreeSet<u64> =
+            (0..8).map(|n| spread(30_000, &format!("walk-{n}"))).collect();
+        assert_eq!(waits.len(), 8, "{waits:?}");
+        assert!(waits.iter().all(|w| (30_000..=37_500).contains(w)), "{waits:?}");
     }
 
     #[test]
