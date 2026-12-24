@@ -143,6 +143,7 @@ pub fn admit_ready(
     opts: &RunPlanOptions<'_>,
     join_set: &mut JoinSet<(String, TaskRunResult)>,
     limits: &MemoryLimits,
+    cold_ids: &HashSet<String>,
 ) -> usize {
     let ready = ready_tasks(tasks, states);
     let avail_mb = limits.avail_mb(opts.io, !running.is_empty());
@@ -175,6 +176,7 @@ pub fn admit_ready(
         let tree = tree_name(&t);
         let first_use = tree.as_ref().is_some_and(|n| opened_trees.insert(n.clone()));
         let reset_tree = opts.force && first_use;
+        let cold = opts.force || cold_ids.contains(&id);
         let owns_tree = tree.as_deref().is_none_or(|name| groups.owns(name, &id));
         let members = tree
             .as_deref()
@@ -198,6 +200,7 @@ pub fn admit_ready(
             cfg,
             opts,
             reset_tree,
+            cold,
             leaf_cancel,
         );
     }
@@ -218,6 +221,7 @@ fn spawn_leaf(
     cfg: &Value,
     opts: &RunPlanOptions<'_>,
     reset_tree: bool,
+    cold: bool,
     leaf_cancel: Arc<AtomicBool>,
 ) {
     let dep_snap = results.clone();
@@ -255,6 +259,7 @@ fn spawn_leaf(
             &results_dir_buf,
             &gov,
             reset_tree,
+            cold,
             owns_tree,
             members,
             Some(leaf_cancel),

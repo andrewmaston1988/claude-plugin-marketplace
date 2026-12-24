@@ -66,6 +66,7 @@ pub async fn run_with_retries(
     results_dir: &Path,
     governance_io: &GovernanceIo<'_>,
     cancelled: &Option<Arc<AtomicBool>>,
+    keep_prior: bool,
 ) -> TaskRunResult {
     let mut runner = runner_of(effective_task, cfg);
     let mut prompt = with_leaf_notices(expanded, effective_task, cfg, &runner, &[], 0);
@@ -101,6 +102,10 @@ pub async fn run_with_retries(
     let mut spawn_tries = 0usize;
     let mut rl_tries = 0usize;
     while !cur.ok {
+        // A finished leaf that meets usage keeps its result: no retry and no fallback.
+        if keep_prior && (cur.quota_hit || cur.rate_limited) {
+            break;
+        }
         if cancelled
             .as_ref()
             .is_some_and(|c| c.load(Ordering::Relaxed))

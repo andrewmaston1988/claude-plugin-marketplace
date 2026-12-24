@@ -25,6 +25,89 @@ fn retry_notes(dir: &std::path::Path) -> Vec<String> {
         .collect()
 }
 
+fn mark_stale(dir: &std::path::Path, id: &str) {
+    let path = dir.join("run").join("results").join(format!("{id}.json"));
+    let mut row: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    row["stale"] = json!(true);
+    fs::write(&path, row.to_string()).unwrap();
+}
+
+fn stored(dir: &std::path::Path, id: &str) -> Value {
+    let path = dir.join("run").join("results").join(format!("{id}.json"));
+    serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn a_finished_leaf_that_reruns_into_quota_keeps_its_answer() {
+    let dir = swarm::temp_dir::swarm_temp_dir("spend-kept-ok").unwrap();
+    let shim = write_shim(
+        &dir,
+        &json!({
+            "alpha": ["ok", "ok", "ok", "ok"],
+            "beta": ["ok", "quota", "quota", "quota"]
+        }),
+    );
+    let a = leaf(&dir, "a", "ALPHA");
+    let mut b = leaf(&dir, "b", "BETA");
+    b["after"] = json!(["a"]);
+    b["fallbackModel"] = json!("gpt-6-mini");
+    let tasks = json!([a, b]);
+    let io = Io::live();
+
+    run_cfg(&dir, &shim, &tasks, &io, false, &[], &json!({ "concurrency": 1 }))
+        .await
+        .unwrap();
+    assert_eq!(stored(&dir, "b")["output"], "worked");
+    let calls_after_first = calls(&dir).len();
+
+    // Its input re-runs, so the finished leaf runs again — and meets its provider's limit.
+    mark_stale(&dir, "a");
+    let second = run_cfg(&dir, &shim, &tasks, &io, false, &[], &json!({ "concurrency": 1 }))
+        .await
+        .unwrap();
+
+    assert!(second.ok);
+    assert_eq!(task_row(&second.summary, "b")["state"], "ok", "a finished leaf keeps its ok result");
+    assert_eq!(stored(&dir, "b")["output"], "worked", "its good answer stays on disk");
+    assert_eq!(stored(&dir, "b")["stale"], json!(true), "the stale mark stays, so the next run tries it");
+    assert_eq!(log_events(&dir, "kept-ok-on-quota").len(), 1);
+    assert_eq!(log_events(&dir, "fallback").len(), 0, "no fallback is spent on a finished leaf");
+    assert_eq!(calls(&dir).len(), calls_after_first + 2, "only the rerun, no fallback attempt");
+
+    // --force redoes it cold, so the quota result replaces the old one.
+    let forced = run_cfg(&dir, &shim, &tasks, &io, true, &[], &json!({ "concurrency": 1 }))
+        .await
+        .unwrap();
+    assert_eq!(task_row(&forced.summary, "b")["state"], "quota", "--force replaces the result");
+    assert_eq!(stored(&dir, "b")["ok"], json!(false));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_leaf_named_by_redo_ends_quota_instead_of_keeping_its_answer() {
+    let dir = swarm::temp_dir::swarm_temp_dir("spend-redo-quota").unwrap();
+    let shim = write_shim(&dir, &json!({ "alpha": ["ok"], "beta": ["ok", "quota"] }));
+    let a = leaf(&dir, "a", "ALPHA");
+    let mut b = leaf(&dir, "b", "BETA");
+    b["after"] = json!(["a"]);
+    let tasks = json!([a, b]);
+    let io = Io::live();
+
+    run_cfg(&dir, &shim, &tasks, &io, false, &[], &json!({ "concurrency": 1 }))
+        .await
+        .unwrap();
+    assert_eq!(stored(&dir, "b")["ok"], json!(true));
+
+    let out = run_cfg(&dir, &shim, &tasks, &io, false, &["b".to_string()], &json!({ "concurrency": 1 }))
+        .await
+        .unwrap();
+
+    assert_eq!(task_row(&out.summary, "b")["state"], "quota", "a redo is cold");
+    assert_eq!(stored(&dir, "b")["ok"], json!(false));
+    assert_eq!(log_events(&dir, "kept-ok-on-quota").len(), 0);
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn a_leaf_that_retried_and_fell_back_sums_every_attempt() {
     let dir = swarm::temp_dir::swarm_temp_dir("spend-attempts").unwrap();

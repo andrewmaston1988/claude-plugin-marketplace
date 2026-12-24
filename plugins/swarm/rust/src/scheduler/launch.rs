@@ -10,7 +10,7 @@ use crate::invocation::{CursorTreeGuard, hook_wrapper_path};
 use crate::io::Io;
 use crate::results::lock::LockError;
 use crate::results::log::append_run_log;
-use crate::results::store::write_result;
+use crate::results::store::{read_result, write_result};
 use crate::run_bases::base_for;
 use crate::runner::runner_of;
 use crate::scheduler::commit_gate::{
@@ -84,11 +84,18 @@ pub async fn launch_leaf(
     results_dir: &Path,
     governance_io: &GovernanceIo<'_>,
     reset_tree: bool,
+    cold: bool,
     owns_tree: bool,
     group_members: Vec<String>,
     cancelled: Option<Arc<AtomicBool>>,
 ) -> TaskRunResult {
     let task_id = task.get("id").and_then(Value::as_str).unwrap_or("leaf");
+    // A finished leaf (not cold: no --force, not named by or below --redo) keeps its ok result
+    // if this attempt meets its provider's limit.
+    let prior = (!cold).then(|| read_result(results_dir, task_id)).flatten();
+    let keep_prior = prior
+        .as_ref()
+        .is_some_and(|p| p.get("ok").and_then(Value::as_bool) == Some(true));
     // The prompt names the output directory; it must exist when the leaf starts.
     if let Some(out_dir) = task
         .get("outputDir")
@@ -217,6 +224,7 @@ pub async fn launch_leaf(
         results_dir,
         governance_io,
         &cancelled,
+        keep_prior,
     )
     .await;
     // A fallback may have changed the model, and with it the runner.
@@ -329,6 +337,43 @@ pub async fn launch_leaf(
                     }
                 }
             }
+        }
+    }
+
+    // The attempt met its provider's limit, but this leaf had already finished: its answer
+    // stands, it stays marked stale, and the result file is not replaced.
+    if keep_prior && (cur.quota_hit || cur.rate_limited) {
+        let attempt_state = cur.terminal_state();
+        let _ = append_run_log(
+            results_dir,
+            &json!({
+                "ts": clock::ms_to_iso(clock::now_ms()),
+                "event": "kept-ok-on-quota",
+                "id": task_id,
+                "state": attempt_state,
+            }),
+        );
+        if let Some(prior) = prior {
+            let mut kept = cur;
+            kept.ok = true;
+            kept.error_code = None;
+            kept.stop_reason = None;
+            kept.quota_hit = false;
+            kept.rate_limited = false;
+            kept.output = prior.get("output").and_then(Value::as_str).unwrap_or("").to_string();
+            kept.raw_output = prior.get("rawOutput").and_then(Value::as_str).map(str::to_string);
+            kept.output_json = prior.get("outputJson").cloned();
+            kept.session_id =
+                prior.get("sessionId").and_then(Value::as_str).map(str::to_string);
+            kept.citations = prior.get("citations").cloned();
+            kept.coverage = prior.get("coverage").cloned();
+            if let Some(b) = prior.get("branch").and_then(Value::as_str) {
+                kept.branch = Some(b.to_string());
+            }
+            if let Some(w) = prior.get("worktree").and_then(Value::as_str) {
+                kept.worktree = Some(w.to_string());
+            }
+            return kept;
         }
     }
 

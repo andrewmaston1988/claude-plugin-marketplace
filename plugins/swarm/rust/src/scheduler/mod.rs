@@ -111,6 +111,9 @@ pub async fn run_plan(
     let (mut results, mut states) = seed_initial_states(&tasks, results_dir, opts.force, opts.redo)?;
     closing::emit_skipped_run_log(&tasks, &states, &results, results_dir);
     reset_sessions(results_dir, &tasks, opts.force, opts.redo)?;
+    // A leaf named by `--redo`, or below one, is redone cold: it replaces its result.
+    let redo_seeds: HashSet<String> = opts.redo.iter().cloned().collect();
+    let cold_ids = crate::task_key::dependents_closure(&tasks, &redo_seeds);
     let mut opened_trees: HashSet<String> = HashSet::new();
     let mut executed_any = false;
 
@@ -334,6 +337,7 @@ pub async fn run_plan(
                 opts,
                 &mut join_set,
                 &limits,
+                &cold_ids,
             );
             if started > 0 {
                 executed_any = true;
