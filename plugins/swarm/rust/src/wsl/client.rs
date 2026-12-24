@@ -8,6 +8,9 @@ use crate::wsl::run_mirror::{mirror_runs, stop_mirrored_run};
 
 pub const HEALTH_WAIT_SECS: u64 = 15;
 
+/// How long the hold waits for one answer. A busy machine can take seconds to give it.
+const HOLD_ANSWER_WAIT: Duration = Duration::from_secs(30);
+
 pub fn service_base_url(port: u16) -> String {
     format!("http://127.0.0.1:{port}/{PROTOCOL}")
 }
@@ -25,25 +28,22 @@ pub fn keepalive_argv(distro: &str) -> Vec<String> {
     ]
 }
 
-/// Poll `GET /v1/health` until reachable or `max_wait` (default 15s) elapses.
-pub async fn wait_for_health(base: &str, token: &str, max_wait: Duration) -> Result<Value, String> {
-    let client = HttpClient::new();
+/// One `GET /v1/health`, answered within `timeout`.
+async fn health_once(base: &str, token: &str, timeout: Duration) -> Result<Value, String> {
     let headers = vec![("Authorization".to_string(), format!("Bearer {token}"))];
     let url = format!("{}/health", base.trim_end_matches('/'));
+    let resp = HttpClient::new().get(&url, &headers, timeout).await?;
+    if resp.ok { resp.json() } else { Err(format!("HTTP {}", resp.status)) }
+}
+
+/// Poll `GET /v1/health` until reachable or `max_wait` (default 15s) elapses.
+pub async fn wait_for_health(base: &str, token: &str, max_wait: Duration) -> Result<Value, String> {
     let deadline = Instant::now() + max_wait;
-    let mut last_err;
     loop {
-        match client.get(&url, &headers, Duration::from_secs(2)).await {
-            Ok(resp) if resp.ok => {
-                return resp.json();
-            }
-            Ok(resp) => {
-                last_err = format!("HTTP {}", resp.status);
-            }
-            Err(e) => {
-                last_err = e;
-            }
-        }
+        let last_err = match health_once(base, token, Duration::from_secs(2)).await {
+            Ok(health) => return Ok(health),
+            Err(e) => e,
+        };
         if Instant::now() >= deadline {
             return Err(format!("WSL service did not become healthy: {last_err}"));
         }
@@ -54,6 +54,8 @@ pub async fn wait_for_health(base: &str, token: &str, max_wait: Duration) -> Res
 /// Keep a WSL distro awake by polling `/v1/health` until no live runs remain.
 /// Waits up to `grace` for `live > 0` before exiting on an initial `live == 0` so a
 /// keepalive spawned before snapshot push / `/v1/exec` does not race and exit early.
+/// A missed answer is not "idle": WSL stops an unheld distro and every run in it, so the
+/// hold gives up only after `grace` without one.
 pub async fn hold_until_idle(
     base: &str,
     token: &str,
@@ -62,17 +64,25 @@ pub async fn hold_until_idle(
 ) {
     let mut saw_live = false;
     let grace_deadline = Instant::now() + grace;
+    let mut last_answer = Instant::now();
+    let short_wait = poll_interval.min(Duration::from_secs(1));
     loop {
-        match wait_for_health(base, token, Duration::from_secs(2)).await {
-            Ok(h) if h.get("live").and_then(Value::as_u64).unwrap_or(0) > 0 => {
-                saw_live = true;
-                tokio::time::sleep(poll_interval).await;
+        let wait = match health_once(base, token, HOLD_ANSWER_WAIT).await {
+            Ok(h) => {
+                last_answer = Instant::now();
+                if h.get("live").and_then(Value::as_u64).unwrap_or(0) > 0 {
+                    saw_live = true;
+                    poll_interval
+                } else if !saw_live && Instant::now() < grace_deadline {
+                    short_wait
+                } else {
+                    break;
+                }
             }
-            Ok(_) if !saw_live && Instant::now() < grace_deadline => {
-                tokio::time::sleep(poll_interval.min(Duration::from_secs(1))).await;
-            }
-            _ => break,
-        }
+            Err(_) if last_answer.elapsed() < grace => short_wait,
+            Err(_) => break,
+        };
+        tokio::time::sleep(wait).await;
     }
 }
 

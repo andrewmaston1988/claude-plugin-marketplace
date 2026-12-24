@@ -243,3 +243,57 @@ async fn hold_until_idle_waits_through_grace_window_then_exits_when_idle() {
         "hold must survive initial live=0 polls during grace, wait through live=1, and exit on final live=0"
     );
 }
+
+/// Runs the hold against a fake service that treats each health check as `script` says:
+/// `(live, delay)` answers after `delay`, and `(-1, spell)` drops every check for `spell`.
+/// Returns how many script steps the hold reached.
+async fn hold_against(script: Vec<(i64, std::time::Duration)>, grace: std::time::Duration) -> usize {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let reached = Arc::new(AtomicUsize::new(0));
+    let steps = Arc::clone(&reached);
+    let srv = tokio::spawn(async move {
+        for (live, wait) in script {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            steps.fetch_add(1, Ordering::SeqCst);
+            if live < 0 {
+                drop(sock);
+                let until = Instant::now() + wait;
+                while let Ok(Ok(_)) = tokio::time::timeout_at(until.into(), listener.accept()).await {}
+                continue;
+            }
+            let _ = sock.read(&mut [0u8; 1024]).await;
+            tokio::time::sleep(wait).await;
+            let body = format!("{{\"live\":{live}}}");
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = sock.write_all((head + &body).as_bytes()).await;
+        }
+    });
+    let hold = swarm::wsl::client::hold_until_idle(&base, "tok", grace, Duration::from_millis(30));
+    tokio::time::timeout(Duration::from_secs(20), hold).await.expect("the hold must end");
+    srv.abort();
+    reached.load(Ordering::SeqCst)
+}
+
+#[tokio::test]
+async fn hold_outlasts_a_slow_answer_and_a_spell_without_answers() {
+    use std::time::Duration;
+    let (now, spell) = (Duration::ZERO, Duration::from_millis(2500));
+    let slow = vec![(1, now), (1, spell), (1, now), (0, now)];
+    let silent = vec![(1, now), (-1, spell), (1, now), (0, now)];
+    let grace = Duration::from_secs(10);
+    let reached = tokio::join!(hold_against(slow, grace), hold_against(silent, grace));
+    assert_eq!(reached, (4, 4), "the hold let the distro go while a run was live (slow, silent)");
+}
+
+#[tokio::test]
+async fn hold_ends_once_the_service_stays_unreachable() {
+    use std::time::Duration;
+    let gone = vec![(1, Duration::ZERO), (-1, Duration::from_secs(60))];
+    assert_eq!(hold_against(gone, Duration::from_millis(500)).await, 2);
+}
