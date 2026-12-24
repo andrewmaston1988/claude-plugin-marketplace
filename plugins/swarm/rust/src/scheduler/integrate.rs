@@ -101,21 +101,49 @@ pub fn run_integrate(
                 &out.branch,
                 repo,
             );
+            let merged_list = if out.merged.is_empty() {
+                "nothing".to_string()
+            } else {
+                out.merged.join(", ")
+            };
+            let mut text = format!("merged {merged_list} into {}", out.branch);
+            if let Some(conflict) = &out.conflict {
+                text.push_str(&format!(
+                    "; conflict on {}: {}, left in the tree",
+                    conflict.branch,
+                    conflict.paths.join(", ")
+                ));
+                if !out.pending.is_empty() {
+                    text.push_str(&format!(
+                        "; still to merge after resolving, in order: {}",
+                        out.pending.join(", ")
+                    ));
+                }
+            } else {
+                text.push_str(" cleanly");
+            }
             let mut m = Map::new();
+            m.insert("into".to_string(), json!(into_name));
             m.insert("branch".to_string(), json!(out.branch));
             m.insert("merged".to_string(), json!(out.merged));
             m.insert("conflicts".to_string(), json!(out.conflicts));
+            m.insert(
+                "conflict".to_string(),
+                match &out.conflict {
+                    Some(c) => json!({ "branch": c.branch, "paths": c.paths }),
+                    None => Value::Null,
+                },
+            );
+            m.insert("pending".to_string(), json!(out.pending));
             let val = Value::Object(m);
-            let ok = out.conflicts.is_empty();
             TaskRunResult {
-                ok,
-                exit_code: Some(if ok { 0 } else { 1 }),
-                output: crate::json::to_string_js(&val),
+                ok: true,
+                exit_code: Some(0),
+                output: text,
                 output_json: Some(val),
                 model: Some("integrate".to_string()),
                 branch: Some(out.branch),
                 worktree: Some(out.path.to_string_lossy().into_owned()),
-                error_code: (!ok).then(|| "merge-conflict".to_string()),
                 ..TaskRunResult::default()
             }
         }

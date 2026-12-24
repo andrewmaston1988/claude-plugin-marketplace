@@ -125,6 +125,30 @@ fn seed_list(results: &Path, items: &Value) -> Value {
     json!({ "id": "list", "compute": "true" })
 }
 
+/// Write a settled result for `task` carrying `branch`, so a run reuses it without a launch.
+fn seed_result(results: &Path, task: &Value, branch: &str) {
+    let docs = results.join("results");
+    fs::create_dir_all(&docs).unwrap();
+    let id = task["id"].as_str().unwrap();
+    let done = json!({
+        "id": id,
+        "ok": true,
+        "state": "ok",
+        "output": "x",
+        "branch": branch,
+        "key": swarm::task_key::task_key(task),
+    });
+    fs::write(docs.join(format!("{id}.json")), done.to_string()).unwrap();
+}
+
+fn branch_with(repo: &Path, base_branch: &str, branch: &str, base: &str, edit: impl FnOnce(&Path)) {
+    git(repo, &["checkout", "-q", "-B", branch, base]);
+    edit(repo);
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-qm", branch]);
+    git(repo, &["checkout", "-q", base_branch]);
+}
+
 #[tokio::test]
 async fn integrate_skips_a_source_with_no_commits_and_expands_a_fan_out_parent() {
     // ALPHA calls in order: the empty leaf, the plain writer, then the two clones.
@@ -162,5 +186,44 @@ async fn integrate_skips_a_source_with_no_commits_and_expands_a_fan_out_parent()
     assert!(!merged.contains(&"each"), "the fan-out parent was merged as a branch: {merged:?}");
     let tree = PathBuf::from(joined["worktree"].as_str().expect("a kept integrate tree"));
     assert!(tree.join("left.txt").is_file(), "the merged work is missing from the tree");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_merge_conflict_leaves_the_step_ok_naming_the_paths_and_what_is_still_to_merge() {
+    let (dir, shim) = scratch("steps-a5", &json!({}));
+    let repo = dir.join("repo");
+    let base = init_repo(&repo);
+    let base_branch = git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    branch_with(&repo, &base_branch, "swarm/a", &base, |r| {
+        fs::write(r.join("sub/seed.txt"), "from A\n").unwrap();
+    });
+    branch_with(&repo, &base_branch, "swarm/b", &base, |r| {
+        fs::write(r.join("sub/seed.txt"), "from B\n").unwrap();
+    });
+    branch_with(&repo, &base_branch, "swarm/c", &base, |r| {
+        fs::write(r.join("c.txt"), "from C\n").unwrap();
+    });
+
+    let results = dir.join("run");
+    let (a, b, c) = (leaf(&repo, "a", "ALPHA a"), leaf(&repo, "b", "ALPHA b"), leaf(&repo, "c", "ALPHA c"));
+    for (task, branch) in [(&a, "swarm/a"), (&b, "swarm/b"), (&c, "swarm/c")] {
+        seed_result(&results, task, branch);
+    }
+    let mut fix = leaf(&repo, "fix", "BETA fix");
+    fix["after"] = json!(["join"]);
+    let join = integrate(&repo, "join", "merged", &["a", "b", "c"]);
+    run_in(&dir, &shim, &results, &json!([a, b, c, join, fix]), false, &[]).await;
+
+    let joined = result(&results, "join");
+    assert_eq!(joined["ok"], true, "a conflict must not fail the step: {joined}");
+    let text = joined["output"].as_str().unwrap();
+    assert!(text.contains("conflict on swarm/b"), "names the conflicted branch: {text}");
+    assert!(text.contains("sub/seed.txt"), "names the conflicted paths: {text}");
+    assert!(text.contains("still to merge") && text.contains("swarm/c"), "names the pending merge: {text}");
+    assert_eq!(joined["outputJson"]["conflict"]["branch"], "swarm/b");
+    assert_eq!(joined["outputJson"]["pending"], json!(["swarm/c"]));
+    assert!(joined["outputJson"]["conflicts"][0].as_str().unwrap().contains("sub/seed.txt"));
+    assert!(calls(&dir).iter().any(|c| c["beta"] == true), "the resolving leaf never ran");
     let _ = fs::remove_dir_all(&dir);
 }

@@ -29,11 +29,19 @@ pub struct CollectOutcome {
 }
 
 #[derive(Debug, Clone)]
+pub struct IntegrateConflict {
+    pub branch: String,
+    pub paths: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
 pub struct IntegrateOutcome {
     pub path: PathBuf,
     pub branch: String,
     pub merged: Vec<String>,
     pub conflicts: Vec<String>,
+    pub conflict: Option<IntegrateConflict>,
+    pub pending: Vec<String>,
 }
 
 /// Port of `sanitiseRef` (`src/worktree.mjs:35-41`).
@@ -248,25 +256,31 @@ pub fn integrate(
     }
     let mut merged = Vec::new();
     let mut conflicts = Vec::new();
-    for src in source_branches {
+    let mut conflict = None;
+    let mut pending = Vec::new();
+    for (idx, src) in source_branches.iter().enumerate() {
         let r = git(&["merge", "--no-ff", "--no-edit", src], into_tree);
         if r.status == Some(0) {
             merged.push(src.clone());
         } else {
             // Stop at the first conflict and leave conflict markers in place for resolution.
             let unmerged = git(&["diff", "--name-only", "--diff-filter=U"], into_tree);
-            let paths: Vec<&str> = unmerged
+            let mut paths: Vec<String> = unmerged
                 .stdout
                 .lines()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
+                .map(str::to_string)
                 .collect();
-            let detail = if paths.is_empty() {
-                r.stderr.trim().to_string()
-            } else {
-                paths.join(", ")
-            };
-            conflicts.push(format!("{src}: {detail}"));
+            if paths.is_empty() {
+                paths.push(r.stderr.trim().to_string());
+            }
+            conflicts.extend(paths.iter().cloned());
+            pending.extend(source_branches[idx + 1..].iter().cloned());
+            conflict = Some(IntegrateConflict {
+                branch: src.clone(),
+                paths,
+            });
             break;
         }
     }
@@ -275,6 +289,8 @@ pub fn integrate(
         branch: into_branch.to_string(),
         merged,
         conflicts,
+        conflict,
+        pending,
     })
 }
 
@@ -331,8 +347,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(out.merged, vec!["swarm/a"]);
-        assert_eq!(out.conflicts.len(), 1);
-        assert!(out.conflicts[0].contains("swarm/b") && out.conflicts[0].contains("file.txt"));
+        assert_eq!(out.conflicts, vec!["file.txt"]);
+        let conflict = out.conflict.expect("the conflicted branch");
+        assert_eq!(conflict.branch, "swarm/b");
+        assert_eq!(conflict.paths, vec!["file.txt"]);
+        assert_eq!(out.pending, vec!["swarm/c"]);
         assert!(fs::read_to_string(into.join("file.txt")).unwrap().contains("<<<<<<<"));
         assert!(!into.join("c.txt").exists());
 
