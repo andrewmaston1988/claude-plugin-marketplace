@@ -115,6 +115,20 @@ pub async fn run_task(
         };
     }
 
+    // A pipeline-launched swarm keeps its own id; otherwise the run names the leaf, which
+    // a reap reads as a lineage proof.
+    let corr = io
+        .env
+        .get("CORRELATION_ID")
+        .filter(|s| !s.is_empty())
+        .cloned()
+        .unwrap_or_else(|| {
+            let run = results_dir
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            format!("swarm:{run}:{task_id}")
+        });
     let mut cmd = Command::new(&spawnable.cmd);
     cmd.args(&spawnable.args)
         .current_dir(cwd)
@@ -123,7 +137,26 @@ pub async fn run_task(
         .stderr(Stdio::piped())
         .envs(&io.env)
         .envs(&dispatch.env)
+        .env("CORRELATION_ID", corr)
         .env("SWARM_LEAF", "1");
+    if let Some(guard) = task.get("leafGuard") {
+        if let Some(command) = guard.get("command").and_then(Value::as_str) {
+            cmd.env("SWARM_LEAF_GUARD", command);
+        }
+        if let Some(name) = guard.get("name").and_then(Value::as_str) {
+            cmd.env("SWARM_LEAF_GUARD_PROJECT", name);
+        }
+    }
+    // A git `!` alias exports these; a leaf inheriting them runs git against the wrong repo.
+    for var in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+    ] {
+        cmd.env_remove(var);
+    }
     #[cfg(windows)]
     cmd.creation_flags(crate::process::CREATE_NO_WINDOW);
     #[cfg(unix)]
