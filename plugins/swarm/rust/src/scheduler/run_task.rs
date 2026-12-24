@@ -359,14 +359,27 @@ pub async fn run_task(
         && !starts_with_brace
         && !plain_head.trim().is_empty();
 
+    let mut raw_output = None;
     let (ok, output, error_code) = if stopped {
         (false, "stopped".to_string(), Some("stopped".to_string()))
     } else if timed_out {
-        (
-            false,
-            format!("timed out after {timeout_ms}ms"),
-            Some("timeout".to_string()),
-        )
+        // The leaf's partial answer is still evidence of what it did before the cut.
+        let partial = if !parsed.output.trim().is_empty() {
+            parsed.output.trim().to_string()
+        } else {
+            plain_head.trim().to_string()
+        };
+        let timeout = format!("timed out after {timeout_ms}ms");
+        if partial.is_empty() {
+            (false, timeout, Some("timeout".to_string()))
+        } else {
+            raw_output = Some(partial.clone());
+            (
+                false,
+                format!("{timeout}\n{partial}"),
+                Some("timeout".to_string()),
+            )
+        }
     } else if claude_plain_text {
         (true, plain_head.trim().to_string(), None)
     } else if exit_code == Some(0) && parsed.error.is_none() && parsed.terminal {
@@ -402,7 +415,7 @@ pub async fn run_task(
         duration_ms: (settled_ms - start_ms).max(0) as u64,
         prompt: Some(prompt.to_string()),
         output,
-        raw_output: None,
+        raw_output,
         output_json: None,
         session_id: parsed.session_id,
         real_model: parsed.real_model,
