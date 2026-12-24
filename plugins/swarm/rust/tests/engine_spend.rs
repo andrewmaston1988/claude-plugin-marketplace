@@ -25,6 +25,81 @@ fn retry_notes(dir: &std::path::Path) -> Vec<String> {
         .collect()
 }
 
+fn low_memory_io(mb: u64) -> Io {
+    let mut io = Io::live();
+    io.free_mem_mb_override = Some(std::sync::Arc::new(std::sync::atomic::AtomicU64::new(mb)));
+    io
+}
+
+#[tokio::test]
+async fn one_leaf_of_a_batch_starts_below_the_memory_floor() {
+    let dir = swarm::temp_dir::swarm_temp_dir("spend-floor").unwrap();
+    let shim = write_shim(&dir, &json!({ "alpha": ["slow:800", "slow:800", "slow:800"] }));
+    let tasks = json!([
+        leaf(&dir, "one", "ALPHA"),
+        leaf(&dir, "two", "ALPHA"),
+        leaf(&dir, "three", "ALPHA")
+    ]);
+    let started = std::time::Instant::now();
+    let out = run_cfg(
+        &dir,
+        &shim,
+        &tasks,
+        &low_memory_io(100),
+        false,
+        &[],
+        &json!({ "concurrency": 3, "minFreeMemMb": 512, "valveFreeMemMb": 0 }),
+    )
+    .await
+    .unwrap();
+
+    assert!(out.ok);
+    assert_eq!(calls(&dir).len(), 3);
+    assert!(
+        started.elapsed() >= std::time::Duration::from_millis(2_000),
+        "a batch below the floor runs one leaf at a time: {:?}",
+        started.elapsed()
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn the_valve_stops_at_most_one_leaf_per_heartbeat() {
+    let dir = swarm::temp_dir::swarm_temp_dir("spend-valve-beat").unwrap();
+    let shim = write_shim(
+        &dir,
+        &json!({ "alpha": ["slow:2600", "slow:2600", "slow:2600", "slow:2600", "slow:2600", "slow:2600"] }),
+    );
+    let tasks = json!([
+        leaf(&dir, "one", "ALPHA"),
+        leaf(&dir, "two", "ALPHA"),
+        leaf(&dir, "three", "ALPHA"),
+        leaf(&dir, "four", "ALPHA"),
+        leaf(&dir, "five", "ALPHA"),
+        leaf(&dir, "six", "ALPHA")
+    ]);
+    let started = std::time::Instant::now();
+    let out = run_cfg(
+        &dir,
+        &shim,
+        &tasks,
+        &low_memory_io(100),
+        false,
+        &[],
+        &json!({ "concurrency": 6, "minFreeMemMb": 0, "valveFreeMemMb": 512, "heartbeatSecs": 5 }),
+    )
+    .await
+    .unwrap();
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+
+    assert!(out.ok);
+    let parks = log_events(&dir, "memory-valve").len();
+    let beats = elapsed_ms / 5_000 + 1;
+    assert!(parks >= 1, "the valve did stop a leaf under pressure");
+    assert!(parks as u64 <= beats, "at most one stop per heartbeat: {parks} stops in {elapsed_ms}ms");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 fn mark_stale(dir: &std::path::Path, id: &str) {
     let path = dir.join("run").join("results").join(format!("{id}.json"));
     let mut row: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();

@@ -54,6 +54,7 @@ pub struct Valve {
     requeued: HashSet<String>,
     parks: usize,
     parked: bool,
+    last_stop_ms: Option<i64>,
 }
 
 impl Valve {
@@ -66,21 +67,28 @@ impl Valve {
         self.requeued.remove(id)
     }
 
-    /// Stop the newest leaf while the machine is under the valve, once per leaf.
+    /// Stop the newest leaf while the machine is under the valve: at most one leaf per
+    /// heartbeat, so a run under pressure loses a leaf a beat, not a loop pass.
     fn check(
         &mut self,
         results_dir: &Path,
         under_valve: bool,
         avail_mb: Option<u64>,
         running_order: &[(String, Arc<AtomicBool>)],
+        now_ms: i64,
+        heartbeat_ms: i64,
     ) {
         if under_valve
             && running_order.len() > 1
+            && self
+                .last_stop_ms
+                .is_none_or(|last| now_ms.saturating_sub(last) >= heartbeat_ms)
             && let Some((victim_id, victim_cancel)) = running_order.last()
             && !self.requeued.contains(victim_id)
         {
             victim_cancel.store(true, Ordering::Relaxed);
             self.requeued.insert(victim_id.clone());
+            self.last_stop_ms = Some(now_ms);
             self.parks += 1;
             self.parked = true;
             let _ = append_run_log(
@@ -96,8 +104,8 @@ impl Valve {
     }
 
     /// Whether a leaf must wait for free memory; a hold is counted once per stop.
-    fn hold(&mut self, under_min: bool, under_valve: bool) -> bool {
-        if !under_min && !under_valve {
+    fn hold(&mut self, under_min: bool) -> bool {
+        if !under_min {
             return false;
         }
         if !self.parked {
@@ -146,13 +154,18 @@ pub fn admit_ready(
     cold_ids: &HashSet<String>,
 ) -> usize {
     let ready = ready_tasks(tasks, states);
-    let avail_mb = limits.avail_mb(opts.io, !running.is_empty());
-    let under_valve = limits.under_valve(avail_mb);
-    let under_min = limits.under_min(avail_mb);
-    valve.check(opts.results_dir, under_valve, avail_mb, running_order);
-    if !under_min && !under_valve {
+    let mut avail_mb = limits.avail_mb(opts.io, !running.is_empty());
+    if !limits.under_min(avail_mb) {
         valve.parked = false;
     }
+    valve.check(
+        opts.results_dir,
+        limits.under_valve(avail_mb),
+        avail_mb,
+        running_order,
+        opts.io.now_ms(),
+        crate::config::heartbeat_ms(cfg),
+    );
 
     let mut started = 0usize;
     let groups = TreeGroups::of(tasks);
@@ -160,8 +173,14 @@ pub fn admit_ready(
         if running.len() >= concurrency {
             break;
         }
-        if !running.is_empty() && valve.hold(under_min, under_valve) {
-            break;
+        if !running.is_empty() {
+            // The first leaf of a run is never gated; the rest of its batch is measured now.
+            if avail_mb.is_none() {
+                avail_mb = limits.avail_mb(opts.io, true);
+            }
+            if valve.hold(limits.under_min(avail_mb)) {
+                break;
+            }
         }
         let id = t
             .get("id")
