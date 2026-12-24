@@ -10,9 +10,9 @@ use crate::contracts::identity_of;
 use crate::inline_steps::InlineKind;
 use crate::results::log::append_run_log;
 use crate::results::store::write_result;
-use crate::scheduler::closing::{deps_of, emit_skipped_run_log, log_task_state, reusable_result};
+use crate::scheduler::closing::{emit_skipped_run_log, log_task_state, reusable_result};
 use crate::scheduler::run_task::TaskRunResult;
-use crate::scheduler::stale::mark_stale;
+use crate::scheduler::stale::{mark_replaced, unsettled_guards};
 use crate::scheduler::steps::{expand_child_plan, expand_for_each};
 use crate::task_key::{dependents_closure, task_key};
 
@@ -63,6 +63,7 @@ fn reuse_children(
     results: &mut HashMap<String, Value>,
     states: &mut HashMap<String, String>,
 ) -> Result<(), String> {
+    let guards = unsettled_guards(results_dir, children);
     let mut stale: HashSet<String> = HashSet::new();
     let mut kept: Vec<(String, Value)> = Vec::new();
     for c in children {
@@ -77,12 +78,7 @@ fn reuse_children(
         }
     }
     let stale = dependents_closure(children, &stale);
-    let replaced = children
-        .iter()
-        .filter(|c| deps_of(c).iter().any(|d| stale.contains(d)))
-        .filter_map(|c| c.get("id").and_then(Value::as_str).map(str::to_string))
-        .collect();
-    mark_stale(results_dir, &replaced)?;
+    mark_replaced(results_dir, children, &stale, &guards, HashSet::new())?;
     for (id, prior) in kept.into_iter().filter(|(id, _)| !stale.contains(id)) {
         states.insert(id.clone(), "skipped".to_string());
         results.insert(id, prior);

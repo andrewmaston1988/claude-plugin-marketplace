@@ -8,7 +8,8 @@ use crate::wsl::run_mirror::{mirror_runs, stop_mirrored_run};
 
 pub const HEALTH_WAIT_SECS: u64 = 15;
 
-/// How long the hold waits for one answer. A busy machine can take seconds to give it.
+/// How long to wait for one answer. A busy machine can take seconds to give it.
+pub const STATUS_ANSWER_WAIT: Duration = Duration::from_secs(HEALTH_WAIT_SECS);
 const HOLD_ANSWER_WAIT: Duration = Duration::from_secs(30);
 
 pub fn service_base_url(port: u16) -> String {
@@ -29,18 +30,20 @@ pub fn keepalive_argv(distro: &str) -> Vec<String> {
 }
 
 /// One `GET /v1/health`, answered within `timeout`.
-async fn health_once(base: &str, token: &str, timeout: Duration) -> Result<Value, String> {
+pub async fn health_once(base: &str, token: &str, timeout: Duration) -> Result<Value, String> {
     let headers = vec![("Authorization".to_string(), format!("Bearer {token}"))];
     let url = format!("{}/health", base.trim_end_matches('/'));
     let resp = HttpClient::new().get(&url, &headers, timeout).await?;
     if resp.ok { resp.json() } else { Err(format!("HTTP {}", resp.status)) }
 }
 
-/// Poll `GET /v1/health` until reachable or `max_wait` (default 15s) elapses.
+/// Poll `GET /v1/health` until reachable or `max_wait` (default 15s) elapses. One attempt may
+/// take half the time left, so a slow answer is heard and a dead connection is still retried.
 pub async fn wait_for_health(base: &str, token: &str, max_wait: Duration) -> Result<Value, String> {
     let deadline = Instant::now() + max_wait;
     loop {
-        let last_err = match health_once(base, token, Duration::from_secs(2)).await {
+        let half_left = deadline.saturating_duration_since(Instant::now()) / 2;
+        let last_err = match health_once(base, token, half_left.max(Duration::from_secs(2))).await {
             Ok(health) => return Ok(health),
             Err(e) => e,
         };

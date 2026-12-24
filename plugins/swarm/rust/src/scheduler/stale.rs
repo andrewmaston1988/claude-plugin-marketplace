@@ -1,7 +1,8 @@
 //! Stored results that no longer count: their input was replaced, or their task was edited.
 
 use std::collections::{BTreeSet, HashSet};
-use std::fs;
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -10,7 +11,70 @@ use crate::clock;
 use crate::results::log::append_run_log;
 use crate::results::store::{read_result, write_result};
 use crate::scheduler::session::covers;
-use crate::task_key::STALE_FIELD;
+use crate::task_key::{STALE_FIELD, dependents_closure, deps_of};
+
+/// Tasks whose `when` last came out false, or that owe a result since their own went stale.
+/// A task `when` skips stores nothing, so waiting to be judged again does not make its output new.
+/// Read before seeding marks anything.
+pub fn unsettled_guards(results_dir: &Path, tasks: &[Value]) -> HashSet<String> {
+    tasks
+        .iter()
+        .filter(|t| t.get("when").is_some_and(|w| !w.is_null()))
+        .filter_map(|t| t.get("id").and_then(Value::as_str))
+        .filter(|id| read_result(results_dir, id).is_none_or(|r| r.get(STALE_FIELD).is_some()))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Everything downstream of `sources`, without the sources themselves.
+fn downstream(tasks: &[Value], sources: &HashSet<String>) -> HashSet<String> {
+    let direct = tasks
+        .iter()
+        .filter(|t| deps_of(t).iter().any(|d| sources.contains(d)))
+        .filter_map(|t| t.get("id").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    dependents_closure(tasks, &direct)
+}
+
+/// Mark what the `rerun` tasks feed, plus `asked`, the ones the operator wants redone. Below a
+/// guard nothing has changed yet, so an interrupted session there is kept.
+pub fn mark_replaced(
+    results_dir: &Path,
+    tasks: &[Value],
+    rerun: &HashSet<String>,
+    guards: &HashSet<String>,
+    asked: HashSet<String>,
+) -> Result<(), String> {
+    let mut replaced = downstream(tasks, &rerun.difference(guards).cloned().collect());
+    replaced.extend(asked);
+    mark_stale(results_dir, &replaced)?;
+    for id in rerun.difference(&replaced) {
+        if let Some(mut prior) = read_result(results_dir, id)
+            && prior.get("ok").and_then(Value::as_bool) == Some(true)
+        {
+            mark_one(results_dir, id, &mut prior)?;
+        }
+    }
+    Ok(())
+}
+
+/// A guard that lets its task run replaces what the tasks below it read while it was skipped.
+/// `passed` makes this once per run: a task waiting for a seat is judged on every pass.
+pub fn mark_below(
+    results_dir: &Path,
+    tasks: &[Value],
+    task: &Value,
+    passed: &mut HashSet<String>,
+) -> Result<(), String> {
+    let guarded = task.get("when").is_some_and(|w| !w.is_null());
+    let Some(id) = task.get("id").and_then(Value::as_str).filter(|_| guarded) else {
+        return Ok(());
+    };
+    if !passed.insert(id.to_string()) {
+        return Ok(());
+    }
+    mark_stale(results_dir, &downstream(tasks, &HashSet::from([id.to_string()])))
+}
 
 /// Mark the results of `ids`, and of the children they expand to, as built on input this run
 /// is replacing. Written before anything launches: a task that never gets its turn, because the
@@ -61,11 +125,16 @@ fn reset_session(results_dir: &Path, id: &str) -> Result<(), String> {
 }
 
 fn session_ids(results_dir: &Path) -> BTreeSet<String> {
-    let bytes = fs::read(results_dir.join("run.log")).unwrap_or_default();
-    String::from_utf8_lossy(&bytes)
-        .lines()
+    let Ok(log) = File::open(results_dir.join("run.log")) else {
+        return BTreeSet::new();
+    };
+    // Line by line: the log of a long run is large, and only its few session rows matter here.
+    BufReader::new(log)
+        .split(b'\n')
+        .map_while(Result::ok)
+        .map(|l| String::from_utf8_lossy(&l).into_owned())
         .filter(|l| l.contains(r#""event":"session""#))
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(|l| serde_json::from_str::<Value>(&l).ok())
         .filter_map(|row| row.get("id").and_then(Value::as_str).map(str::to_string))
         .collect()
 }

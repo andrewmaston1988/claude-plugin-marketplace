@@ -140,3 +140,28 @@ fn a_session_is_reset_even_when_its_result_cannot_be_marked() {
         assert_eq!(choose_resume(dir, &last).session_id, None);
     });
 }
+
+#[test]
+fn an_interrupted_leaf_below_a_skipped_step_still_resumes() {
+    with_run("stale-when", |dir| {
+        let list = task("list", "list", &[]);
+        let mut extra = task("extra", "extra", &["list"]);
+        extra["when"] = json!({ "from": "list", "expr": "false" });
+        let last = task("last", "last", &["extra"]);
+        let tasks = [list.clone(), extra, last.clone()];
+        write_result(dir, "list", &settled(&list, true, "s1")).unwrap();
+        log_session(dir, "last", "died");
+        seed_initial_states(&tasks, dir, false, &[]).unwrap();
+        assert_eq!(choose_resume(dir, &last).session_id.as_deref(), Some("died"), "its input did not change");
+
+        write_result(dir, "last", &settled(&last, true, "died")).unwrap();
+        seed_initial_states(&tasks, dir, false, &[]).unwrap();
+        log_session(dir, "last", "again");
+        seed_initial_states(&tasks, dir, false, &[]).unwrap();
+        assert_eq!(choose_resume(dir, &last).session_id.as_deref(), Some("again"), "a re-run of it resumes too");
+
+        write_result(dir, "list", &settled(&list, false, "s1")).unwrap();
+        seed_initial_states(&tasks, dir, false, &[]).unwrap();
+        assert_eq!(choose_resume(dir, &last).session_id, None, "the list above the skipped step is new");
+    });
+}

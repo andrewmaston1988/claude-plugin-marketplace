@@ -71,7 +71,7 @@ use crate::results::render::format_closing;
 use crate::results::store::{read_result, write_summary};
 use crate::scheduler::RunPlanSummary;
 use crate::scheduler::run_task::TaskRunResult;
-use crate::scheduler::stale::{mark_one, mark_stale};
+use crate::scheduler::stale::{mark_one, mark_replaced, unsettled_guards};
 use crate::task_key::{dependents_closure, reusable};
 
 pub use crate::task_key::deps_of;
@@ -101,6 +101,7 @@ pub fn seed_initial_states(
     force: bool,
     redo: &[String],
 ) -> Result<(HashMap<String, Value>, HashMap<String, String>), String> {
+    let guards = unsettled_guards(results_dir, tasks);
     let redo_seeds: HashSet<String> = redo.iter().cloned().collect();
     let mut cold: HashSet<String> = dependents_closure(tasks, &redo_seeds);
     let mut results: HashMap<String, Value> = HashMap::new();
@@ -129,15 +130,10 @@ pub fn seed_initial_states(
             states.insert(id, "pending".to_string());
         }
     }
-    let redone = dependents_closure(tasks, &redo_seeds);
-    let reruns = |id: &str| states.get(id).is_some_and(|s| s == "pending");
-    let replaced: HashSet<String> = tasks
-        .iter()
-        .filter_map(|t| Some((t.get("id").and_then(Value::as_str)?, t)))
-        .filter(|(id, t)| force || redone.contains(*id) || deps_of(t).iter().any(|d| reruns(d)))
-        .map(|(id, _)| id.to_string())
-        .collect();
-    mark_stale(results_dir, &replaced)?;
+    let rerun: HashSet<String> =
+        states.iter().filter(|(_, s)| *s == "pending").map(|(id, _)| id.clone()).collect();
+    let asked = if force { rerun.clone() } else { dependents_closure(tasks, &redo_seeds) };
+    mark_replaced(results_dir, tasks, &rerun, &guards, asked)?;
     Ok((results, states))
 }
 

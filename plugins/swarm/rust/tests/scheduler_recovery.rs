@@ -12,7 +12,7 @@ use swarm::runlog::{ReadRun, TaskRow, read_run};
 
 #[path = "common/codex_shim.rs"]
 mod codex_shim;
-use codex_shim::{calls, leaf, rows, run, write_shim};
+use codex_shim::{beta_resumes, calls, leaf, rows, run, write_shim};
 
 fn scratch(name: &str, script: &Value) -> (PathBuf, PathBuf) {
     let dir = swarm::temp_dir::swarm_temp_dir(name).unwrap();
@@ -332,5 +332,26 @@ async fn blocked_and_stopped_leaves_keep_their_earlier_result() {
     stopper.await.unwrap();
     assert_eq!(unmarked(&dir, "beta"), before, "stopped");
     assert_eq!(row(&shown(&dir), "beta").state, "failed:stopped");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_leaf_below_a_skipped_step_resumes_until_that_step_runs() {
+    let (dir, shim) = scratch("sched-when-resume", &json!({ "beta": ["fail", "fail", "ok"] }));
+    let plan = |when: &str| {
+        let mut last = leaf(&dir, "last", "BETA");
+        last["after"] = json!(["extra"]);
+        json!([
+            { "id": "list", "compute": "true" },
+            { "id": "extra", "after": ["list"], "when": { "from": "list", "expr": when }, "compute": "true" },
+            last,
+        ])
+    };
+    let io = Io::live();
+    for when in ["value == false", "value == false", "value == true"] {
+        run(&dir, &shim, &plan(when), &io, false, &[]).await;
+    }
+    let first = Some("b-1".to_string());
+    assert_eq!(beta_resumes(&dir), [None, first, None], "resumed while skipped, cold once the step had output");
     let _ = fs::remove_dir_all(&dir);
 }

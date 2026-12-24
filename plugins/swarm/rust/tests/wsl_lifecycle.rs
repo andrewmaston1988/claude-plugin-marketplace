@@ -297,3 +297,24 @@ async fn hold_ends_once_the_service_stays_unreachable() {
     let gone = vec![(1, Duration::ZERO), (-1, Duration::from_secs(60))];
     assert_eq!(hold_against(gone, Duration::from_millis(500)).await, 2);
 }
+
+#[tokio::test]
+async fn a_service_that_takes_seconds_to_answer_is_still_healthy() {
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let srv = tokio::spawn(async move {
+        loop {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            tokio::spawn(async move {
+                let _ = sock.read(&mut [0u8; 1024]).await;
+                tokio::time::sleep(Duration::from_millis(2_500)).await;
+                let _ = sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n{\"live\":1}").await;
+            });
+        }
+    });
+    let health = swarm::wsl::client::wait_for_health(&base, "tok", Duration::from_secs(8)).await;
+    srv.abort();
+    assert_eq!(health.expect("a slow answer is not a dead service")["live"], 1);
+}
