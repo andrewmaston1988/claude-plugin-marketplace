@@ -296,3 +296,17 @@ async fn for_each_replaces_item_fields_and_keeps_item_text_literal() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_when_over_text_fails_with_the_teaching_error() {
+    let deps = std::collections::HashMap::from([(
+        "list".to_string(),
+        json!({ "output": "yes", "outputJson": "yes" }),
+    )]);
+    let task = json!({ "when": { "from": "list", "expr": "value" } });
+    let err = swarm::scheduler::steps::eval_when(&task, &deps).expect_err("text is not true/false");
+    assert!(err.contains("must yield true/false"), "{err}");
+
+    let guarded = json!({ "when": { "from": "list", "expr": "length(value) > 0" } });
+    assert_eq!(swarm::scheduler::steps::eval_when(&guarded, &deps).unwrap(), true);
+}

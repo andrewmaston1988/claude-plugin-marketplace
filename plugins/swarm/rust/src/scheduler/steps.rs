@@ -1,7 +1,7 @@
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 
-use crate::expr::eval::eval_expr;
+use crate::expr::eval::{eval_bool, eval_expr};
 use crate::scheduler::run_task::TaskRunResult;
 
 pub(super) fn value_of(dep: &Value) -> Value {
@@ -30,18 +30,9 @@ pub(super) fn build_scope(task: &Value, dep_results: &HashMap<String, Value>) ->
     scope
 }
 
-fn is_truthy(v: &Value) -> bool {
-    match v {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().is_some_and(|x| x != 0.0 && !x.is_nan()),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
-}
-
 /// Evaluate a task's optional `when` guard expression (`src/scheduler/deterministic-steps.mjs`).
 /// Supports both object form `{"from": "<id>", "expr": "..."}` (real manifests) and string form.
+/// The expression must yield true/false; text is a mistake, not a truthy value.
 pub fn eval_when(task: &Value, dep_results: &HashMap<String, Value>) -> Result<bool, String> {
     let Some(when_val) = task.get("when").filter(|v| !v.is_null()) else {
         return Ok(true);
@@ -65,8 +56,7 @@ pub fn eval_when(task: &Value, dep_results: &HashMap<String, Value>) -> Result<b
     } else {
         return Err("when must be an object or string".to_string());
     };
-    let val = eval_expr(expr_src, &scope).map_err(|e| format!("when eval error: {e}"))?;
-    Ok(is_truthy(&val))
+    eval_bool(expr_src, &scope).map_err(|e| format!("when eval error: {e}"))
 }
 
 /// Execute a deterministic `compute` step.
