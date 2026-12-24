@@ -186,11 +186,36 @@ pub async fn launch_leaf(
         .get("prompt")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let expanded = substitute_templates(raw_prompt, dep_results, Some(results_dir));
+    let cap = cfg.get("resultInlineCap").and_then(Value::as_u64).unwrap_or(4000) as usize;
+    let sub = substitute_templates(raw_prompt, dep_results, Some(results_dir), cap);
+    let prompt_truncations: Vec<Value> = sub
+        .truncations
+        .iter()
+        .map(|t| {
+            let mut row = t.clone();
+            row["kind"] = json!("prompt");
+            row["id"] = json!(task_id);
+            row
+        })
+        .collect();
+    // The cut is loud on every rail: the leaf's own row, the run log, and the closing block.
+    for t in &prompt_truncations {
+        let _ = append_run_log(
+            results_dir,
+            &json!({
+                "ts": clock::ms_to_iso(clock::now_ms()),
+                "event": "truncate-prompt",
+                "id": t.get("id").cloned().unwrap_or(Value::Null),
+                "depId": t.get("depId").cloned().unwrap_or(Value::Null),
+                "kept": t.get("kept").cloned().unwrap_or(Value::Null),
+                "total": t.get("total").cloned().unwrap_or(Value::Null),
+            }),
+        );
+    }
     // 2. Run + retry/fallback ladder
     let mut cur = run_with_retries(
         &mut effective_task,
-        &expanded,
+        &sub.text,
         task_id,
         cfg,
         io,
@@ -200,6 +225,7 @@ pub async fn launch_leaf(
         &cancelled,
     )
     .await;
+    cur.prompt_truncations = prompt_truncations;
     // A fallback may have changed the model, and with it the runner.
     runner = runner_of(&effective_task, cfg);
 

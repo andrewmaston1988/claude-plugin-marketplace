@@ -17,16 +17,31 @@ import { fileURLToPath } from "node:url";
 const at = (n) => fileURLToPath(new URL(n, import.meta.url));
 const args = process.argv.slice(2);
 const beta = args.some((a) => a.includes("BETA"));
-appendFileSync(at("calls.jsonl"), JSON.stringify({ beta, args, cwd: process.cwd(), sawLeftover: existsSync("left.txt") }) + "\n");
+const env = {
+  corr: process.env.CORRELATION_ID ?? null,
+  guard: process.env.SWARM_LEAF_GUARD ?? null,
+  project: process.env.SWARM_LEAF_GUARD_PROJECT ?? null,
+  gitDir: process.env.GIT_DIR ?? null,
+};
+appendFileSync(at("calls.jsonl"), JSON.stringify({ beta, args, cwd: process.cwd(), sawLeftover: existsSync("left.txt"), env }) + "\n");
 const nth = readFileSync(at("calls.jsonl"), "utf8").trim().split("\n").filter((l) => JSON.parse(l).beta === beta).length;
 const say = (o) => console.log(JSON.stringify(o));
 const resumed = args.includes("resume") ? args[args.indexOf("resume") + 1] : null;
+const act = JSON.parse(readFileSync(at("script.json"), "utf8"))[beta ? "beta" : "alpha"]?.[nth - 1] ?? "ok";
+const answer = act === "big" ? "x".repeat(10000) : act.startsWith("answer:") ? act.slice(7) : "worked";
 say({ type: "thread.started", thread_id: resumed ?? `${beta ? "b" : "a"}-${nth}` });
 say({ type: "item.started", item: { id: "c1", type: "command_execution", command: "ls" } });
-say({ type: "item.completed", item: { id: "m1", type: "agent_message", text: "worked" } });
+say({ type: "item.completed", item: { id: "m1", type: "agent_message", text: answer } });
 const done = () => { say({ type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } }); process.exit(0); };
 const fail = (message) => { say({ type: "turn.failed", error: { code: "shim_failure", message } }); process.exitCode = 1; };
-const act = JSON.parse(readFileSync(at("script.json"), "utf8"))[beta ? "beta" : "alpha"]?.[nth - 1] ?? "ok";
+// `read:<file>#<from>,<to>` reports a completed read the coverage parser can credit;
+// `read-fail:` does the same and then dies, leaving an uncommitted session to resume.
+if (act.startsWith("read:") || act.startsWith("read-fail:")) {
+  const [file, range] = act.slice(act.indexOf(":") + 1).split('#');
+  const [a, b] = (range || "1,2000").split(",").map(Number);
+  const text = readFileSync(file, "utf8").split("\n").slice(a - 1, b).join("\n");
+  say({ type: "item.completed", item: { id: "r1", type: "command_execution", command: `sed -n ${a},${b}p ${file}`, exit_code: 0, aggregated_output: text } });
+}
 if (act.startsWith("leave")) {
   writeFileSync("left.txt", "work");
   if (act === "leave-committed") {
@@ -34,7 +49,7 @@ if (act.startsWith("leave")) {
     execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "work"]);
   }
 }
-if (act === "fail" || act === "leave-fail") fail("died after a turn");
+if (act === "fail" || act === "leave-fail" || act.startsWith("read-fail:")) fail("died after a turn");
 else if (act === "rate") fail("429 too many requests");
 else if (act === "quota") fail("usage limit reached");
 else if (act === "hang") setTimeout(() => process.exit(1), 20000); // bounded: a broken resume must fail its test, not stall it

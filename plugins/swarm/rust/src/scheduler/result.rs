@@ -31,6 +31,7 @@ pub struct TaskRunResult {
     pub claim_lost: Option<String>,
     pub citations: Option<Value>,
     pub coverage: Option<Value>,
+    pub prompt_truncations: Vec<Value>,
 }
 
 impl TaskRunResult {
@@ -110,6 +111,12 @@ impl TaskRunResult {
         }
         if let Some(ref cov) = self.coverage {
             map.insert("coverage".to_string(), cov.clone());
+        }
+        if !self.prompt_truncations.is_empty() {
+            map.insert(
+                "promptTruncations".to_string(),
+                Value::Array(self.prompt_truncations.clone()),
+            );
         }
         if let Some(ref pr) = self.prompt {
             map.insert("prompt".to_string(), json!(pr));

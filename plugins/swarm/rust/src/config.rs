@@ -16,7 +16,7 @@ pub const DEFAULT_QUOTA_PATTERNS: &[&str] = &[
     "hit your limit",
     "limit will reset",
 ];
-pub const DEFAULT_RATE_LIMIT_PATTERNS: &[&str] = &["rate limit", "too many requests", "429"];
+pub const DEFAULT_RATE_LIMIT_PATTERNS: &[&str] = &["rate limit", "too many requests"];
 const RECLAIM_DIRS_EXAMPLE: &str = r#""reclaimDirs": ["target", "node_modules"]"#;
 const WSL_EXAMPLE: &str = r#""wsl": {"distro": "my-distro"}"#;
 const WSL_KEYS: &[&str] = &["distro", "port", "cloneRoot", "treeRoot", "overrides"];

@@ -14,6 +14,7 @@ use crate::io::Io;
 use crate::results::log::append_run_log;
 use crate::results::store::transcript_path;
 use crate::scheduler::check_run::{CHECK_DEADLINE_MS, CheckOutcome, run_check};
+use crate::scheduler::reask::parse_json_detailed;
 use crate::scheduler::run_task::{TaskRunResult, run_task};
 
 pub use crate::contracts::CONTRACT_CHECK_REASKS;
@@ -231,6 +232,7 @@ pub async fn run_leaf_contracts(
             .unwrap_or("claude")
             .to_string();
         let mut attempts = 0usize;
+        let mut final_report = None;
         loop {
             let tx =
                 std::fs::read_to_string(transcript_path(results_dir, task_id)).unwrap_or_default();
@@ -250,6 +252,7 @@ pub async fn run_leaf_contracts(
                         "coverage": stamp,
                     }),
                 );
+                final_report = Some(cov);
                 break;
             }
             attempts += 1;
@@ -276,6 +279,18 @@ pub async fn run_leaf_contracts(
             } else {
                 break;
             }
+        }
+        // A leaf that engaged with none of the files it could have read never did the task:
+        // a partial read is a warning, and an unreadable transcript is the engine's gap.
+        if let Some(cov) = final_report
+            && cov.status == "incomplete"
+            && !cov.gaps.is_empty()
+            && cov.credited_lines == 0
+        {
+            cur.raw_output = Some(cur.output.clone());
+            cur.ok = false;
+            cur.error_code = Some("coverage".to_string());
+            cur.output = coverage_retry_block_for(&cov, &runner);
         }
     }
 
@@ -331,6 +346,7 @@ pub async fn run_leaf_contracts(
                                 break;
                             }
                         } else {
+                            cur.raw_output = Some(cur.output.clone());
                             cur.ok = false;
                             cur.error_code = next.error_code.or_else(|| Some("check".to_string()));
                             cur.output = next.output;
@@ -338,6 +354,10 @@ pub async fn run_leaf_contracts(
                         }
                     }
                     CheckOutcome::Reject | CheckOutcome::Broken | CheckOutcome::Cancelled => {
+                        // An operator stop judged nothing, so it must not seed a correction.
+                        if chk.outcome != CheckOutcome::Cancelled {
+                            cur.raw_output = Some(cur.output.clone());
+                        }
                         cur.ok = false;
                         cur.error_code = Some("check".to_string());
                         cur.output = chk.text;
@@ -347,6 +367,65 @@ pub async fn run_leaf_contracts(
             }
         }
     }
+
+    // A dependency's answer is data: expose it parsed whenever it is JSON, so a `forEach`,
+    // `when` or `compute` over a leaf that declared no `returns` is not handed plain text.
+    if cur.ok
+        && cur.output_json.is_none()
+        && let Some(value) = parse_json_detailed(&cur.output).value
+    {
+        cur.output_json = Some(value);
+    }
+}
+
+/// Re-enter the contract loop from a stored answer so a corrective re-run sends only the
+/// correction. The caller has already decided the answer still stands and the session can
+/// resume; anything else must send the whole task instead.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_corrective(
+    task: &Value,
+    prior: &Value,
+    task_cwd: &Path,
+    cfg: &Value,
+    io: &Io,
+    plugin_root: &Path,
+    results_dir: &Path,
+    governance_io: &GovernanceIo<'_>,
+    cancelled: &Option<Arc<AtomicBool>>,
+) -> TaskRunResult {
+    let task_id = task.get("id").and_then(Value::as_str).unwrap_or("leaf");
+    let mut cur = TaskRunResult {
+        ok: true,
+        exit_code: prior.get("exit").and_then(Value::as_i64).map(|c| c as i32),
+        output: prior
+            .get("rawOutput")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        session_id: prior.get("sessionId").and_then(Value::as_str).map(str::to_string),
+        provider: prior.get("provider").and_then(Value::as_str).map(str::to_string),
+        runner: prior.get("runner").and_then(Value::as_str).map(str::to_string),
+        model: prior.get("model").and_then(Value::as_str).map(str::to_string),
+        ..TaskRunResult::default()
+    };
+    let mut effective = task.clone();
+    if let Some(sid) = &cur.session_id {
+        effective["resume"] = json!(sid);
+    }
+    run_leaf_contracts(
+        &mut cur,
+        task_id,
+        &effective,
+        task_cwd,
+        cfg,
+        io,
+        plugin_root,
+        results_dir,
+        governance_io,
+        cancelled,
+    )
+    .await;
+    cur
 }
 
 fn expand_result_path_str(raw: &str, results_dir: &Path) -> String {
