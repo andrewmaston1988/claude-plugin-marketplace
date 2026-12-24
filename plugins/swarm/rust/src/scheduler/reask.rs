@@ -100,11 +100,18 @@ pub fn substitute_templates(
     out
 }
 
+/// An item's own `{{` is escaped with this token, which the single pass turns back into `{{`
+/// after it has moved past, so text taken from an item is never expanded.
+pub const ITEM_OPEN_TOKEN: &str = "swarm:open";
+
 fn resolve_template_token(
     token: &str,
     dep_results: &HashMap<String, Value>,
     results_dir: Option<&Path>,
 ) -> Option<String> {
+    if token == ITEM_OPEN_TOKEN {
+        return Some("{{".to_string());
+    }
     if let Some(id) = token.strip_prefix("result:").or_else(|| token.strip_prefix("result.")) {
         return dep_results.get(id)?.get("output").and_then(Value::as_str).map(str::to_string);
     }
@@ -148,24 +155,7 @@ pub fn decode_utf8_capped(bytes: &[u8]) -> String {
     String::from_utf8_lossy(&bytes[..end]).into_owned()
 }
 
-pub fn matches_any_pattern(text: &str, patterns: &[String]) -> bool {
-    let lower = text.to_ascii_lowercase();
-    patterns
-        .iter()
-        .any(|p| !p.is_empty() && lower.contains(&p.to_ascii_lowercase()))
-}
-
-pub fn config_patterns(cfg: &Value, key: &str, defaults: &[&str]) -> Vec<String> {
-    cfg.get(key)
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_else(|| defaults.iter().map(|s| (*s).to_string()).collect())
-}
+pub use crate::scheduler::classify::{config_patterns, matches_any_pattern};
 
 #[cfg(test)]
 mod tests {
@@ -189,6 +179,16 @@ mod tests {
         let val = parse_json_detailed(prose).value.expect("fenced JSON inside prose must parse");
         assert_eq!(val["ok"], json!(true));
         assert_eq!(val["items"], json!([1, 2]));
+    }
+
+    #[test]
+    fn substitute_templates_restores_the_item_open_token_without_rescanning() {
+        let deps = HashMap::from([(
+            "a".to_string(),
+            json!({ "output": "SUBSTITUTED" }),
+        )]);
+        let out = substitute_templates("x {{swarm:open}}result:a}} y", &deps, None);
+        assert_eq!(out, "x {{result:a}} y");
     }
 
     #[test]

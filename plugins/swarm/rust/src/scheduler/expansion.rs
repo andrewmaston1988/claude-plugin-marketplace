@@ -13,7 +13,7 @@ use crate::results::store::write_result;
 use crate::scheduler::closing::{emit_skipped_run_log, log_task_state, reusable_result};
 use crate::scheduler::run_task::TaskRunResult;
 use crate::scheduler::stale::{mark_replaced, unsettled_guards};
-use crate::scheduler::steps::{expand_child_plan, expand_for_each};
+use crate::scheduler::for_each::{expand_child_plan, expand_for_each};
 use crate::task_key::{dependents_closure, task_key};
 
 fn identity_fields(task: &Value) -> Map<String, Value> {
