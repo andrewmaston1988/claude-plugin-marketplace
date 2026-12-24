@@ -309,10 +309,11 @@ pub fn tree_leaf(cwd: &Path, id: &str, prompt: &str, tree: &str) -> Value {
     t
 }
 
-/// The stored result of `id`, or null when there is none.
+/// The stored result of `id`; a missing or broken one fails the test.
 pub fn result_in(results_dir: &Path, id: &str) -> Value {
     let p = results_dir.join("results").join(format!("{id}.json"));
-    serde_json::from_str(&fs::read_to_string(p).unwrap_or_default()).unwrap_or(Value::Null)
+    let raw = fs::read_to_string(&p).unwrap_or_else(|e| panic!("no result for {id}: {e}"));
+    serde_json::from_str(&raw).unwrap_or_else(|e| panic!("broken result for {id}: {e}"))
 }
 
 pub fn result(dir: &Path, id: &str) -> Value {

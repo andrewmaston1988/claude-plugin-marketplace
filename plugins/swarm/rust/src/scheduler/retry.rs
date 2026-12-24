@@ -25,7 +25,7 @@ const MAX_TRIPLED_WAIT_MS: u64 = 15 * 60 * 1000;
 /// Up to a quarter more, by leaf, so leaves limited together do not all come back together.
 fn spread(wait_ms: u64, id: &str) -> u64 {
     let sum: u64 = id.bytes().fold(7, |h, b| h.wrapping_mul(31).wrapping_add(b.into()));
-    wait_ms.saturating_add(wait_ms / 400 * (sum % 101))
+    wait_ms.saturating_add(wait_ms.saturating_mul(sum % 101) / 400)
 }
 
 /// Each wait is three times the last, up to the cap. A longer configured `backoffMs` stands.
@@ -255,10 +255,12 @@ mod tests {
 
     #[test]
     fn leaves_limited_together_come_back_apart() {
-        let waits: std::collections::BTreeSet<u64> =
-            (0..8).map(|n| spread(30_000, &format!("walk-{n}"))).collect();
-        assert_eq!(waits.len(), 8, "{waits:?}");
-        assert!(waits.iter().all(|w| (30_000..=37_500).contains(w)), "{waits:?}");
+        for (wait, apart) in [(300, 2), (30_000, 8)] {
+            let waits: std::collections::BTreeSet<u64> =
+                (0..8).map(|n| spread(wait, &format!("walk-{n}"))).collect();
+            assert!(waits.len() >= apart, "{waits:?}");
+            assert!(waits.iter().all(|w| (wait..=wait + wait / 4).contains(w)), "{waits:?}");
+        }
     }
 
     #[test]

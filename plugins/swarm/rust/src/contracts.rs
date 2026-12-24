@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-/// The Claude model families. Each name was once accepted alone as a model id.
+/// The Claude model families. A family name alone, as in an old result, means a Claude model.
 pub const CLAUDE_FAMILIES: &[&str] = &["haiku", "sonnet", "opus", "fable"];
 pub const CONTRACT_CHECK_REASKS: usize = 3;
 pub const CLAUDE_1M_CONTEXT: u64 = 1_000_000;

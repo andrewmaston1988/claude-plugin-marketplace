@@ -20,6 +20,7 @@ use crate::task_key::{answered, dependents_closure, reusable};
 use crate::usage::normalize::UsageSnapshot;
 
 const DEFAULT_WARN_PCT: f64 = 80.0;
+const CARRYING_ON: &str = " — carrying on";
 
 fn enabled(cfg: &Value) -> bool {
     cfg.get("quotaPreflight").and_then(Value::as_bool) != Some(false)
@@ -114,7 +115,7 @@ fn warning(snap: &UsageSnapshot, detail: &str) -> Value {
         .map(|l| l.percent)
         .fold(0.0f64, f64::max);
     let text = format!(
-        "⚠ provider '{}' usage {} ({}) — carrying on",
+        "⚠ provider '{}' usage {} ({}){CARRYING_ON}",
         snap.provider, detail, snap.provenance
     );
     json!({
@@ -126,6 +127,14 @@ fn warning(snap: &UsageSnapshot, detail: &str) -> Value {
         "percent": percent,
         "text": text,
     })
+}
+
+/// The refusal, below any warnings already found. The run is not carrying on, so they do not say so.
+fn with_warnings(warnings: &[Value], refusal: &str) -> String {
+    let mut said: Vec<&str> =
+        warnings.iter().filter_map(|w| w["text"].as_str()).map(|t| t.trim_end_matches(CARRYING_ON)).collect();
+    said.push(refusal);
+    said.join("\n")
 }
 
 /// Print and log what `check` returned, once the run is sure to start: a `run.log` left by a
@@ -203,9 +212,7 @@ pub fn check(
                     "provider '{provider}' usage is exhausted — {} cannot dispatch",
                     undefended.join(", ")
                 );
-                let mut said: Vec<&str> = warnings.iter().filter_map(|w| w["text"].as_str()).collect();
-                said.push(&refusal);
-                return Err(said.join("\n"));
+                return Err(with_warnings(&warnings, &refusal));
             }
         }
         let over = snap.limits.iter().any(|l| l.percent >= warn_pct);
@@ -269,5 +276,16 @@ pub fn mark_waiting_on_quota(
             json!({ "id": id, "state": "quota", "ok": false, "provider": provider, "failureClass": "quota", "output": "provider usage exhausted" }),
         );
         log_task_state(results_dir, id, "quota", None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refusal_does_not_say_the_run_is_carrying_on() {
+        let warned = json!({ "text": format!("⚠ codex is at or above 80%{CARRYING_ON}") });
+        assert_eq!(with_warnings(&[warned], "refused"), "⚠ codex is at or above 80%\nrefused");
     }
 }
