@@ -98,6 +98,23 @@ pub async fn run_task(
         .map(Path::new)
         .unwrap_or_else(|| Path::new("."));
 
+    // A displaced engine must not start a leaf: the process would write into the run the
+    // successor now owns.
+    if let Err(e) = crate::results::lock::assert_claim_held(results_dir) {
+        let msg = e.to_string();
+        return TaskRunResult {
+            ok: false,
+            duration_ms: (clock::now_ms() - start_ms).max(0) as u64,
+            output: msg.clone(),
+            provider: Some(dispatch.provider),
+            model: Some(dispatch.model),
+            runner: Some(dispatch.runner),
+            error_code: Some("claim-lost".to_string()),
+            claim_lost: Some(msg),
+            ..TaskRunResult::default()
+        };
+    }
+
     let mut cmd = Command::new(&spawnable.cmd);
     cmd.args(&spawnable.args)
         .current_dir(cwd)
