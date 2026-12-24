@@ -15,6 +15,7 @@ use crate::leaf_notices::with_leaf_notices;
 use crate::results::log::append_run_log;
 use crate::runner::runner_of;
 use crate::scheduler::closing::log_task_state;
+use crate::scheduler::contract::merge_reask;
 use crate::scheduler::run_task::{TaskRunResult, run_task};
 use crate::scheduler::session::carry_session;
 
@@ -24,6 +25,32 @@ fn log_retry(results_dir: &Path, id: &str, attempt: usize, max: usize, delay_ms:
     let note = format!("retry {attempt}/{max} in {}s", delay_ms / 1000);
     let row = json!({ "ts": clock::ms_to_iso(clock::now_ms()), "id": id, "event": "activity", "activity": note });
     let _ = append_run_log(results_dir, &row);
+}
+
+/// Keep every attempt's spend and time, but read the verdict from the attempt that settled.
+fn after_attempt(prev: &TaskRunResult, next: TaskRunResult) -> TaskRunResult {
+    let mut combined = merge_reask(prev, &next);
+    combined.ok = next.ok;
+    combined.exit_code = next.exit_code;
+    combined.output = next.output;
+    combined.raw_output = next.raw_output;
+    combined.output_json = next.output_json;
+    combined.error_code = next.error_code;
+    combined.stop_reason = next.stop_reason;
+    combined.quota_hit = next.quota_hit;
+    combined.rate_limited = next.rate_limited;
+    combined.branch = next.branch;
+    combined.worktree = next.worktree;
+    combined.commits = next.commits;
+    combined.claim_lost = next.claim_lost;
+    combined.citations = next.citations;
+    combined.coverage = next.coverage;
+    combined.real_model = next.real_model;
+    combined.provider = next.provider;
+    combined.model = next.model;
+    combined.runner = next.runner;
+    combined.prompt = next.prompt;
+    combined
 }
 
 /// Run the leaf, retrying a spawn error and a rate limit and falling back to its
@@ -82,7 +109,7 @@ pub async fn run_with_retries(
         }
         if cur.error_code.as_deref() == Some("spawn") && spawn_tries < max_spawn_retries {
             spawn_tries += 1;
-            cur = run_task(
+            let next = run_task(
                 effective_task,
                 &prompt,
                 cfg,
@@ -93,6 +120,7 @@ pub async fn run_with_retries(
                 cancelled.clone(),
             )
             .await;
+            cur = after_attempt(&cur, next);
             continue;
         }
         if cur.rate_limited && rl_tries < max_rl_retries {
@@ -119,7 +147,7 @@ pub async fn run_with_retries(
                 break;
             }
             log_task_state(results_dir, task_id, "running", None);
-            cur = run_task(
+            let next = run_task(
                 effective_task,
                 &prompt,
                 cfg,
@@ -130,6 +158,7 @@ pub async fn run_with_retries(
                 cancelled.clone(),
             )
             .await;
+            cur = after_attempt(&cur, next);
             continue;
         }
         // A quota hit switches at once; a rate limit switches once its retries are spent.
@@ -172,7 +201,7 @@ pub async fn run_with_retries(
                     "toProvider": identity_of(effective_task).provider,
                 }),
             );
-            cur = run_task(
+            let next = run_task(
                 effective_task,
                 &prompt,
                 cfg,
@@ -183,6 +212,7 @@ pub async fn run_with_retries(
                 cancelled.clone(),
             )
             .await;
+            cur = after_attempt(&cur, next);
             continue;
         }
         break;

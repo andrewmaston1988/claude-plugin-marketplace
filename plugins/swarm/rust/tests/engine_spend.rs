@@ -26,6 +26,40 @@ fn retry_notes(dir: &std::path::Path) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn a_leaf_that_retried_and_fell_back_sums_every_attempt() {
+    let dir = swarm::temp_dir::swarm_temp_dir("spend-attempts").unwrap();
+    let shim = write_shim(
+        &dir,
+        &json!({ "alpha": ["slowrate:150", "slowrate:150", "slowrate:150"] }),
+    );
+    let mut t = leaf(&dir, "alpha", "ALPHA");
+    t["fallbackModel"] = json!("gpt-6-mini");
+    let out = run_cfg(
+        &dir,
+        &shim,
+        &json!([t]),
+        &Io::live(),
+        false,
+        &[],
+        &json!({ "concurrency": 1, "retry": { "backoffMs": 0 } }),
+    )
+    .await
+    .unwrap();
+
+    assert!(out.ok);
+    let row = task_row(&out.summary, "alpha");
+    assert_eq!(calls(&dir).len(), 4, "three rate-limited attempts and the fallback one");
+    assert_eq!(row["tokens"]["input"], json!(4), "each attempt's input tokens are kept");
+    assert_eq!(row["tokens"]["output"], json!(4), "each attempt's output tokens are kept");
+    assert_eq!(row["numTurns"], json!(4), "each attempt's turn is kept");
+    assert!(
+        row["durationMs"].as_u64().unwrap_or(0) >= 450,
+        "the retried leaf keeps the time every attempt ran: {row}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn repeated_rate_limits_reach_the_fallback_with_growing_waits() {
     let dir = swarm::temp_dir::swarm_temp_dir("spend-rl-fallback").unwrap();
     let shim = write_shim(&dir, &json!({ "alpha": ["rate", "rate", "rate"] }));
