@@ -4,6 +4,8 @@ use std::path::Path;
 
 use crate::text::format_tokens;
 
+pub use crate::results::closing_block::{format_closing, is_failed_state};
+
 /// Paints the roster `status` prints while a run works. `run.log` is the run's one record of
 /// state, so a paint re-reads it; a pass that changed nothing and is short of a heartbeat
 /// paints nothing, which lets the caller paint once at the end of a pass.
@@ -129,110 +131,6 @@ pub fn render_status_row(task: &Value) -> String {
     } else {
         format!("  {id}: {state} ({})", meta.join(" · "))
     }
-}
-
-pub fn is_failed_state(st: &str) -> bool {
-    matches!(st, "failed" | "blocked" | "quota" | "rate-limited") || st.starts_with("failed:")
-}
-
-/// Render the closing summary block printed at the end of a run (`src/results-render.mjs`).
-pub fn format_closing(summary: &Value, results_dir: &str) -> String {
-    let mut lines = Vec::new();
-    let tasks = summary
-        .get("tasks")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
-    let ok_count = tasks
-        .iter()
-        .filter(|t| t.get("state").and_then(Value::as_str) == Some("ok"))
-        .count();
-    let fail_count = tasks
-        .iter()
-        .filter(|t| {
-            t.get("state")
-                .and_then(Value::as_str)
-                .is_some_and(is_failed_state)
-        })
-        .count();
-    let skip_count = tasks
-        .iter()
-        .filter(|t| t.get("state").and_then(Value::as_str) == Some("skipped"))
-        .count();
-
-    let stopped = summary.get("stopped").and_then(Value::as_bool) == Some(true);
-    let header = if stopped {
-        let reason = summary
-            .get("stopReason")
-            .and_then(Value::as_str)
-            .unwrap_or("stopped");
-        format!("swarm stopped ({reason}): {ok_count} ok, {fail_count} failed, {skip_count} skipped")
-    } else {
-        format!("swarm complete: {ok_count} ok, {fail_count} failed, {skip_count} skipped")
-    };
-    lines.push(header);
-    for t in tasks {
-        lines.push(render_status_row(t));
-    }
-    if let Some(kept) = summary.get("worktreesKept").and_then(Value::as_array)
-        && !kept.is_empty()
-    {
-        lines.push(format!("worktrees kept ({}):", kept.len()));
-        for wt in kept {
-            let branch = wt.get("branch").and_then(Value::as_str).unwrap_or("?");
-            let path = wt.get("path").and_then(Value::as_str).unwrap_or("?");
-            lines.push(format!("  - {branch} ({path})"));
-        }
-    }
-    match summary.get("digestFailed") {
-        Some(Value::String(msg)) if !msg.is_empty() => {
-            lines.push(format!("digest failed: {msg}"));
-        }
-        Some(Value::Bool(true)) => {
-            lines.push("digest failed".to_string());
-        }
-        _ => {}
-    }
-    if summary.get("reportMissing").and_then(Value::as_bool) == Some(true) {
-        lines.push("report: NOT WRITTEN".to_string());
-    }
-    if let Some(err) = summary
-        .get("pagesError")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
-        lines.push(format!("pages: NOT RENDERED ({err})"));
-    }
-    if let Some(gaps) = summary.get("coverageGaps").and_then(Value::as_array)
-        && !gaps.is_empty()
-    {
-        lines.push("coverage gaps:".to_string());
-        for g in gaps {
-            let id = g.get("id").and_then(Value::as_str).unwrap_or("?");
-            let st = g.get("status").and_then(Value::as_str).unwrap_or("");
-            let req = g.get("required").and_then(Value::as_u64).unwrap_or(0);
-            let read = g.get("read").and_then(Value::as_u64).unwrap_or(0);
-            if st == "unparseable" {
-                lines.push(format!("  - {id}: transcript could not be parsed"));
-            } else if read == 0 && req > 0 {
-                lines.push(format!("  - {id}: engaged with none (0/{req})"));
-            } else {
-                let missed: Vec<&str> = g
-                    .get("missed")
-                    .and_then(Value::as_array)
-                    .map(|a| a.iter().filter_map(Value::as_str).collect())
-                    .unwrap_or_default();
-                let preview = if missed.len() > 3 {
-                    format!("{} +{} more", missed[..3].join(", "), missed.len() - 3)
-                } else {
-                    missed.join(", ")
-                };
-                lines.push(format!("  - {id}: {read}/{req} ({preview})"));
-            }
-        }
-    }
-    lines.push(format!("resultsDir: {results_dir}"));
-    lines.join("\n")
 }
 
 /// Format the report provenance footnote (`src/results-render.mjs:renderProvenance`).
@@ -439,29 +337,6 @@ mod tests {
         for st in ["ok", "skipped", "pending", "running", "retrying"] {
             assert!(!is_failed_state(st), "{st} must not be recognized as failed");
         }
-    }
-
-    #[test]
-    fn closing_renders_report_missing_pages_error_coverage_gaps_and_failed_variants() {
-        let summary = json!({
-            "tasks": [
-                { "id": "a", "state": "ok", "model": "sonnet", "durationMs": 1200 },
-                { "id": "b", "state": "failed:stopped", "model": "sonnet", "durationMs": 500 },
-                { "id": "c", "state": "quota", "model": "codex", "durationMs": 100 }
-            ],
-            "reportMissing": true,
-            "pagesError": "disk full",
-            "coverageGaps": [
-                { "id": "a", "status": "incomplete", "required": 3, "read": 0, "missed": ["a.rs", "b.rs", "c.rs"] },
-                { "id": "b", "status": "unparseable", "required": 1, "read": 0, "missed": ["d.rs"] }
-            ]
-        });
-        let out = format_closing(&summary, "/tmp/run-1");
-        assert!(out.contains("2 failed"), "got:\n{out}");
-        assert!(out.contains("NOT WRITTEN"), "got:\n{out}");
-        assert!(out.contains("NOT RENDERED") && out.contains("disk full"), "got:\n{out}");
-        assert!(out.contains("engaged with none"), "got:\n{out}");
-        assert!(out.contains("transcript could not be parsed"), "got:\n{out}");
     }
 
     #[test]
