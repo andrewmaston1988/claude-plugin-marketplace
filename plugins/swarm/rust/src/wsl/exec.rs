@@ -7,6 +7,9 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::wsl::plugin_copy::has_executable_binary;
 use crate::wsl::protocol::ExecFrame;
+use crate::wsl::run_record::{
+    RECORD_ENV, branch_transfers, hands_back, record_for, watch_results_dir,
+};
 
 /// Spawn `<copy_dir>/bin/swarm <cmd> <argv...>` with translated environment and stream
 /// stdout/stderr lines as NDJSON `ExecFrame`s, killing the child if `abort_rx` fires.
@@ -38,6 +41,7 @@ pub async fn run_engine_in_copy(
         .env_remove("SWARM_CONFIRM_KEY")
         .env_remove("SWARM_CONFIRM_REF")
         .env_remove("SWARM_CONFIRMED")
+        .env_remove(RECORD_ENV)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -280,6 +284,7 @@ pub fn make_default_exec_handler(
             }
             let mut created_snapshots: Vec<(PathBuf, PathBuf)> = Vec::new();
             let mut repo_entries: Vec<crate::wsl::translate::RepoEntry> = Vec::new();
+            let mut used_repos: Vec<(String, String)> = Vec::new();
             let mut primary_logical: Option<String> = None;
             let mut primary_snapshot: Option<PathBuf> = None;
             if let (Some(croot), Some(sdir), Some(repos)) = (
@@ -322,6 +327,7 @@ pub fn make_default_exec_handler(
                         primary_logical = Some(main_top.to_string());
                         primary_snapshot = Some(snap_dir.clone());
                     }
+                    used_repos.push((name.to_string(), main_top.to_string()));
                     repo_entries.push(crate::wsl::translate::RepoEntry {
                         logical: logical.to_string(),
                         requester: logical.to_string(),
@@ -373,6 +379,7 @@ pub fn make_default_exec_handler(
                 "SWARM_CONFIRMED",
                 "SWARM_CONFIRM_KEY",
                 "SWARM_CONFIRM_REF",
+                RECORD_ENV,
                 "SWARM_LOGICAL_REPO",
                 "SWARM_SNAPSHOT_DIR",
                 "PATH",
@@ -390,6 +397,9 @@ pub fn make_default_exec_handler(
                 }
             }
             env_pairs.push(("SWARM_HOME".to_string(), state.to_string_lossy().into_owned()));
+            if cmd == "run" {
+                env_pairs.push((RECORD_ENV.to_string(), record_for(&used_repos).to_string()));
+            }
             if let Some(ref key) = service_confirm_key {
                 env_pairs.push(("SWARM_CONFIRM_KEY".to_string(), key.clone()));
             }
@@ -417,9 +427,30 @@ pub fn make_default_exec_handler(
                     }
                 }
             }
+            let (watched, named_dir) = watch_results_dir(emit.clone());
             let code =
-                run_engine_in_copy(&effective_root, &cmd, &argv, &cwd, &env_pairs, emit, abort_rx)
+                run_engine_in_copy(&effective_root, &cmd, &argv, &cwd, &env_pairs, watched, abort_rx)
                     .await;
+            let named_dir = named_dir.await.ok().flatten();
+            if hands_back(&cmd, &argv, code)
+                && let Some(croot) = clones.as_deref()
+                && let Some(dir) = if cmd == "run" {
+                    named_dir
+                } else {
+                    argv.iter().find(|a| !a.starts_with('-')).map(PathBuf::from)
+                }
+            {
+                match branch_transfers(&dir, croot) {
+                    Ok(all) => {
+                        for git in all {
+                            let _ = emit.send(ExecFrame::Git { git });
+                        }
+                    }
+                    Err(e) => {
+                        let _ = emit.send(ExecFrame::err(format!("swarm: {e}")));
+                    }
+                }
+            }
             if let Some(p) = temp_cfg {
                 let _ = std::fs::remove_file(p);
             }

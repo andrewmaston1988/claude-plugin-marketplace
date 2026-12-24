@@ -29,8 +29,8 @@ hit quota or left worktrees behind.
   trees/<name>.json          # { name, path, branch, repo, state } — the run's own record of where it
                               # put that tree; written before `worktree add` ("creating"), rewritten
                               # after ("ready")
-  wsl.json                   # WSL-mode runs only — { pathMap, pushed, failures, host }: the run's path map,
-                              # the branches it pushed back, push failures, and the host
+  wsl.json                   # WSL-mode runs only — { host, pathMap }: where the run executed and the clones
+                              # it used; written when the run starts
 ```
 
 `swarm report <resultsDir>` renders a run's `digest.md`/`report.md` as

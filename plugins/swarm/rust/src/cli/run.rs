@@ -251,6 +251,12 @@ pub fn run_dispatch(
         }
     };
 
+    if let Ok(raw) = std::env::var(crate::wsl::run_record::RECORD_ENV)
+        && let Err(e) = crate::wsl::run_record::file_record(&results_dir, &raw)
+    {
+        ui::err(&format!("swarm: could not record where this run executes: {e}"));
+    }
+
     let io = Io::live();
     let lookup = |p: &Path| crate::git::repo_lookup(p);
     let gov = GovernanceIo {

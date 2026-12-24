@@ -376,3 +376,54 @@ fn a_run_prints_its_roster_while_a_leaf_works() {
     assert!(ended.success() && shown().contains("swarm complete"), "{}", shown());
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Piping `serve restart` ends once the command does: the dashboard it leaves behind holds
+/// none of the caller's output, even when the installed launcher started the engine.
+#[cfg(windows)]
+#[test]
+fn a_piped_dashboard_restart_returns() {
+    use std::io::Read;
+
+    let dir = swarm::temp_dir::swarm_temp_dir("vis-restart-").unwrap();
+    let state = dir.join("state");
+    let plugin = dir.join("plugin");
+    fs::create_dir_all(plugin.join("bin")).unwrap();
+    fs::create_dir_all(&state).unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let cfg = json!({ "dashboard": { "port": port, "bind": "127.0.0.1", "tray": false } });
+    fs::write(state.join("config.json"), cfg.to_string()).unwrap();
+    let defaults = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("config.default.json");
+    fs::copy(defaults, plugin.join("config.default.json")).unwrap();
+    let registry = dir.join("installed_plugins.json");
+    let entry = json!([{ "scope": "user", "installPath": plugin.to_string_lossy() }]);
+    let doc = json!({ "version": 2, "plugins": { swarm::host::PLUGIN_KEY: entry } });
+    fs::write(&registry, doc.to_string()).unwrap();
+    let engine = plugin.join("bin").join("swarm.exe");
+    let launcher = dir.join("swarm-resolver.exe");
+    fs::copy(env!("CARGO_BIN_EXE_swarm"), &engine).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_swarm"), &launcher).unwrap();
+    let command = |verb: &str| {
+        let mut c = Command::new(&launcher);
+        c.args(["bin/swarm.mjs", "serve", verb])
+            .env("SWARM_HOME", &state)
+            .env_remove("SWARM_CONFIG")
+            .env("SWARM_PLUGIN_REGISTRY", &registry);
+        c
+    };
+
+    let mut child =
+        command("restart").stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+    let mut pipe = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut said = String::new();
+        let _ = pipe.read_to_string(&mut said);
+        let _ = tx.send(said);
+    });
+    let said = rx.recv_timeout(Duration::from_secs(25));
+    let _ = command("stop").stdout(Stdio::null()).stderr(Stdio::null()).status();
+    let _ = child.wait();
+    let said = said.expect("the restarted dashboard still holds the caller's pipe");
+    assert!(said.contains("dashboard: restarted pid"), "{said}");
+    let _ = fs::remove_dir_all(&dir);
+}
