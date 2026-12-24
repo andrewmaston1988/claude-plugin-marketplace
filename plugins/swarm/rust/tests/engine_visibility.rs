@@ -54,12 +54,21 @@ fn an_ask_run_start_keeps_the_roster_states_tokens_and_start_time() {
     assert!(b_tokens.is_some());
 
     let mut with_ask = before.clone();
-    with_ask.push(json!({ "ts": ts(3), "event": "run-start", "pid": 4242, "launcher": "rust", "ask": "a" }));
+    with_ask.push(
+        json!({ "ts": ts(3), "event": "run-start", "pid": 4242, "launcher": "rust", "ask": "a" }),
+    );
     with_ask.push(row(&with_ask, "a", "running"));
     write_log(&dir, &with_ask);
     let mid = read_run_log(&fs::read_to_string(dir.join("run.log")).unwrap(), now);
-    assert_eq!(mid.started_ms, plain.started_ms, "the ask does not restart the run");
-    assert_eq!(mid.engine_pid, Some(4242), "only the process id is replaced");
+    assert_eq!(
+        mid.started_ms, plain.started_ms,
+        "the ask does not restart the run"
+    );
+    assert_eq!(
+        mid.engine_pid,
+        Some(4242),
+        "only the process id is replaced"
+    );
     let a = mid.tasks.iter().find(|t| t.id == "a").unwrap();
     assert_eq!(a.state, "running", "the asked leaf is running");
     let b = mid.tasks.iter().find(|t| t.id == "b").unwrap();
@@ -73,7 +82,11 @@ fn an_ask_run_start_keeps_the_roster_states_tokens_and_start_time() {
     let done = read_run_log(&fs::read_to_string(dir.join("run.log")).unwrap(), now);
     let a = done.tasks.iter().find(|t| t.id == "a").unwrap();
     assert_eq!(a.state, "ok", "the asked leaf gets its old state back");
-    assert_eq!(a.tokens.map(|t| t.total()), Some(26), "with the ask's tokens added");
+    assert_eq!(
+        a.tokens.map(|t| t.total()),
+        Some(26),
+        "with the ask's tokens added"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -97,11 +110,20 @@ fn a_finished_run_reads_finished_once_an_ask_heartbeat_ages() {
 
     let hb = 15_000;
     let live = run_liveness_at(&dir, clock::now_ms(), hb);
-    assert!(live.finished_ms.is_none() && live.aborted_ms.is_none(), "fresh ask heartbeat is live");
+    assert!(
+        live.finished_ms.is_none() && live.aborted_ms.is_none(),
+        "fresh ask heartbeat is live"
+    );
 
     let aged = run_liveness_at(&dir, clock::now_ms() + hb * 10, hb);
-    assert!(aged.finished_ms.is_some(), "an aged ask falls back to the run's finish");
-    assert!(aged.aborted_ms.is_none(), "an asked finished run is not a dead engine");
+    assert!(
+        aged.finished_ms.is_some(),
+        "an aged ask falls back to the run's finish"
+    );
+    assert!(
+        aged.aborted_ms.is_none(),
+        "an asked finished run is not a dead engine"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -123,8 +145,14 @@ fn a_run_paints_the_roster_while_a_leaf_works() {
         .paint(&dir, now, 60_000, 15_000)
         .expect("the first pass paints");
     assert!(first.contains("swarm · "), "got:\n{first}");
-    assert!(first.contains("a") && first.contains("running"), "got:\n{first}");
-    assert!(!first.contains("finished"), "the run has not ended:\n{first}");
+    assert!(
+        first.contains("a") && first.contains("running"),
+        "got:\n{first}"
+    );
+    assert!(
+        !first.contains("finished"),
+        "the run has not ended:\n{first}"
+    );
 
     assert!(
         printer.paint(&dir, now + 1_000, 60_000, 15_000).is_none(),
@@ -156,22 +184,24 @@ fn a_run_paints_the_roster_while_a_leaf_works() {
 fn the_confirm_line_names_the_manifest_the_caller_passed() {
     let caller = "C:\\work\\manifest.json";
     let staged = "/home/ubuntu/.swarm/service/manifest-abc/manifest.json";
-    let argv = vec![
-        caller.to_string(),
-        "--args".to_string(),
-        "{}".to_string(),
-    ];
+    let argv = vec![caller.to_string(), "--args".to_string(), "{}".to_string()];
     let (key, original) =
         swarm::wsl::exec::confirm_ref_env(&argv).expect("the caller's manifest reference");
     assert_eq!(key, "SWARM_CONFIRM_REF");
-    assert_eq!(original, caller, "the first non-flag argument is the manifest");
+    assert_eq!(
+        original, caller,
+        "the first non-flag argument is the manifest"
+    );
 
     // SAFETY: no other test in this binary reads this variable.
     unsafe { std::env::set_var(&key, &original) };
     let line = swarm::validated::confirm_line(staged, None, "tok");
     unsafe { std::env::remove_var(&key) };
 
-    assert!(line.contains(caller), "the caller's path is printed:\n{line}");
+    assert!(
+        line.contains(caller),
+        "the caller's path is printed:\n{line}"
+    );
     assert!(!line.contains(staged), "the staged copy is not:\n{line}");
 }
 
@@ -187,7 +217,8 @@ fn shim_cfg(dir: &Path, shim: &Path) -> Value {
 }
 
 fn allow_gov(home: &Path) -> GovernanceIo<'static> {
-    static LOOKUP: fn(&Path) -> swarm::git::RepoLookup = |_| swarm::git::RepoLookup::None("not-a-repo");
+    static LOOKUP: fn(&Path) -> swarm::git::RepoLookup =
+        |_| swarm::git::RepoLookup::None("not-a-repo");
     GovernanceIo {
         home: home.to_path_buf(),
         tree_roots: vec![],
@@ -196,12 +227,34 @@ fn allow_gov(home: &Path) -> GovernanceIo<'static> {
     }
 }
 
+fn assert_ask_rows(rows: &[Value]) {
+    let start = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| v.get("event").and_then(Value::as_str) == Some("run-start"))
+        .map(|(i, _)| i)
+        .next_back()
+        .expect("an ask run-start");
+    assert_eq!(rows[start]["ask"], "a");
+    let after = &rows[start + 1..];
+    let running = after
+        .iter()
+        .position(|r| r.get("id").and_then(Value::as_str) == Some("a") && r["state"] == "running")
+        .expect("the asked leaf is logged running");
+    let restored = after
+        .iter()
+        .skip(running + 1)
+        .find(|r| r.get("id").and_then(Value::as_str) == Some("a") && r["state"] == "ok")
+        .expect("its old state is written back");
+    assert!(restored.get("tokens").is_some(), "with the combined tokens");
+}
+
 /// The ask writes the asked leaf as running before it works and writes its old state back
 /// at the end, whether or not the answer worked, so `status` is never left on "pending".
 #[tokio::test]
 async fn an_ask_logs_the_asked_leaf_running_then_restores_its_state() {
     let dir: PathBuf = swarm::temp_dir::swarm_temp_dir("vis-ask-rows-").unwrap();
-    let shim = write_shim(&dir, &json!({ "alpha": ["ok", "ok"] }));
+    let shim = write_shim(&dir, &json!({ "alpha": ["ok", "ok", "ok", "fail"] }));
     let io = Io::live();
     run(
         &dir,
@@ -226,37 +279,39 @@ async fn an_ask_logs_the_asked_leaf_running_then_restores_its_state() {
     let answer = ask_leaf(&results_dir, "a", "why?", &cfg, &opts)
         .await
         .expect("ask runs");
-    assert!(answer.get("ok").and_then(Value::as_bool).unwrap_or(false), "answer: {answer}");
+    assert!(
+        answer.get("ok").and_then(Value::as_bool).unwrap_or(false),
+        "answer: {answer}"
+    );
+
+    let read_rows = || -> Vec<Value> {
+        fs::read_to_string(results_dir.join("run.log"))
+            .unwrap()
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .collect()
+    };
+    assert_ask_rows(&read_rows());
+
+    let failed = ask_leaf(&results_dir, "a", "and again?", &cfg, &opts)
+        .await
+        .expect("the second ask runs");
+    assert_eq!(
+        failed.get("ok").and_then(Value::as_bool),
+        Some(false),
+        "a failed ask: {failed}"
+    );
 
     let text = fs::read_to_string(results_dir.join("run.log")).unwrap();
     let rows: Vec<Value> = text
         .lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
         .collect();
-    let start = rows
-        .iter()
-        .enumerate()
-        .filter(|(_, v)| v.get("event").and_then(Value::as_str) == Some("run-start"))
-        .map(|(i, _)| i)
-        .next_back()
-        .expect("an ask run-start");
-    assert_eq!(rows[start]["ask"], "a");
-    let after = &rows[start + 1..];
-    let running = after
-        .iter()
-        .position(|r| r.get("id").and_then(Value::as_str) == Some("a") && r["state"] == "running")
-        .expect("the asked leaf is logged running");
-    let restored = after
-        .iter()
-        .skip(running + 1)
-        .find(|r| r.get("id").and_then(Value::as_str) == Some("a") && r["state"] == "ok")
-        .expect("its old state is written back");
-    assert!(restored.get("tokens").is_some(), "with the combined tokens");
-
+    assert_ask_rows(&rows);
     let snap = read_run_log(&text, clock::now_ms());
     let a = snap.tasks.iter().find(|t| t.id == "a").unwrap();
     let b = snap.tasks.iter().find(|t| t.id == "b").unwrap();
-    assert_eq!(a.state, "ok");
+    assert_eq!(a.state, "ok", "a failed ask does not downgrade the leaf");
     assert_eq!(b.state, "ok", "the other leaf keeps its state");
     let _ = fs::remove_dir_all(&dir);
 }
