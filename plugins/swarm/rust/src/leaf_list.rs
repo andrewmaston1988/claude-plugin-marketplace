@@ -107,7 +107,8 @@ pub fn list_leaves_from(dir: &Path, gradeable: bool) -> Vec<ListedLeaf> {
             .get("model")
             .and_then(Value::as_str)
             .map(str::to_string);
-        if gradeable && model.as_deref().is_none_or(is_sentinel_model) {
+        let stale = result.get(crate::task_key::STALE_FIELD).is_some();
+        if gradeable && (stale || model.as_deref().is_none_or(is_sentinel_model)) {
             continue;
         }
         out.push(ListedLeaf {

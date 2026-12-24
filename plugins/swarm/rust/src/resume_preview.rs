@@ -5,7 +5,7 @@ use std::path::Path;
 
 use crate::results::store::{read_result, result_path};
 use crate::runlog::{Liveness, run_liveness};
-use crate::task_key::{reusable, same_definition};
+use crate::task_key::{STALE_FIELD, reusable, same_definition};
 
 fn read_preview_result(dir: &Path, id: &str) -> Option<Value> {
     if let Some(prior) = read_result(dir, id) {
@@ -39,6 +39,8 @@ fn rerun_reason(prior: Option<&Value>, task: &Value) -> Option<String> {
     }
     if p.get("ok").and_then(Value::as_bool) != Some(true) {
         Some("previous run failed".to_string())
+    } else if p.get(STALE_FIELD).is_some() {
+        Some("its last result is out of date".to_string())
     } else {
         Some("definition changed".to_string())
     }
@@ -180,7 +182,9 @@ pub fn changed_finished(results_dir: &Path, tasks: &[Value]) -> Vec<String> {
             let prior = read_preview_result(results_dir, id)?;
             let ok = prior.get("ok").and_then(Value::as_bool) == Some(true);
             let has_key = prior.get("key").is_some_and(|v| !v.is_null());
-            (ok && has_key && !same_definition(&prior, t)).then(|| id.to_string())
+            // A stale result runs again whatever its definition, so an edit to it loses nothing.
+            let stale = prior.get(STALE_FIELD).is_some();
+            (ok && has_key && !stale && !same_definition(&prior, t)).then(|| id.to_string())
         })
         .collect()
 }

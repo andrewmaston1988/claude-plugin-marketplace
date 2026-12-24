@@ -140,7 +140,7 @@ async fn scheduler_memory_valve_cancels_and_requeues_newest_leaf() {
     // when >1 leaf is running. We seat two leaves that sleep briefly via a real shell command or
     // fail-fast dispatch, and verify the memory-valve event is logged and memParks >= 1.
     let mut io = Io::live();
-    io.free_mem_mb_override = Some(100);
+    io.free_mem_mb_override = Some(std::sync::Arc::new(std::sync::atomic::AtomicU64::new(100)));
     let gov = allow_io();
 
     // Create a cross-platform shim script that sleeps 600ms then emits a valid Codex JSONL terminal event.

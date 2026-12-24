@@ -8,7 +8,7 @@ use std::time::Duration;
 use crate::config::{heartbeat_ms, load as load_config, wsl_settings};
 use crate::error::Error;
 use crate::ui;
-use crate::wsl::client::{hold_until_idle, service_base_url, wait_for_health};
+use crate::wsl::client::{health_now, hold_until_idle, service_base_url};
 use crate::wsl::derived_config::expand_home;
 use crate::wsl::distro::{read_token, run_in_distro};
 use crate::wsl::doctor::{collect_local_probes, run_doctor};
@@ -100,7 +100,7 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
                 let base = service_base_url(settings.port);
                 let rt = tokio::runtime::Runtime::new()
                     .map_err(|e| Error::with_code(format!("tokio runtime: {e}"), 1))?;
-                if let Ok(h) = rt.block_on(wait_for_health(&base, &tok, Duration::from_secs(2))) {
+                if let Ok(h) = rt.block_on(health_now(&base, &tok)) {
                     probes.health_ok = true;
                     probes.health_version = h
                         .get("version")
@@ -181,7 +181,7 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
             let base = service_base_url(settings.port);
             let rt = tokio::runtime::Runtime::new()
                 .map_err(|e| Error::with_code(format!("tokio runtime: {e}"), 1))?;
-            match rt.block_on(wait_for_health(&base, &tok, Duration::from_secs(2))) {
+            match rt.block_on(health_now(&base, &tok)) {
                 Ok(h) => {
                     ui::out(&format!(
                         "swarm-service: running on 127.0.0.1:{} (protocol={}, version={}, live={})",

@@ -125,6 +125,9 @@ than `quietWarnSecs` (default 60) shows `⚠ quiet Ns` instead.
 - A failed task blocks its dependents, but independent branches carry on.
 - Running `run` again resumes (preview, then `--confirm`): `ok` work is skipped and
   `rate-limited` work retries.
+- An `ok` leaf runs again, cold, when something it depends on runs again. Its old result stays on
+  disk, marked `stale`, until the new one replaces it. A stale leaf can be edited like an
+  unfinished one.
 - A Claude leaf that runs out of StructuredOutput retries is recorded as `failed`. It gets
   no retry within the run and no switch to its `fallbackModel`.
 - A leaf whose saved result is `ok` has finished. On resume it never feeds its provider's
@@ -228,8 +231,11 @@ A lane ported into a branch other than the default also counts as landed once th
 work is proved on the default branch, even if later review edits rewrote the lane's lines. A
 branch that was pushed but not merged does not count.
 
-When the engine reuses or resets one of its own worktrees, it never force-resets a branch
-that has not landed. It refuses instead of losing the work.
+Without `--force`, the engine never resets a branch that has not landed. `--force` resets each
+worktree once, when the first leaf uses it, and discards any commits on its branch that have not
+landed. It keeps the tree an `integrate` step merges into, so one left mid-merge refuses to run.
+If a `--force` run stops before a leaf launches, that leaf's worktree was not reset: repeat
+`--force` to reset it.
 
 `swarm prune <resultsDir>` deletes at once, so run `--dry-run` first to preview. It is not
 the way to reset a run. It removes each kept tree with its branch, plus every branch of the

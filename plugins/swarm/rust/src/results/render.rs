@@ -275,8 +275,12 @@ pub fn render_read_run(
                 ("·", "")
             }
         };
+        let live = !engine_dead && matches!(t.state.as_str(), "running" | "retrying");
         let dur = t
-            .duration_ms
+            .started_ms
+            .filter(|_| live)
+            .map(|s| now_ms - s)
+            .or(t.duration_ms)
             .map(|d| format_duration_ms(d.max(0) as u64))
             .unwrap_or_else(|| "—".to_string());
         let tok = t
@@ -286,16 +290,18 @@ pub fn render_read_run(
                 format_tokens(tk.total())
             })
             .unwrap_or_else(|| "—".to_string());
-        let quiet = if !engine_dead
-            && matches!(t.state.as_str(), "running" | "retrying")
-            && t.quiet_ms.is_some_and(|q| q >= quiet_warn_ms)
-        {
-            format!("  ⚠ quiet {}s", t.quiet_ms.unwrap_or(0) / 1000)
-        } else {
-            String::new()
+        let doing = match t.quiet_ms.filter(|q| live && *q >= quiet_warn_ms) {
+            Some(q) => format!("  ⚠ quiet {}s", q / 1000),
+            None => t
+                .activity
+                .as_ref()
+                .filter(|_| live)
+                .and_then(serde_json::Value::as_str)
+                .map(|a| format!("  {a}"))
+                .unwrap_or_default(),
         };
         lines.push(format!(
-            "  {icon}  {:<24} {:<20} {:>6} {:>7}{quiet}{dead_tag}",
+            "  {icon}  {:<24} {:<20} {:>6} {:>7}{doing}{dead_tag}",
             t.id, t.model, dur, tok
         ));
     }
@@ -385,5 +391,36 @@ mod tests {
         assert!(out.contains("[interrupted]"), "got:\n{out}");
         assert!(out.contains("1 failed"), "got:\n{out}");
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn render_read_run_shows_elapsed_and_activity_for_live_leaves() {
+        let run_dir = swarm_temp_dir("render-live-").unwrap();
+        let at = |s: u32| format!("2026-12-20T00:00:{s:02}.000Z");
+        let run_log = [
+            json!({"ts":at(0),"event":"run-start","pid":std::process::id(),"tasks":[
+                {"id":"busy","model":"sonnet"}, {"id":"waiting","model":"sonnet"}, {"id":"silent","model":"sonnet"}
+            ]}),
+            json!({"ts":at(1),"id":"silent","state":"running"}),
+            json!({"ts":at(2),"id":"waiting","state":"running"}),
+            json!({"ts":at(3),"id":"waiting","state":"retrying"}),
+            json!({"ts":at(3),"id":"waiting","event":"activity","activity":"retry 1/2 in 30s"}),
+            json!({"ts":at(10),"id":"busy","state":"running"}),
+            json!({"ts":at(30),"id":"busy","event":"activity","activity":"Read main.rs"}),
+        ]
+        .map(|r| r.to_string())
+        .join("\n");
+        let now = crate::markers::parse_iso_ms(&at(40)).unwrap();
+        fs::write(run_dir.join("run.log"), run_log + "\n").unwrap();
+        let mut run = read_run_with_quiet(&run_dir, now, 20_000, 15_000).expect("read_run");
+        // No engine holds this fixture; the view under test is the one a live engine gives.
+        run.aborted_ms = None;
+        let out = render_read_run(&run, &run_dir, now, 20_000);
+        let line = |id: &str| out.lines().find(|l| l.contains(id)).unwrap().to_string();
+        assert!(line("busy").contains(&format_duration_ms(30_000)), "got:\n{out}");
+        assert!(line("busy").contains("Read main.rs"), "got:\n{out}");
+        assert!(line("waiting").contains("retry 1/2 in 30s"), "got:\n{out}");
+        assert!(line("silent").contains("quiet 39s"), "got:\n{out}");
+        let _ = fs::remove_dir_all(&run_dir);
     }
 }

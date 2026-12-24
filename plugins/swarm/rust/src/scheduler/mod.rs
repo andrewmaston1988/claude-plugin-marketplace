@@ -2,10 +2,13 @@ pub mod check_run;
 pub mod closing;
 pub mod commit_gate;
 pub mod contract;
+pub mod expansion;
 pub mod launch;
 pub mod reask;
 pub mod result;
 pub mod run_task;
+pub mod session;
+pub mod stale;
 pub mod steps;
 
 use serde_json::{Value, json};
@@ -28,9 +31,11 @@ use crate::results::store::{
     init_results_dir, write_manifest_snapshot, write_result,
 };
 use crate::run_bases::capture_bases;
-use crate::scheduler::closing::{apply_expansion, deps_of, finalize_run, log_task_state, seed_initial_states};
-use crate::scheduler::launch::launch_leaf;
+use crate::scheduler::closing::{deps_of, finalize_run, log_task_state, seed_initial_states};
+use crate::scheduler::expansion::apply_expansion;
+use crate::scheduler::launch::{launch_leaf, tree_name};
 use crate::scheduler::run_task::TaskRunResult;
+use crate::scheduler::session::reset_sessions;
 use crate::scheduler::steps::{eval_when, run_aggregate, run_compute, run_integrate};
 use crate::task_key::task_key;
 
@@ -98,6 +103,8 @@ pub async fn run_plan(
 
     let (mut results, mut states) = seed_initial_states(&tasks, results_dir, opts.force, opts.redo)?;
     closing::emit_skipped_run_log(&tasks, &states, &results, results_dir);
+    reset_sessions(results_dir, &tasks, opts.force, opts.redo)?;
+    let mut opened_trees: HashSet<String> = HashSet::new();
     let mut executed_any = false;
 
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -179,12 +186,9 @@ pub async fn run_plan(
                         error_code: Some("blocked".to_string()),
                         ..TaskRunResult::default()
                     };
-                    let val = r.to_json(id, "blocked");
-                    if let Err(e) = write_result(results_dir, id, &val) {
-                        claim_lost_err = Some(e.to_string());
-                        break;
-                    }
-                    results.insert(id.to_string(), val);
+                    // No result file: it may still hold what an earlier attempt produced.
+                    log_task_state(results_dir, id, "blocked", None);
+                    results.insert(id.to_string(), r.to_json(id, "blocked"));
                     progressed = true;
                     continue;
                 }
@@ -232,6 +236,7 @@ pub async fn run_plan(
                             claim_lost_err = Some(e.to_string());
                             break;
                         }
+                        log_task_state(results_dir, id, "failed", Some(&r));
                         results.insert(id.to_string(), val);
                         progressed = true;
                         continue;
@@ -259,11 +264,12 @@ pub async fn run_plan(
                             progressed = true;
                         }
                         InlineKind::Compute | InlineKind::Aggregate | InlineKind::Integrate => {
+                            opened_trees.extend(tree_name(t));
                             let r = match kind {
                                 InlineKind::Compute => run_compute(t, &results),
                                 InlineKind::Aggregate => run_aggregate(t, &results),
                                 InlineKind::Integrate => {
-                                    run_integrate(t, &results, &bases, cfg, results_dir, opts.dispatch_cwd)
+                                    run_integrate(t, &results, &bases, cfg, results_dir, opts.dispatch_cwd, &opts.governance_io.home)
                                 }
                                 _ => unreachable!(),
                             };
@@ -279,6 +285,7 @@ pub async fn run_plan(
                                 claim_lost_err = Some(e.to_string());
                                 break;
                             }
+                            log_task_state(results_dir, id, st, Some(&r));
                             results.insert(id.to_string(), val);
                             states.insert(id.to_string(), st.to_string());
                             progressed = true;
@@ -302,7 +309,7 @@ pub async fn run_plan(
                         progressed = true;
                         continue;
                     }
-                    states.insert(cid, "pending".to_string());
+                    states.entry(cid).or_insert_with(|| "pending".to_string());
                 }
                 tasks.push(c);
                 progressed = true;
@@ -377,6 +384,8 @@ pub async fn run_plan(
                 {
                     let _ = std::fs::create_dir_all(dir);
                 }
+                let first_use = tree_name(&t).is_some_and(|n| opened_trees.insert(n));
+                let reset_tree = opts.force && first_use;
                 let leaf_cancel = Arc::new(AtomicBool::new(false));
                 states.insert(id.clone(), "running".to_string());
                 log_task_state(results_dir, &id, "running", None);
@@ -391,7 +400,7 @@ pub async fn run_plan(
                     env: opts.io.env.clone(),
                     http: opts.io.http.clone(),
                     now_override: opts.io.now_override,
-                    free_mem_mb_override: opts.io.free_mem_mb_override,
+                    free_mem_mb_override: opts.io.free_mem_mb_override.clone(),
                     exit_drain_ms: opts.io.exit_drain_ms,
                     max_lines: opts.io.max_lines,
                 };
@@ -418,6 +427,7 @@ pub async fn run_plan(
                         &plugin_root,
                         &results_dir_buf,
                         &gov,
+                        reset_tree,
                         Some(leaf_cancel),
                     )
                     .await;

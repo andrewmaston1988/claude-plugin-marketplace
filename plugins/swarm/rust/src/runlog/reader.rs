@@ -333,9 +333,15 @@ pub fn read_run_log(content: &str, now: i64) -> RunLogSnapshot {
                 .unwrap_or(&entry);
             coverage.insert(id.to_string(), CoverageSummary::from_value(src));
         } else if let Some(st) = entry.get("state").and_then(Value::as_str) {
-            state.insert(id.to_string(), st.to_string());
+            let was = state.insert(id.to_string(), st.to_string());
             if st == "running" {
-                running_since.insert(id.to_string(), ts);
+                // The retry note is over, but the leaf has been going since its first attempt.
+                activity.remove(id);
+                if was.as_deref() != Some("retrying") {
+                    running_since.insert(id.to_string(), ts);
+                }
+            } else if !super::ALIVE_STATES.contains(&st) {
+                activity.remove(id);
             }
             if let Some(d) = entry.get("durationMs").and_then(Value::as_i64) {
                 durations.insert(id.to_string(), d);

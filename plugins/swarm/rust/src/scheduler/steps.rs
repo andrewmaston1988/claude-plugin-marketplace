@@ -355,6 +355,7 @@ pub fn run_integrate(
     cfg: &Value,
     results_dir: &Path,
     dispatch_cwd: &Path,
+    home: &Path,
 ) -> TaskRunResult {
     let Some(spec) = task.get("integrate").and_then(Value::as_object) else {
         return TaskRunResult {
@@ -396,8 +397,7 @@ pub fn run_integrate(
         .and_then(Value::as_str)
         .unwrap_or("integrated");
     let into_branch = format!("{}{into_name}", crate::config::worktree_branch_prefix(Some(cfg)));
-    let home = crate::paths::home().unwrap_or_default();
-    let tree_root = crate::tree_records::tree_root_for(Some(cfg), &home);
+    let tree_root = crate::tree_records::tree_root_for(Some(cfg), home);
     let into_tree = crate::tree_records::tree_dir_for(results_dir, into_name, &tree_root);
 
     let mut sources = Vec::new();
