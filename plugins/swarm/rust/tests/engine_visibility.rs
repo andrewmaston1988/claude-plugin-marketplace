@@ -150,6 +150,31 @@ fn a_run_paints_the_roster_while_a_leaf_works() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// The service runs a staged translated manifest and deletes it with the run, so the
+/// `confirm:` line it hands back must name the manifest the caller passed.
+#[test]
+fn the_confirm_line_names_the_manifest_the_caller_passed() {
+    let caller = "C:\\work\\manifest.json";
+    let staged = "/home/ubuntu/.swarm/service/manifest-abc/manifest.json";
+    let argv = vec![
+        caller.to_string(),
+        "--args".to_string(),
+        "{}".to_string(),
+    ];
+    let (key, original) =
+        swarm::wsl::exec::confirm_ref_env(&argv).expect("the caller's manifest reference");
+    assert_eq!(key, "SWARM_CONFIRM_REF");
+    assert_eq!(original, caller, "the first non-flag argument is the manifest");
+
+    // SAFETY: no other test in this binary reads this variable.
+    unsafe { std::env::set_var(&key, &original) };
+    let line = swarm::validated::confirm_line(staged, None, "tok");
+    unsafe { std::env::remove_var(&key) };
+
+    assert!(line.contains(caller), "the caller's path is printed:\n{line}");
+    assert!(!line.contains(staged), "the staged copy is not:\n{line}");
+}
+
 fn shim_cfg(dir: &Path, shim: &Path) -> Value {
     let root = dir.to_string_lossy().replace('\\', "/");
     json!({

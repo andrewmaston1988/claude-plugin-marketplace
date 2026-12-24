@@ -77,8 +77,19 @@ pub fn consume_token(home: &Path, key: &str, token: &str) -> bool {
     true
 }
 
+/// The manifest spelling the caller used. The WSL service runs a staged translated copy
+/// that it deletes with the run, so the `confirm:` line must name the caller's file.
+pub fn display_manifest_ref(manifest_ref: &str) -> String {
+    std::env::var("SWARM_CONFIRM_REF")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| manifest_ref.to_string())
+}
+
 /// Port of `confirmLine(ref, args, token)` (`src/validated.mjs:87-90`).
 pub fn confirm_line(manifest_ref: &str, args: Option<&Value>, token: &str) -> String {
+    let manifest_ref = display_manifest_ref(manifest_ref);
+    let manifest_ref = manifest_ref.as_str();
     let shown = match args {
         Some(a) if !a.is_null() => {
             let escaped = js_json::to_string_js(a).replace('\'', "'\\''");
