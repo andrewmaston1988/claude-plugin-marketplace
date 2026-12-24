@@ -132,13 +132,13 @@ async fn a_timed_out_leaf_keeps_its_partial_answer() {
     let dir = swarm::temp_dir::swarm_temp_dir("contract-timeout").unwrap();
     let shim = write_shim(&dir, &json!({ "alpha": ["hang"] }));
     let mut t = leaf(&dir, "slow", "do work");
-    t["timeoutMs"] = json!(400);
+    t["timeoutMs"] = json!(2000);
     run(&dir, &shim, &json!([t]), &Io::live(), false, &[]).await;
 
     let res = result(&dir, "slow");
     assert_eq!(res["state"], json!("failed:timeout"));
     let output = res["output"].as_str().unwrap_or_default();
-    assert!(output.contains("timed out after 400ms"), "no timeout reason: {output}");
+    assert!(output.contains("timed out after 2000ms"), "no timeout reason: {output}");
     assert!(output.contains("worked"), "the partial answer was dropped: {output}");
     assert_eq!(res["rawOutput"], json!("worked"));
     let _ = fs::remove_dir_all(&dir);

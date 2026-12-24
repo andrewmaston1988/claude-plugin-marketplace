@@ -354,8 +354,11 @@ pub async fn run_leaf_contracts(
                         }
                     }
                     CheckOutcome::Reject | CheckOutcome::Broken | CheckOutcome::Cancelled => {
+                        // An operator stop judged nothing, so it must not seed a correction.
+                        if chk.outcome != CheckOutcome::Cancelled {
+                            cur.raw_output = Some(cur.output.clone());
+                        }
                         cur.ok = false;
-                        cur.raw_output = Some(cur.output.clone());
                         cur.error_code = Some("check".to_string());
                         cur.output = chk.text;
                         break;
