@@ -367,6 +367,8 @@ pub async fn launch_leaf(
                 prior.get("sessionId").and_then(Value::as_str).map(str::to_string);
             kept.citations = prior.get("citations").cloned();
             kept.coverage = prior.get("coverage").cloned();
+            kept.api_key_source =
+                prior.get("apiKeySource").and_then(Value::as_str).map(str::to_string);
             if let Some(b) = prior.get("branch").and_then(Value::as_str) {
                 kept.branch = Some(b.to_string());
             }

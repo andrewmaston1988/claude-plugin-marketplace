@@ -46,6 +46,7 @@ fn after_attempt(prev: &TaskRunResult, next: TaskRunResult) -> TaskRunResult {
     combined.citations = next.citations;
     combined.coverage = next.coverage;
     combined.real_model = next.real_model;
+    combined.api_key_source = next.api_key_source;
     combined.provider = next.provider;
     combined.model = next.model;
     combined.runner = next.runner;

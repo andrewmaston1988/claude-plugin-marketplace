@@ -25,6 +25,158 @@ fn retry_notes(dir: &std::path::Path) -> Vec<String> {
         .collect()
 }
 
+const CLAUDE_SHIM: &str = r#"
+console.log(JSON.stringify({ type: "system", subtype: "init", session_id: process.argv.includes("resume") ? process.argv[process.argv.indexOf("resume") + 1] : "c-1", model: "claude-sonnet-5-6", apiKeySource: "api_key" }));
+console.log(JSON.stringify({ type: "result", subtype: "success", result: "worked", num_turns: 1, usage: { input_tokens: 1, output_tokens: 1 }, total_cost_usd: 0.02, apiKeySource: "api_key" }));
+"#;
+
+/// A Claude CLI stand-in whose transcript says it was billed on a real key.
+fn write_claude_shim(dir: &std::path::Path) -> std::path::PathBuf {
+    let js = dir.join("claude_shim.mjs");
+    fs::write(&js, CLAUDE_SHIM).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join("claude_shim.sh");
+        fs::write(&p, format!("#!/bin/sh\nexec node \"{}\" \"$@\"\n", js.display())).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    }
+    #[cfg(windows)]
+    {
+        let p = dir.join("claude_shim.cmd");
+        fs::write(&p, format!("@ECHO off\r\nnode \"{}\" %*\r\n", js.display())).unwrap();
+        p
+    }
+}
+
+fn claude_leaf(dir: &std::path::Path, id: &str) -> Value {
+    json!({
+        "id": id,
+        "cwd": dir.to_string_lossy().replace('\\', "/"),
+        "prompt": "work",
+        "provider": "claude",
+        "model": "claude-sonnet-5-6"
+    })
+}
+
+fn cost_warn_rows(dir: &std::path::Path) -> Vec<Value> {
+    log_events(dir, "cost-warn")
+}
+
+#[tokio::test]
+async fn the_cost_warning_fires_once_after_two_leaves_when_tokens_pass_the_limit() {
+    let dir = swarm::temp_dir::swarm_temp_dir("spend-cost-tokens").unwrap();
+    let shim = write_shim(&dir, &json!({ "alpha": ["ok", "ok", "ok"] }));
+    let tasks = json!([
+        leaf(&dir, "one", "ALPHA"),
+        leaf(&dir, "two", "ALPHA"),
+        leaf(&dir, "three", "ALPHA")
+    ]);
+    let out = run_cfg(
+        &dir,
+        &shim,
+        &tasks,
+        &Io::live(),
+        false,
+        &[],
+        &json!({ "concurrency": 1, "costWarnTokens": 1, "display": { "money": true } }),
+    )
+    .await
+    .unwrap();
+
+    assert!(out.ok);
+    let rows = cost_warn_rows(&dir);
+    assert_eq!(rows.len(), 1, "the warning fires once: {rows:?}");
+    assert_eq!(rows[0]["unit"], "tokens", "a run with no real-key bill is judged by tokens");
+    assert!(
+        !rows[0]["text"].as_str().unwrap_or("").contains('$'),
+        "no dollar figure without a real-key bill: {}",
+        rows[0]["text"]
+    );
+
+    // One finished leaf is not enough to project a run.
+    let single = swarm::temp_dir::swarm_temp_dir("spend-cost-single").unwrap();
+    let shim1 = write_shim(&single, &json!({ "alpha": ["ok"] }));
+    run_cfg(
+        &single,
+        &shim1,
+        &json!([leaf(&single, "one", "ALPHA")]),
+        &Io::live(),
+        false,
+        &[],
+        &json!({ "concurrency": 1, "costWarnTokens": 1 }),
+    )
+    .await
+    .unwrap();
+    assert!(cost_warn_rows(&single).is_empty(), "no projection before two leaves finish");
+    let _ = fs::remove_dir_all(&single);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn cost_warn_false_and_a_real_key_bill_choose_the_unit() {
+    let dir = swarm::temp_dir::swarm_temp_dir("spend-cost-usd").unwrap();
+    let claude = write_claude_shim(&dir);
+    let tasks = json!([claude_leaf(&dir, "one"), claude_leaf(&dir, "two")]);
+    let base = json!({
+        "concurrency": 1,
+        "claudePath": claude.to_string_lossy(),
+        "providers": { "claude": { "enabled": true } },
+        "allowedRoots": [dir.to_string_lossy().replace('\\', "/")]
+    });
+
+    let mut usd_cfg = base.clone();
+    usd_cfg["display"] = json!({ "money": true });
+    usd_cfg["costWarnUsd"] = json!(0.01);
+    let out = run_cfg(&dir, &claude, &tasks, &Io::live(), false, &[], &usd_cfg)
+        .await
+        .unwrap();
+    assert!(out.ok);
+    let rows = cost_warn_rows(&dir);
+    assert_eq!(rows.len(), 1, "one warning: {rows:?}");
+    assert_eq!(rows[0]["unit"], "usd", "a real-key bill is judged in dollars");
+    assert!(rows[0]["text"].as_str().unwrap_or("").contains('$'));
+
+    let _ = fs::remove_dir_all(&dir);
+
+    // Without display.money the same bill is reported in tokens.
+    let dir = swarm::temp_dir::swarm_temp_dir("spend-cost-nomoney").unwrap();
+    let claude = write_claude_shim(&dir);
+    let tasks = json!([claude_leaf(&dir, "one"), claude_leaf(&dir, "two")]);
+    let mut cfg = base.clone();
+    cfg["claudePath"] = json!(claude.to_string_lossy());
+    cfg["allowedRoots"] = json!([dir.to_string_lossy().replace('\\', "/")]);
+    cfg["providers"] = json!({ "claude": { "enabled": true } });
+    cfg["costWarnTokens"] = json!(1);
+    let out = run_cfg(&dir, &claude, &tasks, &Io::live(), false, &[], &cfg)
+        .await
+        .unwrap();
+    assert!(out.ok);
+    let rows = cost_warn_rows(&dir);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["unit"], "tokens");
+    assert!(!rows[0]["text"].as_str().unwrap_or("").contains('$'));
+    let _ = fs::remove_dir_all(&dir);
+
+    // costWarn: false turns it off.
+    let dir = swarm::temp_dir::swarm_temp_dir("spend-cost-off").unwrap();
+    let shim = write_shim(&dir, &json!({ "alpha": ["ok", "ok"] }));
+    run_cfg(
+        &dir,
+        &shim,
+        &json!([leaf(&dir, "one", "ALPHA"), leaf(&dir, "two", "ALPHA")]),
+        &Io::live(),
+        false,
+        &[],
+        &json!({ "concurrency": 1, "costWarn": false, "costWarnTokens": 1 }),
+    )
+    .await
+    .unwrap();
+    assert!(cost_warn_rows(&dir).is_empty(), "costWarn: false turns the warning off");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 fn low_memory_io(mb: u64) -> Io {
     let mut io = Io::live();
     io.free_mem_mb_override = Some(std::sync::Arc::new(std::sync::atomic::AtomicU64::new(mb)));

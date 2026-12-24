@@ -19,6 +19,8 @@ pub struct TaskRunResult {
     pub runner: Option<String>,
     pub tokens: Tokens,
     pub cost_usd: Option<f64>,
+    /// The provider's stream says where the bill went: a real key or a subscription.
+    pub api_key_source: Option<String>,
     pub num_turns: Option<u64>,
     pub error_code: Option<String>,
     pub stop_reason: Option<String>,
@@ -86,6 +88,9 @@ impl TaskRunResult {
         }
         if let Some(c) = self.cost_usd {
             map.insert("costUsd".to_string(), json!(c));
+        }
+        if let Some(ref src) = self.api_key_source {
+            map.insert("apiKeySource".to_string(), json!(src));
         }
         if let Some(nt) = self.num_turns {
             map.insert("numTurns".to_string(), json!(nt));

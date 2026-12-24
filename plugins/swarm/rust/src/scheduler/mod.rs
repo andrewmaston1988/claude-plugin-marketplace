@@ -14,6 +14,7 @@ pub mod result;
 pub mod retry;
 pub mod run_task;
 pub mod session;
+pub mod spend;
 pub mod stale;
 pub mod steps;
 pub mod tree_group;
@@ -123,6 +124,7 @@ pub async fn run_plan(
     let mut running: HashSet<String> = HashSet::new();
     let mut running_order: Vec<(String, Arc<AtomicBool>)> = Vec::new();
     let mut valve = admit::Valve::default();
+    let mut spend = spend::Spend::new();
     let mut join_set: JoinSet<(String, TaskRunResult)> = JoinSet::new();
     let mut last_hb = clock::now_ms();
     let mut truncations: Vec<Value> = Vec::new();
@@ -373,6 +375,7 @@ pub async fn run_plan(
                         log_task_state(results_dir, &id, st, Some(&res));
                         results.insert(id.clone(), res.to_json(&id, st));
                         states.insert(id, st.to_string());
+                        spend.observe(&res, cfg, &tasks, &states, results_dir);
                     }
                 }
             }
