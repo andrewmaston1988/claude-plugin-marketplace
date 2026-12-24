@@ -17,6 +17,7 @@ use crate::scheduler::RunPlanOptions;
 use crate::scheduler::closing::{deps_of, log_task_state};
 use crate::scheduler::launch::{launch_leaf, tree_name};
 use crate::scheduler::run_task::TaskRunResult;
+use crate::scheduler::tree_group::TreeGroups;
 
 /// The two free-memory thresholds the run loop keeps.
 pub struct MemoryLimits {
@@ -153,6 +154,7 @@ pub fn admit_ready(
     }
 
     let mut started = 0usize;
+    let groups = TreeGroups::of(tasks);
     for t in ready {
         if running.len() >= concurrency {
             break;
@@ -170,8 +172,14 @@ pub fn admit_ready(
         {
             let _ = std::fs::create_dir_all(dir);
         }
-        let first_use = tree_name(&t).is_some_and(|n| opened_trees.insert(n));
+        let tree = tree_name(&t);
+        let first_use = tree.as_ref().is_some_and(|n| opened_trees.insert(n.clone()));
         let reset_tree = opts.force && first_use;
+        let owns_tree = tree.as_deref().is_none_or(|name| groups.owns(name, &id));
+        let members = tree
+            .as_deref()
+            .map(|name| groups.members_of(name).to_vec())
+            .unwrap_or_default();
         let leaf_cancel = Arc::new(AtomicBool::new(false));
         states.insert(id.clone(), "running".to_string());
         log_task_state(opts.results_dir, &id, "running", None);
@@ -180,7 +188,17 @@ pub fn admit_ready(
         started += 1;
 
         spawn_leaf(
-            join_set, t, id, results, bases, cfg, opts, reset_tree, leaf_cancel,
+            join_set,
+            t,
+            id,
+            owns_tree,
+            members,
+            results,
+            bases,
+            cfg,
+            opts,
+            reset_tree,
+            leaf_cancel,
         );
     }
     started
@@ -193,6 +211,8 @@ fn spawn_leaf(
     join_set: &mut JoinSet<(String, TaskRunResult)>,
     task: Value,
     id: String,
+    owns_tree: bool,
+    members: Vec<String>,
     results: &HashMap<String, Value>,
     bases: &HashMap<String, String>,
     cfg: &Value,
@@ -235,6 +255,8 @@ fn spawn_leaf(
             &results_dir_buf,
             &gov,
             reset_tree,
+            owns_tree,
+            members,
             Some(leaf_cancel),
         )
         .await;

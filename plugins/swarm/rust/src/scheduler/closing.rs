@@ -268,6 +268,7 @@ pub fn finalize_run(
     let mut summary_tasks = Vec::new();
     let mut worktrees_kept = Vec::new();
     let mut coverage_gaps = Vec::new();
+    let groups = crate::scheduler::tree_group::TreeGroups::of(tasks);
     let mut all_ok = stop_reason.is_none();
     let mut digest_failed = false;
     let mut total_tokens = crate::tokens::Tokens::default();
@@ -293,10 +294,15 @@ pub fn finalize_run(
                 all_ok = false;
             }
         }
-        if let (Some(branch), Some(path)) = (
-            row.get("branch").and_then(Value::as_str),
-            row.get("worktree").and_then(Value::as_str),
-        ) {
+        // A middle member of a shared tree records where it worked but does not report the
+        // tree; the last member's row is the one row `worktreesKept` carries.
+        let reports_tree = groups.tree_of(id).is_none_or(|name| groups.owns(name, id));
+        if reports_tree
+            && let (Some(branch), Some(path)) = (
+                row.get("branch").and_then(Value::as_str),
+                row.get("worktree").and_then(Value::as_str),
+            )
+        {
             worktrees_kept.push(json!({ "id": id, "name": id, "branch": branch, "path": path }));
         }
         if let Some(cov) = row.get("coverage").and_then(Value::as_object)

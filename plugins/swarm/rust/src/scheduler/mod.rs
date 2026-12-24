@@ -16,6 +16,7 @@ pub mod run_task;
 pub mod session;
 pub mod stale;
 pub mod steps;
+pub mod tree_group;
 
 use serde_json::{Value, json};
 use std::collections::HashSet;
