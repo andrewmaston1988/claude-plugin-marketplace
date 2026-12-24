@@ -27,10 +27,12 @@ describe('ShellComponent', () => {
       ],
     });
     const router = TestBed.inject(Router);
+    // As in a browser: the address is already being opened when the frame first draws.
+    const opening = router.navigateByUrl(url);
     const fixture = TestBed.createComponent(ShellComponent);
     fixture.detectChanges();
     TestBed.tick();
-    await router.navigateByUrl(url);
+    await opening;
     TestBed.tick();
     await new Promise((r) => setTimeout(r));
     fixture.destroy();
