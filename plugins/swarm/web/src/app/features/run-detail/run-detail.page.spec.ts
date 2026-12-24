@@ -1,47 +1,83 @@
 import { provideHttpClient } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 import { of } from 'rxjs';
+import { signal } from '@angular/core';
 import { afterEach, describe, expect, it } from 'vitest';
+import { LayoutService } from '../../core/layout/layout.service';
 import { RunDetailPage } from './run-detail.page';
+
+const task = (id: string, state: string, after: string[] = []) => ({ id, state, after, depth: 0 });
 
 describe('RunDetailPage', () => {
   afterEach(() => TestBed.resetTestingModule());
 
-  it('renders banner, waves, and task rows from run detail API', () => {
+  const open = (run: object, { desktop = false, query = {} } = {}) => {
     TestBed.configureTestingModule({
       imports: [RunDetailPage],
       providers: [
         provideRouter([]),
         provideHttpClient(),
         provideHttpClientTesting(),
+        { provide: LayoutService, useValue: { isDesktop: signal(desktop) } },
         {
           provide: ActivatedRoute,
-          useValue: {
-            paramMap: of(convertToParamMap({ project: 'demo', name: 'run-1' })),
-            queryParamMap: of(convertToParamMap({})),
-          },
+          useValue: { paramMap: of(convertToParamMap({ project: 'demo', name: 'run-1' })), queryParamMap: of(convertToParamMap(query)) },
         },
       ],
     });
-
     const fixture = TestBed.createComponent(RunDetailPage);
     fixture.detectChanges();
-    const http = TestBed.inject(HttpTestingController);
-    http.expectOne('/api/runs/demo/run-1').flush({
-      project: 'demo',
-      name: 'run-1',
-      startedMs: 1000,
-      finishedMs: 5000,
-      tasks: [{ id: 'walk-0', state: 'ok', depth: 0, provider: 'claude', model: 'claude-sonnet-5-5' }],
-      totals: { byState: { ok: 1 } },
-    });
-    fixture.detectChanges();
+    const load = (more: object = {}) => {
+      fixture.componentInstance.detail.run.set({ project: 'demo', name: 'run-1', startedMs: 1000, tasks: [], ...run, ...more } as never);
+      fixture.detectChanges();
+    };
+    load();
+    return { fixture, page: fixture.componentInstance, load, text: () => fixture.nativeElement.textContent as string };
+  };
 
-    const text = fixture.nativeElement.textContent as string;
-    expect(text).toContain('Completed');
-    expect(text).toContain('walk-0');
+  it('shows the counts, the time taken and the agents', () => {
+    const { fixture, text } = open({ finishedMs: 5000, tasks: [task('walk-0', 'ok')] });
+    expect(text()).toContain('1 done');
+    expect(text()).toContain('Took 4s');
+    expect(text()).toContain('walk-0');
+    fixture.destroy();
+  });
+
+  it('offers the digest and the report only when the run has them', () => {
+    const { fixture, text, load } = open({ finishedMs: 5000, tasks: [task('a', 'ok')] });
+    expect(text()).not.toContain('Digest');
+    expect(text()).not.toContain('Report');
+    load({ digestPath: 'd.md', reportPath: 'r.md' });
+    expect(text()).toContain('Digest');
+    expect(text()).toContain('Report');
+    fixture.destroy();
+  });
+
+  it('opens the failed agent first on desktop, and keeps it while the run updates', () => {
+    const { fixture, page, load } = open({ tasks: [task('a', 'ok'), task('b', 'running'), task('c', 'failed')] }, { desktop: true });
+    expect(page.shown()).toBe('c');
+    load({ tasks: [task('a', 'failed'), task('b', 'running'), task('c', 'failed')] });
+    expect(page.shown()).toBe('c');
+    fixture.destroy();
+  });
+
+  it('honours an old focus link', () => {
+    const { fixture, page } = open({ tasks: [task('a', 'ok'), task('b', 'failed')] }, { desktop: true, query: { focus: 'a' } });
+    expect(page.shown()).toBe('a');
+    fixture.destroy();
+  });
+
+  it('leaves a branch folded by hand alone when the run updates', () => {
+    const tasks = [task('walk', 'ok'), task('find-1', 'running', ['walk']), task('find-2', 'pending', ['walk'])];
+    const { fixture, page, text, load } = open({ tasks });
+    expect(text()).toContain('find-1');
+    page.detail.fold('walk', false);
+    fixture.detectChanges();
+    expect(text()).not.toContain('find-1');
+    load({ tasks: [...tasks] });
+    expect(text()).not.toContain('find-1');
     fixture.destroy();
   });
 });

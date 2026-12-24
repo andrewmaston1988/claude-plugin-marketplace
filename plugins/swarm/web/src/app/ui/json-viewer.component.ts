@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, linkedSignal } from '@angular/core';
 
 export interface JsonChunk {
   kind: 'text' | 'json';
@@ -60,6 +60,20 @@ export function splitJson(raw: string): JsonChunk[] {
   return chunks.length ? chunks : [{ kind: 'text', text: raw }];
 }
 
+/** How many items of a list show before "Show N more": folded objects take one or two lines each. */
+const FIRST_OBJECTS = 8;
+const FIRST_LINES = 6;
+
+/** The field that says what an object is about, best first. */
+const HEADLINES = ['finding', 'title', 'summary', 'claim', 'concern', 'failure_scenario', 'question', 'name', 'id'];
+
+function headline(item: object): string {
+  const fields = item as Record<string, unknown>;
+  const text = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
+  const named = HEADLINES.find((name) => text(fields[name]));
+  return String(named ? fields[named] : (Object.values(fields).find(text) ?? Object.keys(fields).join(', ')));
+}
+
 function isComplex(v: unknown): boolean {
   if (v === null || typeof v !== 'object') return false;
   return Array.isArray(v) ? v.length > 0 : Object.keys(v).length > 0;
@@ -70,6 +84,7 @@ function isComplex(v: unknown): boolean {
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './json-viewer.component.html',
+  styleUrl: './json-viewer.component.scss',
 })
 export class JsonViewerComponent {
   readonly value = input<unknown>(null);
@@ -82,11 +97,22 @@ export class JsonViewerComponent {
   });
 
   readonly arrayItems = computed(() => (Array.isArray(this.value()) ? (this.value() as unknown[]) : []));
+  readonly allItems = linkedSignal({ source: this.value, computation: () => false });
+  readonly shownItems = computed(() => {
+    const items = this.arrayItems();
+    const first = items.some(isComplex) ? FIRST_OBJECTS : FIRST_LINES;
+    return this.allItems() || items.length <= first + 1 ? items : items.slice(0, first);
+  });
   readonly objectEntries = computed(() => {
     const v = this.value();
     if (!v || typeof v !== 'object' || Array.isArray(v)) return [];
     return Object.entries(v as Record<string, unknown>);
   });
+
+  /** Null for anything short enough to print as it is. */
+  headlineOf(v: unknown): string | null {
+    return isComplex(v) && !Array.isArray(v) && this.arrayItems().length > 1 ? headline(v as object) : null;
+  }
 
   isNested(v: unknown): boolean {
     return isComplex(v);

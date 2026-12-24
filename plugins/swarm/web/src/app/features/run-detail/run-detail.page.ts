@@ -1,116 +1,89 @@
-import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
-import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { Subscription } from 'rxjs';
+import { ChangeDetectionStrategy, Component, OnDestroy, computed, effect, inject, linkedSignal, signal } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { LayoutService } from '../../core/layout/layout.service';
-import { fmtDur, fmtTok, quietSecs, runEnded, stateTone, workTokens } from '../../core/live/live-math';
+import { StateFilter, countText, filterOf } from '../../core/live/agent-state';
+import { fmtTok, runEnded, shortDur, workTokens } from '../../core/live/live-math';
 import { EstateState } from '../../state/estate.state';
 import { RunDetailState } from '../../state/run-detail.state';
-import { RunGraphComponent } from '../../ui/run-graph.component';
-import { StatusBarComponent } from '../../ui/status-bar.component';
+import { AgentViewComponent } from '../../ui/agent-view.component';
+import { RunTreeComponent } from '../../ui/run-tree.component';
+import { TreeToolsComponent } from '../../ui/tree-tools.component';
+
+/** Below this a filter would cost more room than it saves. */
+const TOOLS_FROM = 9;
 
 @Component({
   selector: 'swarm-run-detail-page',
   standalone: true,
-  imports: [RouterLink, StatusBarComponent, RunGraphComponent],
+  imports: [RouterLink, AgentViewComponent, RunTreeComponent, TreeToolsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './run-detail.page.html',
+  styleUrl: './run-detail.page.scss',
 })
-export class RunDetailPage implements OnInit, OnDestroy {
+export class RunDetailPage implements OnDestroy {
   readonly detail = inject(RunDetailState);
   readonly estate = inject(EstateState);
   readonly layout = inject(LayoutService);
   private readonly route = inject(ActivatedRoute);
-  private readonly router = inject(Router);
-  private readonly subs = new Subscription();
+  private readonly params = toSignal(this.route.paramMap);
+  private readonly query = toSignal(this.route.queryParamMap);
 
-  readonly focusId = signal<string | null>(null);
+  readonly filter = signal<StateFilter>('all');
+  readonly find = signal('');
 
-  readonly ended = computed(() => runEnded(this.detail.run()));
-  readonly runByState = computed(() => this.detail.run()?.totals?.byState ?? this.detail.run()?.byState ?? {});
+  /** `focus` is what older links use. */
+  readonly picked = computed(() => this.query()?.get('agent') ?? this.query()?.get('focus') ?? null);
   readonly conflictDirs = computed(() => this.detail.conflict()?.conflict ?? this.detail.conflict()?.dirs ?? []);
-
-  readonly primaryDocLink = computed<string[] | null>(() => {
+  readonly hasTools = computed(() => (this.detail.run()?.tasks.length ?? 0) >= TOOLS_FROM);
+  readonly ended = computed(() => runEnded(this.detail.run()));
+  readonly endMs = computed(() => {
     const r = this.detail.run();
-    if (!r) return null;
-    if (r.reportPath || r.reportHtmlPath) return ['/run', r.project, r.name, 'report'];
-    if (r.digestPath) return ['/run', r.project, r.name, 'digest'];
-    return null;
+    return r?.finishedMs || r?.stoppedMs || r?.abortedMs || null;
   });
 
-  readonly bannerTone = computed(() => {
+  /** Chosen once per run, so the panel does not jump about while agents come and go. */
+  private readonly firstShown = linkedSignal<{ run: string; tasks: { id: string; state: string }[] }, { run: string; id: string } | null>({
+    source: () => ({ run: `${this.detail.run()?.project}/${this.detail.run()?.name}`, tasks: this.detail.run()?.tasks ?? [] }),
+    computation: ({ run, tasks }, before) => {
+      if (before?.value?.run === run) return before.value;
+      const pick = tasks.find((t) => filterOf(t) === 'failed') ?? tasks.find((t) => filterOf(t) === 'working') ?? tasks[tasks.length - 1];
+      return pick ? { run, id: pick.id } : null;
+    },
+  });
+  readonly shown = computed(() => (this.layout.isDesktop() ? (this.picked() ?? this.firstShown()?.id ?? null) : null));
+
+  readonly counts = computed(() => countText(this.detail.run()?.tasks ?? []));
+  readonly outcome = computed(() => {
+    const r = this.detail.run();
+    if (r?.stoppedMs) return 'Stopped by hand. ';
+    if (r?.abortedMs) return 'Cut off: swarm stopped running. ';
+    return '';
+  });
+  readonly timing = computed(() => {
     const r = this.detail.run();
     if (!r) return '';
-    const bad = r.tasks.some((t) => stateTone(t.state) === 'bad');
-    const threshold = Math.round((r.quietWarnMs ?? 60_000) / 1000);
-    const now = this.estate.nowMs();
-    const quiet = r.tasks.some((t) => {
-      if (t.quiet) return true;
-      const q = quietSecs(t, now);
-      return q != null && q >= threshold;
+    const end = this.endMs();
+    if (!end) return `${shortDur(this.estate.nowMs() - r.startedMs)} so far`;
+    const at = new Date(end).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+    return `Took ${shortDur(r.durationMs ?? end - r.startedMs)}, ended ${at}`;
+  });
+  readonly spend = computed(() => {
+    const r = this.detail.run();
+    if (!r) return '';
+    const total = r.tasks.reduce((sum, t) => sum + workTokens(t.tokens), 0) || workTokens(r.totals?.tokens ?? r.tokens);
+    return [total ? `${fmtTok(total)} tokens` : '', r.costText ?? ''].filter(Boolean).join(', ');
+  });
+
+  constructor() {
+    effect(() => {
+      const project = this.params()?.get('project');
+      const name = this.params()?.get('name');
+      if (project && name) this.detail.watch(project, name);
     });
-    const warn = r.tasks.some((t) => stateTone(t.state) === 'warn');
-    if (r.abortedMs || r.stoppedMs || bad) return 'bad';
-    if (!this.ended()) return quiet || warn ? 'slow' : '';
-    return 'ok';
-  });
-
-  readonly bannerGlyph = computed(() => {
-    const tone = this.bannerTone();
-    if (tone === 'ok') return '✓';
-    if (tone === 'bad') return '✗';
-    if (tone === 'slow') return '!';
-    return '◐';
-  });
-
-  readonly bannerTitle = computed(() => {
-    const r = this.detail.run();
-    if (!r) return '';
-    if (r.abortedMs) return 'Aborted';
-    if (r.stoppedMs) return 'Stopped';
-    if (!this.ended()) return this.bannerTone() === 'slow' ? 'Running · slow' : 'Running';
-    return this.bannerTone() === 'bad' ? 'Finished with failures' : 'Completed';
-  });
-
-  readonly runElapsed = computed(() => {
-    const r = this.detail.run();
-    if (!r) return '—';
-    if (!this.ended()) return fmtDur(this.estate.nowMs() - r.startedMs);
-    return fmtDur(r.durationMs ?? (r.finishedMs ? r.finishedMs - r.startedMs : null));
-  });
-
-  readonly runTokens = computed(() => {
-    const r = this.detail.run();
-    if (!r) return '—';
-    const sum = r.tasks.reduce((acc, t) => acc + workTokens(t.tokens), 0);
-    const total = sum || workTokens(r.totals?.tokens ?? r.tokens);
-    const tok = fmtTok(total);
-    return r.costText ? `${tok} · ${r.costText}` : tok;
-  });
-
-  ngOnInit(): void {
-    this.subs.add(
-      this.route.paramMap.subscribe((params) => {
-        const project = params.get('project');
-        const name = params.get('name');
-        if (project && name) {
-          this.detail.watch(project, name);
-        }
-      }),
-    );
-    this.subs.add(
-      this.route.queryParamMap.subscribe((q) => {
-        this.focusId.set(q.get('focus'));
-      }),
-    );
   }
 
   ngOnDestroy(): void {
-    this.subs.unsubscribe();
     this.detail.stop();
-  }
-
-  openPrimaryDoc(): void {
-    const link = this.primaryDocLink();
-    if (link) void this.router.navigate(link);
   }
 }

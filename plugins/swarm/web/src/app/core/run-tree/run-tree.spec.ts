@@ -49,10 +49,10 @@ describe('buildRunTree', () => {
 
   it('folds nine calm rows of a long rail but not eight, and never hides a failure', () => {
     const flat = (n: number, bad: number) => Array.from({ length: n }, (_, i) => t(`up-${i}`, [], i === bad ? 'failed' : 'ok'));
-    expect(names(flat(19, 9))).toEqual(['9 rows', 'up-9', '9 rows']);
-    expect(names(flat(18, 8))).toEqual([...Array.from({ length: 9 }, (_, i) => `up-${i}`), '9 rows']);
+    expect(names(flat(19, 9))).toEqual(['9 agents', 'up-9', '9 agents']);
+    expect(names(flat(18, 8))).toEqual([...Array.from({ length: 9 }, (_, i) => `up-${i}`), '9 agents']);
     expect(names(flat(15, -1))).toHaveLength(15);
-    expect(names(flat(16, -1))).toEqual(['16 rows']);
+    expect(names(flat(16, -1))).toEqual(['16 agents']);
     expect(names(flat(16, -1), { folds: new Map([['stretch:up-0', true]]) })).toHaveLength(17);
     expect(names(flat(16, -1), { picked: 'up-3' })).toHaveLength(17);
   });

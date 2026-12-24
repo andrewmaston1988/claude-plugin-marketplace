@@ -1,9 +1,8 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { Injectable, OnDestroy, computed, inject, signal } from '@angular/core';
+import { Injectable, OnDestroy, inject, signal } from '@angular/core';
 import { Subscription, catchError, exhaustMap, filter, interval, merge, of } from 'rxjs';
 import { RunDetail } from '../core/api/models';
 import { SwarmApiService } from '../core/api/swarm-api.service';
-import { WaveGroup, groupTasksByWave } from '../core/live/graph-layout';
 import { LIVE_STATES, abortCounts, runEnded } from '../core/live/live-math';
 import { SseService } from '../core/live/sse.service';
 import { EstateState } from './estate.state';
@@ -43,11 +42,8 @@ export class RunDetailState implements OnDestroy {
   readonly loading = signal<boolean>(false);
   readonly error = signal<string | null>(null);
   readonly conflict = signal<RunConflict | null>(null);
-  readonly closedWaves = signal<ReadonlySet<number>>(new Set());
-
-  readonly waves = computed<WaveGroup[]>(() =>
-    groupTasksByWave(this.run()?.tasks ?? []),
-  );
+  /** Branches opened or closed by hand; the rest follow the tree's own rules. */
+  readonly folds = signal<ReadonlyMap<string, boolean>>(new Map());
 
   watch(project: string, name: string): void {
     const key = `${project}\0${name}`;
@@ -59,7 +55,7 @@ export class RunDetailState implements OnDestroy {
     this.activeKey = key;
     if (keyChanged) {
       this.run.set(null);
-      this.closedWaves.set(new Set());
+      this.folds.set(new Map());
     }
     this.loading.set(!this.run());
     this.error.set(null);
@@ -98,18 +94,8 @@ export class RunDetailState implements OnDestroy {
       });
   }
 
-  toggleWave(depth: number): void {
-    const next = new Set(this.closedWaves());
-    if (next.has(depth)) next.delete(depth);
-    else next.add(depth);
-    this.closedWaves.set(next);
-  }
-
-  openWave(depth: number): void {
-    if (!this.closedWaves().has(depth)) return;
-    const next = new Set(this.closedWaves());
-    next.delete(depth);
-    this.closedWaves.set(next);
+  fold(id: string, open: boolean): void {
+    this.folds.update((folds) => new Map(folds).set(id, open));
   }
 
   stop(): void {

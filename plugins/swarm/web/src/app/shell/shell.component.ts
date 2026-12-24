@@ -7,7 +7,8 @@ import { agoText } from '../core/live/live-math';
 import { SseService } from '../core/live/sse.service';
 import { AnalyticsState } from '../state/analytics.state';
 import { EstateState } from '../state/estate.state';
-import { TROPHY_METALS } from '../ui/trophy-badge.component';
+import { ThemeService } from '../core/layout/theme.service';
+import { ArtDefsComponent } from './art-defs.component';
 
 function safeDecode(s: string): string {
   try {
@@ -27,36 +28,35 @@ type NavTab = 'overview' | 'runs' | 'usage' | 'perf' | 'cost';
 @Component({
   selector: 'swarm-shell',
   standalone: true,
-  imports: [RouterOutlet, RouterLink],
+  imports: [RouterOutlet, RouterLink, ArtDefsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './shell.component.html',
+  styleUrl: './shell.component.scss',
 })
 export class ShellComponent implements OnInit {
   readonly estate = inject(EstateState);
   readonly analytics = inject(AnalyticsState);
   readonly sse = inject(SseService);
   readonly layout = inject(LayoutService);
+  readonly theme = inject(ThemeService);
   private readonly tokens = inject(TokenService);
   private readonly router = inject(Router);
-  private readonly currentUrl = signal<string>('/');
+  /** Empty until the first navigation ends, so a direct link is not mistaken for the home page. */
+  private readonly currentUrl = signal<string>('');
 
   readonly brandImgUrl = this.tokens.withToken('/swarm-textured.png');
-  readonly navMarkUrl = this.tokens.withToken('/swarm-nav.svg');
-
-  readonly trophyMetals = (['gold', 'silver', 'bronze'] as const).map((name) => {
-    const c = TROPHY_METALS[name];
-    return {
-      name,
-      c,
-      metalStops: [0, 0.18, 0.35, 0.58, 0.78, 1].map((offset, i) => ({ offset, color: c.metal[i] })),
-      faceStops: [0, 0.35, 1].map((offset, i) => ({ offset, color: c.face[i] })),
-    };
-  });
+  readonly tabs: { id: NavTab; label: string; link: string; icon: string }[] = [
+    { id: 'overview', label: 'Overview', link: '/overview', icon: 'M3 11l9-7 9 7v9h-6v-6H9v6H3z' },
+    { id: 'runs', label: 'Runs', link: '/runs', icon: 'M4 5h10M4 12h16M8 19h12' },
+    { id: 'perf', label: 'Models', link: '/perf', icon: 'M5 20V10M12 20V4M19 20v-7' },
+    { id: 'cost', label: 'Cost', link: '/cost', icon: 'M4 7c0-4 16-4 16 0s-16 4-16 0v10c0 4 16 4 16 0V7M4 12c0 4 16 4 16 0' },
+    { id: 'usage', label: 'Allowance', link: '/usage', icon: 'M4 17a8 8 0 1116 0M12 17l4-6' },
+  ];
 
   constructor() {
     effect(() => {
       const desktop = this.layout.isDesktop();
-      const path = this.currentUrl().split('?')[0] || '/';
+      const path = this.currentUrl().split('?')[0];
       if (!desktop && path === '/overview') {
         void this.router.navigateByUrl('/', { replaceUrl: true });
       } else if (desktop && path === '/') {
@@ -86,7 +86,7 @@ export class ShellComponent implements OnInit {
       const p = safeDecode(parts[1]);
       const n = safeDecode(parts[2]);
       if (parts.length === 3) {
-        return [{ label: 'swarm', link: ['/runs'] }, { label: n }];
+        return [{ label: 'Runs', link: ['/runs'] }, { label: n }];
       }
       const sub = parts[3];
       const here =
@@ -94,7 +94,7 @@ export class ShellComponent implements OnInit {
           ? safeDecode(parts[4])
           : sub;
       return [
-        { label: 'swarm', link: ['/runs'] },
+        { label: 'Runs', link: ['/runs'] },
         { label: n, link: ['/run', p, n] },
         { label: here },
       ];
@@ -104,7 +104,7 @@ export class ShellComponent implements OnInit {
         (parts[1] === 'model' || parts[1] === 'aspect') && parts[2]
           ? safeDecode(parts[2])
           : safeDecode(parts[1]);
-      return [{ label: 'performance', link: ['/perf'] }, { label: here }];
+      return [{ label: 'Models', link: ['/perf'] }, { label: here }];
     }
     return [];
   });
@@ -134,14 +134,15 @@ export class ShellComponent implements OnInit {
     return '';
   });
 
-  readonly pageTitle = computed(() => {
+  /** Null on the screens that carry their own heading. */
+  readonly heading = computed(() => {
     const url = this.currentUrl().split('?')[0];
     const parts = url.split('/').filter(Boolean);
+    if (parts[0] === 'run' && parts.length >= 3 && parts[3] !== 'digest' && parts[3] !== 'report') return null;
     if (parts[0] === 'run' && parts.length >= 3) {
       const sub = parts[3];
-      if ((sub === 'leaf' || sub === 'node') && parts[4]) return safeDecode(parts[4]);
-      if (sub === 'digest' || sub === 'report') return sub;
-      return safeDecode(parts[2]);
+      if (sub === 'digest') return 'Digest';
+      if (sub === 'report') return 'Report';
     }
     if (parts[0] === 'perf') {
       if ((parts[1] === 'model' || parts[1] === 'aspect') && parts[2]) {
@@ -150,21 +151,21 @@ export class ShellComponent implements OnInit {
       if (parts[1] === 'coverage' || parts[1] === 'reliability' || parts[1] === 'leaders') {
         return parts[1];
       }
-      return 'performance';
+      return 'Models';
     }
     const view = this.estate.activeView();
     switch (view.name) {
-      case 'overview': return 'overview';
-      case 'runs': return 'swarm';
-      case 'usage': return 'usage';
-      case 'cost': return 'cost';
+      case 'overview': return 'Overview';
+      case 'runs': return 'Runs';
+      case 'usage': return 'Allowance';
+      case 'cost': return 'Cost';
       default: return 'swarm';
     }
   });
 
   ngOnInit(): void {
     this.estate.start();
-    this.syncActiveView(this.router.url);
+    if (this.router.navigated) this.syncActiveView(this.router.url);
     this.router.events
       .pipe(filter((e): e is NavigationEnd => e instanceof NavigationEnd))
       .subscribe((e) => this.syncActiveView(e.urlAfterRedirects));

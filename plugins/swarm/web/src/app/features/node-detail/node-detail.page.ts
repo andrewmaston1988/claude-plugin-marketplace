@@ -1,21 +1,23 @@
 import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { Subscription } from 'rxjs';
+import { LayoutService } from '../../core/layout/layout.service';
 import { nodeSubgraph } from '../../core/live/graph-layout';
 import { EstateState } from '../../state/estate.state';
 import { RunDetailState } from '../../state/run-detail.state';
-import { RunGraphComponent } from '../../ui/run-graph.component';
+import { RunTreeComponent } from '../../ui/run-tree.component';
 
 @Component({
   selector: 'swarm-node-detail-page',
   standalone: true,
-  imports: [RunGraphComponent],
+  imports: [RouterLink, RunTreeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './node-detail.page.html',
 })
 export class NodeDetailPage implements OnInit, OnDestroy {
   readonly detail = inject(RunDetailState);
   readonly estate = inject(EstateState);
+  readonly layout = inject(LayoutService);
   private readonly route = inject(ActivatedRoute);
   private sub: Subscription | null = null;
 

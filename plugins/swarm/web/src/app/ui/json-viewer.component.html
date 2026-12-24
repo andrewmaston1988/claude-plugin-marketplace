@@ -3,9 +3,14 @@
     <span class="faint">[]</span>
   } @else {
     <ol class="ja">
-      @for (item of arrayItems(); track $index) {
+      @for (item of shownItems(); track $index) {
         <li>
-          @if (isNested(item)) {
+          @if (headlineOf(item); as text) {
+            <details>
+              <summary><span>{{ text }}</span></summary>
+              <swarm-json-viewer [value]="item" [nested]="true" />
+            </details>
+          } @else if (isNested(item)) {
             <swarm-json-viewer [value]="item" [nested]="true" />
           } @else {
             <span class="jv">{{ formatScalar(item) }}</span>
@@ -13,6 +18,9 @@
         </li>
       }
     </ol>
+    @if (shownItems().length < arrayItems().length) {
+      <button type="button" class="morelink" (click)="allItems.set(true)">Show {{ arrayItems().length - shownItems().length }} more</button>
+    }
   }
 } @else if (isObject()) {
   @if (objectEntries().length === 0) {

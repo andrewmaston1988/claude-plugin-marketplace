@@ -1,0 +1,77 @@
+<div class="axis" aria-hidden="true">
+  <span class="clock">
+    @for (tick of ticks(); track tick.at) {
+      <span [style.left.%]="tick.at" [class.first]="tick.at === 0">{{ tick.text }}</span>
+    }
+  </span>
+</div>
+
+<div class="tree">
+  <ul>
+    @for (row of rows(); track row.key) {
+      <li [style.height.px]="row.height" [class.child]="row.level === 1">
+        @switch (row.kind) {
+          @case ('agent') {
+            <a
+              class="line"
+              [class.picked]="row.picked"
+              [class.busy]="row.tone === 'run' || row.tone === 'hold' || row.tone === 'bad'"
+              [routerLink]="compact() ? runLink().concat('leaf', row.lead) : []"
+              [queryParams]="compact() ? null : { agent: row.lead }"
+              queryParamsHandling="merge"
+              [attr.aria-current]="row.picked ? 'true' : null"
+            >
+              <span class="name">{{ row.name }}</span>
+              <span class="clock">
+                @for (bar of row.bars; track bar.id) {
+                  <i class="tone-{{ bar.tone }}" [style.left.%]="bar.left" [style.width.%]="bar.width"></i>
+                }
+              </span>
+              <span class="state" [class.bad]="row.tone === 'bad'"><span>{{ row.word }}</span> <span>{{ row.time }}</span></span>
+              @if (row.upstream) { <span class="vh">, ran before the agent shown</span> }
+            </a>
+          }
+          @case ('more') {
+            <button type="button" class="line more" (click)="foldChange.emit({ id: row.key, open: true })">
+              <u>{{ row.name }}</u>
+              <span class="counts">{{ row.counts }}</span>
+            </button>
+          }
+          @default {
+            <button
+              type="button"
+              class="line"
+              [class.folded]="!row.open"
+              [attr.aria-expanded]="row.open"
+              (click)="foldChange.emit({ id: row.key, open: !row.open })"
+            >
+              <span class="name">
+                <b>
+                  <span class="text">{{ row.name }}</span>
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path [attr.d]="row.open ? 'M3 6l5 5 5-5' : 'M6 3l5 5-5 5'" /></svg>
+                </b>
+                @if (!row.open) { <span class="counts" [class.bad]="row.tone === 'bad'">{{ row.counts }}</span> }
+              </span>
+              <span class="clock" [style.height.px]="row.open ? null : row.strip">
+                @for (bar of row.bars; track bar.id) {
+                  <i class="tone-{{ bar.tone }}" [style.left.%]="bar.left" [style.width.%]="bar.width" [style.top.px]="bar.top"></i>
+                }
+              </span>
+              <span class="state">
+                @if (row.open) { <span>{{ row.word }}</span> <span>{{ row.time }}</span> } @else { {{ row.tone === 'done' && row.time ? row.time : row.tasks.length + ' agents' }} }
+              </span>
+            </button>
+          }
+        }
+      </li>
+    }
+  </ul>
+
+  <svg class="rails" width="44" [attr.height]="tree().height" aria-hidden="true">
+    <path [attr.d]="tree().rail" />
+    @for (dot of dots(); track dot.key) {
+      @if (dot.upstream) { <circle class="ring-mark" [attr.cx]="dot.x" [attr.cy]="dot.y" [attr.r]="dot.r + 4" /> }
+      <circle class="tone-{{ dot.tone }}" [attr.cx]="dot.x" [attr.cy]="dot.y" [attr.r]="dot.r" />
+    }
+  </svg>
+</div>

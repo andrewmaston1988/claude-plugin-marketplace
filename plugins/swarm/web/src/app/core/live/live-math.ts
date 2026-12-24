@@ -57,6 +57,16 @@ export const fmtDur = (ms: number | null | undefined): string => {
     : `${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 };
 
+/** "45s", "2m 5s", "38m", "1h 5m". */
+export const shortDur = (ms: number): string => {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 10) return s % 60 ? `${m}m ${s % 60}s` : `${m}m`;
+  if (m < 60) return `${m}m`;
+  return m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m / 60}h`;
+};
+
 export const fmtTok = (n: number | TokenCounts | null | undefined): string => {
   const v = workTokens(n);
   if (!v) return '—';

@@ -1,0 +1,16 @@
+:host { display: block; }
+h1 { font-size: 21px; line-height: 1.2; font-weight: 700; overflow-wrap: anywhere; }
+.head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 20px; margin-bottom: 14px; }
+.what { flex: 1 1 260px; min-width: 0; }
+.what p:first-of-type { margin-top: 6px; }
+.docs { display: flex; gap: 10px; }
+.sub { color: var(--muted); }
+.bad { color: var(--bad-ink); }
+code { font-family: var(--mono); overflow-wrap: anywhere; }
+
+@media (min-width: 68.75em) {
+  h1 { font-size: 26px; }
+  .split { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+  .side { position: sticky; top: 82px; max-height: calc(100vh - 104px); overflow-y: auto; }
+  .side > .btn-line { margin-top: 20px; }
+}

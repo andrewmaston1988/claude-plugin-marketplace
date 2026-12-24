@@ -1,21 +1,23 @@
-<div class="run-wrap">
-  @if (detail.loading() && !detail.run()) {
-    <div class="skeleton">
-      <div class="sk hero"></div>
-      <div class="sk"></div>
-    </div>
-  } @else if (detail.run(); as run) {
+@if (detail.run(); as run) {
+  <section class="panel">
+    <a [routerLink]="['/run', run.project, run.name]">Back to {{ run.name }}</a>
+    <h1>{{ nodeId() }}</h1>
     @if (subgraph().length === 0) {
-      <div class="empty">No tasks in this node subgraph.</div>
+      <p>This step has no agents of its own.</p>
     } @else {
-      <swarm-run-graph
-        [run]="run"
+      <swarm-run-tree
         [tasks]="subgraph()"
-        [closedWaves]="detail.closedWaves()"
+        [runLink]="['/run', run.project, run.name]"
+        [startMs]="run.startedMs"
+        [endMs]="run.finishedMs || run.stoppedMs || run.abortedMs || null"
         [nowMs]="estate.nowMs()"
-        (waveToggle)="detail.toggleWave($event)"
-        (waveOpenRequest)="detail.openWave($event)"
+        [quietWarnMs]="run.quietWarnMs ?? 60000"
+        [compact]="true"
+        [folds]="detail.folds()"
+        (foldChange)="detail.fold($event.id, $event.open)"
       />
     }
-  }
-</div>
+  </section>
+} @else {
+  <p role="status">Loading</p>
+}

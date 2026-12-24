@@ -1,0 +1,86 @@
+@if (task(); as t) {
+  <div class="top">
+    @if (t.provider) { <swarm-provider-logo [provider]="t.provider" /> }
+    @if (panel()) { <h2 class="title">{{ t.id }}</h2> } @else { <h1 class="title">{{ t.id }}</h1> }
+  </div>
+  <p class="sub">
+    <span [class.bad]="state()?.tone === 'bad' || t.state === 'blocked'">{{ stateLine() }}</span>
+    @if (t.model) { <a [routerLink]="['/perf/model', t.model]">{{ t.model }}</a> }
+  </p>
+
+  @if (line().length) {
+    <nav class="steps" aria-label="Agents in this line">
+      @for (id of line(); track id) {
+        <a [routerLink]="linkTo(id)" [queryParams]="panel() ? { agent: id } : null" [class.on]="id === t.id" [attr.aria-current]="id === t.id ? 'true' : null">{{ id }}</a>
+      }
+    </nav>
+  }
+
+  @if (error(); as message) {
+    <section class="wide">
+      <h3>What went wrong</h3>
+      <pre class="out box">{{ message }}</pre>
+    </section>
+  }
+  @if (t.coverage?.warning; as warning) { <p class="warning">{{ warning }}</p> }
+
+  <div class="cols">
+    <section>
+      <h3>{{ leaf()?.authored ? 'Prompt' : 'Prompt sent' }}</h3>
+      @if (leaf()?.authored) { <p class="sub">As written. The sent version appears when it finishes.</p> }
+      @if (prompt()) {
+        <pre class="out box" [class.cut]="promptIsLong() && !promptOpen()">{{ promptShown() }}</pre>
+        @if (promptIsLong()) {
+          <button type="button" class="link" [attr.aria-expanded]="promptOpen()" (click)="promptOpen.set(!promptOpen())">
+            {{ promptOpen() ? 'Show less' : 'Full prompt, ' + promptLength() + ' characters' }}
+          </button>
+        }
+      } @else if (loading()) {
+        <p class="sub">Loading</p>
+      } @else {
+        <p class="sub">{{ loadError() ?? (t.model ? 'No prompt saved.' : 'This step runs without a model, so it has no prompt.') }}</p>
+      }
+    </section>
+
+    <section>
+      <div class="bar">
+        <h3>{{ resultTitle() }}</h3>
+        @if (structured()) {
+          <button type="button" class="link" [attr.aria-pressed]="raw()" (click)="raw.set(!raw())">{{ raw() ? 'Formatted' : 'Raw' }}</button>
+        }
+      </div>
+      @if (raw()) {
+        <pre class="out box">{{ rawText() }}</pre>
+      } @else {
+        @for (part of parts(); track $index) {
+          @if (part.kind === 'json') {
+            <div class="json"><swarm-json-viewer [value]="part.value" /></div>
+          } @else {
+            <pre class="out text">{{ part.text }}</pre>
+          }
+        } @empty {
+          <p class="sub">{{ live() ? 'Appears when it finishes.' : loading() ? 'Loading' : 'Nothing came back.' }}</p>
+        }
+      }
+    </section>
+  </div>
+
+  @if (facts().length) {
+    <dl>
+      @for (f of facts(); track f.label) {
+        <div><dt>{{ f.label }}</dt><dd>{{ f.value }}</dd></div>
+      }
+    </dl>
+  }
+  @for (group of links(); track group.label) {
+    <div class="links">
+      <h3>{{ group.label }}</h3>
+      @for (id of group.shown; track id) {
+        <a [routerLink]="linkTo(id)" [queryParams]="panel() ? { agent: id } : null">{{ id }}</a>
+      }
+      @if (group.more) { <button type="button" class="link" (click)="allLinks.set(true)">{{ group.more }} more</button> }
+    </div>
+  }
+} @else {
+  <p class="sub">This run has no agent called {{ agentId() }}.</p>
+}

@@ -25,7 +25,6 @@ export class EstateState implements OnDestroy {
   private seenActive = new Map<string, boolean>();
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private titleTimer: ReturnType<typeof setTimeout> | null = null;
-  private flashTimer: ReturnType<typeof setTimeout> | null = null;
   private savedTitle = '';
 
   readonly runs = signal<RunSummary[]>([]);
@@ -39,7 +38,6 @@ export class EstateState implements OnDestroy {
   readonly usagePollMs = signal<number>(60_000);
   readonly statsPollMs = signal<number>(300_000);
   readonly toast = signal<string | null>(null);
-  readonly headerFlash = signal<boolean>(false);
   readonly activeView = signal<PollView>({ name: 'runs', run: null });
   readonly expandedGroups = signal<ReadonlySet<string>>(new Set());
   readonly openProjects = signal<ReadonlySet<string>>(new Set());
@@ -199,15 +197,6 @@ export class EstateState implements OnDestroy {
         this.titleTimer = null;
       }, 4000);
     }
-    const v = this.activeView().name;
-    if (v === 'runs' || v === 'overview') {
-      this.headerFlash.set(true);
-      if (this.flashTimer) clearTimeout(this.flashTimer);
-      this.flashTimer = setTimeout(() => {
-        this.headerFlash.set(false);
-        this.flashTimer = null;
-      }, 800);
-    }
   }
 
   private showToast(msg: string): void {
@@ -223,6 +212,5 @@ export class EstateState implements OnDestroy {
     this.subs.unsubscribe();
     if (this.toastTimer) clearTimeout(this.toastTimer);
     if (this.titleTimer) clearTimeout(this.titleTimer);
-    if (this.flashTimer) clearTimeout(this.flashTimer);
   }
 }

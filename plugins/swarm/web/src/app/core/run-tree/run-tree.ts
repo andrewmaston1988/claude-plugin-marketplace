@@ -111,6 +111,23 @@ export function chainName(chain: readonly TaskRow[]): string {
   return same && /[a-z]/i.test(shared) ? shared : `${chain[0].id} +${chain.length - 1}`;
 }
 
+/** The straight line an agent is part of: a find and its verify, for example. */
+export function lineOf(tasks: readonly TaskRow[], id: string): TaskRow[] {
+  const lines = branches(tasks).flatMap((b) => (b.straight ? b.chains : [[b.root], ...b.chains]));
+  return lines.find((line) => line.some((t) => t.id === id)) ?? [];
+}
+
+const TROUBLE_FIRST = ['failed', 'working', 'blocked', 'waiting', 'done'] as const;
+
+/** The agent that speaks for a row: the one in most trouble, or the last to finish. */
+export function spokesman(tasks: readonly TaskRow[]): TaskRow | undefined {
+  for (const kind of TROUBLE_FIRST) {
+    const of = tasks.filter((t) => filterOf(t) === kind);
+    if (of.length) return kind === 'done' ? of[of.length - 1] : of[0];
+  }
+  return undefined;
+}
+
 const members = (b: Branch): TaskRow[] => (b.straight ? b.chains[0] : [b.root, ...b.chains.flat()]);
 
 export function buildRunTree(tasks: readonly TaskRow[], o: TreeOptions): RunTree {
@@ -154,8 +171,8 @@ export function buildRunTree(tasks: readonly TaskRow[], o: TreeOptions): RunTree
       calm.forEach(foldedBranch);
     } else {
       const key = `stretch:${calm[0].root.id}`;
-      const name = `${calm.length} rows`;
       const of = calm.flatMap(members);
+      const name = `${of.length} agents`;
       if (o.folds.get(key) ?? of.some((t) => t.id === o.picked)) {
         push({ key, kind: 'stretch', level: 0, name, tasks: [], chains: [], open: true, fold: key });
         calm.forEach(foldedBranch);

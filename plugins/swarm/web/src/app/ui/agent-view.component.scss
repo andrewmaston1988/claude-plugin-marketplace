@@ -1,0 +1,34 @@
+:host { display: block; container-type: inline-size; min-width: 0; }
+.top { display: flex; align-items: center; gap: 8px; font-size: 22px; }
+.title { font-size: 22px; line-height: 1.2; font-weight: 700; overflow-wrap: anywhere; min-width: 0; }
+h1.title { font-size: 26px; }
+h3 { font-size: 17px; font-weight: 650; }
+.sub { color: var(--muted); }
+p.sub { margin-top: 6px; }
+.sub a { color: inherit; text-decoration: underline; margin-left: 8px; }
+.bad { color: var(--bad-ink); font-weight: 600; }
+.warning { margin-top: 14px; padding: 12px 14px; border-radius: 8px; background: var(--warn-bg); }
+
+.steps { display: flex; flex-wrap: wrap; gap: 4px; width: fit-content; max-width: 100%; margin-top: 14px; padding: 3px; border-radius: 9px; background: var(--surface-2); }
+.steps a { display: flex; align-items: center; min-height: 38px; padding: 0 12px; border-radius: 7px; color: var(--ink); overflow-wrap: anywhere; }
+.steps .on { background: var(--button); color: var(--button-ink); font-weight: 650; }
+
+section, .cols, .links { margin-top: 20px; min-width: 0; }
+.cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+.cols section { margin-top: 0; }
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.box { margin-top: 8px; padding: 12px 14px; border-radius: 8px; background: var(--surface-2); overflow-wrap: anywhere; }
+.cut { mask-image: linear-gradient(#000 calc(100% - 48px), transparent); }
+.text { margin-top: 8px; font-family: inherit; font-size: 16px; }
+.json { margin-top: 8px; }
+.link { min-height: 40px; color: var(--ink); text-decoration: underline; }
+
+dl { display: flex; flex-wrap: wrap; gap: 12px 28px; margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--rule); }
+dt { color: var(--muted); font-size: 15px; }
+dd { font-weight: 600; }
+.links { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.links a { padding: 8px 0; color: var(--ink); text-decoration: underline; overflow-wrap: anywhere; }
+
+@container (min-width: 860px) {
+  .cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; }
+}

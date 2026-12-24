@@ -1,0 +1,4 @@
+summary { padding: 6px 0; cursor: pointer; }
+summary span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+details[open] > summary { font-weight: 600; }
+details[open] > summary span { display: block; }

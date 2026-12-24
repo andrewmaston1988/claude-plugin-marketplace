@@ -1,0 +1,58 @@
+:host { display: block; min-height: 100vh; }
+
+header {
+  position: sticky; top: 0; z-index: 4;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: calc(6px + env(safe-area-inset-top)) 8px 6px 14px;
+  background: var(--head); color: #fff;
+}
+.brand { display: flex; align-items: center; gap: 10px; min-height: 44px; color: inherit; font-size: 21px; font-weight: 700; }
+.brand img { border-radius: 7px; }
+
+nav {
+  position: fixed; inset: auto 0 0; display: flex;
+  padding-bottom: env(safe-area-inset-bottom); background: var(--head);
+}
+nav a {
+  position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px;
+  padding: 9px 0 10px; color: #fff; font-size: 14px; font-weight: 500;
+}
+nav a.wide { display: none; }
+nav a.on { font-weight: 700; color: #ffc94a; }
+nav svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.live {
+  position: absolute; top: 4px; left: calc(50% + 8px); min-width: 20px; padding: 0 5px; border-radius: 10px;
+  background: #dcae2c; color: #101219; font-size: 14px; font-weight: 700; line-height: 20px; text-align: center;
+}
+
+.end { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.lost { color: #ffc94a; font-size: 14px; }
+.theme { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px; border-radius: 8px; font-size: 15px; }
+.theme svg { width: 18px; height: 18px; }
+.theme circle { fill: none; stroke: currentColor; stroke-width: 2; }
+.theme path { fill: currentColor; }
+
+.toast {
+  position: fixed; z-index: 5; right: 14px; bottom: calc(84px + env(safe-area-inset-bottom)); max-width: calc(100vw - 28px);
+  padding: 12px 16px; border-radius: 8px; background: var(--button); color: var(--button-ink); font-weight: 600; text-align: left;
+}
+
+main { overflow-x: clip; padding: 14px 14px calc(90px + env(safe-area-inset-bottom)); }
+.heading { margin-bottom: 14px; }
+.heading p, .back { color: var(--muted); }
+.back { display: inline-block; padding: 6px 0 10px; }
+h1 { font-size: 23px; line-height: 1.15; font-weight: 700; overflow-wrap: anywhere; }
+
+@media (min-width: 68.75em) {
+  header { justify-content: flex-start; gap: 24px; padding: 8px 24px; }
+  .end { margin-left: auto; }
+  nav { position: static; gap: 4px; padding: 0; }
+  nav a { flex: none; flex-direction: row; gap: 8px; padding: 10px 14px; border-radius: 8px; font-size: 16px; }
+  nav a.wide { display: flex; }
+  nav a.on { background: rgb(255 255 255 / 0.16); color: #fff; }
+  nav svg { width: 18px; height: 18px; }
+  .live { position: static; }
+  .toast { right: 24px; bottom: 24px; }
+  main { padding: 22px 24px 30px; }
+  h1 { font-size: 28px; }
+}
