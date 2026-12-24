@@ -36,10 +36,11 @@ pub fn input_bytes_of(t: &Value) -> Option<usize> {
     Some(prompt_bytes + sized.bytes)
 }
 
-fn for_each_leaf_slot(
-    tasks: &[Value],
-    digest: Option<&Value>,
-    mut f: impl FnMut(&Value, usize),
+/// Every model leaf with the most copies it can expand to, fan-outs and child plans included.
+pub fn for_each_leaf_slot<'a>(
+    tasks: &'a [Value],
+    digest: Option<&'a Value>,
+    mut f: impl FnMut(&'a Value, usize),
 ) {
     for t in tasks {
         if is_agentless(t) {

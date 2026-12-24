@@ -93,14 +93,12 @@ pub fn substitute_templates(
         out.push_str(&rest[..open]);
         let after_open = &rest[open + 2..];
         let Some(close) = after_open.find("}}") else {
-            out.push_str(&rest[open..]);
+            rest = &rest[open..];
             break;
         };
         let token = &after_open[..close];
         if let Some(val) = resolve_template_token(token, dep_results, results_dir) {
-            if let Some(id) = token
-                .strip_prefix("result:")
-                .or_else(|| token.strip_prefix("result."))
+            if let Some(id) = inlined_answer_of(token)
                 && val.chars().count() > cap
             {
                 let kept: String = val.chars().take(cap).collect();
@@ -131,6 +129,14 @@ pub fn substitute_templates(
 /// An item's own `{{` is escaped with this token, which the single pass turns back into `{{`
 /// after it has moved past, so text taken from an item is never expanded.
 pub const ITEM_OPEN_TOKEN: &str = "swarm:open";
+
+/// The dependency whose whole answer `token` pastes in; every spelling of that is capped.
+fn inlined_answer_of(token: &str) -> Option<&str> {
+    token.strip_prefix("result:").or_else(|| token.strip_prefix("result.")).or_else(|| {
+        let (id, field) = token.strip_prefix("dep.")?.split_once('.')?;
+        (field == "output").then_some(id)
+    })
+}
 
 fn resolve_template_token(
     token: &str,
@@ -220,6 +226,22 @@ mod tests {
         let out = substitute_templates("x {{swarm:open}}result:a}} y", &deps, None, 4000);
         assert_eq!(out.text, "x {{result:a}} y");
         assert!(out.truncations.is_empty());
+    }
+
+    #[test]
+    fn an_unclosed_template_is_kept_once() {
+        let out = substitute_templates("do {{ this", &HashMap::new(), None, 4000);
+        assert_eq!(out.text, "do {{ this");
+    }
+
+    #[test]
+    fn both_spellings_of_a_dependency_answer_are_capped_and_reported() {
+        let deps = HashMap::from([("a".to_string(), json!({ "output": "0123456789" }))]);
+        for token in ["{{result:a}}", "{{dep.a.output}}"] {
+            let out = substitute_templates(token, &deps, None, 4);
+            assert_eq!(out.text, "0123", "{token}");
+            assert_eq!(out.truncations, vec![json!({ "depId": "a", "kept": 4, "total": 10 })]);
+        }
     }
 
     #[test]

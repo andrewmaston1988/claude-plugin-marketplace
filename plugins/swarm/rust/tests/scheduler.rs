@@ -140,7 +140,7 @@ async fn scheduler_memory_valve_cancels_and_requeues_newest_leaf() {
     // when >1 leaf is running. We seat two leaves that sleep briefly via a real shell command or
     // fail-fast dispatch, and verify the memory-valve event is logged and memParks >= 1.
     let mut io = Io::live();
-    io.free_mem_mb_override = Some(std::sync::Arc::new(std::sync::atomic::AtomicU64::new(100)));
+    io.free_mem_mb_override = Some(std::sync::Arc::new(std::sync::atomic::AtomicU64::new(4_000)));
     let gov = allow_io();
 
     // Create a cross-platform shim script that sleeps 600ms then emits a valid Codex JSONL terminal event.
@@ -151,7 +151,7 @@ async fn scheduler_memory_valve_cancels_and_requeues_newest_leaf() {
          console.log(JSON.stringify({ type: 'thread.started', thread_id: 'th1' }));\n\
          console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'done' } }));\n\
          console.log(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } }));\n\
-         }, 600);\n",
+         }, 2500);\n",
     )
     .unwrap();
     #[cfg(windows)]
@@ -186,6 +186,12 @@ async fn scheduler_memory_valve_cancels_and_requeues_newest_leaf() {
         ]
     });
 
+    // Both leaves start with memory to spare, then the machine runs short.
+    let free = io.free_mem_mb_override.clone().unwrap();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1_000));
+        free.store(100, std::sync::atomic::Ordering::Relaxed);
+    });
     let claim = claim_engine(&results_dir, 15_000, "run").unwrap();
     let out = run_plan(
         &plan,

@@ -63,6 +63,12 @@ async fn finished_branches_reach_the_requesters_repo() {
     assert_eq!(all.len(), 1);
     assert_eq!(all[0]["branches"], json!([{ "branch": "swarm/feat", "sha": tip }]));
 
+    // A run that ended in an engine error has results but no summary.
+    fs::remove_file(run.join("summary.json")).unwrap();
+    fs::create_dir_all(run.join("results")).unwrap();
+    fs::write(run.join("results/a.json"), json!({ "branch": "swarm/feat" }).to_string()).unwrap();
+    assert_eq!(branch_transfers(&run, &clones).unwrap(), all);
+
     let running = start_service(ServiceConfig {
         port: 0,
         read_token: Arc::new(|| Ok("tok".to_string())),

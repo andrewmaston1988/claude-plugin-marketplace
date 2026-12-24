@@ -36,7 +36,7 @@ use crate::inline_steps::{InlineKind, inline_kind};
 use crate::io::Io;
 use crate::digest::build_digest_task;
 use crate::results::lock::LockError;
-use crate::results::log::{append_run_log, clear_stop, stop_requested, write_heartbeat};
+use crate::results::log::{append_run_log, stop_requested, write_heartbeat};
 use crate::results::render::RosterPrinter;
 use crate::results::store::{
     init_results_dir, write_manifest_snapshot, write_result,
@@ -71,7 +71,7 @@ pub struct RunPlanSummary {
     pub nothing_reexecuted: bool,
 }
 
-/// Execute a normalized plan graph. Caller MUST hold `engine.lock` before calling and
+/// Execute a normalized plan graph. Caller MUST have cleared any old stop file and MUST hold `engine.lock` before calling and
 /// release it ONLY after `run_plan` returns (all closing writes stay fenced under the claim).
 pub async fn run_plan(
     plan: &Value,
@@ -80,7 +80,6 @@ pub async fn run_plan(
 ) -> Result<RunPlanSummary, String> {
     let results_dir = opts.results_dir;
     init_results_dir(results_dir).map_err(|e| e.to_string())?;
-    clear_stop(results_dir);
 
     let mut tasks: Vec<Value> = plan
         .get("tasks")
@@ -97,6 +96,10 @@ pub async fn run_plan(
     let bases = capture_bases(&tasks, results_dir, opts.dispatch_cwd, opts.force)?;
     write_manifest_snapshot(results_dir, plan).map_err(|e| e.to_string())?;
 
+    let (mut results, mut states) = seed_initial_states(&tasks, results_dir, opts.force, opts.redo)?;
+    // Judged before the run announces itself: a refused run must not replace the last one in `status`.
+    preflight::check(cfg, &opts.governance_io.home, &tasks, &states, results_dir)?;
+
     let pid = std::process::id();
     let hb_ms = heartbeat_ms(cfg);
     write_heartbeat(results_dir, pid).map_err(|e| e.to_string())?;
@@ -112,13 +115,11 @@ pub async fn run_plan(
         .max(1) as usize;
     let limits = admit::MemoryLimits::from_cfg(cfg);
 
-    let (mut results, mut states) = seed_initial_states(&tasks, results_dir, opts.force, opts.redo)?;
     closing::emit_skipped_run_log(&tasks, &states, &results, results_dir);
     reset_sessions(results_dir, &tasks, opts.force, opts.redo)?;
     // A leaf named by `--redo`, or below one, is redone cold: it replaces its result.
     let redo_seeds: HashSet<String> = opts.redo.iter().cloned().collect();
     let cold_ids = crate::task_key::dependents_closure(&tasks, &redo_seeds);
-    preflight::check(cfg, &opts.governance_io.home, &tasks, &states, results_dir)?;
     let mut opened_trees: HashSet<String> = HashSet::new();
     let mut executed_any = false;
 

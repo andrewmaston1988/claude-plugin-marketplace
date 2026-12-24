@@ -142,7 +142,7 @@ pub async fn ask_leaf(
             .to_string();
         log_ask_state(results_dir, task_id, "running", None)?;
 
-        let answer = run_task(
+        let work = run_task(
             &task,
             question,
             cfg,
@@ -151,8 +151,17 @@ pub async fn ask_leaf(
             results_dir,
             opts.governance_io,
             None,
-        )
-        .await;
+        );
+        tokio::pin!(work);
+        let beat = std::time::Duration::from_millis(crate::config::heartbeat_ms(cfg).max(1) as u64);
+        let answer = loop {
+            tokio::select! {
+                answer = &mut work => break answer,
+                _ = tokio::time::sleep(beat) => {
+                    let _ = write_heartbeat(results_dir, pid);
+                }
+            }
+        };
 
         let entry = json!({
             "ts": clock::ms_to_iso(clock::now_ms()),

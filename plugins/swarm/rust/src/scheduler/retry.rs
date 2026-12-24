@@ -19,6 +19,15 @@ use crate::scheduler::contract::merge_reask;
 use crate::scheduler::run_task::{TaskRunResult, run_task};
 use crate::scheduler::session::carry_session;
 
+/// The longest a tripled wait may grow to: a leaf holds its seat while it waits.
+const MAX_TRIPLED_WAIT_MS: u64 = 15 * 60 * 1000;
+
+/// Each wait is three times the last, up to the cap. A longer configured `backoffMs` stands.
+fn rate_limit_wait_ms(backoff_ms: u64, attempt: usize) -> u64 {
+    let tripled = backoff_ms.saturating_mul(3u64.saturating_pow(attempt as u32 - 1));
+    tripled.min(MAX_TRIPLED_WAIT_MS.max(backoff_ms))
+}
+
 /// Show the wait in `status`: without these rows a leaf backing off reads as a quiet one.
 fn log_retry(results_dir: &Path, id: &str, attempt: usize, max: usize, delay_ms: u64) {
     log_task_state(results_dir, id, "retrying", None);
@@ -38,6 +47,7 @@ fn after_attempt(prev: &TaskRunResult, next: TaskRunResult) -> TaskRunResult {
     combined.error_code = next.error_code;
     combined.stop_reason = next.stop_reason;
     combined.quota_hit = next.quota_hit;
+    combined.quota_resets_at = next.quota_resets_at;
     combined.rate_limited = next.rate_limited;
     combined.branch = next.branch;
     combined.worktree = next.worktree;
@@ -131,7 +141,7 @@ pub async fn run_with_retries(
         }
         if cur.rate_limited && rl_tries < max_rl_retries {
             rl_tries += 1;
-            let delay_ms = rl_backoff_ms.saturating_mul(3u64.saturating_pow(rl_tries as u32 - 1));
+            let delay_ms = rate_limit_wait_ms(rl_backoff_ms, rl_tries);
             carry_session(effective_task, &cur);
             log_retry(results_dir, task_id, rl_tries, max_rl_retries, delay_ms);
             let sleep = tokio::time::sleep(Duration::from_millis(delay_ms));
@@ -224,4 +234,28 @@ pub async fn run_with_retries(
         break;
     }
     cur
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rate_limit_wait_triples_up_to_fifteen_minutes() {
+        let waits: Vec<u64> = (1..=6).map(|n| rate_limit_wait_ms(30_000, n)).collect();
+        assert_eq!(waits, [30_000, 90_000, 270_000, 810_000, 900_000, 900_000]);
+        assert_eq!(rate_limit_wait_ms(3_600_000, 2), 3_600_000, "a longer setting is kept");
+    }
+
+    #[test]
+    fn the_reset_time_comes_from_the_attempt_that_settled() {
+        let with = |reset: Option<&str>| TaskRunResult {
+            quota_hit: true,
+            quota_resets_at: reset.map(str::to_string),
+            ..TaskRunResult::default()
+        };
+        let out = after_attempt(&with(Some("first")), with(Some("second")));
+        assert_eq!(out.quota_resets_at.as_deref(), Some("second"));
+        assert_eq!(after_attempt(&with(Some("first")), with(None)).quota_resets_at, None);
+    }
 }

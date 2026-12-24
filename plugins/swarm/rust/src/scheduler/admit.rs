@@ -43,6 +43,11 @@ impl MemoryLimits {
         self.valve_free_mb > 0 && avail_mb.is_some_and(|a| a < self.valve_free_mb)
     }
 
+    /// Too little memory to start another leaf. Under the valve a new one would be stopped next.
+    pub fn low(&self, avail_mb: Option<u64>) -> bool {
+        self.under_min(avail_mb) || self.under_valve(avail_mb)
+    }
+
     pub fn under_min(&self, avail_mb: Option<u64>) -> bool {
         self.min_free_mb > 0 && avail_mb.is_some_and(|a| a < self.min_free_mb)
     }
@@ -104,8 +109,8 @@ impl Valve {
     }
 
     /// Whether a leaf must wait for free memory; a hold is counted once per stop.
-    fn hold(&mut self, under_min: bool) -> bool {
-        if !under_min {
+    fn hold(&mut self, low: bool) -> bool {
+        if !low {
             return false;
         }
         if !self.parked {
@@ -155,7 +160,7 @@ pub fn admit_ready(
 ) -> usize {
     let ready = ready_tasks(tasks, states);
     let mut avail_mb = limits.avail_mb(opts.io, !running.is_empty());
-    if !limits.under_min(avail_mb) {
+    if !limits.low(avail_mb) {
         valve.parked = false;
     }
     valve.check(
@@ -168,7 +173,7 @@ pub fn admit_ready(
     );
 
     let mut started = 0usize;
-    let groups = TreeGroups::of(tasks);
+    let mut groups: Option<TreeGroups> = None;
     for t in ready {
         if running.len() >= concurrency {
             break;
@@ -178,7 +183,7 @@ pub fn admit_ready(
             if avail_mb.is_none() {
                 avail_mb = limits.avail_mb(opts.io, true);
             }
-            if valve.hold(limits.under_min(avail_mb)) {
+            if valve.hold(limits.low(avail_mb)) {
                 break;
             }
         }
@@ -196,6 +201,7 @@ pub fn admit_ready(
         let first_use = tree.as_ref().is_some_and(|n| opened_trees.insert(n.clone()));
         let reset_tree = opts.force && first_use;
         let cold = opts.force || cold_ids.contains(&id);
+        let groups = groups.get_or_insert_with(|| TreeGroups::of(tasks));
         let owns_tree = tree.as_deref().is_none_or(|name| groups.owns(name, &id));
         let members = tree
             .as_deref()

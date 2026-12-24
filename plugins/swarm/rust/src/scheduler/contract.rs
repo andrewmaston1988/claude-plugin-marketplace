@@ -370,8 +370,10 @@ pub async fn run_leaf_contracts(
 
     // A dependency's answer is data: expose it parsed whenever it is JSON, so a `forEach`,
     // `when` or `compute` over a leaf that declared no `returns` is not handed plain text.
+    // One block among several is an example the leaf quoted, not its answer.
     if cur.ok
         && cur.output_json.is_none()
+        && cur.output.matches("```").count() <= 2
         && let Some(value) = parse_json_detailed(&cur.output).value
     {
         cur.output_json = Some(value);
@@ -409,19 +411,22 @@ pub async fn run_corrective(
     cancelled: &Option<Arc<AtomicBool>>,
 ) -> TaskRunResult {
     let task_id = task.get("id").and_then(Value::as_str).unwrap_or("leaf");
+    let text = |key: &str| prior.get(key).and_then(Value::as_str).map(str::to_string);
     let mut cur = TaskRunResult {
         ok: true,
         exit_code: prior.get("exit").and_then(Value::as_i64).map(|c| c as i32),
-        output: prior
-            .get("rawOutput")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
-        session_id: prior.get("sessionId").and_then(Value::as_str).map(str::to_string),
-        provider: prior.get("provider").and_then(Value::as_str).map(str::to_string),
-        runner: prior.get("runner").and_then(Value::as_str).map(str::to_string),
-        model: prior.get("modelAlias").or_else(|| prior.get("model")).and_then(Value::as_str).map(str::to_string),
-        prompt: prior.get("prompt").and_then(Value::as_str).map(str::to_string),
+        output: text("rawOutput").unwrap_or_default(),
+        session_id: text("sessionId"),
+        provider: text("provider"),
+        runner: text("runner"),
+        model: text("modelAlias").or_else(|| text("model")),
+        prompt: text("prompt"),
+        // The answer being corrected was paid for: the leaf's row keeps that spend.
+        duration_ms: prior.get("durationMs").and_then(Value::as_u64).unwrap_or(0),
+        tokens: prior.get("tokens").and_then(crate::tokens::Tokens::from_value).unwrap_or_default(),
+        cost_usd: prior.get("costUsd").and_then(Value::as_f64),
+        api_key_source: text("apiKeySource"),
+        num_turns: prior.get("numTurns").and_then(Value::as_u64),
         ..TaskRunResult::default()
     };
     let mut effective = task.clone();

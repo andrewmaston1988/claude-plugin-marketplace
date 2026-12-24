@@ -126,6 +126,11 @@ fn a_finished_run_reads_finished_once_an_ask_heartbeat_ages() {
         aged.aborted_ms.is_none(),
         "an asked finished run is not a dead engine"
     );
+    let shown = |now| {
+        swarm::runlog::read_run_with_quiet(&dir, now, 60_000, hb).unwrap().tasks[0].state.clone()
+    };
+    assert_eq!(shown(clock::now_ms()), "running");
+    assert_eq!(shown(clock::now_ms() + hb * 10), "ok", "a killed ask does not leave its leaf running");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -389,7 +394,9 @@ fn a_piped_dashboard_restart_returns() {
     let plugin = dir.join("plugin");
     fs::create_dir_all(plugin.join("bin")).unwrap();
     fs::create_dir_all(&state).unwrap();
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let free_port =
+        || std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let (port, asked_port) = (free_port(), free_port());
     let cfg = json!({ "dashboard": { "port": port, "bind": "127.0.0.1", "tray": false } });
     fs::write(state.join("config.json"), cfg.to_string()).unwrap();
     let defaults = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("config.default.json");
@@ -412,7 +419,7 @@ fn a_piped_dashboard_restart_returns() {
     };
 
     let mut child =
-        command("restart").stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        command("restart").args(["--port", &asked_port.to_string()]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
     let mut pipe = child.stdout.take().unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -425,5 +432,6 @@ fn a_piped_dashboard_restart_returns() {
     let _ = child.wait();
     let said = said.expect("the restarted dashboard still holds the caller's pipe");
     assert!(said.contains("dashboard: restarted pid"), "{said}");
+    assert!(said.contains(&format!(":{asked_port}")), "--port was dropped:\n{said}");
     let _ = fs::remove_dir_all(&dir);
 }

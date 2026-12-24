@@ -298,14 +298,25 @@ pub fn finalize_run(
                 all_ok = false;
             }
         }
-        // A middle member of a shared tree records where it worked but does not report the
-        // tree; the last member's row is the one row `worktreesKept` carries.
-        let reports_tree = groups.tree_of(id).is_none_or(|name| groups.owns(name, id));
+        // One row per shared tree in `worktreesKept`. A tree collected as unchanged is gone
+        // from disk, so an earlier member's record of it reports nothing.
+        let left_tree = |member: &str| {
+            results
+                .get(member)
+                .and_then(|r| r.get("worktree"))
+                .and_then(Value::as_str)
+                .is_some_and(|path| Path::new(path).exists())
+        };
+        let reports_tree = groups
+            .tree_of(id)
+            .is_none_or(|name| groups.reporter(name, left_tree) == Some(id));
         if reports_tree
             && let (Some(branch), Some(path)) = (
                 row.get("branch").and_then(Value::as_str),
                 row.get("worktree").and_then(Value::as_str),
             )
+            // An `integrate` step and the leaves after it can share one tree.
+            && !worktrees_kept.iter().any(|w: &Value| w["path"] == path)
         {
             worktrees_kept.push(json!({ "id": id, "name": id, "branch": branch, "path": path }));
         }

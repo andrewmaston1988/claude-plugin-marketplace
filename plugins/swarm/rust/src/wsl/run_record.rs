@@ -42,13 +42,22 @@ pub fn branch_transfers(results_dir: &Path, clone_root: &Path) -> Result<Vec<Val
         return Ok(Vec::new());
     };
     let summary = crate::results::store::read_summary(results_dir).unwrap_or(Value::Null);
-    let kept: Vec<&str> = summary
+    let mut kept: Vec<String> = summary
         .get("worktreesKept")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|w| w.get("branch").and_then(Value::as_str))
+        .filter_map(|w| w.get("branch").and_then(Value::as_str).map(str::to_string))
         .collect();
+    // A run that ended in an engine error wrote no summary; its leaves' results still name theirs.
+    for file in std::fs::read_dir(results_dir.join("results")).into_iter().flatten().flatten() {
+        if let Some(branch) = crate::fsx::read_json(&file.path())
+            .and_then(|r| r.get("branch").and_then(Value::as_str).map(str::to_string))
+            && !kept.contains(&branch)
+        {
+            kept.push(branch);
+        }
+    }
     let mut out = Vec::new();
     for entry in record.get("pathMap").and_then(Value::as_array).into_iter().flatten() {
         let (Some(name), Some(logical)) = (

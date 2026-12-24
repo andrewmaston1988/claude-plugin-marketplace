@@ -33,6 +33,9 @@ impl TreeSampler {
     pub fn sample(&self, results_dir: &Path, heartbeat_ms: i64) {
         #[cfg(windows)]
         {
+            if self.in_flight.load(Ordering::SeqCst) {
+                return;
+            }
             let leaves = live_leaves(results_dir, heartbeat_ms);
             if leaves.is_empty() {
                 return;

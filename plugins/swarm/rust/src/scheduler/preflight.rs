@@ -1,15 +1,18 @@
 //! Usage before dispatch: stop the run on a live exhausted reading, warn otherwise, and mark a
 //! provider's waiting leaves when one of its leaves has just hit the limit.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use serde_json::{Value, json};
 
 use crate::cli::usage_cmd::read_all_provider_usage;
+use crate::cli::usage_live::read_cached_or_none;
 use crate::clock;
 use crate::contracts::identity_of;
-use crate::inline_steps::is_agentless;
+use crate::estimate::for_each_leaf_slot;
+use crate::inline_steps::{InlineKind, inline_kind};
+use crate::leaf_ids::child_id;
 use crate::results::log::append_run_log;
 use crate::results::store::read_result;
 use crate::scheduler::closing::log_task_state;
@@ -17,6 +20,54 @@ use crate::usage::normalize::UsageSnapshot;
 
 const DEFAULT_WARN_PCT: f64 = 80.0;
 const FAMILIES: [&str; 4] = ["fable", "opus", "sonnet", "haiku"];
+
+fn enabled(cfg: &Value) -> bool {
+    cfg.get("quotaPreflight").and_then(Value::as_bool) != Some(false)
+}
+
+/// Bring out-of-date usage readings up to date for the providers `plan` runs on, side by side.
+/// `check` reads only the saved readings, and it refuses only on a fresh one. A failed read
+/// leaves the old reading, which then only warns. Call it outside an async runtime.
+pub fn refresh_usage(cfg: &Value, home: &Path, plan: &Value) {
+    if !enabled(cfg) {
+        return;
+    }
+    let tasks = plan.get("tasks").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
+    let mut providers = BTreeSet::new();
+    for_each_leaf_slot(tasks, plan.get("digest"), |leaf, _| {
+        providers.extend(identity_of(leaf).provider);
+    });
+    std::thread::scope(|s| {
+        for provider in &providers {
+            let saved = read_all_provider_usage(cfg, home, Some(provider), false);
+            if saved.first().is_some_and(|u| !matches!(u.provenance.as_str(), "none" | "stale")) {
+                continue;
+            }
+            s.spawn(move || read_all_provider_usage(cfg, home, Some(provider), true));
+        }
+    });
+}
+
+/// The leaves `task` will launch, by id. A child-plan leaf that already finished is left out.
+fn leaves_of<'a>(task: &'a Value, results_dir: &Path) -> Vec<(String, &'a Value)> {
+    let id = task.get("id").and_then(Value::as_str).unwrap_or("");
+    let mut leaves = Vec::new();
+    for_each_leaf_slot(std::slice::from_ref(task), None, |leaf, _| {
+        if std::ptr::eq(leaf, task) {
+            leaves.push((id.to_string(), leaf));
+            return;
+        }
+        let child = child_id(id, leaf.get("id").and_then(Value::as_str).unwrap_or(""));
+        let finished = read_result(results_dir, &child).is_some_and(|r| {
+            r.get("ok").and_then(Value::as_bool) == Some(true)
+                && r.get("stale").and_then(Value::as_bool) != Some(true)
+        });
+        if !finished {
+            leaves.push((child, leaf));
+        }
+    });
+    leaves
+}
 
 fn has_fallback(task: &Value) -> bool {
     task.get("fallbackModel").and_then(Value::as_str).is_some_and(|s| !s.is_empty())
@@ -89,7 +140,7 @@ pub fn check(
     states: &HashMap<String, String>,
     results_dir: &Path,
 ) -> Result<(), String> {
-    if cfg.get("quotaPreflight").and_then(Value::as_bool) == Some(false) {
+    if !enabled(cfg) {
         return Ok(());
     }
     let warn_pct = cfg
@@ -97,30 +148,36 @@ pub fn check(
         .and_then(Value::as_f64)
         .unwrap_or(DEFAULT_WARN_PCT);
 
-    let mut by_provider: Vec<(String, Vec<&Value>)> = Vec::new();
-    for t in tasks.iter().filter(|t| !is_agentless(t)) {
+    let mut by_provider: Vec<(String, Vec<(String, &Value)>)> = Vec::new();
+    for t in tasks {
         let Some(id) = t.get("id").and_then(Value::as_str) else {
             continue;
         };
         if states.get(id).map(String::as_str) != Some("pending") {
             continue;
         }
-        let Some(provider) = identity_of(t).provider else {
-            continue;
-        };
-        match by_provider.iter_mut().find(|(p, _)| *p == provider) {
-            Some((_, leaves)) => leaves.push(t),
-            None => by_provider.push((provider, vec![t])),
+        for leaf in leaves_of(t, results_dir) {
+            let Some(provider) = identity_of(leaf.1).provider else {
+                continue;
+            };
+            match by_provider.iter_mut().find(|(p, _)| *p == provider) {
+                Some((_, leaves)) => leaves.push(leaf),
+                None => by_provider.push((provider, vec![leaf])),
+            }
         }
     }
 
     for (provider, leaves) in by_provider {
-        let Some(snap) = read_all_provider_usage(cfg, home, Some(&provider), false)
+        let Some(mut snap) = read_all_provider_usage(cfg, home, Some(&provider), false)
             .into_iter()
             .next()
         else {
             continue;
         };
+        // The shared reader reports an old Claude reading as none; here it still earns a warning.
+        if provider == "claude" && snap.provenance == "none" {
+            snap = read_cached_or_none("claude", cfg, home, clock::now_ms());
+        }
         if snap.provenance == "none" {
             continue;
         }
@@ -135,9 +192,8 @@ pub fn check(
         if snap.state == "exhausted" {
             let undefended: Vec<&str> = leaves
                 .iter()
-                .filter(|t| !has_fallback(t))
-                .filter(|t| blocked_by(&snap, &provider, t))
-                .filter_map(|t| t.get("id").and_then(Value::as_str))
+                .filter(|(_, t)| !has_fallback(t) && blocked_by(&snap, &provider, t))
+                .map(|(id, _)| id.as_str())
                 .collect();
             if !undefended.is_empty() {
                 return Err(format!(
@@ -181,7 +237,8 @@ pub fn mark_waiting_on_quota(
     // Claude limits are per model family when the transcript names one.
     let family = (provider == "claude").then(|| model_family(message)).flatten();
 
-    for t in tasks.iter().filter(|t| !is_agentless(t)) {
+    // A fan-out not yet expanded is held back whole, before it makes its leaves.
+    for t in tasks.iter().filter(|t| matches!(inline_kind(t), None | Some(InlineKind::ForEach))) {
         let Some(id) = t.get("id").and_then(Value::as_str) else {
             continue;
         };
@@ -200,6 +257,7 @@ pub fn mark_waiting_on_quota(
         let prior = (!cold.contains(id)).then(|| read_result(results_dir, id)).flatten();
         if let Some(prior) = prior.filter(|p| p.get("ok").and_then(Value::as_bool) == Some(true)) {
             states.insert(id.to_string(), "ok".to_string());
+            log_task_state(results_dir, id, "ok", None);
             results.insert(id.to_string(), prior);
             continue;
         }

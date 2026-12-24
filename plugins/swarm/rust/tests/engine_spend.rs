@@ -1,4 +1,4 @@
-//! Quota and spend behaviour: retries, fallbacks, preflight, the cost warning and the memory floor.
+//! Quota and spend behaviour: retries, fallbacks, the cost warning and the memory floor.
 use serde_json::{Value, json};
 use std::fs;
 
@@ -6,16 +6,7 @@ use swarm::io::Io;
 
 #[path = "common/codex_shim.rs"]
 mod codex_shim;
-use codex_shim::{calls, leaf, log_events, run_cfg, write_shim};
-
-fn task_row<'a>(summary: &'a Value, id: &str) -> &'a Value {
-    summary["tasks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|t| t["id"] == id)
-        .unwrap_or_else(|| panic!("no summary row for {id}"))
-}
+use codex_shim::{calls, leaf, log_events, run_cfg, task_row, write_shim};
 
 fn retry_notes(dir: &std::path::Path) -> Vec<String> {
     log_events(dir, "activity")
@@ -115,6 +106,37 @@ async fn the_cost_warning_fires_once_after_two_leaves_when_tokens_pass_the_limit
 }
 
 #[tokio::test]
+async fn the_projection_counts_a_fan_out_at_its_cap() {
+    let dir = swarm::temp_dir::swarm_temp_dir("spend-cost-fanout").unwrap();
+    let shim = write_shim(&dir, &json!({ "alpha": ["answer:[1]", "ok", "ok"] }));
+    let mut two = leaf(&dir, "two", "ALPHA");
+    two["after"] = json!(["list"]);
+    let mut fan = leaf(&dir, "fan", "ALPHA {{item}}");
+    fan["after"] = json!(["list", "two"]);
+    fan["forEach"] = json!({ "from": "list", "path": "", "maxItems": 20 });
+    let tasks = json!([leaf(&dir, "list", "ALPHA"), two, fan]);
+    // Two finished leaves cost 4 tokens; with 20 to come the run projects to 44.
+    let extra = json!({ "concurrency": 1, "costWarnTokens": 40 });
+    run_cfg(&dir, &shim, &tasks, &Io::live(), false, &[], &extra).await.unwrap();
+    let rows = cost_warn_rows(&dir);
+    assert_eq!(rows.len(), 1, "the fan-out's cap is part of the projection");
+    assert_eq!(rows[0]["projected"].as_f64(), Some(44.0));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_leaf_that_used_nothing_does_not_lower_the_projection() {
+    let dir = swarm::temp_dir::swarm_temp_dir("spend-cost-idle").unwrap();
+    let shim = write_shim(&dir, &json!({ "alpha": ["fail", "ok", "ok", "ok"] }));
+    let tasks: Vec<Value> = ["dead", "one", "two", "three"].iter().map(|id| leaf(&dir, id, "ALPHA")).collect();
+    let extra = json!({ "concurrency": 1, "costWarnTokens": 1 });
+    run_cfg(&dir, &shim, &json!(tasks), &Io::live(), false, &[], &extra).await.unwrap();
+    // Judged once two leaves that worked have cost 4 tokens, with one to come.
+    assert_eq!(cost_warn_rows(&dir)[0]["projected"].as_f64(), Some(6.0));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn cost_warn_false_and_a_real_key_bill_choose_the_unit() {
     let dir = swarm::temp_dir::swarm_temp_dir("spend-cost-usd").unwrap();
     let claude = write_claude_shim(&dir);
@@ -177,163 +199,6 @@ async fn cost_warn_false_and_a_real_key_bill_choose_the_unit() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-fn write_claude_usage(dir: &std::path::Path, fetched_at: i64, exhausted: bool, percent: f64) {
-    let home = dir.join("home");
-    fs::create_dir_all(&home).unwrap();
-    let row = json!({
-        "fetchedAt": fetched_at as f64,
-        "result": {
-            "provider": "anthropic",
-            "limits": [{ "kind": "session", "percent": percent }],
-            "exhausted": exhausted
-        }
-    });
-    fs::write(home.join("quota-cache.json"), row.to_string()).unwrap();
-}
-
-fn write_codex_usage(dir: &std::path::Path, fetched_at: i64, percent: f64) {
-    let home = dir.join("home");
-    fs::create_dir_all(&home).unwrap();
-    let row = json!({
-        "fetchedAt": fetched_at as f64,
-        "result": {
-            "provider": "codex",
-            "buckets": [{
-                "kind": "rate-limit",
-                "limitId": "primary",
-                "primary": { "usedPercent": percent, "windowDurationMins": 300 }
-            }]
-        }
-    });
-    fs::write(home.join("codex-usage.json"), row.to_string()).unwrap();
-}
-
-fn claude_task(dir: &std::path::Path, id: &str, model: &str) -> Value {
-    json!({
-        "id": id,
-        "cwd": dir.to_string_lossy().replace('\\', "/"),
-        "prompt": "work",
-        "provider": "claude",
-        "model": model
-    })
-}
-
-#[tokio::test]
-async fn a_live_exhausted_reading_refuses_before_any_leaf_starts() {
-    let dir = swarm::temp_dir::swarm_temp_dir("spend-preflight-live").unwrap();
-    let shim = write_shim(&dir, &json!({ "alpha": ["ok"] }));
-    write_claude_usage(&dir, swarm::clock::now_ms(), true, 100.0);
-    let tasks = json!([claude_task(&dir, "one", "claude-sonnet-5-6")]);
-
-    let missing = dir.join("no-claude");
-    let err = run_cfg(
-        &dir,
-        &shim,
-        &tasks,
-        &Io::live(),
-        false,
-        &[],
-        &json!({ "concurrency": 1, "claudePath": missing.to_string_lossy() }),
-    )
-    .await
-    .unwrap_err();
-
-    assert!(err.contains("exhausted"), "the refusal names the reading: {err}");
-    assert!(!dir.join("run").join("results").join("one.json").exists(), "no leaf started");
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[tokio::test]
-async fn a_stale_reading_and_a_high_reading_only_warn() {
-    let dir = swarm::temp_dir::swarm_temp_dir("spend-preflight-stale").unwrap();
-    let shim = write_shim(&dir, &json!({ "alpha": ["ok", "ok"] }));
-    let tasks = json!([leaf(&dir, "one", "ALPHA"), leaf(&dir, "two", "ALPHA")]);
-    write_codex_usage(&dir, swarm::clock::now_ms() - 600_000, 100.0);
-    let out = run_cfg(&dir, &shim, &tasks, &Io::live(), false, &[], &json!({ "concurrency": 1 }))
-        .await
-        .unwrap();
-    assert!(out.ok, "a stale reading must not stop the run");
-    assert_eq!(log_events(&dir, "quota-warn").len(), 1, "it warns about the stale reading");
-
-    let dir = swarm::temp_dir::swarm_temp_dir("spend-preflight-80").unwrap();
-    let shim = write_shim(&dir, &json!({ "alpha": ["ok"] }));
-    write_codex_usage(&dir, swarm::clock::now_ms(), 80.0);
-    let out = run_cfg(
-        &dir,
-        &shim,
-        &json!([leaf(&dir, "one", "ALPHA")]),
-        &Io::live(),
-        false,
-        &[],
-        &json!({ "concurrency": 1 }),
-    )
-    .await
-    .unwrap();
-    assert!(out.ok, "80% only warns and carries on");
-    assert_eq!(log_events(&dir, "quota-warn").len(), 1);
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[tokio::test]
-async fn quota_preflight_false_never_reads_usage() {
-    let dir = swarm::temp_dir::swarm_temp_dir("spend-preflight-off").unwrap();
-    let shim = write_shim(&dir, &json!({ "alpha": ["ok"] }));
-    write_claude_usage(&dir, swarm::clock::now_ms(), true, 100.0);
-    let tasks = json!([claude_task(&dir, "one", "claude-sonnet-5-6")]);
-    let missing = dir.join("no-claude");
-    let out = run_cfg(
-        &dir,
-        &shim,
-        &tasks,
-        &Io::live(),
-        false,
-        &[],
-        &json!({
-            "concurrency": 1,
-            "quotaPreflight": false,
-            "claudePath": missing.to_string_lossy()
-        }),
-    )
-    .await
-    .expect("an exhausted reading is ignored");
-
-    assert!(!out.ok, "the leaf was dispatched, then failed on the missing binary");
-    assert!(log_events(&dir, "quota-warn").is_empty());
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[tokio::test]
-async fn a_first_quota_hit_marks_waiting_leaves_on_its_provider_only() {
-    let dir = swarm::temp_dir::swarm_temp_dir("spend-quota-marks").unwrap();
-    let shim = write_shim(&dir, &json!({ "alpha": ["quota", "ok", "ok"] }));
-    let mut with_fallback = leaf(&dir, "c", "ALPHA");
-    with_fallback["fallbackModel"] = json!("gpt-6-mini");
-    let missing = dir.join("no-claude");
-    let tasks = json!([
-        leaf(&dir, "q", "ALPHA"),
-        leaf(&dir, "b", "ALPHA"),
-        with_fallback,
-        claude_task(&dir, "other", "claude-sonnet-5-6")
-    ]);
-    let out = run_cfg(
-        &dir,
-        &shim,
-        &tasks,
-        &Io::live(),
-        false,
-        &[],
-        &json!({ "concurrency": 1, "claudePath": missing.to_string_lossy() }),
-    )
-    .await
-    .unwrap();
-
-    assert_eq!(task_row(&out.summary, "b")["state"], "quota", "a waiting leaf on the hit provider is marked");
-    assert_eq!(task_row(&out.summary, "c")["state"], "ok", "a leaf with a fallback is left alone");
-    assert_ne!(task_row(&out.summary, "other")["state"], "quota", "another provider is left alone");
-    assert_eq!(calls(&dir).len(), 2, "q hit the limit and c ran; b never did");
-    let _ = fs::remove_dir_all(&dir);
-}
-
 fn low_memory_io(mb: u64) -> Io {
     let mut io = Io::live();
     io.free_mem_mb_override = Some(std::sync::Arc::new(std::sync::atomic::AtomicU64::new(mb)));
@@ -373,6 +238,59 @@ async fn one_leaf_of_a_batch_starts_below_the_memory_floor() {
 }
 
 #[tokio::test]
+async fn no_leaf_starts_under_the_valve_even_with_no_floor_set() {
+    let dir = swarm::temp_dir::swarm_temp_dir("spend-valve-hold").unwrap();
+    let shim = write_shim(&dir, &json!({ "alpha": ["slow:300", "slow:300", "slow:300"] }));
+    let tasks = json!([leaf(&dir, "one", "ALPHA"), leaf(&dir, "two", "ALPHA"), leaf(&dir, "three", "ALPHA")]);
+    let extra = json!({ "concurrency": 3, "minFreeMemMb": 0, "valveFreeMemMb": 512 });
+    let out = run_cfg(&dir, &shim, &tasks, &low_memory_io(100), false, &[], &extra).await.unwrap();
+    assert!(out.ok);
+    assert!(log_events(&dir, "memory-valve").is_empty(), "nothing was started only to be stopped");
+    assert_eq!(calls(&dir).len(), 3);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_new_good_answer_that_mentions_a_limit_replaces_the_old_one() {
+    let dir = swarm::temp_dir::swarm_temp_dir("spend-good-answer").unwrap();
+    let shim = write_shim(&dir, &json!({ "beta": ["ok", "answer:the docs say usage limit reached"] }));
+    let a = leaf(&dir, "a", "ALPHA");
+    let mut b = leaf(&dir, "b", "BETA");
+    b["after"] = json!(["a"]);
+    let tasks = json!([a, b]);
+    let cfg = json!({ "concurrency": 1 });
+    run_cfg(&dir, &shim, &tasks, &Io::live(), false, &[], &cfg).await.unwrap();
+    mark_stale(&dir, "a");
+    run_cfg(&dir, &shim, &tasks, &Io::live(), false, &[], &cfg).await.unwrap();
+    assert_eq!(stored(&dir, "b")["output"], "the docs say usage limit reached");
+    assert!(log_events(&dir, "kept-ok-on-quota").is_empty());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_waiting_leaf_that_keeps_its_answer_shows_ok_in_the_log() {
+    let dir = swarm::temp_dir::swarm_temp_dir("spend-kept-row").unwrap();
+    let shim = write_shim(&dir, &json!({ "beta": ["fail", "quota"] }));
+    let after_a = |id: &str, prompt: &str| {
+        let mut t = leaf(&dir, id, prompt);
+        t["after"] = json!(["a"]);
+        t
+    };
+    let tasks = json!([leaf(&dir, "a", "ALPHA"), after_a("b", "BETA"), after_a("c", "GAMMA")]);
+    let cfg = json!({ "concurrency": 1 });
+    run_cfg(&dir, &shim, &tasks, &Io::live(), false, &[], &cfg).await.unwrap();
+    mark_stale(&dir, "a");
+    let before = calls(&dir).len();
+    run_cfg(&dir, &shim, &tasks, &Io::live(), false, &[], &cfg).await.unwrap();
+    assert_eq!(calls(&dir).len() - before, 2, "`c` waits behind the limit `b` met");
+    let log = fs::read_to_string(dir.join("run").join("run.log")).unwrap();
+    let again = &log[log.rfind("\"event\":\"run-start\"").unwrap()..];
+    let shown = again.lines().any(|l| l.contains("\"id\":\"c\"") && l.contains("\"state\":\"ok\""));
+    assert!(shown, "`c` reads as pending in `status`:\n{again}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn the_valve_stops_at_most_one_leaf_per_heartbeat() {
     let dir = swarm::temp_dir::swarm_temp_dir("spend-valve-beat").unwrap();
     let shim = write_shim(
@@ -388,11 +306,18 @@ async fn the_valve_stops_at_most_one_leaf_per_heartbeat() {
         leaf(&dir, "six", "ALPHA")
     ]);
     let started = std::time::Instant::now();
+    // The whole batch starts with memory to spare, then the machine runs short.
+    let io = low_memory_io(4_000);
+    let free = io.free_mem_mb_override.clone().unwrap();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1_000));
+        free.store(100, std::sync::atomic::Ordering::Relaxed);
+    });
     let out = run_cfg(
         &dir,
         &shim,
         &tasks,
-        &low_memory_io(100),
+        &io,
         false,
         &[],
         &json!({ "concurrency": 6, "minFreeMemMb": 0, "valveFreeMemMb": 512, "heartbeatSecs": 5 }),
@@ -446,7 +371,7 @@ async fn a_finished_leaf_that_reruns_into_quota_keeps_its_answer() {
 
     // Its input re-runs, so the finished leaf runs again — and meets its provider's limit.
     mark_stale(&dir, "a");
-    let second = run_cfg(&dir, &shim, &tasks, &io, false, &[], &json!({ "concurrency": 1 }))
+    let second = run_cfg(&dir, &shim, &tasks, &io, false, &[], &json!({ "concurrency": 1, "costWarnTokens": 1 }))
         .await
         .unwrap();
 
@@ -455,6 +380,7 @@ async fn a_finished_leaf_that_reruns_into_quota_keeps_its_answer() {
     assert_eq!(stored(&dir, "b")["output"], "worked", "its good answer stays on disk");
     assert_eq!(stored(&dir, "b")["stale"], json!(true), "the stale mark stays, so the next run tries it");
     assert_eq!(log_events(&dir, "kept-ok-on-quota").len(), 1);
+    assert!(cost_warn_rows(&dir).is_empty(), "a kept answer is not a finished leaf to project from");
     assert_eq!(log_events(&dir, "fallback").len(), 0, "no fallback is spent on a finished leaf");
     assert_eq!(calls(&dir).len(), calls_after_first + 2, "only the rerun, no fallback attempt");
 

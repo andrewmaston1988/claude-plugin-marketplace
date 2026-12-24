@@ -42,6 +42,8 @@ async fn a_leaf_that_broke_its_schema_is_sent_only_the_correction() {
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert!(!sent[0].contains(TASK), "the whole task was sent again: {}", sent[0]);
     assert!(sent[0].contains("resume"), "{}", sent[0]);
+    // The first run's four answers and this correction, at two tokens each.
+    assert_eq!(row["tokens"]["output"], 5, "the leaf keeps what its first answers cost: {row}");
 }
 
 #[tokio::test]

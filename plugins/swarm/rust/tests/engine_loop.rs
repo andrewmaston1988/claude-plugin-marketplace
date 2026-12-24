@@ -1,75 +1,14 @@
-//! Behaviour of the run loop itself: what a skipped step hands on, which members of a
-//! shared tree are checked, and how a run stops.
+//! Behaviour of the run loop itself: what a skipped step hands on, and how a run stops.
 use serde_json::{Value, json};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use swarm::io::Io;
 
 #[path = "common/codex_shim.rs"]
 mod codex_shim;
-use codex_shim::{calls, leaf, run, write_shim};
-
-fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git").args(args).current_dir(dir).output().unwrap();
-    assert!(
-        out.status.success(),
-        "git {:?}: {}",
-        args,
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
-
-/// A git repo with one commit, for leaves that share a worktree.
-fn repo_with_commit(dir: &Path) -> PathBuf {
-    let repo = dir.join("repo");
-    fs::create_dir_all(&repo).unwrap();
-    git(&repo, &["init", "-q"]);
-    git(&repo, &["config", "user.email", "t@t.local"]);
-    git(&repo, &["config", "user.name", "T"]);
-    fs::write(repo.join("README.md"), "hello\n").unwrap();
-    git(&repo, &["add", "."]);
-    git(&repo, &["commit", "-q", "-m", "init"]);
-    repo
-}
-
-fn shared_leaf(dir: &Path, repo: &Path, id: &str, after: &[&str]) -> Value {
-    let mut t = leaf(dir, id, &format!("ALPHA {id}"));
-    t["cwd"] = json!(repo.to_string_lossy().replace('\\', "/"));
-    t["worktreeName"] = json!("shared");
-    t["after"] = json!(after);
-    t
-}
-
-fn call_with_prompt(dir: &Path, needle: &str) -> Value {
-    calls(dir)
-        .into_iter()
-        .find(|c| {
-            c["args"]
-                .as_array()
-                .is_some_and(|a| a.iter().any(|s| s.as_str().is_some_and(|s| s.contains(needle))))
-        })
-        .unwrap_or_else(|| panic!("no dispatch carried {needle}"))
-}
-
-fn task_row<'a>(summary: &'a Value, id: &str) -> &'a Value {
-    summary["tasks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|t| t["id"] == id)
-        .unwrap_or_else(|| panic!("no summary row for {id}"))
-}
-
-fn dispatched_text(dir: &Path) -> String {
-    calls(dir)
-        .iter()
-        .flat_map(|c| c["args"].as_array().cloned().unwrap_or_default())
-        .filter_map(|a| a.as_str().map(str::to_string))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
+use codex_shim::{calls, dispatched_text, leaf, run, task_row, write_shim};
 
 #[tokio::test]
 async fn a_finished_leaf_below_a_still_skipped_step_is_not_started_again() {
@@ -183,78 +122,6 @@ async fn a_skipped_step_reads_as_nothing() {
     let sent = dispatched_text(&dir);
     assert!(sent.contains("AB"), "the skipped result must reach the model empty: {sent}");
     assert!(!sent.contains("skipped (when=false)"), "the skip marker must not reach the model");
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[tokio::test]
-async fn only_the_last_leaf_of_a_shared_tree_is_commit_checked() {
-    let dir = swarm::temp_dir::swarm_temp_dir("loop-shared-tree").unwrap();
-    let repo = repo_with_commit(&dir);
-    let shim = write_shim(&dir, &json!({ "alpha": ["leave", "leave", "leave"] }));
-    let tasks = json!([
-        shared_leaf(&dir, &repo, "one", &[]),
-        shared_leaf(&dir, &repo, "two", &["one"]),
-        shared_leaf(&dir, &repo, "three", &["two"]),
-    ]);
-    let out = run(&dir, &shim, &tasks, &Io::live(), false, &[]).await;
-
-    let one = task_row(&out.summary, "one");
-    assert_eq!(one["state"], "ok", "a middle leaf must not be failed for edits left for the next");
-    assert_eq!(one["branch"], "swarm/shared");
-    assert!(one["worktree"].is_string(), "a middle member records where it worked");
-    assert_eq!(task_row(&out.summary, "two")["state"], "ok");
-    assert!(
-        call_with_prompt(&dir, "ALPHA two")["sawLeftover"] == json!(true),
-        "the next leaf sees the edits its predecessor left"
-    );
-    let three = task_row(&out.summary, "three");
-    assert_eq!(three["state"], "failed");
-    assert_eq!(three["errorCode"], "UNCOMMITTED_WORK", "the last leaf still owns the tree");
-    assert_eq!(
-        out.summary["worktreesKept"].as_array().map(Vec::len),
-        Some(1),
-        "one tree is reported once, from the last member"
-    );
-    assert_eq!(three["worktree"], one["worktree"]);
-    let sent = dispatched_text(&dir);
-    assert!(
-        sent.contains("a tree shared by one, two, three"),
-        "the re-ask must name every member: {sent}"
-    );
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[tokio::test]
-async fn an_integrate_step_can_name_a_middle_member_of_a_shared_tree() {
-    let dir = swarm::temp_dir::swarm_temp_dir("loop-integrate-middle").unwrap();
-    let repo = repo_with_commit(&dir);
-    let shim = write_shim(&dir, &json!({ "alpha": ["leave", "leave-committed"] }));
-    let mut one = shared_leaf(&dir, &repo, "one", &[]);
-    one["allowedTools"] = json!("Bash(git commit) Edit Write");
-    let mut two = shared_leaf(&dir, &repo, "two", &["one"]);
-    two["allowedTools"] = json!("Bash(git commit) Edit Write");
-    let tasks = json!([
-        one,
-        two,
-        {
-            "id": "merge",
-            "cwd": repo.to_string_lossy().replace('\\', "/"),
-            "originalCwd": repo.to_string_lossy().replace('\\', "/"),
-            "after": ["one", "two"],
-            "integrate": { "into": "merged", "from": ["one"] }
-        },
-    ]);
-    let out = run(&dir, &shim, &tasks, &Io::live(), false, &[]).await;
-
-    let merge = task_row(&out.summary, "merge");
-    assert_eq!(merge["state"], "ok");
-    let merged = merge["outputJson"]["merged"].as_array().expect("merged branches");
-    assert!(
-        merged.iter().any(|b| b == "swarm/shared"),
-        "the middle member's branch must be merged, not its task id: {merged:?}"
-    );
-    let tree = PathBuf::from(merge["worktree"].as_str().unwrap());
-    assert!(tree.join("left.txt").exists(), "the middle member's commits reached the merge");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -432,7 +299,7 @@ fn a_signal_stops_the_leaves_and_the_run_resumes() {
     let plugin_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     for (signal, reason) in [(libc::SIGINT, "signal:SIGINT"), (libc::SIGTERM, "signal:SIGTERM")] {
         let dir = swarm::temp_dir::swarm_temp_dir("loop-signal").unwrap();
-        let repo = repo_with_commit(&dir);
+        let repo = codex_shim::repo_with_commit(&dir);
         // A leaf that outlives any sane wait, then succeeds when its run is resumed.
         let shim = write_shim(&dir, &json!({ "alpha": ["hang", "ok"] }));
         let state = dir.join("state");

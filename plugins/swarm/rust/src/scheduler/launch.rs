@@ -404,7 +404,7 @@ pub async fn launch_leaf(
 
     // The attempt met its provider's limit, but this leaf had already finished: its answer
     // stands, it stays marked stale, and the result file is not replaced.
-    if keep_prior && (cur.quota_hit || cur.rate_limited) {
+    if keep_prior && !cur.ok && (cur.quota_hit || cur.rate_limited) {
         let attempt_state = cur.terminal_state();
         let _ = append_run_log(
             results_dir,

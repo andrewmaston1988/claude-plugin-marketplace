@@ -13,9 +13,22 @@ use swarm::scheduler::{RunPlanOptions, RunPlanSummary, run_plan};
 const SHIM: &str = r#"
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 const at = (n) => fileURLToPath(new URL(n, import.meta.url));
 const args = process.argv.slice(2);
+// The usage meter, not a dispatch: `usage.json` holds the percent to report, and without it the read fails.
+if (args[0] === "app-server") {
+  if (!existsSync(at("usage.json"))) process.exit(1);
+  const usedPercent = JSON.parse(readFileSync(at("usage.json"), "utf8"));
+  const limits = { rateLimitsByLimitId: { codex: { limitId: "codex", primary: { usedPercent, windowDurationMins: 300 } } } };
+  for await (const line of createInterface({ input: process.stdin })) {
+    const { id } = JSON.parse(line);
+    if (id) console.log(JSON.stringify({ jsonrpc: "2.0", id, result: id === 2 ? limits : {} }));
+    if (id === 3) break;
+  }
+  process.exit(0);
+}
 const beta = args.some((a) => a.includes("BETA"));
 const env = {
   corr: process.env.CORRELATION_ID ?? null,
@@ -102,7 +115,7 @@ pub fn beta_resumes(dir: &Path) -> Vec<Option<String>> {
 }
 
 /// Merge `extra` over the harness config, one level deep, so a test changes only what it needs.
-fn merged_config(dir: &Path, shim: &Path, extra: &Value) -> Value {
+pub fn merged_config(dir: &Path, shim: &Path, extra: &Value) -> Value {
     let root = dir.to_string_lossy().replace('\\', "/");
     let mut cfg = json!({
         "concurrency": 2,
@@ -155,6 +168,7 @@ pub async fn run_cfg(
         io,
         governance_io: &gov,
     };
+    swarm::results::log::clear_stop(&results_dir);
     let out = run_plan(&plan, &cfg, &opts).await;
     release_engine(&claim);
     out
@@ -184,4 +198,56 @@ pub fn sid(s: &str) -> Option<String> {
 /// Every dispatch the provider received, in launch order.
 pub fn calls(dir: &Path) -> Vec<Value> {
     rows(&dir.join("calls.jsonl"))
+}
+
+pub fn task_row<'a>(summary: &'a Value, id: &str) -> &'a Value {
+    summary["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == id)
+        .unwrap_or_else(|| panic!("no summary row for {id}"))
+}
+
+pub fn call_with_prompt(dir: &Path, needle: &str) -> Value {
+    calls(dir)
+        .into_iter()
+        .find(|c| {
+            c["args"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|s| s.as_str().is_some_and(|s| s.contains(needle))))
+        })
+        .unwrap_or_else(|| panic!("no dispatch carried {needle}"))
+}
+
+pub fn git(dir: &Path, args: &[&str]) {
+    let out = std::process::Command::new("git").args(args).current_dir(dir).output().unwrap();
+    assert!(
+        out.status.success(),
+        "git {:?}: {}",
+        args,
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A git repo with one commit, for leaves that share a worktree.
+pub fn repo_with_commit(dir: &Path) -> PathBuf {
+    let repo = dir.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["config", "user.email", "t@t.local"]);
+    git(&repo, &["config", "user.name", "T"]);
+    fs::write(repo.join("README.md"), "hello\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "init"]);
+    repo
+}
+
+pub fn dispatched_text(dir: &Path) -> String {
+    calls(dir)
+        .iter()
+        .flat_map(|c| c["args"].as_array().cloned().unwrap_or_default())
+        .filter_map(|a| a.as_str().map(str::to_string))
+        .collect::<Vec<_>>()
+        .join("\n")
 }

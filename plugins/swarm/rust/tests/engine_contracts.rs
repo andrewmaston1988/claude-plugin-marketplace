@@ -253,3 +253,15 @@ async fn a_leaf_gets_the_guard_a_correlation_id_and_no_inherited_git_dir() {
     assert!(corr.starts_with("swarm:") && corr.ends_with(":alpha"), "correlation id: {corr}");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn json_quoted_as_examples_in_prose_is_not_the_answer() {
+    let dir = swarm::temp_dir::swarm_temp_dir("contract-examples").unwrap();
+    let said = "answer:Before:\n```json\n[1]\n```\nAfter:\n```json\n[2]\n```\n";
+    let shim = write_shim(&dir, &json!({ "alpha": [said] }));
+    run(&dir, &shim, &json!([leaf(&dir, "src", "ALPHA")]), &Io::live(), false, &[]).await;
+    let row = result(&dir, "src");
+    assert_eq!(row["ok"], json!(true));
+    assert!(row.get("outputJson").is_none(), "{row}");
+    let _ = fs::remove_dir_all(&dir);
+}

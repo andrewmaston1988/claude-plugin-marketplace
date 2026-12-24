@@ -233,13 +233,19 @@ pub fn run(argv: &[OsString], plugin_root: &Path, state_dir: &Path) -> Result<i3
 
     let spawn_detached_serve = |is_takeover: bool| -> Result<u32, Error> {
         let exe = env::current_exe()?;
-        let args = vec![
+        let mut args = vec![
             OsString::from("--plugin-root"),
             plugin_root.as_os_str().to_os_string(),
             OsString::from("--state-dir"),
             state_dir.as_os_str().to_os_string(),
             OsString::from("serve"),
         ];
+        // The child reads the config itself, so only what this command overrode is passed on.
+        for name in ["port", "bind"] {
+            if let Some(value) = get_flag(name, &rest) {
+                args.extend([OsString::from(format!("--{name}")), OsString::from(value)]);
+            }
+        }
         let log_path = state_dir.join("dashboard-stdio.log");
         let pid = process::spawn_detached(
             exe.as_os_str(),

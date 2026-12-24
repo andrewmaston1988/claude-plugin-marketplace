@@ -62,7 +62,7 @@ fn quota_line(tasks: &[Value]) -> Option<String> {
             .get("quotaResetsAt")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
-            && !resets.iter().any(|(p, _)| p == provider)
+            && !resets.iter().any(|(p, r)| p == provider && r == reset)
         {
             resets.push((provider.to_string(), reset.to_string()));
         }
@@ -322,6 +322,17 @@ mod tests {
             out.contains("transcript could not be parsed"),
             "got:\n{out}"
         );
+    }
+
+    #[test]
+    fn two_reset_times_on_one_provider_are_both_shown() {
+        let row = |id: &str, iso: &str| json!({ "id": id, "state": "quota", "provider": "claude", "quotaResetsAt": iso });
+        let (early, late) = ("2026-12-20T03:00:00.000Z", "2026-12-24T09:00:00.000Z");
+        let line = quota_line(&[row("a", early), row("b", late), row("c", late)]).unwrap();
+        for iso in [early, late] {
+            let shown = format_reset_time(Some(iso)).unwrap();
+            assert_eq!(line.matches(&shown).count(), 1, "{line}");
+        }
     }
 
     #[test]

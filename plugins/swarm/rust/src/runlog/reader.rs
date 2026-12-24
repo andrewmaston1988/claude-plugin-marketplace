@@ -97,6 +97,8 @@ pub struct RunLogSnapshot {
     pub started_ms: Option<i64>,
     pub engine_pid: Option<i64>,
     pub tasks: Vec<TaskRow>,
+    /// The leaf of the last ask and the state it had before, for an ask that died part way.
+    pub before_ask: Option<(String, String)>,
 }
 
 #[derive(Debug, Clone)]
@@ -173,14 +175,16 @@ pub fn read_run_log(content: &str, now: i64) -> RunLogSnapshot {
     let mut coverage: HashMap<String, CoverageSummary> = HashMap::new();
     let mut last_event: HashMap<String, i64> = HashMap::new();
 
+    let mut before_ask: Option<(String, String)> = None;
     for entry in parse_json_lines(content) {
         let ev = entry.get("event").and_then(Value::as_str);
         if ev == Some("run-start") {
             // An ask resumes one leaf inside the run it already finished: it starts no new
             // run, so the roster, states and totals carry over and only the pid changes.
-            let ask = entry.get("ask").and_then(Value::as_str).is_some();
+            let ask = entry.get("ask").and_then(Value::as_str);
             engine_pid = entry.get("pid").and_then(Value::as_i64);
-            if ask {
+            before_ask = ask.and_then(|id| Some((id.to_string(), state.get(id)?.clone())));
+            if ask.is_some() {
                 continue;
             }
             roster = entry
@@ -403,5 +407,6 @@ pub fn read_run_log(content: &str, now: i64) -> RunLogSnapshot {
         started_ms,
         engine_pid,
         tasks,
+        before_ask,
     }
 }

@@ -7,8 +7,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::clock;
-use crate::estimate::project_run;
-use crate::inline_steps::is_agentless;
+use crate::estimate::{for_each_leaf_slot, project_run};
 use crate::results::log::append_run_log;
 use crate::scheduler::run_task::TaskRunResult;
 use crate::text::format_tokens;
@@ -40,20 +39,21 @@ impl Spend {
             .is_some_and(|s| !s.is_empty() && s != "none")
     }
 
-    /// Leaves still waiting for a slot; a projection over them is the worst case.
+    /// Leaves not yet settled, an unexpanded fan-out counted at its cap: the worst case.
     fn remaining(tasks: &[Value], states: &HashMap<String, String>) -> usize {
-        tasks
-            .iter()
-            .filter(|t| !is_agentless(t))
-            .filter(|t| {
-                t.get("id").and_then(Value::as_str).is_some_and(|id| {
-                    matches!(
-                        states.get(id).map(String::as_str),
-                        Some("pending" | "running" | "retrying")
-                    )
-                })
-            })
-            .count()
+        let mut left = 0;
+        for t in tasks.iter().filter(|t| t.get("aggregate").is_none()) {
+            let alive = t.get("id").and_then(Value::as_str).is_some_and(|id| {
+                matches!(
+                    states.get(id).map(String::as_str),
+                    Some("pending" | "running" | "retrying")
+                )
+            });
+            if alive {
+                for_each_leaf_slot(std::slice::from_ref(t), None, |_, copies| left += copies);
+            }
+        }
+        left
     }
 
     /// Account for one settled leaf; warn once when the projection passes the limit.
@@ -65,6 +65,10 @@ impl Spend {
         states: &HashMap<String, String>,
         results_dir: &Path,
     ) -> Option<Value> {
+        // A leaf that never got to work says nothing about the rate.
+        if res.tokens.work() == 0 && res.cost_usd.is_none() {
+            return None;
+        }
         self.completed += 1;
         self.tokens = self.tokens.saturating_add(res.tokens.work());
         self.usd += res.cost_usd.unwrap_or(0.0);
