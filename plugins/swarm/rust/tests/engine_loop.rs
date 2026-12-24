@@ -29,6 +29,73 @@ fn dispatched_text(dir: &Path) -> String {
 }
 
 #[tokio::test]
+async fn a_finished_leaf_below_a_still_skipped_step_is_not_started_again() {
+    let dir = swarm::temp_dir::swarm_temp_dir("loop-skip-reuse").unwrap();
+    let shim = write_shim(&dir, &json!({ "alpha": ["ok"] }));
+    let mut last = leaf(&dir, "last", "ALPHA");
+    last["after"] = json!(["extra"]);
+    let tasks = json!([
+        { "id": "list", "compute": "true" },
+        {
+            "id": "extra",
+            "after": ["list"],
+            "when": { "from": "list", "expr": "value == false" },
+            "compute": "true"
+        },
+        last,
+    ]);
+    let io = Io::live();
+    let first = run(&dir, &shim, &tasks, &io, false, &[]).await;
+    assert!(first.ok);
+    assert_eq!(calls(&dir).len(), 1);
+
+    let second = run(&dir, &shim, &tasks, &io, false, &[]).await;
+
+    assert!(second.ok);
+    assert_eq!(
+        calls(&dir).len(),
+        1,
+        "a finished leaf below a still-skipped step must not start again"
+    );
+    assert!(second.nothing_reexecuted);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_when_that_turns_true_resumes_its_leaf_with_the_new_output() {
+    let dir = swarm::temp_dir::swarm_temp_dir("loop-when-true").unwrap();
+    let shim = write_shim(&dir, &json!({ "beta": ["fail"] }));
+    let mut last = leaf(&dir, "last", "BETA OUT={{result:gated}}");
+    last["after"] = json!(["gated"]);
+    let tasks = json!([
+        { "id": "gate", "compute": "false" },
+        {
+            "id": "gated",
+            "after": ["gate"],
+            "when": { "from": "gate", "expr": "value == true" },
+            "compute": "\"YES\""
+        },
+        last,
+    ]);
+    let io = Io::live();
+    run(&dir, &shim, &tasks, &io, false, &[]).await;
+    assert_eq!(codex_shim::beta_resumes(&dir), [None]);
+
+    // Its input is still reused, but the value the `when` reads has changed since last run.
+    let gate_path = dir.join("run").join("results").join("gate.json");
+    let mut gate: Value = serde_json::from_str(&fs::read_to_string(&gate_path).unwrap()).unwrap();
+    gate["outputJson"] = json!(true);
+    fs::write(&gate_path, gate.to_string()).unwrap();
+
+    run(&dir, &shim, &tasks, &io, false, &[]).await;
+
+    assert_eq!(codex_shim::beta_resumes(&dir), [None, codex_shim::sid("b-1")]);
+    let sent = dispatched_text(&dir);
+    assert!(sent.contains("OUT=YES"), "the resumed leaf must see the new output: {sent}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn a_leaf_output_dir_exists_before_the_leaf_starts() {
     let dir = swarm::temp_dir::swarm_temp_dir("loop-output-dir").unwrap();
     let shim = write_shim(&dir, &json!({ "alpha": ["ok"] }));

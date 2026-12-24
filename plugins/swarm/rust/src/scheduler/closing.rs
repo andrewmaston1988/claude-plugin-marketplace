@@ -107,6 +107,10 @@ pub(crate) fn reusable_result(results_dir: &Path, id: &str, t: &Value) -> Result
 
 /// Seed initial `results` and `states` from cached ok rows, invalidating `--redo` and its
 /// full transitive dependent closure (regardless of task declaration order).
+///
+/// Tasks are decided in dependency order: a `when` whose own inputs are all reused is judged
+/// here, before anything below it is seeded. A step that is still false keeps its finished
+/// leaves reusable; one that has turned true leaves them to run again.
 pub fn seed_initial_states(
     tasks: &[Value],
     results_dir: &Path,
@@ -118,23 +122,53 @@ pub fn seed_initial_states(
     let mut cold: HashSet<String> = dependents_closure(tasks, &redo_seeds);
     let mut results: HashMap<String, Value> = HashMap::new();
     let mut states: HashMap<String, String> = HashMap::new();
+    let mut decided: HashSet<String> = HashSet::new();
 
-    for t in tasks {
-        let Some(id) = t.get("id").and_then(Value::as_str) else {
-            continue;
-        };
-        if !force && !cold.contains(id) {
-            let deps_cold = deps_of(t).iter().any(|d| cold.contains(d));
-            if !deps_cold
-                && let Some(prior) = reusable_result(results_dir, id, t)?
-            {
-                results.insert(id.to_string(), prior);
-                states.insert(id.to_string(), "skipped".to_string());
+    loop {
+        let mut progressed = false;
+        for t in tasks {
+            let Some(id) = t.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            if decided.contains(id) || !deps_of(t).iter().all(|d| decided.contains(d)) {
                 continue;
             }
+            decided.insert(id.to_string());
+            progressed = true;
+            let deps_cold = deps_of(t).iter().any(|d| cold.contains(d));
+            if !force && !cold.contains(id) && !deps_cold {
+                if let Some(prior) = reusable_result(results_dir, id, t)? {
+                    results.insert(id.to_string(), prior);
+                    states.insert(id.to_string(), "skipped".to_string());
+                    continue;
+                }
+                if guards.contains(id)
+                    && crate::scheduler::steps::eval_when(t, &results).is_ok_and(|pass| !pass)
+                {
+                    states.insert(id.to_string(), "skipped".to_string());
+                    results.insert(
+                        id.to_string(),
+                        skipped_result().to_json(id, "skipped"),
+                    );
+                    continue;
+                }
+            }
+            cold.insert(id.to_string());
+            states.insert(id.to_string(), "pending".to_string());
         }
-        cold.insert(id.to_string());
-        states.insert(id.to_string(), "pending".to_string());
+        // An input that is not a task here can never be decided; let it run rather than stall.
+        if !progressed {
+            for t in tasks {
+                if let Some(id) = t.get("id").and_then(Value::as_str)
+                    && !decided.contains(id)
+                {
+                    decided.insert(id.to_string());
+                    cold.insert(id.to_string());
+                    states.insert(id.to_string(), "pending".to_string());
+                }
+            }
+            break;
+        }
     }
     for id in dependents_closure(tasks, &cold) {
         if states.get(&id).map(String::as_str) == Some("skipped") {
