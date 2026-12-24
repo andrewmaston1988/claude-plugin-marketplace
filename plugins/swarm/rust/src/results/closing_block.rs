@@ -72,7 +72,10 @@ fn quota_line(tasks: &[Value]) -> Option<String> {
     } else {
         providers.join(", ")
     };
-    let mut line = format!("quota: {} leaf(s) blocked by {names} usage limits", quota.len());
+    let mut line = format!(
+        "quota: {} leaf(s) blocked by {names} usage limits",
+        quota.len()
+    );
     if !resets.is_empty() {
         let shown: Vec<String> = resets
             .iter()
@@ -144,7 +147,11 @@ fn gradeable_count(summary: &Value) -> Option<u64> {
 }
 
 fn grade_footer(count: u64, results_dir: &str) -> String {
-    let noun = if count == 1 { "result is" } else { "results are" };
+    let noun = if count == 1 {
+        "result is"
+    } else {
+        "results are"
+    };
     format!(
         "<IMPORTANT>{count} {noun} awaiting grading — you MUST always complete this step.</IMPORTANT>\n  swarm grade --init {results_dir}\n  Fill in every relevant capability and all universal aspects, then grade --file.\n  This is the only record of how these models performed; skipping it loses the\n  run's evidence."
     )
@@ -181,7 +188,9 @@ pub fn format_closing(summary: &Value, results_dir: &str) -> String {
             .get("stopReason")
             .and_then(Value::as_str)
             .unwrap_or("stopped");
-        format!("swarm stopped ({reason}): {ok_count} ok, {fail_count} failed, {skip_count} skipped")
+        format!(
+            "swarm stopped ({reason}): {ok_count} ok, {fail_count} failed, {skip_count} skipped"
+        )
     } else {
         format!("swarm complete: {ok_count} ok, {fail_count} failed, {skip_count} skipped")
     };
@@ -288,9 +297,15 @@ mod tests {
         let out = format_closing(&summary, "/tmp/run-1");
         assert!(out.contains("2 failed"), "got:\n{out}");
         assert!(out.contains("NOT WRITTEN"), "got:\n{out}");
-        assert!(out.contains("NOT RENDERED") && out.contains("disk full"), "got:\n{out}");
+        assert!(
+            out.contains("NOT RENDERED") && out.contains("disk full"),
+            "got:\n{out}"
+        );
         assert!(out.contains("engaged with none"), "got:\n{out}");
-        assert!(out.contains("transcript could not be parsed"), "got:\n{out}");
+        assert!(
+            out.contains("transcript could not be parsed"),
+            "got:\n{out}"
+        );
     }
 
     #[test]
@@ -319,10 +334,22 @@ mod tests {
             )),
             "got:\n{out}"
         );
-        assert!(out.contains("FAILED tasks: q [quota], f [rate-limited]"), "got:\n{out}");
-        assert!(!out.contains("__digest [failed]"), "the digest is not a failed leaf:\n{out}");
-        assert!(out.contains("v: 2 of 3 citations could not be verified"), "got:\n{out}");
-        assert!(out.contains("2 results are awaiting grading"), "got:\n{out}");
+        assert!(
+            out.contains("FAILED tasks: q [quota], f [rate-limited]"),
+            "got:\n{out}"
+        );
+        assert!(
+            !out.contains("__digest [failed]"),
+            "the digest is not a failed leaf:\n{out}"
+        );
+        assert!(
+            out.contains("v: 2 of 3 citations could not be verified"),
+            "got:\n{out}"
+        );
+        assert!(
+            out.contains("2 results are awaiting grading"),
+            "got:\n{out}"
+        );
         assert!(out.contains("swarm grade --init /tmp/run-1"), "got:\n{out}");
     }
 
