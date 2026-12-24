@@ -261,3 +261,38 @@ async fn two_runs_of_one_manifest_integrate_on_their_own_branches() {
     assert!(!ancestor.success(), "{b2} still holds the first run's commits");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn for_each_replaces_item_fields_and_keeps_item_text_literal() {
+    let (dir, shim) = scratch("steps-a7", &json!({}));
+    let results = dir.join("run");
+    let list = seed_list(
+        &results,
+        &json!([{ "file": "a.txt" }, "keep {{result:notes}} literal"]),
+    );
+    let mut each = leaf(&dir, "each", "file={{item.file}} raw={{item}}");
+    each["forEach"] = json!({ "from": "list" });
+    let tasks = json!([list, leaf(&dir, "notes", "ALPHA notes"), each]);
+    run_in(&dir, &shim, &results, &tasks, false, &[]).await;
+
+    let prompts: Vec<String> = calls(&dir)
+        .iter()
+        .filter(|c| c["beta"] == false)
+        .map(prompt_of)
+        .filter(|p| p.starts_with("file="))
+        .collect();
+    assert_eq!(prompts.len(), 2, "both clones launched");
+    assert!(
+        prompts.iter().any(|p| p.contains("file=a.txt")),
+        "{{item.file}} was not replaced: {prompts:?}"
+    );
+    assert!(
+        prompts.iter().any(|p| p.contains("raw=keep {{result:notes}} literal")),
+        "item text was expanded as a template: {prompts:?}"
+    );
+    assert!(
+        !prompts.iter().any(|p| p.contains("worked")),
+        "the item's template text expanded to another result: {prompts:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

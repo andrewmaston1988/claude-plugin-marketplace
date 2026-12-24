@@ -6,7 +6,65 @@ use serde_json::{Map, Value, json};
 
 use crate::expr::eval::eval_expr;
 use crate::leaf_ids::{child_id, clone_id};
+use crate::scheduler::reask::ITEM_OPEN_TOKEN;
 use crate::scheduler::steps::{build_scope, value_of};
+
+fn escape_item(text: &str) -> String {
+    text.replace("{{", &format!("{{{{{ITEM_OPEN_TOKEN}}}}}"))
+}
+
+/// The text one `{{item…}}` token stands for, or `None` when it is not an item token.
+fn item_token(token: &str, item: &Value, index: usize) -> Option<String> {
+    if token == "index" {
+        return Some(index.to_string());
+    }
+    let expr = token.strip_prefix("item")?;
+    if !expr.is_empty() && !expr.starts_with('.') {
+        return None;
+    }
+    let null = Value::Null;
+    let mut cur = item;
+    if !expr.is_empty() {
+        for seg in expr[1..].split('.') {
+            cur = match cur {
+                Value::Object(m) => m.get(seg).unwrap_or(&null),
+                _ => &null,
+            };
+        }
+    }
+    Some(match cur {
+        Value::Null => String::new(),
+        Value::String(s) => escape_item(s),
+        other => escape_item(&crate::json::to_string_js(other)),
+    })
+}
+
+/// Splice one item's `{{item}}`, `{{item.field}}` and `{{index}}` into a prompt. Text taken
+/// from the item is data: any `{{` in it is escaped so the launch-time pass leaves it alone.
+fn substitute_items(prompt: &str, item: &Value, index: usize) -> String {
+    let mut out = String::with_capacity(prompt.len());
+    let mut rest = prompt;
+    while let Some(open) = rest.find("{{") {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 2..];
+        let Some(close) = after.find("}}") else {
+            out.push_str(&rest[open..]);
+            return out;
+        };
+        let token = &after[..close];
+        match item_token(token, item, index) {
+            Some(text) => out.push_str(&text),
+            None => {
+                out.push_str("{{");
+                out.push_str(token);
+                out.push_str("}}");
+            }
+        }
+        rest = &after[close + 2..];
+    }
+    out.push_str(rest);
+    out
+}
 
 fn dig_path(val: &Value, path: Option<&str>) -> Value {
     let Some(p) = path.filter(|s| !s.is_empty()) else {
@@ -87,15 +145,8 @@ pub fn expand_for_each(
         {
             cloned.insert("worktreeName".to_string(), json!(format!("{wt}-{idx}")));
         }
-        let item_str = match item {
-            Value::String(s) => s.clone(),
-            other => crate::json::to_string_js(other),
-        };
         if let Some(p) = cloned.get("prompt").and_then(Value::as_str).map(str::to_string) {
-            cloned.insert(
-                "prompt".to_string(),
-                json!(p.replace("{{item}}", &item_str).replace("{{index}}", &idx.to_string())),
-            );
+            cloned.insert("prompt".to_string(), json!(substitute_items(&p, item, idx)));
         }
         clones.push(Value::Object(cloned));
     }
