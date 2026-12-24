@@ -1,0 +1,115 @@
+//! The `integrate` step: merging source branches into one tree.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use serde_json::{Map, Value, json};
+
+use crate::run_bases::base_for;
+use crate::scheduler::run_task::TaskRunResult;
+use crate::worktree::integrate;
+
+/// Execute an `integrate` step merging source branches into `integrate.into`.
+pub fn run_integrate(
+    task: &Value,
+    dep_results: &HashMap<String, Value>,
+    bases: &HashMap<String, String>,
+    cfg: &Value,
+    results_dir: &Path,
+    dispatch_cwd: &Path,
+    home: &Path,
+) -> TaskRunResult {
+    let Some(spec) = task.get("integrate").and_then(Value::as_object) else {
+        return TaskRunResult {
+            ok: false,
+            output: "integrate spec missing".to_string(),
+            model: Some("integrate".to_string()),
+            error_code: Some("integrate".to_string()),
+            ..TaskRunResult::default()
+        };
+    };
+    let repo = task
+        .get("originalCwd")
+        .and_then(Value::as_str)
+        .map(Path::new)
+        .unwrap_or(dispatch_cwd);
+    let base_sha = match base_for(bases, repo, Some(results_dir)) {
+        Ok(Some(sha)) => sha,
+        Ok(None) => {
+            return TaskRunResult {
+                ok: false,
+                output: "integrate requires a git repository".to_string(),
+                model: Some("integrate".to_string()),
+                error_code: Some("integrate".to_string()),
+                ..TaskRunResult::default()
+            };
+        }
+        Err(e) => {
+            return TaskRunResult {
+                ok: false,
+                output: e,
+                model: Some("integrate".to_string()),
+                error_code: Some("integrate".to_string()),
+                ..TaskRunResult::default()
+            };
+        }
+    };
+    let into_name = spec
+        .get("into")
+        .and_then(Value::as_str)
+        .unwrap_or("integrated");
+    let into_branch = format!("{}{into_name}", crate::config::worktree_branch_prefix(Some(cfg)));
+    let tree_root = crate::tree_records::tree_root_for(Some(cfg), home);
+    let into_tree = crate::tree_records::tree_dir_for(results_dir, into_name, &tree_root);
+
+    let mut sources = Vec::new();
+    if let Some(from) = spec.get("from").and_then(Value::as_array) {
+        for f in from.iter().filter_map(Value::as_str) {
+            if let Some(branch) = dep_results
+                .get(f)
+                .and_then(|r| r.get("branch"))
+                .and_then(Value::as_str)
+            {
+                sources.push(branch.to_string());
+            } else {
+                sources.push(f.to_string());
+            }
+        }
+    }
+
+    match integrate(repo, &into_tree, &into_branch, &base_sha, &sources) {
+        Ok(out) => {
+            let _ = crate::tree_records::write_tree_record(
+                results_dir,
+                into_name,
+                &out.path,
+                &out.branch,
+                repo,
+            );
+            let mut m = Map::new();
+            m.insert("branch".to_string(), json!(out.branch));
+            m.insert("merged".to_string(), json!(out.merged));
+            m.insert("conflicts".to_string(), json!(out.conflicts));
+            let val = Value::Object(m);
+            let ok = out.conflicts.is_empty();
+            TaskRunResult {
+                ok,
+                exit_code: Some(if ok { 0 } else { 1 }),
+                output: crate::json::to_string_js(&val),
+                output_json: Some(val),
+                model: Some("integrate".to_string()),
+                branch: Some(out.branch),
+                worktree: Some(out.path.to_string_lossy().into_owned()),
+                error_code: (!ok).then(|| "merge-conflict".to_string()),
+                ..TaskRunResult::default()
+            }
+        }
+        Err(e) => TaskRunResult {
+            ok: false,
+            output: e,
+            model: Some("integrate".to_string()),
+            error_code: Some("integrate".to_string()),
+            ..TaskRunResult::default()
+        },
+    }
+}
