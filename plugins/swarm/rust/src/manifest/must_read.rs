@@ -171,7 +171,7 @@ pub fn validate_must_read_runners(
         let runner = transcript_runner(t);
         if !TRANSCRIPT_RUNNERS.contains(&runner.as_str()) {
             errors.push(format!(
-                "{}: mustRead is checked from the leaf's own transcript; runner '{runner}' is not supported — run this task on a Claude, :cloud or codex model, or drop mustRead",
+                "{}: mustRead is checked from the leaf's own transcript; runner '{runner}' is not supported — run this task on a Claude, :cloud, Codex, Cursor or Antigravity model, or drop mustRead",
                 label(t)
             ));
         }
@@ -469,3 +469,25 @@ pub fn resolve_must_read(
 #[cfg(test)]
 #[path = "must_read_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod runner_wording_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_must_read_refusal_names_every_runner_that_can_prove_a_read() {
+        let tasks = [json!({ "id": "t", "mustRead": ["src/a.rs"] })];
+        let mut errors = Vec::new();
+        validate_must_read_runners(
+            &tasks,
+            &mut errors,
+            &|_| "task 't'".to_string(),
+            &|_| "ollama".to_string(),
+        );
+        let msg = errors.join("\n");
+        for name in ["Claude", ":cloud", "Codex", "Cursor", "Antigravity"] {
+            assert!(msg.contains(name), "the refusal must name {name}:\n{msg}");
+        }
+    }
+}
