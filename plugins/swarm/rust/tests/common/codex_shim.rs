@@ -37,6 +37,7 @@ if (act.startsWith("leave")) {
 if (act === "fail" || act === "leave-fail") fail("died after a turn");
 else if (act === "rate") fail("429 too many requests");
 else if (act === "quota") fail("usage limit reached");
+else if (act.startsWith("slow:")) setTimeout(done, Number(act.slice(5)));
 else if (act === "hang") setTimeout(() => process.exit(1), 20000); // bounded: a broken resume must fail its test, not stall it
 else if (act === "wait") setInterval(() => { if (existsSync(at("release"))) done(); }, 50);
 else done();
@@ -83,20 +84,50 @@ pub fn beta_resumes(dir: &Path) -> Vec<Option<String>> {
         .collect()
 }
 
-pub async fn run(dir: &Path, shim: &Path, tasks: &Value, io: &Io, force: bool, redo: &[String]) -> RunPlanSummary {
-    static LOOKUP: fn(&Path) -> RepoLookup = |_| RepoLookup::None("not-a-repo");
-    let gov = GovernanceIo { home: dir.join("home"), tree_roots: vec![], repo_lookup: &LOOKUP, retry_delay_ms: 0 };
+/// Merge `extra` over the harness config, one level deep, so a test changes only what it needs.
+fn merged_config(dir: &Path, shim: &Path, extra: &Value) -> Value {
     let root = dir.to_string_lossy().replace('\\', "/");
-    let cfg = json!({
+    let mut cfg = json!({
         "concurrency": 2,
         "valveFreeMemMb": 512,
         "retry": { "backoffMs": 0 },
         "allowedRoots": [root],
         "providers": { "codex": { "enabled": true, "path": shim.to_string_lossy(), "allowedRoots": [root] } }
     });
+    if let Some(over) = extra.as_object() {
+        let base = cfg.as_object_mut().unwrap();
+        for (k, v) in over {
+            match (base.get_mut(k), v) {
+                (Some(Value::Object(dst)), Value::Object(src)) => {
+                    for (sk, sv) in src {
+                        dst.insert(sk.clone(), sv.clone());
+                    }
+                }
+                _ => {
+                    base.insert(k.clone(), v.clone());
+                }
+            }
+        }
+    }
+    cfg
+}
+
+/// Run a plan, letting the test merge config; the result says whether the run was refused.
+pub async fn run_cfg(
+    dir: &Path,
+    shim: &Path,
+    tasks: &Value,
+    io: &Io,
+    force: bool,
+    redo: &[String],
+    extra: &Value,
+) -> Result<RunPlanSummary, String> {
+    static LOOKUP: fn(&Path) -> RepoLookup = |_| RepoLookup::None("not-a-repo");
+    let gov = GovernanceIo { home: dir.join("home"), tree_roots: vec![], repo_lookup: &LOOKUP, retry_delay_ms: 0 };
+    let cfg = merged_config(dir, shim, extra);
     let results_dir = dir.join("run");
     let claim = claim_engine(&results_dir, 15_000, "run").unwrap();
-    let plan = json!({ "goal": "resume", "concurrency": 2, "tasks": tasks });
+    let plan = json!({ "goal": "resume", "concurrency": cfg["concurrency"], "tasks": tasks });
     let opts = RunPlanOptions {
         plugin_root: dir,
         results_dir: &results_dir,
@@ -107,9 +138,22 @@ pub async fn run(dir: &Path, shim: &Path, tasks: &Value, io: &Io, force: bool, r
         io,
         governance_io: &gov,
     };
-    let out = run_plan(&plan, &cfg, &opts).await.unwrap();
+    let out = run_plan(&plan, &cfg, &opts).await;
     release_engine(&claim);
     out
+}
+
+pub async fn run(dir: &Path, shim: &Path, tasks: &Value, io: &Io, force: bool, redo: &[String]) -> RunPlanSummary {
+    run_cfg(dir, shim, tasks, io, force, redo, &json!({})).await.unwrap()
+}
+
+/// The rows of one event in `run.log`.
+pub fn log_events(dir: &Path, event: &str) -> Vec<Value> {
+    let text = fs::read_to_string(dir.join("run").join("run.log")).unwrap_or_default();
+    text.lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|r| r["event"] == event)
+        .collect()
 }
 
 pub fn leaf(dir: &Path, id: &str, prompt: &str) -> Value {

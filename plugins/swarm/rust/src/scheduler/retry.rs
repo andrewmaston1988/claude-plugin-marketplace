@@ -97,9 +97,10 @@ pub async fn run_with_retries(
         }
         if cur.rate_limited && rl_tries < max_rl_retries {
             rl_tries += 1;
+            let delay_ms = rl_backoff_ms.saturating_mul(3u64.saturating_pow(rl_tries as u32 - 1));
             carry_session(effective_task, &cur);
-            log_retry(results_dir, task_id, rl_tries, max_rl_retries, rl_backoff_ms);
-            let sleep = tokio::time::sleep(Duration::from_millis(rl_backoff_ms));
+            log_retry(results_dir, task_id, rl_tries, max_rl_retries, delay_ms);
+            let sleep = tokio::time::sleep(Duration::from_millis(delay_ms));
             tokio::pin!(sleep);
             loop {
                 tokio::select! {
@@ -131,7 +132,8 @@ pub async fn run_with_retries(
             .await;
             continue;
         }
-        if cur.quota_hit
+        // A quota hit switches at once; a rate limit switches once its retries are spent.
+        if (cur.quota_hit || cur.rate_limited)
             && let Some(fb) = effective_task
                 .get("fallbackModel")
                 .and_then(Value::as_str)
@@ -153,6 +155,9 @@ pub async fn run_with_retries(
                 map.remove("fallbackProvider");
             }
             carry_session(effective_task, &cur);
+            // The fallback model gets its own retry budget.
+            rl_tries = 0;
+            spawn_tries = 0;
             runner = runner_of(effective_task, cfg);
             prompt = with_leaf_notices(expanded, effective_task, cfg, &runner, &[], 0);
             let _ = append_run_log(
