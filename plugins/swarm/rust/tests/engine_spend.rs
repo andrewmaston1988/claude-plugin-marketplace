@@ -177,6 +177,163 @@ async fn cost_warn_false_and_a_real_key_bill_choose_the_unit() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+fn write_claude_usage(dir: &std::path::Path, fetched_at: i64, exhausted: bool, percent: f64) {
+    let home = dir.join("home");
+    fs::create_dir_all(&home).unwrap();
+    let row = json!({
+        "fetchedAt": fetched_at as f64,
+        "result": {
+            "provider": "anthropic",
+            "limits": [{ "kind": "session", "percent": percent }],
+            "exhausted": exhausted
+        }
+    });
+    fs::write(home.join("quota-cache.json"), row.to_string()).unwrap();
+}
+
+fn write_codex_usage(dir: &std::path::Path, fetched_at: i64, percent: f64) {
+    let home = dir.join("home");
+    fs::create_dir_all(&home).unwrap();
+    let row = json!({
+        "fetchedAt": fetched_at as f64,
+        "result": {
+            "provider": "codex",
+            "buckets": [{
+                "kind": "rate-limit",
+                "limitId": "primary",
+                "primary": { "usedPercent": percent, "windowDurationMins": 300 }
+            }]
+        }
+    });
+    fs::write(home.join("codex-usage.json"), row.to_string()).unwrap();
+}
+
+fn claude_task(dir: &std::path::Path, id: &str, model: &str) -> Value {
+    json!({
+        "id": id,
+        "cwd": dir.to_string_lossy().replace('\\', "/"),
+        "prompt": "work",
+        "provider": "claude",
+        "model": model
+    })
+}
+
+#[tokio::test]
+async fn a_live_exhausted_reading_refuses_before_any_leaf_starts() {
+    let dir = swarm::temp_dir::swarm_temp_dir("spend-preflight-live").unwrap();
+    let shim = write_shim(&dir, &json!({ "alpha": ["ok"] }));
+    write_claude_usage(&dir, swarm::clock::now_ms(), true, 100.0);
+    let tasks = json!([claude_task(&dir, "one", "claude-sonnet-5-6")]);
+
+    let missing = dir.join("no-claude");
+    let err = run_cfg(
+        &dir,
+        &shim,
+        &tasks,
+        &Io::live(),
+        false,
+        &[],
+        &json!({ "concurrency": 1, "claudePath": missing.to_string_lossy() }),
+    )
+    .await
+    .unwrap_err();
+
+    assert!(err.contains("exhausted"), "the refusal names the reading: {err}");
+    assert!(!dir.join("run").join("results").join("one.json").exists(), "no leaf started");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_stale_reading_and_a_high_reading_only_warn() {
+    let dir = swarm::temp_dir::swarm_temp_dir("spend-preflight-stale").unwrap();
+    let shim = write_shim(&dir, &json!({ "alpha": ["ok", "ok"] }));
+    let tasks = json!([leaf(&dir, "one", "ALPHA"), leaf(&dir, "two", "ALPHA")]);
+    write_codex_usage(&dir, swarm::clock::now_ms() - 600_000, 100.0);
+    let out = run_cfg(&dir, &shim, &tasks, &Io::live(), false, &[], &json!({ "concurrency": 1 }))
+        .await
+        .unwrap();
+    assert!(out.ok, "a stale reading must not stop the run");
+    assert_eq!(log_events(&dir, "quota-warn").len(), 1, "it warns about the stale reading");
+
+    let dir = swarm::temp_dir::swarm_temp_dir("spend-preflight-80").unwrap();
+    let shim = write_shim(&dir, &json!({ "alpha": ["ok"] }));
+    write_codex_usage(&dir, swarm::clock::now_ms(), 80.0);
+    let out = run_cfg(
+        &dir,
+        &shim,
+        &json!([leaf(&dir, "one", "ALPHA")]),
+        &Io::live(),
+        false,
+        &[],
+        &json!({ "concurrency": 1 }),
+    )
+    .await
+    .unwrap();
+    assert!(out.ok, "80% only warns and carries on");
+    assert_eq!(log_events(&dir, "quota-warn").len(), 1);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn quota_preflight_false_never_reads_usage() {
+    let dir = swarm::temp_dir::swarm_temp_dir("spend-preflight-off").unwrap();
+    let shim = write_shim(&dir, &json!({ "alpha": ["ok"] }));
+    write_claude_usage(&dir, swarm::clock::now_ms(), true, 100.0);
+    let tasks = json!([claude_task(&dir, "one", "claude-sonnet-5-6")]);
+    let missing = dir.join("no-claude");
+    let out = run_cfg(
+        &dir,
+        &shim,
+        &tasks,
+        &Io::live(),
+        false,
+        &[],
+        &json!({
+            "concurrency": 1,
+            "quotaPreflight": false,
+            "claudePath": missing.to_string_lossy()
+        }),
+    )
+    .await
+    .expect("an exhausted reading is ignored");
+
+    assert!(!out.ok, "the leaf was dispatched, then failed on the missing binary");
+    assert!(log_events(&dir, "quota-warn").is_empty());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_first_quota_hit_marks_waiting_leaves_on_its_provider_only() {
+    let dir = swarm::temp_dir::swarm_temp_dir("spend-quota-marks").unwrap();
+    let shim = write_shim(&dir, &json!({ "alpha": ["quota", "ok", "ok"] }));
+    let mut with_fallback = leaf(&dir, "c", "ALPHA");
+    with_fallback["fallbackModel"] = json!("gpt-6-mini");
+    let missing = dir.join("no-claude");
+    let tasks = json!([
+        leaf(&dir, "q", "ALPHA"),
+        leaf(&dir, "b", "ALPHA"),
+        with_fallback,
+        claude_task(&dir, "other", "claude-sonnet-5-6")
+    ]);
+    let out = run_cfg(
+        &dir,
+        &shim,
+        &tasks,
+        &Io::live(),
+        false,
+        &[],
+        &json!({ "concurrency": 1, "claudePath": missing.to_string_lossy() }),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(task_row(&out.summary, "b")["state"], "quota", "a waiting leaf on the hit provider is marked");
+    assert_eq!(task_row(&out.summary, "c")["state"], "ok", "a leaf with a fallback is left alone");
+    assert_ne!(task_row(&out.summary, "other")["state"], "quota", "another provider is left alone");
+    assert_eq!(calls(&dir).len(), 2, "q hit the limit and c ran; b never did");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 fn low_memory_io(mb: u64) -> Io {
     let mut io = Io::live();
     io.free_mem_mb_override = Some(std::sync::Arc::new(std::sync::atomic::AtomicU64::new(mb)));

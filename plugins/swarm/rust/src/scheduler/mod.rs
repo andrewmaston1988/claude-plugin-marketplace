@@ -9,6 +9,7 @@ pub mod expansion;
 pub mod for_each;
 pub mod integrate;
 pub mod launch;
+pub mod preflight;
 pub mod reask;
 pub mod result;
 pub mod retry;
@@ -115,6 +116,7 @@ pub async fn run_plan(
     // A leaf named by `--redo`, or below one, is redone cold: it replaces its result.
     let redo_seeds: HashSet<String> = opts.redo.iter().cloned().collect();
     let cold_ids = crate::task_key::dependents_closure(&tasks, &redo_seeds);
+    preflight::check(cfg, &opts.governance_io.home, &tasks, &states, results_dir)?;
     let mut opened_trees: HashSet<String> = HashSet::new();
     let mut executed_any = false;
 
@@ -374,6 +376,17 @@ pub async fn run_plan(
                         let st = res.terminal_state();
                         log_task_state(results_dir, &id, st, Some(&res));
                         results.insert(id.clone(), res.to_json(&id, st));
+                        if st == "quota" {
+                            preflight::mark_waiting_on_quota(
+                                &tasks,
+                                &mut states,
+                                &mut results,
+                                results_dir,
+                                &id,
+                                &res.output,
+                                &cold_ids,
+                            );
+                        }
                         states.insert(id, st.to_string());
                         spend.observe(&res, cfg, &tasks, &states, results_dir);
                     }
