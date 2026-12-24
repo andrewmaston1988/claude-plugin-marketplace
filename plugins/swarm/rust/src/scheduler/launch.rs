@@ -3,13 +3,11 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use crate::clock;
 use crate::governance::GovernanceIo;
 use crate::invocation::{CursorTreeGuard, hook_wrapper_path};
 use crate::io::Io;
-use crate::leaf_notices::with_leaf_notices;
 use crate::results::lock::LockError;
 use crate::results::log::append_run_log;
 use crate::results::store::write_result;
@@ -19,12 +17,11 @@ use crate::scheduler::commit_gate::{
     UNCOMMITTED_WORK, can_edit_files, commit_ask_prompt, uncommitted_failure_message,
 };
 use crate::scheduler::contract::{reask_leaf, run_leaf_contracts};
-use crate::contracts::identity_of;
 use crate::dispatch::TREE_ROOT_FIELD;
-use crate::scheduler::closing::log_task_state;
-use crate::scheduler::session::{carry_session, choose_resume};
+use crate::scheduler::retry::run_with_retries;
+use crate::scheduler::session::choose_resume;
 use crate::worktree::cwd::tree_cwd;
-use crate::scheduler::run_task::{TaskRunResult, run_task, substitute_templates};
+use crate::scheduler::run_task::{TaskRunResult, substitute_templates};
 use crate::worktree::{branch_name_for, collect, prepare_isolation};
 
 fn write_result_or_cancel(
@@ -62,14 +59,6 @@ fn persist_leaf_result(
         }
         cur.output = format!("failed to persist result for '{task_id}': {err}");
     }
-}
-
-/// Show the wait in `status`: without these rows a leaf backing off reads as a quiet one.
-fn log_retry(results_dir: &Path, id: &str, attempt: usize, max: usize, delay_ms: u64) {
-    log_task_state(results_dir, id, "retrying", None);
-    let note = format!("retry {attempt}/{max} in {}s", delay_ms / 1000);
-    let row = json!({ "ts": clock::ms_to_iso(clock::now_ms()), "id": id, "event": "activity", "activity": note });
-    let _ = append_run_log(results_dir, &row);
 }
 
 /// The worktree a task works in, or builds: an `integrate` step owns its `into` tree.
@@ -198,148 +187,21 @@ pub async fn launch_leaf(
         .and_then(Value::as_str)
         .unwrap_or("");
     let expanded = substitute_templates(raw_prompt, dep_results, Some(results_dir));
-    let mut prompt = with_leaf_notices(&expanded, &effective_task, cfg, &runner, &[], 0);
-
     // 2. Run + retry/fallback ladder
-    let max_spawn_retries = cfg
-        .get("retry")
-        .and_then(|r| r.get("spawnError"))
-        .and_then(Value::as_u64)
-        .unwrap_or(1) as usize;
-    let max_rl_retries = cfg
-        .get("retry")
-        .and_then(|r| r.get("rateLimited"))
-        .and_then(Value::as_u64)
-        .unwrap_or(2) as usize;
-    let rl_backoff_ms = cfg
-        .get("retry")
-        .and_then(|r| r.get("backoffMs"))
-        .and_then(Value::as_u64)
-        .unwrap_or(30_000);
-
-    let mut cur = run_task(
-        &effective_task,
-        &prompt,
+    let mut cur = run_with_retries(
+        &mut effective_task,
+        &expanded,
+        task_id,
         cfg,
         io,
         plugin_root,
         results_dir,
         governance_io,
-        cancelled.clone(),
+        &cancelled,
     )
     .await;
-
-    let mut spawn_tries = 0usize;
-    let mut rl_tries = 0usize;
-    while !cur.ok {
-        if cancelled
-            .as_ref()
-            .is_some_and(|c| c.load(Ordering::Relaxed))
-        {
-            break;
-        }
-        if cur.error_code.as_deref() == Some("spawn") && spawn_tries < max_spawn_retries {
-            spawn_tries += 1;
-            cur = run_task(
-                &effective_task,
-                &prompt,
-                cfg,
-                io,
-                plugin_root,
-                results_dir,
-                governance_io,
-                cancelled.clone(),
-            )
-            .await;
-            continue;
-        }
-        if cur.rate_limited && rl_tries < max_rl_retries {
-            rl_tries += 1;
-            carry_session(&mut effective_task, &cur);
-            log_retry(results_dir, task_id, rl_tries, max_rl_retries, rl_backoff_ms);
-            let sleep = tokio::time::sleep(Duration::from_millis(rl_backoff_ms));
-            tokio::pin!(sleep);
-            loop {
-                tokio::select! {
-                    _ = &mut sleep => break,
-                    _ = tokio::time::sleep(Duration::from_millis(100)) => {
-                        if cancelled.as_ref().is_some_and(|c| c.load(Ordering::Relaxed)) {
-                            break;
-                        }
-                    }
-                }
-            }
-            if cancelled
-                .as_ref()
-                .is_some_and(|c| c.load(Ordering::Relaxed))
-            {
-                break;
-            }
-            log_task_state(results_dir, task_id, "running", None);
-            cur = run_task(
-                &effective_task,
-                &prompt,
-                cfg,
-                io,
-                plugin_root,
-                results_dir,
-                governance_io,
-                cancelled.clone(),
-            )
-            .await;
-            continue;
-        }
-        if cur.quota_hit
-            && let Some(fb) = effective_task
-                .get("fallbackModel")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-        {
-            let from = identity_of(&effective_task);
-            effective_task["model"] = json!(fb);
-            if let Some(fb_prov) = effective_task
-                .get("fallbackProvider")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-            {
-                effective_task["provider"] = json!(fb_prov);
-            }
-            if let Some(map) = effective_task.as_object_mut() {
-                map.remove("fallbackModel");
-                map.remove("fallbackProvider");
-            }
-            carry_session(&mut effective_task, &cur);
-            runner = runner_of(&effective_task, cfg);
-            prompt = with_leaf_notices(&expanded, &effective_task, cfg, &runner, &[], 0);
-            let _ = append_run_log(
-                results_dir,
-                &json!({
-                    "ts": clock::ms_to_iso(clock::now_ms()),
-                    "event": "fallback",
-                    "id": task_id,
-                    "fromModel": from.model,
-                    "fromProvider": from.provider,
-                    "toModel": fb,
-                    "toProvider": identity_of(&effective_task).provider,
-                }),
-            );
-            cur = run_task(
-                &effective_task,
-                &prompt,
-                cfg,
-                io,
-                plugin_root,
-                results_dir,
-                governance_io,
-                cancelled.clone(),
-            )
-            .await;
-            continue;
-        }
-        break;
-    }
+    // A fallback may have changed the model, and with it the runner.
+    runner = runner_of(&effective_task, cfg);
 
     let task_cwd = PathBuf::from(
         effective_task
