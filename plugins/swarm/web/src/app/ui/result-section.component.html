@@ -1,0 +1,25 @@
+@if (section().lines.length) {
+  <ul>
+    @for (line of section().lines.slice(0, limit()); track $index) { <li><swarm-prose [text]="line" /></li> }
+  </ul>
+}
+@for (e of section().entries.slice(0, limit()); track $index) {
+  <details [open]="section().entries.length === 1">
+    <summary>
+      @for (b of e.badges; track $index) { <span class="badge {{ b.tone }}">{{ b.text }}</span> }
+      <span class="title">{{ e.title }}</span>
+      @if (e.where && e.where !== e.title) { <span class="where">{{ e.where }}</span> }
+    </summary>
+    <div class="more">
+      @if (e.quote) { <pre>{{ e.quote }}</pre> }
+      @for (n of e.notes; track n.label) { <h5>{{ n.label }}</h5> <swarm-prose [text]="n.value" /> }
+      @if (e.facts.length) {
+        <dl>@for (f of e.facts; track f.label) { <div><dt>{{ f.label }}</dt><dd>{{ f.value }}</dd></div> }</dl>
+      }
+      @for (g of e.groups; track g.label) { <h5>{{ g.label }}</h5> <swarm-result-section [section]="g" /> }
+    </div>
+  </details>
+}
+@if (section().count > limit() && (section().lines.length > limit() || section().entries.length > limit())) {
+  <button type="button" (click)="limit.set(section().count)">Show all {{ section().count }}</button>
+}

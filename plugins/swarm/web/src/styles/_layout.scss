@@ -4,13 +4,13 @@
     --feed-cols: repeat(auto-fill, minmax(320px, 1fr));
   }
 
-  .livegrid { display: grid; grid-template-columns: var(--feed-cols); gap: 12px; padding: 0 16px; }
+  .livegrid { display: grid; grid-template-columns: var(--feed-cols); gap: 12px; padding: 0 var(--gutter); }
   .livegrid .card.rcard { margin: 0; }
 
   .rtable { display: flex; flex-direction: column; }
   .rhead, .rrow {
     display: grid; grid-template-columns: var(--runs-cols); align-items: center; gap: 0 12px;
-    padding-right: 16px; border-bottom: 1px solid var(--rule);
+    padding-right: var(--gutter); border-bottom: 1px solid var(--rule);
   }
   .rhead { height: 30px; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--faint); }
   .rrow { min-height: 44px; }
@@ -31,10 +31,10 @@
   .ovpanel .ov-chero .sc { color: var(--ok); font-variant-numeric: tabular-nums; }
   .ovpanel .ov-chero .ml { color: var(--muted); font-variant-numeric: tabular-nums; }
 
-  .costgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 0 20px; align-items: start; padding: 0 16px; }
+  .costgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 0 20px; align-items: start; padding: 0 var(--gutter); }
   .costcol > .card { margin-left: 0; margin-right: 0; }
 
-  .model-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; padding: 12px 16px 20px; }
+  .model-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; padding: 12px var(--gutter) 20px; }
   .model-hero { grid-column: 1 / -1; min-width: 0; }
   .model-hero > .mhero { max-width: none; margin: 0; }
   .model-box { min-width: 0; align-self: start; border: 1px solid var(--rule); border-radius: 12px; padding: 12px; background: var(--surface); }
@@ -43,9 +43,8 @@
   .model-box .rank li .body { padding-right: 0; }
   .model-coverage { grid-column: 1 / -1; overflow-x: auto; }
   .model-coverage .covtable { padding: 0; }
-  main:has(> .uhero), main:has(> swarm-usage-page > .uhero) { max-width: 1100px; }
 
-  .overview-grid { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 25vw, 360px); grid-template-rows: auto 1fr; align-items: start; gap: 0 18px; padding: 0 16px; }
+  .overview-grid { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 25vw, 360px); grid-template-rows: auto 1fr; align-items: start; gap: 0 18px; padding: 0 var(--gutter); }
   .overview-grid.shut { grid-template-columns: minmax(0, 1fr); }
   .ovbar { grid-area: 1 / 2 / 2 / 3; display: flex; justify-content: flex-end; padding-top: 12px; }
   .overview-grid.shut .ovbar { grid-area: 1 / 1 / 2 / 2; padding-bottom: 6px; }

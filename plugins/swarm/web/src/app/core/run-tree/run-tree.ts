@@ -35,7 +35,7 @@ export interface TreeOptions {
   picked: string | null;
 }
 
-export const RAIL_X = [8, 24] as const;
+export const RAIL_X = [6, 18] as const;
 export const BIG_RUN = 60;
 /** Only a main rail longer than this has its calm stretches folded, so opening a branch never folds its neighbours. */
 export const LONG_RAIL = 15;

@@ -10,7 +10,8 @@ code { font-family: var(--mono); overflow-wrap: anywhere; }
 
 @media (min-width: 68.75em) {
   h1 { font-size: 26px; }
-  .split { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+  .split { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 12px; align-items: start; padding-inline: var(--gutter); }
+  .split > .panel { margin-inline: 0; }
   .side { position: sticky; top: 82px; max-height: calc(100vh - 104px); overflow-y: auto; }
   .side > .btn-line { margin-top: 20px; }
 }

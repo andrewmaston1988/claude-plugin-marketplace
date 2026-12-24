@@ -37,14 +37,14 @@ nav svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-wi
   padding: 12px 16px; border-radius: 8px; background: var(--button); color: var(--button-ink); font-weight: 600; text-align: left;
 }
 
-main { overflow-x: clip; padding: 14px 14px calc(90px + env(safe-area-inset-bottom)); }
-.heading { margin-bottom: 14px; }
+main { overflow-x: clip; padding: 6px 0 calc(90px + env(safe-area-inset-bottom)); }
+.heading { margin: 8px var(--gutter) 12px; }
 .heading p, .back { color: var(--muted); }
 .back { display: inline-block; padding: 6px 0 10px; }
 h1 { font-size: 23px; line-height: 1.15; font-weight: 700; overflow-wrap: anywhere; }
 
 @media (min-width: 68.75em) {
-  header { justify-content: flex-start; gap: 24px; padding: 8px 24px; }
+  header { justify-content: flex-start; gap: 24px; padding: 8px var(--gutter); }
   .end { margin-left: auto; }
   nav { position: static; gap: 4px; padding: 0; }
   nav a { flex: none; flex-direction: row; gap: 8px; padding: 10px 14px; border-radius: 8px; font-size: 16px; }
@@ -53,6 +53,6 @@ h1 { font-size: 23px; line-height: 1.15; font-weight: 700; overflow-wrap: anywhe
   nav svg { width: 18px; height: 18px; }
   .live { position: static; }
   .toast { right: 24px; bottom: 24px; }
-  main { padding: 22px 24px 30px; }
+  main { padding: 14px 0 30px; }
   h1 { font-size: 28px; }
 }

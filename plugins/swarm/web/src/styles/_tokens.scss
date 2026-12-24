@@ -1,5 +1,7 @@
 :root {
   color-scheme: dark;
+  /* The one gap between any page and the side of the screen. */
+  --gutter: 10px;
   --ground: #101219;
   --surface: #181b24;
   --surface-2: #222734;
@@ -27,7 +29,7 @@
   --bad-bg: #3a1a24;
   --sans: "Figtree Variable", system-ui, sans-serif;
   --mono: "SF Mono", "Cascadia Code", "JetBrains Mono", Consolas, ui-monospace, monospace;
-  --rail: 56px;
+  --rail: 28px;
 
   --p-claude: #d97757;
   --p-codex: #3fb68b;
@@ -87,3 +89,4 @@
 @media (prefers-reduced-motion: reduce) {
   .pitem.pulse .pdisc { animation: none; }
 }
+@media (min-width: 68.75em) { :root { --gutter: 16px; } }

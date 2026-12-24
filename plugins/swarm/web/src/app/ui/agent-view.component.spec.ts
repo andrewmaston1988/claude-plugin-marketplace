@@ -34,14 +34,20 @@ describe('AgentViewComponent', () => {
     return { fixture, http, run, settle, text: () => el.textContent ?? '', el, ready: run(state) };
   };
 
-  it('puts the prompt before the result and counts a single list', async () => {
+  const press = (el: HTMLElement, label: string) => [...el.querySelectorAll('button')].find((b) => b.textContent?.includes(label))?.click();
+
+  it('opens a finished agent on its answer in words, with the prompt one press away', async () => {
     const t = open('ok');
     await t.ready;
-    t.http.expectOne(URL).flush({ prompt: 'Look for faults', outputJson: { findings: [{ a: 1 }, { a: 2 }] } });
+    t.http.expectOne(URL).flush({ prompt: 'Look for faults', outputJson: { open_questions: [], concerns: [{ finding: 'Leaks', failure_scenario: 'On exit' }] } });
     await t.settle();
-    expect(t.text().indexOf('Look for faults')).toBeGreaterThan(-1);
-    expect(t.text().indexOf('Look for faults')).toBeLessThan(t.text().indexOf('Result, 2 findings'));
-    expect(t.text()).toContain('Prompt sent');
+    expect(t.text()).toContain('Leaks');
+    expect(t.text()).toContain('Failure scenario');
+    expect(t.text()).not.toMatch(/failure_scenario|open_questions|[{}[\]]/);
+    expect(t.text()).not.toContain('Look for faults');
+    press(t.el, 'Prompt sent');
+    await t.settle();
+    expect(t.text()).toContain('Look for faults');
     t.fixture.destroy();
   });
 
@@ -56,25 +62,13 @@ describe('AgentViewComponent', () => {
     t.http.expectNone(URL);
 
     await t.run('ok');
-    expect(t.text()).toContain('Read {{result}}');
     t.http.expectOne(URL).flush({ prompt: 'Read the findings', output: 'All good' });
     await t.settle();
-    expect(t.text()).toContain('Read the findings');
     expect(t.text()).toContain('All good');
+    press(t.el, 'Prompt sent');
+    await t.settle();
+    expect(t.text()).toContain('Read the findings');
     expect(t.text()).not.toContain('As written');
-    t.fixture.destroy();
-  });
-
-  it('shortens a long prompt until asked', async () => {
-    const t = open('ok');
-    await t.ready;
-    t.http.expectOne(URL).flush({ prompt: 'x'.repeat(10_000) });
-    await t.settle();
-    const button = [...t.el.querySelectorAll('button')].find((b) => b.textContent?.includes('10,000 characters'));
-    expect(t.el.querySelector('pre')?.textContent?.length).toBeLessThan(1000);
-    button?.click();
-    await t.settle();
-    expect(t.el.querySelector('pre')?.textContent?.length).toBe(10_000);
     t.fixture.destroy();
   });
 });

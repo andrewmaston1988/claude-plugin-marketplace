@@ -8,11 +8,12 @@ import { SwarmApiService } from '../core/api/swarm-api.service';
 import { agentState } from '../core/live/agent-state';
 import { LIVE_STATES, fmtTok, shortDur, workTokens } from '../core/live/live-math';
 import { lineOf } from '../core/run-tree/run-tree';
-import { JsonChunk, JsonViewerComponent, splitJson } from './json-viewer.component';
+import { readResult } from '../core/results/read-result';
+import { JsonChunk, splitJson } from '../core/results/split-json';
+import { ProseComponent } from './prose.component';
+import { ResultSectionComponent } from './result-section.component';
 import { ProviderLogoComponent } from './provider-logo.component';
 
-/** Prompts shorter than this are shown whole. */
-const LONG_PROMPT = 900;
 const LINKS_SHOWN = 6;
 
 function resultParts(leaf: LeafDetail | null): JsonChunk[] {
@@ -26,7 +27,7 @@ function resultParts(leaf: LeafDetail | null): JsonChunk[] {
 @Component({
   selector: 'swarm-agent-view',
   standalone: true,
-  imports: [RouterLink, JsonViewerComponent, ProviderLogoComponent],
+  imports: [RouterLink, ProseComponent, ProviderLogoComponent, ResultSectionComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './agent-view.component.html',
   styleUrl: './agent-view.component.scss',
@@ -64,7 +65,9 @@ export class AgentViewComponent {
   readonly loading = computed(() => this.detail.isLoading() && !this.leaf());
   readonly loadError = computed(() => (this.detail.error() ? 'Could not load this agent.' : null));
 
-  readonly promptOpen = linkedSignal({ source: this.agentId, computation: () => false });
+  private readonly chosen = linkedSignal<string, 'result' | 'prompt' | null>({ source: this.agentId, computation: () => null });
+  /** A finished agent opens on its answer; one still working has only its prompt. */
+  readonly tab = computed(() => this.chosen() ?? (this.live() || this.task()?.state === 'pending' ? 'prompt' : 'result'));
   readonly raw = linkedSignal({ source: this.agentId, computation: () => false });
   readonly allLinks = signal(false);
 
@@ -94,25 +97,15 @@ export class AgentViewComponent {
   });
 
   readonly prompt = computed(() => this.leaf()?.prompt ?? '');
-  readonly promptIsLong = computed(() => this.prompt().length > LONG_PROMPT);
-  readonly promptLength = computed(() => this.prompt().length.toLocaleString('en-GB'));
-  readonly promptShown = computed(() => (this.promptIsLong() && !this.promptOpen() ? this.prompt().slice(0, LONG_PROMPT).trimEnd() : this.prompt()));
 
   readonly error = computed(() => this.leaf()?.error ?? this.task()?.error ?? null);
   readonly parts = computed(() => resultParts(this.leaf()));
+  readonly answers = computed(() => this.parts().map((p) => (p.kind === 'json' ? { view: readResult(p.value), text: '' } : { view: null, text: p.text ?? '' })));
   readonly structured = computed(() => this.parts().some((p) => p.kind === 'json'));
   readonly rawText = computed(() => {
     const l = this.leaf();
     const value = l?.output ?? l?.outputJson ?? l?.text ?? '';
     return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
-  });
-
-  /** "Result, 17 findings" when the answer holds exactly one list. */
-  readonly resultTitle = computed(() => {
-    const json = this.parts().find((p) => p.kind === 'json')?.value;
-    if (!json || typeof json !== 'object' || Array.isArray(json)) return 'Result';
-    const lists = Object.entries(json).filter(([, v]) => Array.isArray(v));
-    return lists.length === 1 ? `Result, ${(lists[0][1] as unknown[]).length} ${lists[0][0]}` : 'Result';
   });
 
   readonly facts = computed(() => {
@@ -142,6 +135,10 @@ export class AgentViewComponent {
       .filter((g) => g.ids.length > 0)
       .map((g) => ({ ...g, shown: this.allLinks() ? g.ids : g.ids.slice(0, LINKS_SHOWN), more: this.allLinks() ? 0 : Math.max(0, g.ids.length - LINKS_SHOWN) }));
   });
+
+  show(tab: 'result' | 'prompt'): void {
+    this.chosen.set(tab);
+  }
 
   linkTo(id: string): string[] {
     return this.panel() ? [] : ['/run', this.run().project, this.run().name, 'leaf', id];

@@ -56,7 +56,7 @@
 .card.mhero.rag { border-color: color-mix(in srgb, var(--rag) 50%, var(--rule)); background: color-mix(in srgb, var(--rag) 10%, var(--surface)); }
 .card.mhero.rag .show { border-color: var(--rag); background: color-mix(in srgb, var(--rag) 18%, var(--surface)); }
 
-.aspects { padding: 4px 16px 12px; display: flex; flex-direction: column; gap: 8px; }
+.aspects { padding: 4px var(--gutter) 12px; display: flex; flex-direction: column; gap: 8px; }
 .arow { display: grid; grid-template-columns: 96px 1fr 64px; align-items: center; gap: 8px; min-height: 22px; cursor: pointer; }
 .arow .alabel { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .arow .bar { height: 6px; border-radius: 3px; }
@@ -66,9 +66,9 @@
 .arow .aval small { color: var(--faint); }
 .arow.none .aval { color: var(--faint); }
 
-.cov { padding: 0 12px 16px; }
+.cov { padding: 0 var(--gutter) 16px; }
 .cov svg.covgrid { width: 100%; height: auto; display: block; }
-.covtable { padding: 0 16px 16px; }
+.covtable { padding: 0 var(--gutter) 16px; }
 .cvhead, .cvrow { display: grid; gap: 12px; align-items: center; }
 .cvhead { font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); padding: 0 0 6px; border-bottom: 1.5px solid var(--rule); }
 .cvhead span:not(:first-child) { text-align: center; }

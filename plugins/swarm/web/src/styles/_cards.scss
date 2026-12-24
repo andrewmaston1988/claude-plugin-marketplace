@@ -1,4 +1,4 @@
-.card { margin: 12px 16px 0; padding: 14px; border: 1px solid var(--rule); border-radius: 14px; background: var(--surface); }
+.card { margin: 12px var(--gutter) 0; padding: 14px; border: 1px solid var(--rule); border-radius: 14px; background: var(--surface); }
 .card.flush { padding: 0; overflow: hidden; }
 .card .cl { display: flex; align-items: center; justify-content: space-between; font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--faint); }
 .card .cl b { font-size: 14px; letter-spacing: 0; color: var(--ink); font-variant-numeric: tabular-nums; }
@@ -16,7 +16,7 @@
 .rcard .rs .counts { margin-right: 6px; }
 .rcard .rbar .bar { margin-top: 12px; height: 5px; border-radius: 3px; }
 
-.chips { display: flex; gap: 8px; flex-wrap: wrap; padding: 12px 16px 0; }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; padding: 12px var(--gutter) 0; }
 .chip { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); background: var(--surface-2); border-radius: 999px; padding: 8px 12px; }
 .chip.run { color: var(--accent); background: var(--accent-soft); }
 .chip.ok { color: var(--ok); background: var(--ok-bg); }
@@ -55,7 +55,7 @@
 .vchip.run, .vchip.front { --pc: var(--accent); }
 .vchip.warn { --pc: var(--warn); }
 
-.seg { padding: 12px 16px 0; }
+.seg { padding: 12px var(--gutter) 0; }
 .seg-rail { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; height: 44px; padding: 3px; background: var(--surface-2); border: 1px solid var(--rule); border-radius: 22px; }
 .seg-ind { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / var(--n)); border-radius: 18px; background: var(--accent-soft); border: 1px solid var(--accent); transform: translateX(calc(var(--i) * 100%)); transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1); }
 .seg-label { position: relative; display: flex; align-items: center; justify-content: center; min-width: 0; padding: 0 6px; font-size: 13px; color: var(--muted); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -64,14 +64,14 @@
 .seg-rail.seg-icons .seg-label:has(.plogo) .plogo { width: 1.75em; height: 1.75em; margin-right: 0; }
 .seg-label.on { color: var(--ink); }
 
-.selrow { display: flex; align-items: center; gap: 8px; padding: 10px 16px 0; }
+.selrow { display: flex; align-items: center; gap: 8px; padding: 10px var(--gutter) 0; }
 .sel {
   flex: 1; min-width: 0; height: 36px; font: inherit; font-size: 12px; color: var(--ink);
   background: var(--surface-2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%239aa0b1' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 12px center;
   border: 1px solid var(--rule); border-radius: 10px; padding: 0 30px 0 12px; appearance: none;
 }
 
-.uhero { margin: 14px 16px 0; padding: 18px; border-radius: 16px; background: var(--accent-soft); border: 1px solid var(--rule); }
+.uhero { margin: 14px var(--gutter) 0; padding: 18px; border-radius: 16px; background: var(--accent-soft); border: 1px solid var(--rule); }
 .uhero .lbl { font-size: 11px; letter-spacing: 0.06em; color: var(--muted); }
 .uhero .fig { margin-top: 14px; display: flex; align-items: baseline; gap: 9px; }
 .uhero .fig b { font-size: 44px; font-variant-numeric: tabular-nums; letter-spacing: -0.04em; }
