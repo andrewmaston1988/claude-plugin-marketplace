@@ -188,7 +188,13 @@ pub async fn run_task(
     let run_dir = results_dir.to_path_buf();
     let out_handle = tokio::spawn(async move {
         const MAX_PLAIN_HEAD_BYTES: usize = 64 * 1024;
-        let mut log_file = OpenOptions::new().create(true).append(true).open(&log_path_clone).ok();
+        // A cold start empties the log: --force, --redo and an edited task must not carry
+        // an earlier attempt's reads forward. A resumed session still holds them.
+        let mut log_file = if resumed {
+            OpenOptions::new().create(true).append(true).open(&log_path_clone).ok()
+        } else {
+            OpenOptions::new().create(true).write(true).truncate(true).open(&log_path_clone).ok()
+        };
         let mut pending: Vec<u8> = Vec::new();
         let mut process_line = |line: &str| {
             let mut st = out_state_c.lock().unwrap();
