@@ -176,13 +176,19 @@ pub fn read_run_log(content: &str, now: i64) -> RunLogSnapshot {
     for entry in parse_json_lines(content) {
         let ev = entry.get("event").and_then(Value::as_str);
         if ev == Some("run-start") {
+            // An ask resumes one leaf inside the run it already finished: it starts no new
+            // run, so the roster, states and totals carry over and only the pid changes.
+            let ask = entry.get("ask").and_then(Value::as_str).is_some();
+            engine_pid = entry.get("pid").and_then(Value::as_i64);
+            if ask {
+                continue;
+            }
             roster = entry
                 .get("tasks")
                 .and_then(Value::as_array)
                 .map(|arr| arr.iter().filter_map(roster_item_from_value).collect())
                 .unwrap_or_default();
             started_ms = Some(parse_ts_or(&entry, now));
-            engine_pid = entry.get("pid").and_then(Value::as_i64);
             state.clear();
             tokens.clear();
             turns.clear();

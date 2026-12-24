@@ -135,6 +135,12 @@ pub async fn ask_leaf(
             }),
         )
         .map_err(|e| e.to_string())?;
+        let prior_state = prior_result
+            .get("state")
+            .and_then(Value::as_str)
+            .unwrap_or("ok")
+            .to_string();
+        log_ask_state(results_dir, task_id, "running", None)?;
 
         let answer = run_task(
             &task,
@@ -193,8 +199,10 @@ pub async fn ask_leaf(
             }
         }
         summary["totalTokens"] = total_tokens.to_value();
-        commit_ask_update(results_dir, task_id, &prior_result, &summary)
-            .map_err(|e| e.to_string())?;
+        let commit = commit_ask_update(results_dir, task_id, &prior_result, &summary);
+        // A failed ask never downgrades the result, so the row reads as it did before.
+        let _ = log_ask_state(results_dir, task_id, &prior_state, Some(&prior_result));
+        commit.map_err(|e| e.to_string())?;
         let _ = append_run_log(
             results_dir,
             &json!({
@@ -210,6 +218,25 @@ pub async fn ask_leaf(
 
     release_engine(&claim);
     outcome
+}
+
+/// One leaf's state row in `run.log`, so `status` shows an ask's leaf as running while it
+/// works and puts its own state back when it ends.
+fn log_ask_state(
+    results_dir: &Path,
+    id: &str,
+    state: &str,
+    result: Option<&Value>,
+) -> Result<(), String> {
+    let mut ev = json!({ "ts": clock::ms_to_iso(clock::now_ms()), "id": id, "state": state });
+    if let Some(r) = result {
+        for key in ["durationMs", "tokens", "numTurns"] {
+            if let Some(v) = r.get(key) {
+                ev[key] = v.clone();
+            }
+        }
+    }
+    append_run_log(results_dir, &ev).map_err(|e| e.to_string())
 }
 
 /// Commit updated task result and summary inside a single engine-mutation fence, rolling back
