@@ -10,7 +10,7 @@ use crate::error::Error;
 use crate::flags::{get_flag, get_flags};
 use crate::governance::GovernanceIo;
 use crate::io::Io;
-use crate::results::lock::{check_migrate_lock, claim_engine, release_engine};
+use crate::results::lock::{RUN_VERB, check_migrate_lock, claim_engine, release_engine};
 use crate::scheduler::{RunPlanOptions, run_plan};
 use crate::ui;
 use crate::validate_plan::validate_plan;
@@ -243,7 +243,7 @@ pub fn run_dispatch(
         .map_err(|e| Error::with_code(e, 1))?;
     let hb_ms = heartbeat_ms(&cfg);
 
-    let claim = match claim_engine(&results_dir, hb_ms, "run") {
+    let claim = match claim_engine(&results_dir, hb_ms, RUN_VERB) {
         Ok(c) => c,
         Err(e) => {
             ui::err(&e.to_string());

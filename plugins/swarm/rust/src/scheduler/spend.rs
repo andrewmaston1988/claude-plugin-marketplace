@@ -18,6 +18,8 @@ const DEFAULT_COST_WARN_TOKENS: u64 = 5_000_000;
 #[derive(Default)]
 pub struct Spend {
     completed: usize,
+    /// Settled leaves that used nothing: done, but no guide to what the rest will cost.
+    idle: usize,
     tokens: u64,
     usd: f64,
     every_leaf_billed: bool,
@@ -69,6 +71,7 @@ impl Spend {
         let tokens = res.tokens.work().saturating_sub(res.carried_tokens.work());
         let usd = res.cost_usd.unwrap_or(0.0) - res.carried_usd;
         if tokens == 0 && usd <= 0.0 {
+            self.idle += 1;
             return None;
         }
         self.completed += 1;
@@ -105,19 +108,17 @@ impl Spend {
             return None;
         }
         self.fired = true;
-        let total = self.completed + remaining;
+        let done = self.completed + self.idle;
+        let total = done + remaining;
         let text = if use_usd {
             format!(
-                "⚠ projected ~${projected:.2} for this run (threshold ${threshold:.2}) — {}/{} leaves done",
-                self.completed, total
+                "⚠ projected ~${projected:.2} for this run (threshold ${threshold:.2}) — {done}/{total} leaves done"
             )
         } else {
             format!(
-                "⚠ projected ~{} tokens for this run (threshold {}) — {}/{} leaves done",
+                "⚠ projected ~{} tokens for this run (threshold {}) — {done}/{total} leaves done",
                 format_tokens(projected.round() as u64),
                 format_tokens(threshold.round() as u64),
-                self.completed,
-                total
             )
         };
         crate::ui::out(&text);
@@ -152,6 +153,23 @@ mod tests {
         }
         let fresh = TaskRunResult { ok: true, tokens: tokens(1_010), ..Default::default() };
         assert!(spend.observe(&fresh, &cfg, &tasks, &states, &dir).is_some(), "this run's own spend still counts");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_leaf_that_used_nothing_still_counts_as_done() {
+        let dir = crate::temp_dir::swarm_temp_dir("spend-idle").unwrap();
+        let tasks = [json!({ "id": "d", "model": "m" })];
+        let states = HashMap::from([("d".to_string(), "pending".to_string())]);
+        let cfg = json!({ "costWarnTokens": 500 });
+        let used = crate::tokens::Tokens { input: 400, ..Default::default() };
+        let worked = TaskRunResult { ok: true, tokens: used, ..Default::default() };
+        let mut spend = Spend::new();
+        spend.observe(&TaskRunResult { cost_usd: Some(0.0), ..Default::default() }, &cfg, &tasks, &states, &dir);
+        spend.observe(&worked, &cfg, &tasks, &states, &dir);
+        let row = spend.observe(&worked, &cfg, &tasks, &states, &dir).unwrap();
+        assert!(row["text"].as_str().unwrap().contains("3/4 leaves done"), "{row}");
+        assert_eq!(row["projected"], 1200.0, "the idle leaf does not lower the rate");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

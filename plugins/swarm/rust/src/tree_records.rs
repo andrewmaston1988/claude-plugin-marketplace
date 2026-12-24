@@ -87,6 +87,20 @@ pub fn write_tree_record(
     branch: &str,
     repo: &Path,
 ) -> Result<(), String> {
+    let written = save_tree_record(results_dir, name, path, branch, repo);
+    if let Err(e) = &written {
+        crate::ui::err(&format!("⚠ no record of tree '{name}' on branch {branch}: {e}"));
+    }
+    written
+}
+
+fn save_tree_record(
+    results_dir: &Path,
+    name: &str,
+    path: &Path,
+    branch: &str,
+    repo: &Path,
+) -> Result<(), String> {
     let dir = results_dir.join("trees");
     fs::create_dir_all(&dir).map_err(|e| format!("mkdir trees dir: {e}"))?;
     let canon_path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());

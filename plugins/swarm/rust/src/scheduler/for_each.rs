@@ -4,13 +4,11 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value, json};
 
+use crate::estimate::DEFAULT_MAX_ITEMS;
 use crate::expr::eval::eval_expr;
 use crate::leaf_ids::{child_id, clone_id};
 use crate::scheduler::reask::ITEM_OPEN_TOKEN;
 use crate::scheduler::steps::{build_scope, value_of};
-
-/// Clones a fan-out makes at most when it names no `maxItems`.
-const DEFAULT_MAX_ITEMS: u64 = 50;
 
 fn escape_item(text: &str) -> String {
     text.replace("{{", &format!("{{{{{ITEM_OPEN_TOKEN}}}}}"))

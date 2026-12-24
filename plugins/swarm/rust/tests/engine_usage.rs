@@ -272,7 +272,8 @@ async fn a_refused_run_writes_nothing_even_after_a_warning() {
     write_codex_usage(&dir, swarm::clock::now_ms(), 85.0);
     write_claude_usage(&dir, swarm::clock::now_ms(), true, 100.0);
     let tasks = json!([leaf(&dir, "warned", "ALPHA"), claude_task(&dir, "refused", "claude-sonnet-5-6")]);
-    run_cfg(&dir, &shim, &tasks, &Io::live(), false, &[], &json!({})).await.unwrap_err();
+    let err = run_cfg(&dir, &shim, &tasks, &Io::live(), false, &[], &json!({})).await.unwrap_err();
+    assert!(err.contains("at or above 80%"), "the refusal still passes on the warning: {err}");
     for file in ["run.log", "manifest.json"] {
         assert!(!dir.join("run").join(file).exists(), "a refused run left {file}");
     }
@@ -291,6 +292,12 @@ async fn an_edited_child_plan_leaf_counts_as_unfinished() {
     store_result(&dir.join("run"), id, &done);
     let extra = json!({ "claudePath": dir.join("no-claude").to_string_lossy() });
     run_cfg(&dir, &shim, &json!([plan]), &Io::live(), false, &[], &extra).await.expect("a finished child needs no usage");
+    let stored = || fs::read_to_string(dir.join("run/results").join(format!("{id}.json"))).unwrap();
+    let log = || fs::read_to_string(dir.join("run/run.log")).unwrap();
+    let before = (stored(), log());
+    let err = run_cfg(&dir, &shim, &json!([plan]), &Io::live(), true, &[], &extra).await.unwrap_err();
+    assert!(err.contains(id), "--force runs the finished child again: {err}");
+    assert_eq!((stored(), log()), before, "a refused --force changes nothing");
 
     plan["childPlan"]["tasks"][0]["prompt"] = json!("other work");
     let err = run_cfg(&dir, &shim, &json!([plan]), &Io::live(), false, &[], &extra).await.unwrap_err();

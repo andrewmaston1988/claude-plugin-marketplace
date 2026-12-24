@@ -40,19 +40,27 @@ fn downstream(tasks: &[Value], sources: &HashSet<String>) -> HashSet<String> {
     dependents_closure(tasks, &direct)
 }
 
-/// Mark what the `rerun` tasks feed, plus `asked`, the ones the operator wants redone. Below a
+/// What the `rerun` tasks feed, plus `asked`, the ones the operator wants redone. Below a
 /// guard nothing has changed yet, so an interrupted session there is kept.
-pub fn mark_replaced(
-    results_dir: &Path,
+pub fn replaced_by(
     tasks: &[Value],
     rerun: &HashSet<String>,
     guards: &HashSet<String>,
     asked: HashSet<String>,
-) -> Result<(), String> {
+) -> HashSet<String> {
     let mut replaced = downstream(tasks, &rerun.difference(guards).cloned().collect());
     replaced.extend(asked);
-    mark_stale(results_dir, &replaced)?;
-    for id in rerun.difference(&replaced) {
+    replaced
+}
+
+/// Mark the `replaced` results, and any other ok result a `rerun` task is about to overwrite.
+pub fn mark_replaced(
+    results_dir: &Path,
+    rerun: &HashSet<String>,
+    replaced: &HashSet<String>,
+) -> Result<(), String> {
+    mark_stale(results_dir, replaced)?;
+    for id in rerun.difference(replaced) {
         if let Some(mut prior) = read_result(results_dir, id)
             && prior.get("ok").and_then(Value::as_bool) == Some(true)
         {

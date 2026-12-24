@@ -9,12 +9,12 @@ use serde_json::{Value, json};
 use crate::cli::usage_cmd::read_all_provider_usage;
 use crate::cli::usage_live::read_cached_or_none;
 use crate::clock;
-use crate::contracts::{RETIRED_SHORTHANDS, identity_of};
+use crate::contracts::{CLAUDE_FAMILIES, identity_of};
 use crate::estimate::for_each_leaf_slot;
 use crate::inline_steps::{InlineKind, inline_kind};
 use crate::results::log::append_run_log;
 use crate::results::store::read_result;
-use crate::scheduler::closing::log_task_state;
+use crate::scheduler::closing::{Seed, log_task_state};
 use crate::scheduler::for_each::expand_child_plan;
 use crate::task_key::{answered, dependents_closure, reusable};
 use crate::usage::normalize::UsageSnapshot;
@@ -49,14 +49,15 @@ pub fn refresh_usage(cfg: &Value, home: &Path, plan: &Value) {
 }
 
 /// The leaves `task` will launch, by id. A child-plan leaf that already finished is left out.
-/// The children are read as the run will make them, so the same ones count as finished.
-fn leaves_of(task: &Value, results_dir: &Path) -> Vec<(String, Value)> {
+/// The children are read as the run will make them, so the same ones count as finished. When
+/// the task's stored results are being `replaced`, none do.
+fn leaves_of(task: &Value, results_dir: &Path, replaced: bool) -> Vec<(String, Value)> {
     let id_of = |t: &Value| t.get("id").and_then(Value::as_str).unwrap_or("").to_string();
     let made = expand_child_plan(task).map(|(_, children)| children).unwrap_or_default();
     let tasks = if made.is_empty() { std::slice::from_ref(task) } else { made.as_slice() };
     let unfinished: HashSet<String> = tasks
         .iter()
-        .filter(|t| made.is_empty() || !reusable(read_result(results_dir, &id_of(t)).as_ref(), t))
+        .filter(|t| made.is_empty() || replaced || !reusable(read_result(results_dir, &id_of(t)).as_ref(), t))
         .map(id_of)
         .collect();
     let will_run = dependents_closure(tasks, &unfinished);
@@ -75,7 +76,7 @@ fn has_fallback(task: &Value) -> bool {
 
 fn model_family(model: &str) -> Option<&'static str> {
     let lower = model.to_ascii_lowercase();
-    RETIRED_SHORTHANDS.iter().copied().find(|f| lower.contains(f))
+    CLAUDE_FAMILIES.iter().copied().find(|f| lower.contains(f))
 }
 
 /// Families whose own Claude limit is used up; empty means the whole provider is out.
@@ -142,7 +143,7 @@ pub fn check(
     cfg: &Value,
     home: &Path,
     tasks: &[Value],
-    states: &HashMap<String, String>,
+    seed: &Seed,
     results_dir: &Path,
 ) -> Result<Vec<Value>, String> {
     let mut warnings = Vec::new();
@@ -159,10 +160,10 @@ pub fn check(
         let Some(id) = t.get("id").and_then(Value::as_str) else {
             continue;
         };
-        if states.get(id).map(String::as_str) != Some("pending") {
+        if seed.states.get(id).map(String::as_str) != Some("pending") {
             continue;
         }
-        for leaf in leaves_of(t, results_dir) {
+        for leaf in leaves_of(t, results_dir, seed.replaced.contains(id)) {
             let Some(provider) = identity_of(&leaf.1).provider else {
                 continue;
             };
@@ -198,10 +199,13 @@ pub fn check(
                 .map(|(id, _)| id.as_str())
                 .collect();
             if !undefended.is_empty() {
-                return Err(format!(
+                let refusal = format!(
                     "provider '{provider}' usage is exhausted — {} cannot dispatch",
                     undefended.join(", ")
-                ));
+                );
+                let mut said: Vec<&str> = warnings.iter().filter_map(|w| w["text"].as_str()).collect();
+                said.push(&refusal);
+                return Err(said.join("\n"));
             }
         }
         let over = snap.limits.iter().any(|l| l.percent >= warn_pct);

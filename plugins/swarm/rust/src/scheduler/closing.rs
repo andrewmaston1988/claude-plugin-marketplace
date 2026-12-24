@@ -84,7 +84,7 @@ use crate::results::render::format_closing;
 use crate::results::store::{read_result, write_summary};
 use crate::scheduler::RunPlanSummary;
 use crate::scheduler::run_task::TaskRunResult;
-use crate::scheduler::stale::{mark_one, mark_replaced, unsettled_guards};
+use crate::scheduler::stale::{mark_one, mark_replaced, replaced_by, unsettled_guards};
 use crate::task_key::{dependents_closure, reusable};
 
 pub use crate::task_key::deps_of;
@@ -106,6 +106,35 @@ pub(crate) fn reusable_result(results_dir: &Path, id: &str, t: &Value) -> Result
     Ok(None)
 }
 
+/// Whether a tree is still there. One that cannot be checked is reported, not dropped.
+fn on_disk(path: &str) -> bool {
+    Path::new(path).try_exists().unwrap_or(true)
+}
+
+/// What a run starts from. Deciding it writes nothing, so a run can still be refused.
+pub struct Seed {
+    pub results: HashMap<String, Value>,
+    pub states: HashMap<String, String>,
+    /// Tasks whose stored results, and those of the children they expand to, no longer count.
+    pub replaced: HashSet<String>,
+    rerun: HashSet<String>,
+}
+
+impl Seed {
+    /// Mark on disk the results this run replaces. Call it before anything launches.
+    pub fn mark(&self, tasks: &[Value], results_dir: &Path) -> Result<(), String> {
+        for t in tasks {
+            if let Some(id) = t.get("id").and_then(Value::as_str)
+                && self.rerun.contains(id)
+                && !self.replaced.contains(id)
+            {
+                reusable_result(results_dir, id, t)?;
+            }
+        }
+        mark_replaced(results_dir, &self.rerun, &self.replaced)
+    }
+}
+
 /// Seed initial `results` and `states` from cached ok rows, invalidating `--redo` and its
 /// full transitive dependent closure (regardless of task declaration order).
 ///
@@ -117,7 +146,7 @@ pub fn seed_initial_states(
     results_dir: &Path,
     force: bool,
     redo: &[String],
-) -> Result<(HashMap<String, Value>, HashMap<String, String>), String> {
+) -> Seed {
     let guards = unsettled_guards(results_dir, tasks);
     let redo_seeds: HashSet<String> = redo.iter().cloned().collect();
     let mut cold: HashSet<String> = dependents_closure(tasks, &redo_seeds);
@@ -138,7 +167,7 @@ pub fn seed_initial_states(
             progressed = true;
             let deps_cold = deps_of(t).iter().any(|d| cold.contains(d));
             if !force && !cold.contains(id) && !deps_cold {
-                if let Some(prior) = reusable_result(results_dir, id, t)? {
+                if let Some(prior) = read_result(results_dir, id).filter(|p| reusable(Some(p), t)) {
                     results.insert(id.to_string(), prior);
                     states.insert(id.to_string(), "skipped".to_string());
                     continue;
@@ -180,8 +209,8 @@ pub fn seed_initial_states(
     let rerun: HashSet<String> =
         states.iter().filter(|(_, s)| *s == "pending").map(|(id, _)| id.clone()).collect();
     let asked = if force { rerun.clone() } else { dependents_closure(tasks, &redo_seeds) };
-    mark_replaced(results_dir, tasks, &rerun, &guards, asked)?;
-    Ok((results, states))
+    let replaced = replaced_by(tasks, &rerun, &guards, asked);
+    Seed { results, states, replaced, rerun }
 }
 
 /// Emit `state: "skipped"` events into `run.log` after a resumed `run-start` so
@@ -305,7 +334,7 @@ pub fn finalize_run(
                 .get(member)
                 .and_then(|r| r.get("worktree"))
                 .and_then(Value::as_str)
-                .is_some_and(|path| Path::new(path).exists())
+                .is_some_and(on_disk)
         };
         let reports_tree = groups
             .tree_of(id)
@@ -317,7 +346,7 @@ pub fn finalize_run(
             )
             // An `integrate` step and the leaves after it can share one tree, and one of them
             // may have cleared it away unchanged.
-            && Path::new(path).exists()
+            && on_disk(path)
             && !worktrees_kept.iter().any(|w: &Value| w["path"] == path)
         {
             worktrees_kept.push(json!({ "id": id, "name": id, "branch": branch, "path": path }));

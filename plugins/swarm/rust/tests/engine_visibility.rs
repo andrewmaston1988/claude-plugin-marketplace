@@ -398,3 +398,22 @@ fn a_piped_dashboard_restart_returns() {
     assert!(said.contains(&format!(":{asked_port}")), "--port was dropped:\n{said}");
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A detached process needs a console of its own, hidden. With none, the first console program
+/// it starts opens a window on the operator's screen.
+#[cfg(windows)]
+#[test]
+fn a_detached_process_has_a_hidden_console() {
+    let dir = swarm::temp_dir::swarm_temp_dir("vis-detached-").unwrap();
+    let log = dir.join("console.txt");
+    let script = r#"Add-Type -Name W -Namespace P -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint GetConsoleCP(); [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow(); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);'; "console=$([P.W]::GetConsoleCP() -ne 0) visible=$([P.W]::IsWindowVisible([P.W]::GetConsoleWindow())) done""#;
+    let args = ["-NoProfile", "-NonInteractive", "-Command", script].map(std::ffi::OsString::from);
+    swarm::process::spawn_detached("powershell.exe".as_ref(), &args, &[], Some(&log)).unwrap();
+    let said = || fs::read_to_string(&log).unwrap_or_default();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !said().contains("done") && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(said().contains("console=True visible=False"), "{}", said());
+    let _ = fs::remove_dir_all(&dir);
+}

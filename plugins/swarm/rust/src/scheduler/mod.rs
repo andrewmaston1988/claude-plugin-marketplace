@@ -73,6 +73,7 @@ pub struct RunPlanSummary {
 
 /// Execute a normalized plan graph. Caller MUST hold `engine.lock` before calling and
 /// release it ONLY after `run_plan` returns (all closing writes stay fenced under the claim).
+/// Claim it with `RUN_VERB`, which clears the last run's stop; one left behind stops this run.
 pub async fn run_plan(
     plan: &Value,
     cfg: &Value,
@@ -93,9 +94,11 @@ pub async fn run_plan(
     {
         tasks.push(build_digest_task(plan));
     }
-    let (mut results, mut states) = seed_initial_states(&tasks, results_dir, opts.force, opts.redo)?;
-    // Judged before the run announces itself: a refused run must not replace the last one in `status`.
-    let warnings = preflight::check(cfg, &opts.governance_io.home, &tasks, &states, results_dir)?;
+    let seed = seed_initial_states(&tasks, results_dir, opts.force, opts.redo);
+    // Judged before anything is written: a refused run must leave the last one as it was.
+    let warnings = preflight::check(cfg, &opts.governance_io.home, &tasks, &seed, results_dir)?;
+    seed.mark(&tasks, results_dir)?;
+    let (mut results, mut states) = (seed.results, seed.states);
     let bases = capture_bases(&tasks, results_dir, opts.dispatch_cwd, opts.force)?;
     write_manifest_snapshot(results_dir, plan).map_err(|e| e.to_string())?;
     preflight::show_warnings(results_dir, &warnings);

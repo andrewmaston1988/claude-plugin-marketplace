@@ -57,6 +57,9 @@ pub fn branch_transfers(results_dir: &Path, clone_root: &Path) -> Result<Vec<Val
         }
     }
     let mut out = Vec::new();
+    if kept.is_empty() {
+        return Ok(out);
+    }
     for entry in record.get("pathMap").and_then(Value::as_array).into_iter().flatten() {
         let (Some(name), Some(logical)) = (
             entry.get("name").and_then(Value::as_str),

@@ -353,7 +353,8 @@ pub fn read_run_log(content: &str, now: i64) -> RunLogSnapshot {
             if st == "running" {
                 // The retry note is over, but the leaf has been going since its first attempt.
                 activity.remove(id);
-                if was.as_deref() != Some("retrying") {
+                // One held for memory shows as retrying before it has ever run.
+                if was.as_deref() != Some("retrying") || !running_since.contains_key(id) {
                     running_since.insert(id.to_string(), ts);
                 }
             } else if !super::ALIVE_STATES.contains(&st) {

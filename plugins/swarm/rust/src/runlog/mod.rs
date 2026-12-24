@@ -98,10 +98,11 @@ struct StartInfo {
 fn last_run_start_info(log_path: &Path) -> Option<StartInfo> {
     let text = fs::read_to_string(log_path).ok()?;
     let event = last_run_start_event(&text)?;
+    let ask = event.get("ask").and_then(Value::as_str).is_some();
     Some(StartInfo {
         ms: event.get("ts").and_then(Value::as_str).and_then(parse_iso_ms),
-        ask: event.get("ask").and_then(Value::as_str).is_some(),
-        ask_ended: text
+        ask,
+        ask_ended: ask && text
             .lines()
             .rev()
             .filter_map(|l| serde_json::from_str::<Value>(l).ok())

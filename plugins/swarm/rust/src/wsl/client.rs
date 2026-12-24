@@ -16,8 +16,8 @@ pub fn service_base_url(port: u16) -> String {
     format!("http://127.0.0.1:{port}/{PROTOCOL}")
 }
 
-/// Arguments for `wsl.exe` spawned directly with `DETACHED_PROCESS | CREATE_NO_WINDOW`
-/// so the distro stays awake while the service has live runs without flashing a console window.
+/// Arguments for the `wsl.exe` that keeps the distro awake while the service has live runs.
+/// Start it with `spawn_detached`, which gives it a hidden console.
 pub fn keepalive_argv(distro: &str) -> Vec<String> {
     vec![
         "-d".to_string(),

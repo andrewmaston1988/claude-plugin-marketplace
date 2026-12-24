@@ -1,5 +1,6 @@
 //! How the readers of a run dir treat a result whose input was replaced, or that an earlier run left.
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -9,10 +10,21 @@ use swarm::results::log::append_run_log;
 use swarm::results::store::{read_result, write_result};
 use swarm::resume_preview::changed_finished;
 use swarm::runlog::{read_run, result_outdated};
-use swarm::scheduler::closing::seed_initial_states;
 use swarm::scheduler::session::choose_resume;
 use swarm::scheduler::stale::mark_one;
 use swarm::task_key::task_key;
+
+/// Seed and mark, as `run_plan` does once the run is sure to start.
+fn seed_initial_states(
+    tasks: &[Value],
+    dir: &Path,
+    force: bool,
+    redo: &[String],
+) -> Result<(HashMap<String, Value>, HashMap<String, String>), String> {
+    let seed = swarm::scheduler::closing::seed_initial_states(tasks, dir, force, redo);
+    seed.mark(tasks, dir)?;
+    Ok((seed.results, seed.states))
+}
 
 fn task(id: &str, prompt: &str, after: &[&str]) -> Value {
     json!({ "id": id, "prompt": prompt, "provider": "claude", "model": "claude-sonnet-5-6", "after": after })
@@ -76,6 +88,25 @@ fn a_rerun_that_died_is_resumed_over_the_ok_result_it_was_replacing() {
         seed_initial_states(std::slice::from_ref(&edited), dir, false, &[]).unwrap();
         assert_eq!(choose_resume(dir, &edited).session_id.as_deref(), Some("new"));
         assert_eq!(read_result(dir, "one").unwrap()["output"], "x", "the old output stays readable");
+    });
+}
+
+#[test]
+fn a_leaf_held_for_memory_before_it_ran_shows_its_running_time() {
+    with_run("stale-held", |dir| {
+        let now = swarm::clock::now_ms();
+        let at = |ago: i64| swarm::clock::ms_to_iso(now - ago);
+        for r in [
+            json!({ "ts": at(60_000), "event": "run-start", "tasks": [{ "id": "one", "model": "m" }] }),
+            json!({ "ts": at(50_000), "id": "one", "state": "retrying" }),
+            json!({ "ts": at(30_000), "id": "one", "state": "running" }),
+            json!({ "ts": at(20_000), "id": "one", "state": "retrying" }),
+            json!({ "ts": at(10_000), "id": "one", "state": "running" }),
+        ] {
+            append_run_log(dir, &r).unwrap();
+        }
+        let run = read_run(dir, now, 15_000).unwrap();
+        assert_eq!(run.tasks[0].started_ms, Some(now - 30_000), "counted from its first launch");
     });
 }
 

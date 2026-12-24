@@ -237,8 +237,6 @@ pub fn wait_for_exit(pid: u32, timeout: Duration) -> bool {
 }
 
 #[cfg(windows)]
-pub(crate) const DETACHED_PROCESS: u32 = 0x0000_0008;
-#[cfg(windows)]
 pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Stops children inheriting this process's own stdio handles. A child that shares our stdio
@@ -292,7 +290,9 @@ pub fn spawn_detached(
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW);
+        // Never add DETACHED_PROCESS: Windows then ignores CREATE_NO_WINDOW, the child has no
+        // console, and anything it starts (wsl.exe starts a second wsl.exe) opens a visible one.
+        cmd.creation_flags(CREATE_NO_WINDOW);
     }
     #[cfg(unix)]
     {
