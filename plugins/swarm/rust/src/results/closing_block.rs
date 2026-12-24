@@ -157,6 +157,22 @@ fn grade_footer(count: u64, results_dir: &str) -> String {
     )
 }
 
+/// What a leaf was not shown: the tail of an inlined answer, or a fan-out's items past its cap.
+pub fn cut_line(cut: &Value) -> String {
+    let text = |key: &str| cut.get(key).and_then(Value::as_str).unwrap_or("?");
+    let count = |key: &str| cut.get(key).and_then(Value::as_u64);
+    let id = text("id");
+    let kept = count("kept").or_else(|| count("selected")).unwrap_or(0);
+    let total = count("total").unwrap_or(0);
+    if cut.get("kind").and_then(Value::as_str) == Some("prompt") {
+        let dep = text("depId");
+        return format!(
+            "{id}: {{{{result:{dep}}}}} inlined {kept} of {total} chars — the rest was NOT seen by this leaf; use {{{{resultPath:{dep}}}}} to pass the whole result"
+        );
+    }
+    format!("{id}: truncated to {kept} of {total} items (maxItems cap)")
+}
+
 /// Render the closing summary block printed at the end of a run (`src/results-render.mjs`).
 pub fn format_closing(summary: &Value, results_dir: &str) -> String {
     let mut lines = Vec::new();

@@ -1,16 +1,16 @@
 use serde_json::Value;
-use std::fs;
+use std::collections::HashMap;
 use std::path::Path;
 
 use crate::text::format_tokens;
 
+use crate::results::closing_block::cut_line;
 pub use crate::results::closing_block::{format_closing, is_failed_state};
 
-/// Paints the roster `status` prints while a run works. `run.log` is the run's one record of
-/// state, so a paint re-reads it; a pass that changed nothing and is short of a heartbeat
-/// paints nothing, which lets the caller paint once at the end of a pass.
+/// Paints the roster `status` prints while a run works. A paint re-reads `run.log`, so it
+/// happens only when a leaf's state changed or a heartbeat is due, never on each activity row.
 pub struct RosterPrinter {
-    painted_len: u64,
+    painted_states: HashMap<String, String>,
     painted_at_ms: i64,
     painted_text: Option<String>,
 }
@@ -18,7 +18,7 @@ pub struct RosterPrinter {
 impl RosterPrinter {
     pub fn new() -> Self {
         Self {
-            painted_len: 0,
+            painted_states: HashMap::new(),
             painted_at_ms: 0,
             painted_text: None,
         }
@@ -29,20 +29,18 @@ impl RosterPrinter {
     pub fn paint(
         &mut self,
         dir: &Path,
+        states: &HashMap<String, String>,
         now_ms: i64,
         quiet_warn_ms: i64,
         heartbeat_ms: i64,
     ) -> Option<String> {
-        let log_len = fs::metadata(dir.join("run.log"))
-            .map(|m| m.len())
-            .unwrap_or(0);
         let heartbeat_due = self.painted_at_ms == 0 || now_ms - self.painted_at_ms >= heartbeat_ms;
-        if log_len == self.painted_len && !heartbeat_due {
+        if *states == self.painted_states && !heartbeat_due {
             return None;
         }
         let run = crate::runlog::read_run_with_quiet(dir, now_ms, quiet_warn_ms, heartbeat_ms)?;
         let text = render_read_run(&run, dir, now_ms, quiet_warn_ms);
-        self.painted_len = log_len;
+        self.painted_states.clone_from(states);
         self.painted_at_ms = now_ms;
         if self.painted_text.as_deref() == Some(text.as_str()) {
             return None;
@@ -55,11 +53,12 @@ impl RosterPrinter {
     pub fn print(
         &mut self,
         dir: &Path,
+        states: &HashMap<String, String>,
         now_ms: i64,
         quiet_warn_ms: i64,
         heartbeat_ms: i64,
     ) -> bool {
-        let Some(text) = self.paint(dir, now_ms, quiet_warn_ms, heartbeat_ms) else {
+        let Some(text) = self.paint(dir, states, now_ms, quiet_warn_ms, heartbeat_ms) else {
             return false;
         };
         crate::ui::out(&text);
@@ -138,14 +137,7 @@ pub fn render_provenance_footnote(summary: &Value) -> String {
     let mut lines = vec!["---".to_string(), String::new()];
     if let Some(truncs) = summary.get("truncations").and_then(Value::as_array) {
         for tr in truncs {
-            let id = tr.get("id").and_then(Value::as_str).unwrap_or("?");
-            let kept = tr
-                .get("kept")
-                .or_else(|| tr.get("selected"))
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            let total = tr.get("total").and_then(Value::as_u64).unwrap_or(0);
-            lines.push(format!("- **Truncated**: `{id}` kept {kept} of {total} items"));
+            lines.push(format!("- ⚠ {}", cut_line(tr)));
         }
         if !truncs.is_empty() {
             lines.push(String::new());

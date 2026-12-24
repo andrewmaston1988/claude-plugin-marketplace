@@ -18,7 +18,7 @@ use crate::reap::kill_leaf_process_tree;
 use crate::results::log::append_run_log;
 use crate::scheduler::session::StreamLog;
 use crate::scheduler::reask::{
-    config_patterns, decode_utf8_capped, matches_quota, matches_rate_limit, write_schema_file,
+    config_patterns, decode_utf8_capped, matches_quota, matches_rate_limit, parse_quota_reset, write_schema_file,
 };
 pub use crate::scheduler::reask::substitute_templates;
 use crate::stream::create_runner_parser;
@@ -405,6 +405,13 @@ pub async fn run_task(
     let rate_limited = !quota_hit
         && (out_rate_limited || matches_rate_limit(&err_and_out, &rate_pats, Some(&dispatch.provider)));
 
+    let quota_resets_at = quota_hit
+        .then(|| {
+            let message = parsed.error.as_ref().map_or("", |e| e.message.as_str());
+            parse_quota_reset(message).or_else(|| parse_quota_reset(&err_and_out))
+        })
+        .flatten();
+
     // Claude legacy plain-text escape hatch: exit 0 with non-JSON stdout succeeds as plain text.
     let claude_plain_text = dispatch.parser == "claude"
         && exit_code == Some(0)
@@ -486,13 +493,8 @@ pub async fn run_task(
         stop_reason: parsed.stop_reason,
         shell_refused: parsed.shell_refused,
         quota_hit,
+        quota_resets_at,
         rate_limited,
-        branch: None,
-        worktree: None,
-        commits: 0,
-        claim_lost: None,
-        citations: None,
-        coverage: None,
-        prompt_truncations: Vec::new(),
+        ..TaskRunResult::default()
     }
 }

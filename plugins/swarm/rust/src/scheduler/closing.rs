@@ -79,6 +79,7 @@ pub(crate) fn log_task_state(results_dir: &Path, id: &str, st: &str, res: Option
     }
     let _ = append_run_log(results_dir, &ev);
 }
+use crate::results::closing_block::cut_line;
 use crate::results::render::format_closing;
 use crate::results::store::{read_result, write_summary};
 use crate::scheduler::RunPlanSummary;
@@ -234,6 +235,7 @@ pub fn finalize_run(
     skip_reclaim: bool,
     truncations: &[Value],
     started_iso: &str,
+    home: &Path,
 ) -> Result<RunPlanSummary, String> {
     if stop_reason.is_some() {
         for t in tasks {
@@ -268,7 +270,8 @@ pub fn finalize_run(
     let mut summary_tasks = Vec::new();
     let mut worktrees_kept = Vec::new();
     let mut coverage_gaps = Vec::new();
-    let mut prompt_cuts = Vec::new();
+    let mut all_cuts = truncations.to_vec();
+    let mut refutations = Vec::new();
     let groups = crate::scheduler::tree_group::TreeGroups::of(tasks);
     let mut all_ok = stop_reason.is_none();
     let mut digest_failed = false;
@@ -313,8 +316,20 @@ pub fn finalize_run(
             gap.insert("id".to_string(), json!(id));
             coverage_gaps.push(Value::Object(gap));
         }
+        if let Some(c) = row.get("citations") {
+            let count = |key: &str| match c.get(key) {
+                Some(Value::Array(a)) => a.len() as u64,
+                other => other.and_then(Value::as_u64).unwrap_or(0),
+            };
+            let refuted = count("refuted");
+            if refuted > 0 {
+                refutations.push(
+                    json!({ "id": id, "refuted": refuted, "total": count("checked") + refuted }),
+                );
+            }
+        }
         if let Some(cuts) = row.get("promptTruncations").and_then(Value::as_array) {
-            prompt_cuts.extend(cuts.iter().cloned());
+            all_cuts.extend(cuts.iter().cloned());
         }
         summary_tasks.push(row);
     }
@@ -341,11 +356,14 @@ pub fn finalize_run(
     if digest_failed {
         summary["digestFailed"] = json!(true);
     }
-    if !truncations.is_empty() {
-        summary["truncations"] = Value::Array(truncations.to_vec());
+    if !all_cuts.is_empty() {
+        summary["truncations"] = Value::Array(all_cuts.clone());
     }
     if !coverage_gaps.is_empty() {
         summary["coverageGaps"] = Value::Array(coverage_gaps);
+    }
+    if !refutations.is_empty() {
+        summary["refutations"] = Value::Array(refutations);
     }
     if let Some(reason) = stop_reason {
         summary["stopReason"] = json!(reason);
@@ -385,25 +403,15 @@ pub fn finalize_run(
     run_end_cleanup(results_dir, cfg, skip_reclaim);
 
     let nothing_reexecuted = !executed_any && !tasks.is_empty();
-    let mut closing = format_closing(&summary, &results_dir.to_string_lossy());
-    for tr in truncations {
-        let tid = tr.get("id").and_then(Value::as_str).unwrap_or("?");
-        let kept = tr
-            .get("kept")
-            .or_else(|| tr.get("selected"))
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        let tot = tr.get("total").and_then(Value::as_u64).unwrap_or(0);
-        closing = format!("{closing}\n⚠ {tid}: truncated to {kept} of {tot} items (maxItems cap)");
+    // Prices and grading debt change after the run, so they are shown, never stored.
+    let mut shown = summary.clone();
+    shown["costText"] = json!(crate::run_cost::cost_text(&summary["tasks"], cfg, home));
+    if let Some(n) = crate::grade_nudge::run_gradeable(cfg, home, results_dir) {
+        shown["gradeable"] = json!(n);
     }
-    for tr in &prompt_cuts {
-        let id = tr.get("id").and_then(Value::as_str).unwrap_or("?");
-        let dep = tr.get("depId").and_then(Value::as_str).unwrap_or("?");
-        let kept = tr.get("kept").and_then(Value::as_u64).unwrap_or(0);
-        let total = tr.get("total").and_then(Value::as_u64).unwrap_or(0);
-        closing = format!(
-            "{closing}\n⚠ {id}: {{{{result:{dep}}}}} inlined {kept} of {total} chars — the rest was NOT seen by this leaf; use {{{{resultPath:{dep}}}}} to pass the whole result"
-        );
+    let mut closing = format_closing(&shown, &results_dir.to_string_lossy());
+    for tr in &all_cuts {
+        closing = format!("{closing}\n⚠ {}", cut_line(tr));
     }
     if let Some(warn) = reap_warning {
         closing = format!("{closing}\n{warn}");

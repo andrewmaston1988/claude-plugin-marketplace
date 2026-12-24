@@ -26,6 +26,8 @@ pub struct TaskRunResult {
     pub stop_reason: Option<String>,
     pub shell_refused: Vec<ShellRefusal>,
     pub quota_hit: bool,
+    /// When the provider's limit resets: an instant, or the provider's own words.
+    pub quota_resets_at: Option<String>,
     pub rate_limited: bool,
     pub branch: Option<String>,
     pub worktree: Option<String>,
@@ -98,6 +100,12 @@ impl TaskRunResult {
         }
         if let Some(ref ec) = self.error_code {
             map.insert("errorCode".to_string(), json!(ec));
+        }
+        if matches!(state, "quota" | "rate-limited") {
+            map.insert("failureClass".to_string(), json!(state));
+        }
+        if let Some(ref at) = self.quota_resets_at {
+            map.insert("quotaResetsAt".to_string(), json!(at));
         }
         if let Some(ref sr) = self.stop_reason {
             map.insert("stopReason".to_string(), json!(sr));

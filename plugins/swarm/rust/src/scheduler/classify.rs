@@ -5,6 +5,8 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
+use crate::usage::normalize::UsageSnapshot;
+
 /// Plain-text, case-insensitive match against the configured patterns.
 pub fn matches_any_pattern(text: &str, patterns: &[String]) -> bool {
     let lower = text.to_ascii_lowercase();
@@ -60,6 +62,34 @@ fn rate_limit_wording(text: &str) -> bool {
         .unwrap()
     });
     re.is_match(text)
+}
+
+/// When the limit resets, as the provider's own message gives it: an instant for the
+/// `|<epoch seconds>` form, otherwise its words ("3pm (Europe/London)").
+pub fn parse_quota_reset(text: &str) -> Option<String> {
+    static EPOCH: OnceLock<Regex> = OnceLock::new();
+    static WORDS: OnceLock<Regex> = OnceLock::new();
+    let epoch = EPOCH.get_or_init(|| Regex::new(r"\|(\d{10})\b").unwrap());
+    if let Some(secs) = epoch.captures(text).and_then(|c| c[1].parse::<i64>().ok()) {
+        return Some(crate::clock::ms_to_iso(secs * 1_000));
+    }
+    let words = WORDS.get_or_init(|| {
+        Regex::new(r#"(?i)(?:will reset|resets?|try again) at ([^\n."]+)"#).unwrap()
+    });
+    words
+        .captures(text)
+        .map(|c| c[1].trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// The reset a stored usage reading supplies: only from limits that are used up, and the
+/// latest of them, because the provider stays shut until every one has reset.
+pub fn stored_reset(snap: &UsageSnapshot) -> Option<String> {
+    snap.limits
+        .iter()
+        .filter(|l| l.percent >= 100.0)
+        .filter_map(|l| l.resets_at.clone())
+        .max_by_key(|iso| crate::markers::parse_iso_ms(iso))
 }
 
 /// A quota hit: the operator's patterns, plus the provider's own wording.
@@ -133,5 +163,35 @@ mod tests {
         ));
         assert!(!matches_rate_limit("RESOURCE_EXHAUSTED", &none, Some("claude")));
         assert!(matches_rate_limit("RESOURCE_EXHAUSTED", &none, Some("cursor")));
+    }
+
+    #[test]
+    fn a_limit_message_gives_its_reset_time() {
+        for (text, want) in [
+            ("Claude AI usage limit reached|1751210400", Some("2025-06-29T15:20:00.000Z")),
+            (r#"{"m":"limit hit, will reset at 3pm (Europe/London)."}"#, Some("3pm (Europe/London)")),
+            ("You've hit your usage limit. Try again at 9:58 PM.", Some("9:58 PM")),
+            ("usage limit reached", None),
+        ] {
+            assert_eq!(parse_quota_reset(text).as_deref(), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_stored_reading_gives_the_latest_reset_of_the_limits_used_up() {
+        let limit = |percent: f64, at: &str| crate::usage::normalize::UsageLimit {
+            kind: "k".into(),
+            percent,
+            resets_at: Some(at.into()),
+            scope: None,
+            window: None,
+        };
+        let mut snap = crate::usage::normalize::none_snapshot("claude", "test");
+        snap.limits = vec![limit(100.0, "2026-12-24T12:00:00Z"), limit(60.0, "2026-12-28T00:00:00Z")];
+        assert_eq!(stored_reset(&snap).as_deref(), Some("2026-12-24T12:00:00Z"));
+        snap.limits.push(limit(100.0, "2026-12-26T00:00:00Z"));
+        assert_eq!(stored_reset(&snap).as_deref(), Some("2026-12-26T00:00:00Z"));
+        snap.limits.retain(|l| l.percent < 100.0);
+        assert_eq!(stored_reset(&snap), None);
     }
 }

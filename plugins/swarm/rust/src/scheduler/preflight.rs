@@ -206,7 +206,7 @@ pub fn mark_waiting_on_quota(
         states.insert(id.to_string(), "quota".to_string());
         results.insert(
             id.to_string(),
-            json!({ "id": id, "state": "quota", "ok": false, "output": "provider usage exhausted" }),
+            json!({ "id": id, "state": "quota", "ok": false, "provider": provider, "failureClass": "quota", "output": "provider usage exhausted" }),
         );
         log_task_state(results_dir, id, "quota", None);
     }

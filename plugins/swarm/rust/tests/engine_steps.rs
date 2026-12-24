@@ -340,7 +340,9 @@ fn a_child_plan_remaps_must_read_to_a_siblings_result() {
         b["mustRead"][0].as_str().unwrap(),
         &deps,
         Some(&results),
-    );
+        4_000,
+    )
+    .text;
     assert_eq!(
         Path::new(&resolved),
         swarm::results::store::result_path(&results, "node~a"),

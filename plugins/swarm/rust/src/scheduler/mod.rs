@@ -37,6 +37,7 @@ use crate::io::Io;
 use crate::digest::build_digest_task;
 use crate::results::lock::LockError;
 use crate::results::log::{append_run_log, clear_stop, stop_requested, write_heartbeat};
+use crate::results::render::RosterPrinter;
 use crate::results::store::{
     init_results_dir, write_manifest_snapshot, write_result,
 };
@@ -131,6 +132,8 @@ pub async fn run_plan(
     let tree_sampler = tree_sampler::TreeSampler::new();
     let mut join_set: JoinSet<(String, TaskRunResult)> = JoinSet::new();
     let mut last_hb = clock::now_ms();
+    let mut roster = RosterPrinter::new();
+    let quiet_warn_ms = cfg.get("quietWarnSecs").and_then(Value::as_i64).unwrap_or(60) * 1_000;
     let mut truncations: Vec<Value> = Vec::new();
 
     loop {
@@ -351,6 +354,9 @@ pub async fn run_plan(
             }
         }
 
+        // Once per pass, however many leaves changed in it.
+        roster.print(results_dir, &states, clock::now_ms(), quiet_warn_ms, hb_ms);
+
         if join_set.is_empty() {
             for id in running.drain() {
                 states.insert(id.clone(), "failed".to_string());
@@ -413,6 +419,7 @@ pub async fn run_plan(
         opts.skip_reclaim,
         &truncations,
         &started_iso,
+        &opts.governance_io.home,
     )
 }
 

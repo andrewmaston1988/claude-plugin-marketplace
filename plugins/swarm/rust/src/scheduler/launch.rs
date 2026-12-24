@@ -16,8 +16,11 @@ use crate::runner::runner_of;
 use crate::scheduler::commit_gate::{
     UNCOMMITTED_WORK, can_edit_files, commit_ask_prompt, uncommitted_failure_message,
 };
-use crate::scheduler::contract::{reask_leaf, run_leaf_contracts};
+use crate::scheduler::contract::{
+    needs_only_correction, reask_leaf, run_corrective, run_leaf_contracts,
+};
 use crate::dispatch::TREE_ROOT_FIELD;
+use crate::scheduler::classify::stored_reset;
 use crate::scheduler::retry::run_with_retries;
 use crate::scheduler::session::choose_resume;
 use crate::worktree::cwd::tree_cwd;
@@ -238,24 +241,6 @@ pub async fn launch_leaf(
             }),
         );
     }
-    // 2. Run + retry/fallback ladder
-    let mut cur = run_with_retries(
-        &mut effective_task,
-        &sub.text,
-        task_id,
-        cfg,
-        io,
-        plugin_root,
-        results_dir,
-        governance_io,
-        &cancelled,
-        keep_prior,
-    )
-    .await;
-    cur.prompt_truncations = prompt_truncations;
-    // A fallback may have changed the model, and with it the runner.
-    runner = runner_of(&effective_task, cfg);
-
     let task_cwd = PathBuf::from(
         effective_task
             .get("cwd")
@@ -263,20 +248,71 @@ pub async fn launch_leaf(
             .unwrap_or("."),
     );
 
-    // 3. Ordered leaf contract: schema -> citations -> coverage -> check -> commit gate
-    run_leaf_contracts(
-        &mut cur,
-        task_id,
-        &effective_task,
-        &task_cwd,
-        cfg,
-        io,
-        plugin_root,
-        results_dir,
-        governance_io,
-        &cancelled,
-    )
-    .await;
+    // An uncommitted-work failure whose edits have since gone has nothing left to commit.
+    let work_remains = |p: &Value| {
+        p.get("errorCode").and_then(Value::as_str) != Some(UNCOMMITTED_WORK)
+            || prepared_tree.as_ref().is_some_and(|(path, _, base, _)| {
+                crate::worktree::measure_uncommitted(path).is_ok_and(|n| n > 0)
+                    || crate::worktree::count_commits_ahead(path, base).is_ok_and(|n| n > 0)
+            })
+    };
+    let to_correct = prior.as_ref().filter(|p| {
+        needs_only_correction(p, task, resume.session_id.as_deref()) && work_remains(p)
+    });
+
+    // 2. Run + retry/fallback ladder, then 3. the ordered leaf contract: schema -> citations ->
+    // coverage -> check. A finished answer that only broke a rule goes straight to the contract.
+    let mut cur = if let Some(prior) = to_correct {
+        run_corrective(
+            &effective_task,
+            prior,
+            &task_cwd,
+            cfg,
+            io,
+            plugin_root,
+            results_dir,
+            governance_io,
+            &cancelled,
+        )
+        .await
+    } else {
+        let mut cur = run_with_retries(
+            &mut effective_task,
+            &sub.text,
+            task_id,
+            cfg,
+            io,
+            plugin_root,
+            results_dir,
+            governance_io,
+            &cancelled,
+            keep_prior,
+        )
+        .await;
+        // A fallback may have changed the model, and with it the runner.
+        runner = runner_of(&effective_task, cfg);
+        run_leaf_contracts(
+            &mut cur,
+            task_id,
+            &effective_task,
+            &task_cwd,
+            cfg,
+            io,
+            plugin_root,
+            results_dir,
+            governance_io,
+            &cancelled,
+        )
+        .await;
+        cur
+    };
+    cur.prompt_truncations = prompt_truncations;
+    if cur.quota_hit && cur.quota_resets_at.is_none() {
+        cur.quota_resets_at = cur.provider.as_deref().and_then(|p| {
+            let read = crate::cli::usage_cmd::read_all_provider_usage(cfg, &governance_io.home, Some(p), false);
+            read.first().and_then(stored_reset)
+        });
+    }
 
     // Drop Cursor's temporary `.cursor/{hooks,cli}.json` BEFORE the commit gate probes git status.
     drop(cursor_guard.take());
@@ -385,6 +421,7 @@ pub async fn launch_leaf(
             kept.error_code = None;
             kept.stop_reason = None;
             kept.quota_hit = false;
+            kept.quota_resets_at = None;
             kept.rate_limited = false;
             kept.output = prior.get("output").and_then(Value::as_str).unwrap_or("").to_string();
             kept.raw_output = prior.get("rawOutput").and_then(Value::as_str).map(str::to_string);

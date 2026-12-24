@@ -378,6 +378,21 @@ pub async fn run_leaf_contracts(
     }
 }
 
+/// Whether a leaf's last failure left an answer that only needs correcting: it broke a rule the
+/// contract or commit gate enforces, on this same task, in the session about to resume.
+pub fn needs_only_correction(prior: &Value, task: &Value, session: Option<&str>) -> bool {
+    let broke_a_rule = matches!(
+        prior.get("errorCode").and_then(Value::as_str),
+        Some("schema" | "coverage" | "check" | crate::scheduler::commit_gate::UNCOMMITTED_WORK)
+    );
+    broke_a_rule
+        && session.is_some()
+        && prior.get("sessionId").and_then(Value::as_str) == session
+        && prior.get(crate::task_key::STALE_FIELD).is_none()
+        && prior.get("rawOutput").is_some_and(Value::is_string)
+        && prior.get("key").and_then(Value::as_str) == Some(crate::task_key::task_key(task).as_str())
+}
+
 /// Re-enter the contract loop from a stored answer so a corrective re-run sends only the
 /// correction. The caller has already decided the answer still stands and the session can
 /// resume; anything else must send the whole task instead.
@@ -405,7 +420,8 @@ pub async fn run_corrective(
         session_id: prior.get("sessionId").and_then(Value::as_str).map(str::to_string),
         provider: prior.get("provider").and_then(Value::as_str).map(str::to_string),
         runner: prior.get("runner").and_then(Value::as_str).map(str::to_string),
-        model: prior.get("model").and_then(Value::as_str).map(str::to_string),
+        model: prior.get("modelAlias").or_else(|| prior.get("model")).and_then(Value::as_str).map(str::to_string),
+        prompt: prior.get("prompt").and_then(Value::as_str).map(str::to_string),
         ..TaskRunResult::default()
     };
     let mut effective = task.clone();

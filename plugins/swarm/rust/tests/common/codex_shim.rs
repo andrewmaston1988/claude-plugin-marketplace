@@ -52,6 +52,7 @@ if (act.startsWith("leave")) {
 if (act === "fail" || act === "leave-fail" || act.startsWith("read-fail:")) fail("died after a turn");
 else if (act === "rate") fail("429 too many requests");
 else if (act === "quota") fail("usage limit reached");
+else if (act.startsWith("quota:")) fail(act.slice(6));
 else if (act.startsWith("slow:")) setTimeout(done, Number(act.slice(5)));
 else if (act.startsWith("slowrate:")) setTimeout(() => { say({ type: "turn.started", usage: { input_tokens: 1, output_tokens: 1 } }); fail("429 too many requests"); }, Number(act.slice(9)));
 else if (act === "hang") setTimeout(() => process.exit(1), 20000); // bounded: a broken resume must fail its test, not stall it

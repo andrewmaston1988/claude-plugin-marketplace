@@ -3,6 +3,8 @@
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use swarm::ask::{AskOptions, ask_leaf};
 use swarm::clock;
@@ -140,9 +142,13 @@ fn a_run_paints_the_roster_while_a_leaf_works() {
     write_log(&dir, &log);
     fs::write(dir.join("heartbeat"), format!("{} 11\n", ts(1))).unwrap();
     let now = clock::now_ms();
+    let states = |s: &str| {
+        ["a", "b"].map(|id| (id.to_string(), s.to_string())).into_iter().collect::<std::collections::HashMap<_, _>>()
+    };
+    let (working, settled) = (states("running"), states("ok"));
     let mut printer = RosterPrinter::new();
     let first = printer
-        .paint(&dir, now, 60_000, 15_000)
+        .paint(&dir, &working, now, 60_000, 15_000)
         .expect("the first pass paints");
     assert!(first.contains("swarm · "), "got:\n{first}");
     assert!(
@@ -155,7 +161,7 @@ fn a_run_paints_the_roster_while_a_leaf_works() {
     );
 
     assert!(
-        printer.paint(&dir, now + 1_000, 60_000, 15_000).is_none(),
+        printer.paint(&dir, &working, now + 1_000, 60_000, 15_000).is_none(),
         "an unchanged log inside the heartbeat window paints nothing"
     );
 
@@ -166,13 +172,13 @@ fn a_run_paints_the_roster_while_a_leaf_works() {
     changed.push(json!({ "ts": ts(4), "id": "b", "state": "ok", "durationMs": 700 }));
     write_log(&dir, &changed);
     let after = printer
-        .paint(&dir, now + 2_000, 60_000, 15_000)
+        .paint(&dir, &settled, now + 2_000, 60_000, 15_000)
         .expect("a state change paints");
     assert!(after.contains("2 ok"), "both leaves settled:\n{after}");
-    assert!(printer.paint(&dir, now + 3_000, 60_000, 15_000).is_none());
+    assert!(printer.paint(&dir, &settled, now + 3_000, 60_000, 15_000).is_none());
 
     let beat = printer
-        .paint(&dir, now + 20_000, 60_000, 15_000)
+        .paint(&dir, &settled, now + 20_000, 60_000, 15_000)
         .expect("a heartbeat paints again");
     assert!(beat.contains("2 ok"), "got:\n{beat}");
     let _ = fs::remove_dir_all(&dir);
@@ -313,5 +319,60 @@ async fn an_ask_logs_the_asked_leaf_running_then_restores_its_state() {
     let b = snap.tasks.iter().find(|t| t.id == "b").unwrap();
     assert_eq!(a.state, "ok", "a failed ask does not downgrade the leaf");
     assert_eq!(b.state, "ok", "the other leaf keeps its state");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// `swarm run` shows its roster while the leaf is still held open, not only at the end.
+#[test]
+fn a_run_prints_its_roster_while_a_leaf_works() {
+    let dir = swarm::temp_dir::swarm_temp_dir("vis-live-").unwrap();
+    let shim = write_shim(&dir, &json!({ "alpha": ["wait"] }));
+    let slashed = |p: &Path| p.to_string_lossy().replace('\\', "/");
+    assert!(Command::new("git").args(["init", "-q"]).current_dir(&dir).status().unwrap().success());
+    let state = dir.join("state");
+    fs::create_dir_all(&state).unwrap();
+    let cfg_path = dir.join("config.json");
+    let cfg = json!({
+        "allowedRoots": [slashed(&dir)],
+        "providers": { "codex": { "enabled": true, "path": shim.to_string_lossy() } },
+        "heartbeatSecs": 1
+    });
+    fs::write(&cfg_path, cfg.to_string()).unwrap();
+    let manifest = dir.join("plan.json");
+    let plan = json!({
+        "goal": "live", "cwd": slashed(&dir), "resultsDir": slashed(&dir.join("run")),
+        "tasks": [{ "id": "held", "prompt": "ALPHA", "provider": "codex", "model": "gpt-6-luna" }]
+    });
+    fs::write(&manifest, plan.to_string()).unwrap();
+    let printed = dir.join("stdout.txt");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_swarm"))
+        .arg("--plugin-root")
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
+        .arg("--state-dir")
+        .arg(&state)
+        .arg("run")
+        .arg(&manifest)
+        .args(["--confirm", "test"])
+        .env("SWARM_CONFIRMED", "1")
+        .env("SWARM_CONFIG", &cfg_path)
+        .env("SWARM_HOME", &state)
+        .current_dir(&dir)
+        .stdout(Stdio::from(fs::File::create(&printed).unwrap()))
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let shown = || fs::read_to_string(&printed).unwrap_or_default();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !shown().contains("1 running") && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let live = shown();
+    let still_open = child.try_wait().unwrap().is_none();
+    fs::write(dir.join("release"), "").unwrap();
+    let ended = child.wait().unwrap();
+    assert!(live.contains("held") && live.contains("1 running"), "printed while held:\n{live}");
+    assert!(still_open, "the run ended before its leaf was released");
+    assert!(!live.contains("swarm complete"), "{live}");
+    assert!(ended.success() && shown().contains("swarm complete"), "{}", shown());
     let _ = fs::remove_dir_all(&dir);
 }

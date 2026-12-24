@@ -151,7 +151,7 @@ async fn a_leaf_output_dir_exists_before_the_leaf_starts() {
     assert!(out.ok, "the leaf must run with its outputDir as its cwd");
     assert!(out_dir.is_dir());
     assert_eq!(calls(&dir).len(), 1, "the leaf started, so the directory existed when it did");
-    assert!(calls(&dir)[0]["cwd"].as_str().unwrap().ends_with("out/deep"));
+    assert!(Path::new(calls(&dir)[0]["cwd"].as_str().unwrap()).ends_with("out/deep"));
     let _ = fs::remove_dir_all(&dir);
 }
 

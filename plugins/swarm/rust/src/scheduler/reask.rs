@@ -184,7 +184,7 @@ pub fn decode_utf8_capped(bytes: &[u8]) -> String {
 }
 
 pub use crate::scheduler::classify::{
-    config_patterns, matches_any_pattern, matches_quota, matches_rate_limit,
+    config_patterns, matches_any_pattern, matches_quota, matches_rate_limit, parse_quota_reset,
 };
 
 #[cfg(test)]
