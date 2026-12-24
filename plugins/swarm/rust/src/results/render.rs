@@ -1,6 +1,75 @@
 use serde_json::Value;
+use std::fs;
+use std::path::Path;
 
 use crate::text::format_tokens;
+
+/// Paints the roster `status` prints while a run works. `run.log` is the run's one record of
+/// state, so a paint re-reads it; a pass that changed nothing and is short of a heartbeat
+/// paints nothing, which lets the caller paint once at the end of a pass.
+pub struct RosterPrinter {
+    painted_len: u64,
+    painted_at_ms: i64,
+    painted_text: Option<String>,
+}
+
+impl RosterPrinter {
+    pub fn new() -> Self {
+        Self {
+            painted_len: 0,
+            painted_at_ms: 0,
+            painted_text: None,
+        }
+    }
+
+    /// The roster text to print, or `None` when no leaf state changed since the last paint
+    /// and no heartbeat is due.
+    pub fn paint(
+        &mut self,
+        dir: &Path,
+        now_ms: i64,
+        quiet_warn_ms: i64,
+        heartbeat_ms: i64,
+    ) -> Option<String> {
+        let log_len = fs::metadata(dir.join("run.log"))
+            .map(|m| m.len())
+            .unwrap_or(0);
+        let heartbeat_due = self.painted_at_ms == 0 || now_ms - self.painted_at_ms >= heartbeat_ms;
+        if log_len == self.painted_len && !heartbeat_due {
+            return None;
+        }
+        let run = crate::runlog::read_run_with_quiet(dir, now_ms, quiet_warn_ms, heartbeat_ms)?;
+        let text = render_read_run(&run, dir, now_ms, quiet_warn_ms);
+        self.painted_len = log_len;
+        self.painted_at_ms = now_ms;
+        if self.painted_text.as_deref() == Some(text.as_str()) {
+            return None;
+        }
+        self.painted_text = Some(text.clone());
+        Some(text)
+    }
+
+    /// Paint to standard output, as the run's stdout contract promises.
+    pub fn print(
+        &mut self,
+        dir: &Path,
+        now_ms: i64,
+        quiet_warn_ms: i64,
+        heartbeat_ms: i64,
+    ) -> bool {
+        let Some(text) = self.paint(dir, now_ms, quiet_warn_ms, heartbeat_ms) else {
+            return false;
+        };
+        crate::ui::out(&text);
+        true
+    }
+}
+
+impl Default for RosterPrinter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// Format a compact duration (`1.2s`, `3m12s`) matching `src/results-render.mjs`.
 pub fn format_duration_ms(ms: u64) -> String {

@@ -8,6 +8,7 @@ use swarm::ask::{AskOptions, ask_leaf};
 use swarm::clock;
 use swarm::governance::GovernanceIo;
 use swarm::io::Io;
+use swarm::results::render::RosterPrinter;
 use swarm::results::store::write_summary;
 use swarm::runlog::{read_run_log, run_liveness_at};
 
@@ -101,6 +102,51 @@ fn a_finished_run_reads_finished_once_an_ask_heartbeat_ages() {
     let aged = run_liveness_at(&dir, clock::now_ms() + hb * 10, hb);
     assert!(aged.finished_ms.is_some(), "an aged ask falls back to the run's finish");
     assert!(aged.aborted_ms.is_none(), "an asked finished run is not a dead engine");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The run paints the roster `status` prints while a leaf is still working, once per loop
+/// pass however many rows changed, and again on a heartbeat.
+#[test]
+fn a_run_paints_the_roster_while_a_leaf_works() {
+    let dir = swarm::temp_dir::swarm_temp_dir("vis-roster-").unwrap();
+    let log = vec![
+        json!({ "ts": ts(0), "event": "run-start", "pid": 11,
+                "tasks": [{ "id": "a", "model": "m" }, { "id": "b", "model": "m" }] }),
+        json!({ "ts": ts(1), "id": "a", "state": "running" }),
+    ];
+    write_log(&dir, &log);
+    fs::write(dir.join("heartbeat"), format!("{} 11\n", ts(1))).unwrap();
+    let now = clock::now_ms();
+    let mut printer = RosterPrinter::new();
+    let first = printer
+        .paint(&dir, now, 60_000, 15_000)
+        .expect("the first pass paints");
+    assert!(first.contains("swarm · "), "got:\n{first}");
+    assert!(first.contains("a") && first.contains("running"), "got:\n{first}");
+    assert!(!first.contains("finished"), "the run has not ended:\n{first}");
+
+    assert!(
+        printer.paint(&dir, now + 1_000, 60_000, 15_000).is_none(),
+        "an unchanged log inside the heartbeat window paints nothing"
+    );
+
+    // Two rows change before the next pass: one paint shows both, the next shows nothing.
+    let mut changed = log.clone();
+    changed.push(json!({ "ts": ts(2), "id": "b", "state": "running" }));
+    changed.push(json!({ "ts": ts(3), "id": "a", "state": "ok", "durationMs": 500 }));
+    changed.push(json!({ "ts": ts(4), "id": "b", "state": "ok", "durationMs": 700 }));
+    write_log(&dir, &changed);
+    let after = printer
+        .paint(&dir, now + 2_000, 60_000, 15_000)
+        .expect("a state change paints");
+    assert!(after.contains("2 ok"), "both leaves settled:\n{after}");
+    assert!(printer.paint(&dir, now + 3_000, 60_000, 15_000).is_none());
+
+    let beat = printer
+        .paint(&dir, now + 20_000, 60_000, 15_000)
+        .expect("a heartbeat paints again");
+    assert!(beat.contains("2 ok"), "got:\n{beat}");
     let _ = fs::remove_dir_all(&dir);
 }
 
