@@ -5,9 +5,32 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
+use crate::leaf_ids::clone_id;
 use crate::run_bases::base_for;
 use crate::scheduler::run_task::TaskRunResult;
 use crate::worktree::integrate;
+
+/// The branches one `integrate.from` entry resolves to. A `forEach` parent owns no branch of
+/// its own: its clones do, in index order. An id that recorded no branch merged nothing.
+fn branches_for(source: &str, dep_results: &HashMap<String, Value>) -> Vec<String> {
+    if let Some(branch) = dep_results
+        .get(source)
+        .and_then(|r| r.get("branch"))
+        .and_then(Value::as_str)
+    {
+        return vec![branch.to_string()];
+    }
+    let mut branches = Vec::new();
+    for idx in 0.. {
+        let Some(clone) = dep_results.get(&clone_id(source, idx)) else {
+            break;
+        };
+        if let Some(branch) = clone.get("branch").and_then(Value::as_str) {
+            branches.push(branch.to_string());
+        }
+    }
+    branches
+}
 
 /// Execute an `integrate` step merging source branches into `integrate.into`.
 pub fn run_integrate(
@@ -65,15 +88,7 @@ pub fn run_integrate(
     let mut sources = Vec::new();
     if let Some(from) = spec.get("from").and_then(Value::as_array) {
         for f in from.iter().filter_map(Value::as_str) {
-            if let Some(branch) = dep_results
-                .get(f)
-                .and_then(|r| r.get("branch"))
-                .and_then(Value::as_str)
-            {
-                sources.push(branch.to_string());
-            } else {
-                sources.push(f.to_string());
-            }
+            sources.extend(branches_for(f, dep_results));
         }
     }
 
