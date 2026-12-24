@@ -257,3 +257,113 @@ async fn an_integrate_step_can_name_a_middle_member_of_a_shared_tree() {
     assert!(tree.join("left.txt").exists(), "the middle member's commits reached the merge");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+fn wait_for(path: &Path, secs: u64) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+    while std::time::Instant::now() < deadline {
+        if path.exists() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    false
+}
+
+#[cfg(unix)]
+fn wait_exit(child: &mut std::process::Child, secs: u64) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+    while std::time::Instant::now() < deadline {
+        if child.try_wait().unwrap().is_some() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    let _ = child.kill();
+    false
+}
+
+#[cfg(unix)]
+#[test]
+fn a_signal_stops_the_leaves_and_the_run_resumes() {
+    use std::process::{Command as Process, Stdio};
+
+    let plugin_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    for (signal, reason) in [(libc::SIGINT, "signal:SIGINT"), (libc::SIGTERM, "signal:SIGTERM")] {
+        let dir = swarm::temp_dir::swarm_temp_dir("loop-signal").unwrap();
+        let repo = repo_with_commit(&dir);
+        // A leaf that outlives any sane wait, then succeeds when its run is resumed.
+        let shim = write_shim(&dir, &json!({ "alpha": ["hang", "ok"] }));
+        let state = dir.join("state");
+        fs::create_dir_all(&state).unwrap();
+        let cfg_path = dir.join("config.json");
+        fs::write(
+            &cfg_path,
+            json!({
+                "allowedRoots": [dir.to_string_lossy().replace('\\', "/")],
+                "providers": { "codex": { "enabled": true, "path": shim.to_string_lossy() } },
+                "retry": { "backoffMs": 0 },
+                "heartbeatSecs": 1
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let results = dir.join("run");
+        let manifest = dir.join("plan.json");
+        fs::write(
+            &manifest,
+            json!({
+                "goal": "signal",
+                "cwd": repo.to_string_lossy().replace('\\', "/"),
+                "resultsDir": results.to_string_lossy().replace('\\', "/"),
+                "tasks": [{ "id": "alpha", "prompt": "ALPHA", "provider": "codex", "model": "gpt-6-luna" }]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let launch = || {
+            Process::new(env!("CARGO_BIN_EXE_swarm"))
+                .arg("--plugin-root")
+                .arg(plugin_root)
+                .arg("--state-dir")
+                .arg(&state)
+                .arg("run")
+                .arg(&manifest)
+                .args(["--confirm", "test"])
+                .env("SWARM_CONFIRMED", "1")
+                .env("SWARM_CONFIG", &cfg_path)
+                .env("SWARM_HOME", &state)
+                .current_dir(&dir)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap()
+        };
+
+        let mut child = launch();
+        assert!(wait_for(&dir.join("calls.jsonl"), 60), "the leaf never started");
+        // The signal goes to the engine only; the test process keeps its own disposition.
+        unsafe {
+            libc::kill(child.id() as i32, signal);
+        }
+        assert!(wait_exit(&mut child, 60), "the engine did not stop on {reason}");
+
+        let summary: Value =
+            serde_json::from_str(&fs::read_to_string(results.join("summary.json")).unwrap()).unwrap();
+        assert_eq!(summary["stopped"], json!(true));
+        assert_eq!(summary["stopReason"], reason);
+        assert_eq!(task_row(&summary, "alpha")["state"], "failed:stopped");
+
+        let mut resumed = launch();
+        assert!(wait_exit(&mut resumed, 120), "the resumed run did not finish");
+        assert_eq!(resumed.try_wait().unwrap().unwrap().code(), Some(0));
+        let rows = calls(&dir);
+        assert_eq!(rows.len(), 2, "the resumed run starts the leaf once more");
+        let args: Vec<&str> =
+            rows[1]["args"].as_array().unwrap().iter().filter_map(|a| a.as_str()).collect();
+        let resume_at = args.iter().position(|a| *a == "resume").expect("the leaf resumes its session");
+        assert_eq!(args[resume_at + 1], "a-1");
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
