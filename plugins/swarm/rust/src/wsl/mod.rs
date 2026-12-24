@@ -14,5 +14,6 @@ pub mod repos;
 pub mod route;
 pub mod run_dirs;
 pub mod run_mirror;
+pub mod run_record;
 pub mod service;
 pub mod translate;

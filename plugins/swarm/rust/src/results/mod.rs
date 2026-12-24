@@ -1,3 +1,4 @@
+pub mod closing_block;
 pub mod lock;
 pub mod log;
 pub mod render;

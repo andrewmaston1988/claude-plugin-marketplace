@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -7,13 +7,13 @@ use serde_json::{Value, json};
 
 use crate::cli::usage_cmd::read_all_provider_usage;
 use crate::config::{load as load_config, wsl_settings};
-use crate::cost::{cost_settings, ollama_cloud_cost_rows, read_snapshots, seat_cost_rows, usage_history_path};
+use crate::cost::{cost_settings, seat_cost_rows};
 use crate::fsx;
 use crate::markers::now_ms;
 use crate::md_to_html::render_markdown_to_html;
 use crate::providers::enabled_provider_ids;
 use crate::roster::model_roster;
-use crate::run_cost::{CostDeps, MeterRow, RateCard, RatePrice};
+use crate::run_cost::{CostDeps, cost_deps};
 use crate::scores::aggregate::{aggregate, dedupe, overall};
 use crate::scores::prior::PRIOR_WEIGHT;
 use crate::scores::{read_rows, scores_path};
@@ -30,38 +30,6 @@ fn safe_segment(s: &str) -> bool {
             b.is_ascii_alphanumeric()
                 || matches!(b, b'.' | b'_' | b'[' | b']' | b'~' | b'-')
         })
-}
-
-fn load_rate_cards(home: &Path) -> BTreeMap<String, RateCard> {
-    let mut cards = BTreeMap::new();
-    let Some(raw) = fsx::read_json(&home.join("rate-cards.json")) else {
-        return cards;
-    };
-    let Some(obj) = raw.as_object() else {
-        return cards;
-    };
-    for (prov, entry) in obj {
-        let Some(prices_obj) = entry.get("prices").and_then(Value::as_object) else {
-            continue;
-        };
-        let mut prices = BTreeMap::new();
-        for (model, p) in prices_obj {
-            if let Ok(rp) = serde_json::from_value::<RatePrice>(p.clone()) {
-                prices.insert(model.clone(), rp);
-            }
-        }
-        cards.insert(
-            prov.clone(),
-            RateCard {
-                prices,
-                suffix_re_source: entry
-                    .get("suffixReSource")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-            },
-        );
-    }
-    cards
 }
 
 /// Pure in-process Rust model host for `swarm serve`.
@@ -206,23 +174,8 @@ impl ModelHost {
         Some(render_markdown_to_html(&md, &format!("{name} · {kind}")))
     }
 
-    fn build_cost_deps(&self, cloud_suffix: &str) -> CostDeps {
-        let cards = load_rate_cards(&self.state_dir);
-        let snaps = read_snapshots(&usage_history_path(&self.state_dir));
-        let rows = ollama_cloud_cost_rows(&snaps, cloud_suffix);
-        let meter_rows = rows
-            .into_iter()
-            .filter_map(|r| {
-                let model = r.get("model")?.as_str()?.to_string();
-                let pts = r.get("ptsPerReq").and_then(Value::as_f64);
-                Some(MeterRow { model, pts_per_req: pts })
-            })
-            .collect();
-        CostDeps { cards, meter_rows }
-    }
-
     pub fn cost_deps(&self, cloud_suffix: &str) -> CostDeps {
-        self.build_cost_deps(cloud_suffix)
+        cost_deps(&self.state_dir, cloud_suffix)
     }
 
     pub fn call(&self, method: &str, params: Value) -> Result<Value, String> {
@@ -233,7 +186,7 @@ impl ModelHost {
                     .get("cloudSuffix")
                     .and_then(Value::as_str)
                     .unwrap_or(":cloud");
-                let deps = self.build_cost_deps(suffix);
+                let deps = cost_deps(&self.state_dir, suffix);
                 serde_json::to_value(deps).map_err(|e| e.to_string())
             }
             "resolve_run" => {

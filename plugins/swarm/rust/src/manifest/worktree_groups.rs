@@ -1,7 +1,7 @@
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
-use super::relations::reaches;
+use super::relations::{reaches_in, tasks_by_id};
 use super::task_policy::{is_shared_tree, resolve_worktree_name};
 pub use crate::json::as_pos_int;
 
@@ -24,6 +24,7 @@ pub fn validate_worktree_groups(
         groups.entry(n).or_default().push(t);
     }
 
+    let by_id = tasks_by_id(raw_tasks);
     for name in &group_order {
         let members = &groups[name];
         let shared: Vec<&Value> = members.iter().copied().filter(|t| is_shared_tree(t)).collect();
@@ -41,7 +42,7 @@ pub fn validate_worktree_groups(
                 let b = members[j];
                 let aid = a.get("id").and_then(Value::as_str).unwrap_or("");
                 let bid = b.get("id").and_then(Value::as_str).unwrap_or("");
-                if reaches(raw_tasks, aid, bid) || reaches(raw_tasks, bid, aid) {
+                if reaches_in(&by_id, aid, bid) || reaches_in(&by_id, bid, aid) {
                     continue;
                 }
                 errors.push(format!(

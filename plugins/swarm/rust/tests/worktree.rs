@@ -97,6 +97,7 @@ fn worktree_prepare_collect_integrate_and_reclaim_on_real_git() {
         "swarm/into",
         &base,
         &["swarm/a".to_string(), "swarm/b".to_string()],
+        false,
     )
     .unwrap();
     assert!(merged.conflicts.is_empty());

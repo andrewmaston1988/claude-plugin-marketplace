@@ -69,25 +69,49 @@ fn strip_markdown_fence(s: &str) -> &str {
     body[..end].trim()
 }
 
+/// An expanded prompt and every dep whose inlined answer was cut to fit `cap`.
+#[derive(Debug, Default)]
+pub struct Substitution {
+    pub text: String,
+    pub truncations: Vec<Value>,
+}
+
 /// Expand `{{result:<id>}}`, `{{resultPath:<id>}}`, `{{dep.<id>.output}}`, `{{dep.<id>.json.<path>}}`,
 /// `{{dep.<id>.branch}}`, and `{{dep.<id>.ok}}` in a single pass so substituted text is never
-/// re-interpolated (`src/scheduler/run-task.mjs:59`).
+/// re-interpolated (`src/scheduler/run-task.mjs:59`). A cut is never silent: the caller reports
+/// it, because a verifier fed a prefix of its finder's findings would report the rest as checked.
 pub fn substitute_templates(
     template: &str,
     dep_results: &HashMap<String, Value>,
     results_dir: Option<&Path>,
-) -> String {
+    cap: usize,
+) -> Substitution {
     let mut out = String::with_capacity(template.len());
+    let mut truncations = Vec::new();
     let mut rest = template;
     while let Some(open) = rest.find("{{") {
         out.push_str(&rest[..open]);
         let after_open = &rest[open + 2..];
         let Some(close) = after_open.find("}}") else {
-            out.push_str(&rest[open..]);
-            return out;
+            rest = &rest[open..];
+            break;
         };
         let token = &after_open[..close];
         if let Some(val) = resolve_template_token(token, dep_results, results_dir) {
+            if let Some(id) = inlined_answer_of(token)
+                && val.chars().count() > cap
+            {
+                let kept: String = val.chars().take(cap).collect();
+                truncations.push(serde_json::json!({
+                    "depId": id,
+                    "token": token,
+                    "kept": kept.chars().count(),
+                    "total": val.chars().count(),
+                }));
+                out.push_str(&kept);
+                rest = &after_open[close + 2..];
+                continue;
+            }
             out.push_str(&val);
         } else {
             out.push_str("{{");
@@ -97,7 +121,22 @@ pub fn substitute_templates(
         rest = &after_open[close + 2..];
     }
     out.push_str(rest);
-    out
+    Substitution {
+        text: out,
+        truncations,
+    }
+}
+
+/// An item's own `{{` is escaped with this token, which the single pass turns back into `{{`
+/// after it has moved past, so text taken from an item is never expanded.
+pub const ITEM_OPEN_TOKEN: &str = "swarm:open";
+
+/// The dependency whose whole answer `token` pastes in; every spelling of that is capped.
+fn inlined_answer_of(token: &str) -> Option<&str> {
+    token.strip_prefix("result:").or_else(|| token.strip_prefix("result.")).or_else(|| {
+        let (id, field) = token.strip_prefix("dep.")?.split_once('.')?;
+        (field == "output").then_some(id)
+    })
 }
 
 fn resolve_template_token(
@@ -105,6 +144,9 @@ fn resolve_template_token(
     dep_results: &HashMap<String, Value>,
     results_dir: Option<&Path>,
 ) -> Option<String> {
+    if token == ITEM_OPEN_TOKEN {
+        return Some("{{".to_string());
+    }
     if let Some(id) = token.strip_prefix("result:").or_else(|| token.strip_prefix("result.")) {
         return dep_results.get(id)?.get("output").and_then(Value::as_str).map(str::to_string);
     }
@@ -148,24 +190,9 @@ pub fn decode_utf8_capped(bytes: &[u8]) -> String {
     String::from_utf8_lossy(&bytes[..end]).into_owned()
 }
 
-pub fn matches_any_pattern(text: &str, patterns: &[String]) -> bool {
-    let lower = text.to_ascii_lowercase();
-    patterns
-        .iter()
-        .any(|p| !p.is_empty() && lower.contains(&p.to_ascii_lowercase()))
-}
-
-pub fn config_patterns(cfg: &Value, key: &str, defaults: &[&str]) -> Vec<String> {
-    cfg.get(key)
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_else(|| defaults.iter().map(|s| (*s).to_string()).collect())
-}
+pub use crate::scheduler::classify::{
+    config_patterns, matches_any_pattern, matches_quota, matches_rate_limit, parse_quota_reset,
+};
 
 #[cfg(test)]
 mod tests {
@@ -189,6 +216,33 @@ mod tests {
         let val = parse_json_detailed(prose).value.expect("fenced JSON inside prose must parse");
         assert_eq!(val["ok"], json!(true));
         assert_eq!(val["items"], json!([1, 2]));
+    }
+
+    #[test]
+    fn substitute_templates_restores_the_item_open_token_without_rescanning() {
+        let deps = HashMap::from([(
+            "a".to_string(),
+            json!({ "output": "SUBSTITUTED" }),
+        )]);
+        let out = substitute_templates("x {{swarm:open}}result:a}} y", &deps, None, 4000);
+        assert_eq!(out.text, "x {{result:a}} y");
+        assert!(out.truncations.is_empty());
+    }
+
+    #[test]
+    fn an_unclosed_template_is_kept_once() {
+        let out = substitute_templates("do {{ this", &HashMap::new(), None, 4000);
+        assert_eq!(out.text, "do {{ this");
+    }
+
+    #[test]
+    fn both_spellings_of_a_dependency_answer_are_capped_and_reported() {
+        let deps = HashMap::from([("a".to_string(), json!({ "output": "0123456789" }))]);
+        for token in ["result:a", "dep.a.output"] {
+            let out = substitute_templates(&format!("{{{{{token}}}}}"), &deps, None, 4);
+            assert_eq!(out.text, "0123", "{token}");
+            assert_eq!(out.truncations, vec![json!({ "depId": "a", "token": token, "kept": 4, "total": 10 })]);
+        }
     }
 
     #[test]

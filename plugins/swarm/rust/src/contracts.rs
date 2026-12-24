@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 
-pub const RETIRED_SHORTHANDS: &[&str] = &["haiku", "sonnet", "opus", "fable"];
+/// The Claude model families. A family name alone, as in an old result, means a Claude model.
+pub const CLAUDE_FAMILIES: &[&str] = &["haiku", "sonnet", "opus", "fable"];
 pub const CONTRACT_CHECK_REASKS: usize = 3;
 pub const CLAUDE_1M_CONTEXT: u64 = 1_000_000;
 pub const DEFAULT_CONTEXT_WINDOW: u64 = 200_000;
@@ -33,7 +34,7 @@ pub fn infer_stored_identity(model: Option<&str>) -> InferredIdentity {
         return InferredIdentity::default();
     }
     let lower = value.to_ascii_lowercase();
-    if RETIRED_SHORTHANDS.contains(&lower.as_str())
+    if CLAUDE_FAMILIES.contains(&lower.as_str())
         || lower == "claude"
         || lower.starts_with("claude-")
     {

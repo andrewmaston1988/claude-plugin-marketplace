@@ -19,6 +19,30 @@ const KNOWN_DOMAINS: &[&str] = &[
     "rust", "node", "python", "docs", "visual", "android", "web", "godot", "shell", "sql", "infra",
 ];
 
+/// Why `grade --init` found nothing to grade: a stale leaf has a result but its input was
+/// replaced, so naming only agentless nodes would blame the wrong thing.
+fn no_gradeable_message(dir: &Path) -> String {
+    let found = list_leaves_from(dir, false);
+    let stale = found
+        .iter()
+        .filter(|l| l.result.get(crate::task_key::STALE_FIELD).is_some())
+        .count();
+    let reason = if !found.is_empty() && stale == found.len() {
+        "every leaf there is stale (its input was replaced), so there is nothing to grade".to_string()
+    } else if stale > 0 {
+        format!(
+            "{stale} leaf/leaves there are stale (their input was replaced) and the rest are agentless nodes, which carry no model"
+        )
+    } else {
+        "agentless nodes carry no model".to_string()
+    };
+    format!(
+        "swarm: no gradeable leaves with results in {} — {reason}. To excuse it, run: swarm grade --waive \"{}\" --reason \"<why>\"",
+        dir.display(),
+        dir.display()
+    )
+}
+
 fn cmd_init(dir_arg: &str) -> Result<i32, Error> {
     let dir = PathBuf::from(dir_arg);
     if read_summary(&dir).is_none() {
@@ -27,11 +51,7 @@ fn cmd_init(dir_arg: &str) -> Result<i32, Error> {
     }
     let leaves = list_leaves_from(&dir, true);
     if leaves.is_empty() {
-        ui::err(&format!(
-            "swarm: no gradeable leaves with results in {} — agentless nodes carry no model, so there is nothing to grade. To excuse it, run: swarm grade --waive \"{}\" --reason \"<why>\"",
-            dir.display(),
-            dir.display()
-        ));
+        ui::err(&no_gradeable_message(&dir));
         return Ok(1);
     }
     let mut rows = Vec::new();
@@ -280,6 +300,34 @@ fn cmd_file(file_arg: &str, new_domains: &[&str], state_dir: &Path) -> Result<i3
         scores_file.display()
     ));
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn init_blames_stale_leaves_when_none_are_gradeable() {
+        let dir = crate::temp_dir::swarm_temp_dir("grade-stale-").unwrap();
+        fs::create_dir_all(dir.join("results")).unwrap();
+        let stale = json!({ "id": "a", "ok": true, "model": "m", "stale": true });
+        fs::write(dir.join("results").join("a.json"), stale.to_string()).unwrap();
+        let msg = no_gradeable_message(&dir);
+        assert!(msg.contains("stale"), "a stale leaf is named as stale:\n{msg}");
+        assert!(
+            !msg.contains("agentless"),
+            "a stale leaf is not an agentless node:\n{msg}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn init_still_blames_agentless_nodes_when_nothing_is_stale() {
+        let dir = crate::temp_dir::swarm_temp_dir("grade-agentless-").unwrap();
+        let msg = no_gradeable_message(&dir);
+        assert!(msg.contains("agentless"), "got:\n{msg}");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 /// Native `swarm grade --init <dir> | --file <path> | --waive <dir> --reason <why>`

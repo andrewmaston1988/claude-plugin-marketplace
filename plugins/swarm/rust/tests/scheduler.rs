@@ -1,22 +1,14 @@
 use serde_json::json;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use swarm::git::RepoLookup;
-use swarm::governance::GovernanceIo;
 use swarm::io::Io;
 use swarm::results::lock::{claim_engine, release_engine};
 use swarm::scheduler::{RunPlanOptions, run_plan};
 
-fn allow_io() -> GovernanceIo<'static> {
-    static LOOKUP: fn(&Path) -> RepoLookup = |_| RepoLookup::None("not-a-repo");
-    GovernanceIo {
-        home: PathBuf::from("/tmp/swarm-home"),
-        tree_roots: vec![],
-        repo_lookup: &LOOKUP,
-        retry_delay_ms: 0,
-    }
-}
+#[path = "common/codex_shim.rs"]
+mod codex_shim;
+use codex_shim::no_repo_gov;
 
 #[tokio::test]
 async fn scheduler_executes_compute_when_blocked_and_resumes_cleanly() {
@@ -24,7 +16,7 @@ async fn scheduler_executes_compute_when_blocked_and_resumes_cleanly() {
     let results_dir = dir.join("run");
     let cfg = json!({ "concurrency": 8, "heartbeatSecs": 15 });
     let io = Io::live();
-    let gov = allow_io();
+    let gov = no_repo_gov(Path::new("/tmp/swarm-home"));
 
     let plan = json!({
         "goal": "Scheduler graph test",
@@ -96,7 +88,7 @@ async fn scheduler_sweeps_blocked_dependents_on_failed_step() {
     let results_dir = dir.join("run");
     let cfg = json!({ "concurrency": 8 });
     let io = Io::live();
-    let gov = allow_io();
+    let gov = no_repo_gov(Path::new("/tmp/swarm-home"));
 
     let plan = json!({
         "goal": "Blocked sweep",
@@ -136,14 +128,13 @@ async fn scheduler_sweeps_blocked_dependents_on_failed_step() {
 async fn scheduler_memory_valve_cancels_and_requeues_newest_leaf() {
     let dir = swarm::temp_dir::swarm_temp_dir("sched-valve").unwrap();
     let results_dir = dir.join("run");
-    // Injected low free memory (100 MB) below valveFreeMemMb (512 MB) triggers active-leaf valve
-    // when >1 leaf is running. We seat two leaves that sleep briefly via a real shell command or
-    // fail-fast dispatch, and verify the memory-valve event is logged and memParks >= 1.
+    // Both leaves start with 4,000 MB free. It then drops below valveFreeMemMb (512 MB), which
+    // must stop the newer leaf and log a memory-valve event.
     let mut io = Io::live();
-    io.free_mem_mb_override = Some(std::sync::Arc::new(std::sync::atomic::AtomicU64::new(100)));
-    let gov = allow_io();
+    io.free_mem_mb_override = Some(std::sync::Arc::new(std::sync::atomic::AtomicU64::new(4_000)));
+    let gov = no_repo_gov(Path::new("/tmp/swarm-home"));
 
-    // Create a cross-platform shim script that sleeps 600ms then emits a valid Codex JSONL terminal event.
+    // Create a cross-platform shim script that sleeps 2.5 s, longer than the drop takes, then emits a valid Codex JSONL terminal event.
     let js_script = dir.join("slow_leaf.mjs");
     fs::write(
         &js_script,
@@ -151,7 +142,7 @@ async fn scheduler_memory_valve_cancels_and_requeues_newest_leaf() {
          console.log(JSON.stringify({ type: 'thread.started', thread_id: 'th1' }));\n\
          console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'done' } }));\n\
          console.log(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } }));\n\
-         }, 600);\n",
+         }, 2500);\n",
     )
     .unwrap();
     #[cfg(windows)]
@@ -186,6 +177,12 @@ async fn scheduler_memory_valve_cancels_and_requeues_newest_leaf() {
         ]
     });
 
+    // Both leaves start with memory to spare, then the machine runs short.
+    let free = io.free_mem_mb_override.clone().unwrap();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1_000));
+        free.store(100, std::sync::atomic::Ordering::Relaxed);
+    });
     let claim = claim_engine(&results_dir, 15_000, "run").unwrap();
     let out = run_plan(
         &plan,
@@ -274,7 +271,7 @@ async fn run_task_preserves_stderr_rate_limit_when_descendant_holds_pipe_past_dr
     });
     let mut io = Io::live();
     io.exit_drain_ms = 250;
-    let gov = allow_io();
+    let gov = no_repo_gov(Path::new("/tmp/swarm-home"));
 
     let res = swarm::scheduler::run_task::run_task(
         &task,

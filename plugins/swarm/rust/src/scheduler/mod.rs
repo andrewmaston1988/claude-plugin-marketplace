@@ -1,15 +1,25 @@
+pub mod admit;
 pub mod check_run;
+pub mod classify;
 pub mod closing;
 pub mod commit_gate;
 pub mod contract;
+pub mod contract_eval;
 pub mod expansion;
+pub mod for_each;
+pub mod integrate;
 pub mod launch;
+pub mod preflight;
 pub mod reask;
 pub mod result;
+pub mod retry;
 pub mod run_task;
 pub mod session;
+pub mod spend;
 pub mod stale;
 pub mod steps;
+pub mod tree_group;
+pub mod tree_sampler;
 
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -26,17 +36,19 @@ use crate::inline_steps::{InlineKind, inline_kind};
 use crate::io::Io;
 use crate::digest::build_digest_task;
 use crate::results::lock::LockError;
-use crate::results::log::{append_run_log, clear_stop, stop_requested, write_heartbeat};
+use crate::results::log::{append_run_log, stop_requested, write_heartbeat};
+use crate::results::render::RosterPrinter;
 use crate::results::store::{
     init_results_dir, write_manifest_snapshot, write_result,
 };
 use crate::run_bases::capture_bases;
 use crate::scheduler::closing::{deps_of, finalize_run, log_task_state, seed_initial_states};
 use crate::scheduler::expansion::apply_expansion;
-use crate::scheduler::launch::{launch_leaf, tree_name};
+use crate::scheduler::integrate::run_integrate;
+use crate::scheduler::launch::tree_name;
 use crate::scheduler::run_task::TaskRunResult;
 use crate::scheduler::session::reset_sessions;
-use crate::scheduler::steps::{eval_when, run_aggregate, run_compute, run_integrate};
+use crate::scheduler::steps::{eval_when, run_aggregate, run_compute};
 use crate::task_key::task_key;
 
 pub struct RunPlanOptions<'a> {
@@ -61,6 +73,7 @@ pub struct RunPlanSummary {
 
 /// Execute a normalized plan graph. Caller MUST hold `engine.lock` before calling and
 /// release it ONLY after `run_plan` returns (all closing writes stay fenced under the claim).
+/// Claim it with `RUN_VERB`, which clears the last run's stop; one left behind stops this run.
 pub async fn run_plan(
     plan: &Value,
     cfg: &Value,
@@ -68,7 +81,6 @@ pub async fn run_plan(
 ) -> Result<RunPlanSummary, String> {
     let results_dir = opts.results_dir;
     init_results_dir(results_dir).map_err(|e| e.to_string())?;
-    clear_stop(results_dir);
 
     let mut tasks: Vec<Value> = plan
         .get("tasks")
@@ -82,8 +94,14 @@ pub async fn run_plan(
     {
         tasks.push(build_digest_task(plan));
     }
+    let seed = seed_initial_states(&tasks, results_dir, opts.force, opts.redo);
+    // Judged before anything is written: a refused run must leave the last one as it was.
+    let warnings = preflight::check(cfg, &opts.governance_io.home, &tasks, &seed, results_dir)?;
+    seed.mark(&tasks, results_dir)?;
+    let (mut results, mut states) = (seed.results, seed.states);
     let bases = capture_bases(&tasks, results_dir, opts.dispatch_cwd, opts.force)?;
     write_manifest_snapshot(results_dir, plan).map_err(|e| e.to_string())?;
+    preflight::show_warnings(results_dir, &warnings);
 
     let pid = std::process::id();
     let hb_ms = heartbeat_ms(cfg);
@@ -98,12 +116,13 @@ pub async fn run_plan(
         .or_else(|| cfg.get("concurrency").and_then(Value::as_u64))
         .unwrap_or(8)
         .max(1) as usize;
-    let min_free_mem_mb = cfg.get("minFreeMemMb").and_then(Value::as_u64).unwrap_or(0);
-    let valve_free_mem_mb = cfg.get("valveFreeMemMb").and_then(Value::as_u64).unwrap_or(0);
+    let limits = admit::MemoryLimits::from_cfg(cfg);
 
-    let (mut results, mut states) = seed_initial_states(&tasks, results_dir, opts.force, opts.redo)?;
     closing::emit_skipped_run_log(&tasks, &states, &results, results_dir);
     reset_sessions(results_dir, &tasks, opts.force, opts.redo)?;
+    // A leaf named by `--redo`, or below one, is redone cold: it replaces its result.
+    let redo_seeds: HashSet<String> = opts.redo.iter().cloned().collect();
+    let cold_ids = crate::task_key::dependents_closure(&tasks, &redo_seeds);
     let mut opened_trees: HashSet<String> = HashSet::new();
     let mut executed_any = false;
 
@@ -112,12 +131,16 @@ pub async fn run_plan(
     let mut claim_lost_err: Option<String> = None;
     let mut running: HashSet<String> = HashSet::new();
     let mut running_order: Vec<(String, Arc<AtomicBool>)> = Vec::new();
-    let mut valve_requeued: HashSet<String> = HashSet::new();
+    let mut valve = admit::Valve::default();
+    let mut spend = spend::Spend::new();
+    let tree_sampler = tree_sampler::TreeSampler::new();
     let mut join_set: JoinSet<(String, TaskRunResult)> = JoinSet::new();
     let mut last_hb = clock::now_ms();
-    let mut mem_parks = 0usize;
-    let mut mem_parked = false;
+    let mut roster = RosterPrinter::new();
+    let quiet_warn_ms = crate::config::quiet_warn_ms(cfg);
     let mut truncations: Vec<Value> = Vec::new();
+    // Each leaf that met a quota limit, with the provider's message.
+    let mut quota_hits: Vec<(String, String)> = Vec::new();
 
     loop {
         if claim_lost_err.is_none()
@@ -158,6 +181,7 @@ pub async fn run_plan(
                 }
             }
             last_hb = now;
+            tree_sampler.sample(results_dir, hb_ms);
         }
 
         let mut progressed = true;
@@ -194,7 +218,7 @@ pub async fn run_plan(
                 }
                 let all_done = deps
                     .iter()
-                    .all(|d| matches!(states.get(d).map(String::as_str), Some("ok" | "skipped")));
+                    .all(|d| admit::settled_ok(&states, d));
                 if !all_done || stop_reason.is_some() {
                     continue;
                 }
@@ -202,12 +226,7 @@ pub async fn run_plan(
                 match eval_when(t, &results) {
                     Ok(false) => {
                         states.insert(id.to_string(), "skipped".to_string());
-                        let r = TaskRunResult {
-                            ok: true,
-                            output: "skipped (when=false)".to_string(),
-                            model: Some("skipped".to_string()),
-                            ..TaskRunResult::default()
-                        };
+                        let r = closing::skipped_result();
                         let val = r.to_json(id, "skipped");
                         let _ = append_run_log(
                             results_dir,
@@ -269,7 +288,7 @@ pub async fn run_plan(
                                 InlineKind::Compute => run_compute(t, &results),
                                 InlineKind::Aggregate => run_aggregate(t, &results),
                                 InlineKind::Integrate => {
-                                    run_integrate(t, &results, &bases, cfg, results_dir, opts.dispatch_cwd, &opts.governance_io.home)
+                                    run_integrate(t, &results, &bases, cfg, results_dir, opts.dispatch_cwd, &opts.governance_io.home, opts.force)
                                 }
                                 _ => unreachable!(),
                             };
@@ -296,6 +315,7 @@ pub async fn run_plan(
             if claim_lost_err.is_some() {
                 break;
             }
+            let expanded = !newly_expanded.is_empty();
             for c in newly_expanded {
                 if let Some(cid) = c.get("id").and_then(Value::as_str).map(str::to_string) {
                     if states.get(&cid).map(String::as_str) == Some("morphed") {
@@ -314,127 +334,47 @@ pub async fn run_plan(
                 tasks.push(c);
                 progressed = true;
             }
+            // Leaves that have just come into being wait on the same limits as the rest.
+            for (hit, message) in quota_hits.iter().filter(|_| expanded) {
+                preflight::mark_waiting_on_quota(
+                    &tasks,
+                    &mut states,
+                    &mut results,
+                    results_dir,
+                    hit,
+                    message,
+                    &cold_ids,
+                );
+            }
         }
         if claim_lost_err.is_some() {
             continue;
         }
 
         if stop_reason.is_none() {
-            let ready: Vec<Value> = tasks
-                .iter()
-                .filter(|t| {
-                    let Some(id) = t.get("id").and_then(Value::as_str) else {
-                        return false;
-                    };
-                    states.get(id).map(String::as_str) == Some("pending")
-                        && inline_kind(t).is_none()
-                        && deps_of(t)
-                            .iter()
-                            .all(|d| matches!(states.get(d).map(String::as_str), Some("ok" | "skipped")))
-                })
-                .cloned()
-                .collect();
-
-            let avail_mb = if !running.is_empty() && (min_free_mem_mb > 0 || valve_free_mem_mb > 0) {
-                Some(opts.io.available_mem_mb())
-            } else {
-                None
-            };
-            let under_valve = valve_free_mem_mb > 0 && avail_mb.is_some_and(|a| a < valve_free_mem_mb);
-            let under_min = min_free_mem_mb > 0 && avail_mb.is_some_and(|a| a < min_free_mem_mb);
-            if under_valve && running_order.len() > 1
-                && let Some((victim_id, victim_cancel)) = running_order.last()
-                && !valve_requeued.contains(victim_id)
-            {
-                victim_cancel.store(true, Ordering::Relaxed);
-                valve_requeued.insert(victim_id.clone());
-                mem_parks += 1;
-                mem_parked = true;
-                let _ = append_run_log(
-                    results_dir,
-                    &json!({
-                        "ts": clock::ms_to_iso(clock::now_ms()),
-                        "event": "memory-valve",
-                        "id": victim_id,
-                        "freeMemMb": avail_mb.unwrap_or(0),
-                    }),
-                );
-            }
-            if !under_min && !under_valve {
-                mem_parked = false;
-            }
-            for t in ready {
-                if running.len() >= concurrency {
-                    break;
-                }
-                if !running.is_empty() && (under_min || under_valve) {
-                    if !mem_parked {
-                        mem_parks += 1;
-                        mem_parked = true;
-                    }
-                    break;
-                }
-                let id = t
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .unwrap_or("leaf")
-                    .to_string();
-                if id == crate::leaf_ids::DIGEST_ID
-                    && let Some(dir) = t.get("cwd").and_then(Value::as_str)
-                {
-                    let _ = std::fs::create_dir_all(dir);
-                }
-                let first_use = tree_name(&t).is_some_and(|n| opened_trees.insert(n));
-                let reset_tree = opts.force && first_use;
-                let leaf_cancel = Arc::new(AtomicBool::new(false));
-                states.insert(id.clone(), "running".to_string());
-                log_task_state(results_dir, &id, "running", None);
-                running.insert(id.clone());
-                running_order.push((id.clone(), Arc::clone(&leaf_cancel)));
+            let started = admit::admit_ready(
+                &tasks,
+                concurrency,
+                &mut running,
+                &mut running_order,
+                &mut valve,
+                &mut opened_trees,
+                &mut states,
+                &results,
+                &bases,
+                cfg,
+                opts,
+                &mut join_set,
+                &limits,
+                &cold_ids,
+            );
+            if started > 0 {
                 executed_any = true;
-
-                let dep_snap = results.clone();
-                let bases_snap = bases.clone();
-                let cfg_snap = cfg.clone();
-                let io_snap = Io {
-                    env: opts.io.env.clone(),
-                    http: opts.io.http.clone(),
-                    now_override: opts.io.now_override,
-                    free_mem_mb_override: opts.io.free_mem_mb_override.clone(),
-                    exit_drain_ms: opts.io.exit_drain_ms,
-                    max_lines: opts.io.max_lines,
-                };
-                let plugin_root = opts.plugin_root.to_path_buf();
-                let results_dir_buf = results_dir.to_path_buf();
-                let home = opts.governance_io.home.clone();
-                let tree_roots = opts.governance_io.tree_roots.clone();
-                let retry_delay_ms = opts.governance_io.retry_delay_ms;
-
-                join_set.spawn(async move {
-                    let lookup = |p: &Path| crate::git::repo_lookup(p);
-                    let gov = GovernanceIo {
-                        home,
-                        tree_roots,
-                        repo_lookup: &lookup,
-                        retry_delay_ms,
-                    };
-                    let res = launch_leaf(
-                        &t,
-                        &dep_snap,
-                        &bases_snap,
-                        &cfg_snap,
-                        &io_snap,
-                        &plugin_root,
-                        &results_dir_buf,
-                        &gov,
-                        reset_tree,
-                        Some(leaf_cancel),
-                    )
-                    .await;
-                    (id, res)
-                });
             }
         }
+
+        // Once per pass, however many leaves changed in it.
+        roster.print(results_dir, &states, clock::now_ms(), quiet_warn_ms, hb_ms);
 
         if join_set.is_empty() {
             for id in running.drain() {
@@ -456,7 +396,7 @@ pub async fn run_plan(
                         claim_lost_err = Some(msg);
                         continue;
                     }
-                    if valve_requeued.remove(&id) && !res.ok {
+                    if valve.was_requeued(&id) && !res.ok {
                         let _ = std::fs::remove_file(crate::results::store::result_path(results_dir, &id));
                         log_task_state(results_dir, &id, "pending", None);
                         states.insert(id, "pending".to_string());
@@ -464,7 +404,21 @@ pub async fn run_plan(
                         let st = res.terminal_state();
                         log_task_state(results_dir, &id, st, Some(&res));
                         results.insert(id.clone(), res.to_json(&id, st));
+                        let limit = if st == "quota" { Some(res.output.clone()) } else { res.kept_on_quota.clone() };
+                        if let Some(message) = limit {
+                            preflight::mark_waiting_on_quota(
+                                &tasks,
+                                &mut states,
+                                &mut results,
+                                results_dir,
+                                &id,
+                                &message,
+                                &cold_ids,
+                            );
+                            quota_hits.push((id.clone(), message));
+                        }
                         states.insert(id, st.to_string());
+                        spend.observe(&res, cfg, &tasks, &states, results_dir);
                     }
                 }
             }
@@ -478,7 +432,7 @@ pub async fn run_plan(
         &mut states,
         &mut results,
         stop_reason.as_deref(),
-        mem_parks,
+        valve.parks(),
         executed_any,
         hb_ms,
         cfg,
@@ -486,6 +440,7 @@ pub async fn run_plan(
         opts.skip_reclaim,
         &truncations,
         &started_iso,
+        &opts.governance_io.home,
     )
 }
 

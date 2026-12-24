@@ -51,6 +51,21 @@ pub fn ungraded_runs(
     out
 }
 
+/// How many of this run's leaves still owe a grade; `None` when grading is off, or the run is
+/// already graded or excused.
+pub fn run_gradeable(cfg: &Value, home: &Path, dir: &Path) -> Option<u64> {
+    if cfg.pointer("/grading/enabled").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    let key = canonical_run_key(&dir.to_string_lossy(), home)?;
+    let graded = crate::scores::graded_run_keys_from_file(&crate::scores::scores_path(home), home);
+    if graded.contains(&key) || waiver_path(dir).exists() {
+        return None;
+    }
+    let count = crate::leaf_list::list_leaves_from(dir, true).len() as u64;
+    (count > 0).then_some(count)
+}
+
 pub fn decide_grade_nudge(
     config: &Value,
     runs: &[UngradedRun],

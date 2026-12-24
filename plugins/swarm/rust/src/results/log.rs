@@ -84,6 +84,9 @@ pub fn write_stop(dir: &Path, reason: &str) -> Result<(), LockError> {
     fs::write(&p, body).map_err(|e| LockError::Io(e.to_string()))
 }
 
-pub fn clear_stop(dir: &Path) {
-    let _ = fs::remove_file(stop_path(dir));
+pub fn clear_stop(dir: &Path) -> std::io::Result<()> {
+    match fs::remove_file(stop_path(dir)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }

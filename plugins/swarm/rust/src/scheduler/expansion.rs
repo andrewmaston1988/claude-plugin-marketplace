@@ -12,8 +12,8 @@ use crate::results::log::append_run_log;
 use crate::results::store::write_result;
 use crate::scheduler::closing::{emit_skipped_run_log, log_task_state, reusable_result};
 use crate::scheduler::run_task::TaskRunResult;
-use crate::scheduler::stale::{mark_replaced, unsettled_guards};
-use crate::scheduler::steps::{expand_child_plan, expand_for_each};
+use crate::scheduler::stale::{mark_replaced, replaced_by, unsettled_guards};
+use crate::scheduler::for_each::{expand_child_plan, expand_for_each};
 use crate::task_key::{dependents_closure, task_key};
 
 fn identity_fields(task: &Value) -> Map<String, Value> {
@@ -78,7 +78,8 @@ fn reuse_children(
         }
     }
     let stale = dependents_closure(children, &stale);
-    mark_replaced(results_dir, children, &stale, &guards, HashSet::new())?;
+    let replaced = replaced_by(children, &stale, &guards, HashSet::new());
+    mark_replaced(results_dir, &stale, &replaced)?;
     for (id, prior) in kept.into_iter().filter(|(id, _)| !stale.contains(id)) {
         states.insert(id.clone(), "skipped".to_string());
         results.insert(id, prior);

@@ -397,6 +397,9 @@ pub fn check_migrate_lock(state_dir: &Path) -> Result<(), LockError> {
     Ok(())
 }
 
+/// The verb a run claims with: the only one that clears the last run's stop.
+pub const RUN_VERB: &str = "run";
+
 /// Acquire `engine.lock` for `dir` with stale takeover proof (`src/engine-lock.mjs:308-365`).
 pub fn claim_engine(dir: &Path, heartbeat_ms: i64, verb: &str) -> Result<EngineClaim, LockError> {
     fs::create_dir_all(dir).map_err(|e| LockError::Io(e.to_string()))?;
@@ -421,6 +424,12 @@ pub fn claim_engine(dir: &Path, heartbeat_ms: i64, verb: &str) -> Result<EngineC
                     .lock()
                     .unwrap()
                     .insert(compare_key(dir), claim.clone());
+                // An old stop was for the last run. Clearing it later could erase a new one.
+                if verb == RUN_VERB
+                    && let Err(e) = crate::results::log::clear_stop(dir)
+                {
+                    crate::ui::err(&format!("⚠ could not clear the last run's stop, so this run will stop too: {e}"));
+                }
                 return Ok(claim);
             }
 

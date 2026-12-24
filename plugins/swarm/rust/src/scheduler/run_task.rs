@@ -18,7 +18,7 @@ use crate::reap::kill_leaf_process_tree;
 use crate::results::log::append_run_log;
 use crate::scheduler::session::StreamLog;
 use crate::scheduler::reask::{
-    config_patterns, decode_utf8_capped, matches_any_pattern, write_schema_file,
+    config_patterns, decode_utf8_capped, matches_quota, matches_rate_limit, parse_quota_reset, write_schema_file,
 };
 pub use crate::scheduler::reask::substitute_templates;
 use crate::stream::create_runner_parser;
@@ -98,6 +98,37 @@ pub async fn run_task(
         .map(Path::new)
         .unwrap_or_else(|| Path::new("."));
 
+    // A displaced engine must not start a leaf: the process would write into the run the
+    // successor now owns.
+    if let Err(e) = crate::results::lock::assert_claim_held(results_dir) {
+        let msg = e.to_string();
+        return TaskRunResult {
+            ok: false,
+            duration_ms: (clock::now_ms() - start_ms).max(0) as u64,
+            output: msg.clone(),
+            provider: Some(dispatch.provider),
+            model: Some(dispatch.model),
+            runner: Some(dispatch.runner),
+            error_code: Some("claim-lost".to_string()),
+            claim_lost: Some(msg),
+            ..TaskRunResult::default()
+        };
+    }
+
+    // A pipeline-launched swarm keeps its own id; otherwise the run names the leaf, which
+    // a reap reads as a lineage proof.
+    let corr = io
+        .env
+        .get("CORRELATION_ID")
+        .filter(|s| !s.is_empty())
+        .cloned()
+        .unwrap_or_else(|| {
+            let run = results_dir
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            format!("swarm:{run}:{task_id}")
+        });
     let mut cmd = Command::new(&spawnable.cmd);
     cmd.args(&spawnable.args)
         .current_dir(cwd)
@@ -106,7 +137,26 @@ pub async fn run_task(
         .stderr(Stdio::piped())
         .envs(&io.env)
         .envs(&dispatch.env)
+        .env("CORRELATION_ID", corr)
         .env("SWARM_LEAF", "1");
+    if let Some(guard) = task.get("leafGuard") {
+        if let Some(command) = guard.get("command").and_then(Value::as_str) {
+            cmd.env("SWARM_LEAF_GUARD", command);
+        }
+        if let Some(name) = guard.get("name").and_then(Value::as_str) {
+            cmd.env("SWARM_LEAF_GUARD_PROJECT", name);
+        }
+    }
+    // A git `!` alias exports these; a leaf inheriting them runs git against the wrong repo.
+    for var in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+    ] {
+        cmd.env_remove(var);
+    }
     #[cfg(windows)]
     cmd.creation_flags(crate::process::CREATE_NO_WINDOW);
     #[cfg(unix)]
@@ -156,6 +206,7 @@ pub async fn run_task(
     let rate_pats = config_patterns(cfg, "rateLimitPatterns", crate::config::DEFAULT_RATE_LIMIT_PATTERNS);
     let quota_pats_c = quota_pats.clone();
     let rate_pats_c = rate_pats.clone();
+    let provider_c = dispatch.provider.clone();
 
     struct OutState {
         parser: Box<dyn crate::stream::StreamParser>,
@@ -187,7 +238,13 @@ pub async fn run_task(
     let run_dir = results_dir.to_path_buf();
     let out_handle = tokio::spawn(async move {
         const MAX_PLAIN_HEAD_BYTES: usize = 64 * 1024;
-        let mut log_file = OpenOptions::new().create(true).append(true).open(&log_path_clone).ok();
+        // A cold start empties the log: --force, --redo and an edited task must not carry
+        // an earlier attempt's reads forward. A resumed session still holds them.
+        let mut log_file = if resumed {
+            OpenOptions::new().create(true).append(true).open(&log_path_clone).ok()
+        } else {
+            OpenOptions::new().create(true).write(true).truncate(true).open(&log_path_clone).ok()
+        };
         let mut pending: Vec<u8> = Vec::new();
         let mut process_line = |line: &str| {
             let mut st = out_state_c.lock().unwrap();
@@ -206,10 +263,10 @@ pub async fn run_task(
                     st.plain_head.push(ch);
                 }
             }
-            if !st.quota_hit && matches_any_pattern(line, &quota_pats_c) {
+            if !st.quota_hit && matches_quota(line, &quota_pats_c, Some(&provider_c)) {
                 st.quota_hit = true;
             }
-            if !st.rate_limited && matches_any_pattern(line, &rate_pats_c) {
+            if !st.rate_limited && matches_rate_limit(line, &rate_pats_c, Some(&provider_c)) {
                 st.rate_limited = true;
             }
             let mut rows: Vec<Value> = Vec::new();
@@ -334,18 +391,24 @@ pub async fn run_task(
     let (parsed, plain_head, starts_with_brace, out_quota_hit, out_rate_limited) = {
         let mut st = out_state.lock().unwrap();
         st.parser.end(&mut |_| {});
-        (
-            st.parser.result(),
-            std::mem::take(&mut st.plain_head),
-            st.starts_with_brace,
-            st.quota_hit,
-            st.rate_limited,
-        )
+        let head = std::mem::take(&mut st.plain_head);
+        (st.parser.result(), head, st.starts_with_brace, st.quota_hit, st.rate_limited)
     };
 
     let err_and_out = format!("{raw_stderr}\n{}", parsed.output);
-    let quota_hit = out_quota_hit || matches_any_pattern(&err_and_out, &quota_pats);
-    let rate_limited = !quota_hit && (out_rate_limited || matches_any_pattern(&err_and_out, &rate_pats));
+    // The runner gave up on the answer's format: a stray 429 in the transcript is no limit.
+    let bad_format = parsed.error.as_ref().is_some_and(|e| e.code == "schema_error");
+    let who = Some(dispatch.provider.as_str());
+    let quota_hit = !bad_format && (out_quota_hit || matches_quota(&err_and_out, &quota_pats, who));
+    let rate_limited = !(bad_format || quota_hit)
+        && (out_rate_limited || matches_rate_limit(&err_and_out, &rate_pats, who));
+
+    let quota_resets_at = quota_hit
+        .then(|| {
+            let message = parsed.error.as_ref().map_or("", |e| e.message.as_str());
+            parse_quota_reset(message).or_else(|| parse_quota_reset(&err_and_out))
+        })
+        .flatten();
 
     // Claude legacy plain-text escape hatch: exit 0 with non-JSON stdout succeeds as plain text.
     let claude_plain_text = dispatch.parser == "claude"
@@ -357,14 +420,27 @@ pub async fn run_task(
         && !starts_with_brace
         && !plain_head.trim().is_empty();
 
+    let mut raw_output = None;
     let (ok, output, error_code) = if stopped {
         (false, "stopped".to_string(), Some("stopped".to_string()))
     } else if timed_out {
-        (
-            false,
-            format!("timed out after {timeout_ms}ms"),
-            Some("timeout".to_string()),
-        )
+        // The leaf's partial answer is still evidence of what it did before the cut.
+        let partial = if !parsed.output.trim().is_empty() {
+            parsed.output.trim().to_string()
+        } else {
+            plain_head.trim().to_string()
+        };
+        let timeout = format!("timed out after {timeout_ms}ms");
+        if partial.is_empty() {
+            (false, timeout, Some("timeout".to_string()))
+        } else {
+            raw_output = Some(partial.clone());
+            (
+                false,
+                format!("{timeout}\n{partial}"),
+                Some("timeout".to_string()),
+            )
+        }
     } else if claude_plain_text {
         (true, plain_head.trim().to_string(), None)
     } else if exit_code == Some(0) && parsed.error.is_none() && parsed.terminal {
@@ -400,7 +476,7 @@ pub async fn run_task(
         duration_ms: (settled_ms - start_ms).max(0) as u64,
         prompt: Some(prompt.to_string()),
         output,
-        raw_output: None,
+        raw_output,
         output_json: None,
         session_id: parsed.session_id,
         real_model: parsed.real_model,
@@ -409,17 +485,14 @@ pub async fn run_task(
         runner: Some(dispatch.runner),
         tokens: parsed.usage,
         cost_usd: parsed.cost_usd,
+        api_key_source: parsed.api_key_source,
         num_turns: parsed.num_turns,
         error_code,
         stop_reason: parsed.stop_reason,
         shell_refused: parsed.shell_refused,
         quota_hit,
+        quota_resets_at,
         rate_limited,
-        branch: None,
-        worktree: None,
-        commits: 0,
-        claim_lost: None,
-        citations: None,
-        coverage: None,
+        ..TaskRunResult::default()
     }
 }

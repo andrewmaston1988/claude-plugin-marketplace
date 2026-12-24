@@ -16,7 +16,7 @@ pub const DEFAULT_QUOTA_PATTERNS: &[&str] = &[
     "hit your limit",
     "limit will reset",
 ];
-pub const DEFAULT_RATE_LIMIT_PATTERNS: &[&str] = &["rate limit", "too many requests", "429"];
+pub const DEFAULT_RATE_LIMIT_PATTERNS: &[&str] = &["rate limit", "too many requests"];
 const RECLAIM_DIRS_EXAMPLE: &str = r#""reclaimDirs": ["target", "node_modules"]"#;
 const WSL_EXAMPLE: &str = r#""wsl": {"distro": "my-distro"}"#;
 const WSL_KEYS: &[&str] = &["distro", "port", "cloneRoot", "treeRoot", "overrides"];
@@ -44,12 +44,22 @@ pub fn get_path<'a>(obj: &'a Value, key: &str) -> Option<&'a Value> {
     Some(cur)
 }
 
+fn secs_as_ms(cfg: &Value, key: &str, default_secs: f64) -> i64 {
+    (cfg.get(key).and_then(Value::as_f64).unwrap_or(default_secs) * 1000.0) as i64
+}
+
 pub fn heartbeat_ms(cfg: &Value) -> i64 {
-    let secs = cfg
-        .get("heartbeatSecs")
-        .and_then(Value::as_f64)
-        .unwrap_or(15.0);
-    ((secs * 1000.0) as i64).max(50)
+    secs_as_ms(cfg, "heartbeatSecs", 15.0).max(50)
+}
+
+/// How long a running leaf may stay silent before it reads as quiet.
+pub fn quiet_warn_ms(cfg: &Value) -> i64 {
+    secs_as_ms(cfg, "quietWarnSecs", 60.0)
+}
+
+/// How many characters of a dependency's answer one inlined copy may carry.
+pub fn result_inline_cap(cfg: &Value) -> usize {
+    cfg.get("resultInlineCap").and_then(Value::as_u64).unwrap_or(4_000) as usize
 }
 
 pub fn runs_key_for(toplevel: &str) -> String {
@@ -416,6 +426,19 @@ pub fn wsl_settings(cfg: &Value) -> Option<WslSettings> {
         tree_root,
         overrides,
     })
+}
+
+#[cfg(test)]
+mod timing_tests {
+    use super::*;
+
+    #[test]
+    fn both_timing_keys_take_part_seconds() {
+        let cfg = serde_json::json!({ "heartbeatSecs": 1.5, "quietWarnSecs": 1.5 });
+        assert_eq!((heartbeat_ms(&cfg), quiet_warn_ms(&cfg)), (1_500, 1_500));
+        let unset = serde_json::json!({});
+        assert_eq!((heartbeat_ms(&unset), quiet_warn_ms(&unset)), (15_000, 60_000));
+    }
 }
 
 #[cfg(test)]

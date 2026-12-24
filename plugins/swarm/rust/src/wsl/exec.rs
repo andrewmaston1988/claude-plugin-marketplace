@@ -7,6 +7,9 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::wsl::plugin_copy::has_executable_binary;
 use crate::wsl::protocol::ExecFrame;
+use crate::wsl::run_record::{
+    RECORD_ENV, branch_transfers, hands_back, record_for, watch_results_dir,
+};
 
 /// Spawn `<copy_dir>/bin/swarm <cmd> <argv...>` with translated environment and stream
 /// stdout/stderr lines as NDJSON `ExecFrame`s, killing the child if `abort_rx` fires.
@@ -36,7 +39,9 @@ pub async fn run_engine_in_copy(
         .args(argv)
         .current_dir(cwd)
         .env_remove("SWARM_CONFIRM_KEY")
+        .env_remove("SWARM_CONFIRM_REF")
         .env_remove("SWARM_CONFIRMED")
+        .env_remove(RECORD_ENV)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -159,6 +164,13 @@ pub fn compute_wsl_confirm_key(manifest_path: &Path, argv: &[String]) -> Option<
     crate::validated::validation_key(&files, parsed_args.as_ref()).ok()
 }
 
+/// The caller's manifest spelling, before path translation: the `confirm:` line names it
+/// instead of the staged copy the service runs and deletes with the run.
+pub fn confirm_ref_env(argv: &[String]) -> Option<(String, String)> {
+    let manifest = argv.iter().find(|a| !a.starts_with('-'))?;
+    Some(("SWARM_CONFIRM_REF".to_string(), manifest.clone()))
+}
+
 /// Stage a copy of a manifest JSON with Windows paths (`cwd`, `mustRead`, `prompt`, etc.)
 /// translated via `PathTranslator::inbound_value` (repo paths -> WSL snapshot worktree,
 /// other Windows paths -> `/mnt/<drive>/...`), preserving the original filename so
@@ -233,6 +245,7 @@ pub fn make_default_exec_handler(
                         .collect()
                 })
                 .unwrap_or_default();
+            let caller_ref = confirm_ref_env(&argv);
             if let Some(pairs) = req.get("pathMap").and_then(Value::as_array) {
                 let map: Vec<(String, String)> = pairs
                     .iter()
@@ -271,6 +284,7 @@ pub fn make_default_exec_handler(
             }
             let mut created_snapshots: Vec<(PathBuf, PathBuf)> = Vec::new();
             let mut repo_entries: Vec<crate::wsl::translate::RepoEntry> = Vec::new();
+            let mut used_repos: Vec<(String, String)> = Vec::new();
             let mut primary_logical: Option<String> = None;
             let mut primary_snapshot: Option<PathBuf> = None;
             if let (Some(croot), Some(sdir), Some(repos)) = (
@@ -313,6 +327,7 @@ pub fn make_default_exec_handler(
                         primary_logical = Some(main_top.to_string());
                         primary_snapshot = Some(snap_dir.clone());
                     }
+                    used_repos.push((name.to_string(), main_top.to_string()));
                     repo_entries.push(crate::wsl::translate::RepoEntry {
                         logical: logical.to_string(),
                         requester: logical.to_string(),
@@ -327,6 +342,7 @@ pub fn make_default_exec_handler(
             });
             let mut staged_manifest_dir: Option<PathBuf> = None;
             let mut service_confirm_key: Option<String> = None;
+            let mut confirm_ref: Option<String> = None;
             if let (Some(tr), Some(sdir)) = (translator.as_mut(), svc_dir.as_deref())
                 && matches!(cmd.as_str(), "run" | "validate")
             {
@@ -338,6 +354,7 @@ pub fn make_default_exec_handler(
                         if let Some((dir, staged)) = stage_translated_manifest(mpath, sdir, tr) {
                             *arg = staged.to_string_lossy().into_owned();
                             staged_manifest_dir = Some(dir);
+                            confirm_ref = caller_ref.as_ref().map(|(_, value)| value.clone());
                         }
                     }
                 }
@@ -361,6 +378,8 @@ pub fn make_default_exec_handler(
                 "SWARM_CONFIG",
                 "SWARM_CONFIRMED",
                 "SWARM_CONFIRM_KEY",
+                "SWARM_CONFIRM_REF",
+                RECORD_ENV,
                 "SWARM_LOGICAL_REPO",
                 "SWARM_SNAPSHOT_DIR",
                 "PATH",
@@ -378,8 +397,14 @@ pub fn make_default_exec_handler(
                 }
             }
             env_pairs.push(("SWARM_HOME".to_string(), state.to_string_lossy().into_owned()));
+            if cmd == "run" {
+                env_pairs.push((RECORD_ENV.to_string(), record_for(&used_repos).to_string()));
+            }
             if let Some(ref key) = service_confirm_key {
                 env_pairs.push(("SWARM_CONFIRM_KEY".to_string(), key.clone()));
+            }
+            if let Some(ref original) = confirm_ref {
+                env_pairs.push(("SWARM_CONFIRM_REF".to_string(), original.clone()));
             }
             if let (Some(logical), Some(snap)) = (&primary_logical, &primary_snapshot) {
                 env_pairs.push(("SWARM_LOGICAL_REPO".to_string(), logical.clone()));
@@ -402,9 +427,30 @@ pub fn make_default_exec_handler(
                     }
                 }
             }
+            let (watched, named_dir) = watch_results_dir(emit.clone());
             let code =
-                run_engine_in_copy(&effective_root, &cmd, &argv, &cwd, &env_pairs, emit, abort_rx)
+                run_engine_in_copy(&effective_root, &cmd, &argv, &cwd, &env_pairs, watched, abort_rx)
                     .await;
+            let named_dir = named_dir.await.ok().flatten();
+            if hands_back(&cmd, &argv, code)
+                && let Some(croot) = clones.as_deref()
+                && let Some(dir) = if cmd == "run" {
+                    named_dir
+                } else {
+                    argv.iter().find(|a| !a.starts_with('-')).map(PathBuf::from)
+                }
+            {
+                match branch_transfers(&dir, croot) {
+                    Ok(all) => {
+                        for git in all {
+                            let _ = emit.send(ExecFrame::Git { git });
+                        }
+                    }
+                    Err(e) => {
+                        let _ = emit.send(ExecFrame::err(format!("swarm: {e}")));
+                    }
+                }
+            }
             if let Some(p) = temp_cfg {
                 let _ = std::fs::remove_file(p);
             }
