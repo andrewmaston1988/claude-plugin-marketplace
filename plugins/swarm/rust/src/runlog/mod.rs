@@ -88,6 +88,20 @@ pub fn last_run_start_timing(log_path: &Path) -> Option<i64> {
     event.get("ts").and_then(Value::as_str).and_then(parse_iso_ms)
 }
 
+struct StartInfo {
+    ms: Option<i64>,
+    ask: bool,
+}
+
+fn last_run_start_info(log_path: &Path) -> Option<StartInfo> {
+    let text = fs::read_to_string(log_path).ok()?;
+    let event = last_run_start_event(&text)?;
+    Some(StartInfo {
+        ms: event.get("ts").and_then(Value::as_str).and_then(parse_iso_ms),
+        ask: event.get("ask").and_then(Value::as_str).is_some(),
+    })
+}
+
 pub fn summary_superseded(finished_ms: Option<i64>, started_ms: Option<i64>) -> bool {
     match (finished_ms, started_ms) {
         (Some(f), Some(s)) => s > f,
@@ -103,19 +117,26 @@ pub fn run_liveness_at(dir: &Path, now: i64, heartbeat_ms: i64) -> Liveness {
     let summary_mtime = fsx::mtime_ms(&summary_path);
 
     let mut summary = None;
+    let mut after_ask = false;
     if let Some(sm) = summary_mtime {
         let gated_finished = log_mtime.is_none_or(|lm| lm <= sm);
         if gated_finished {
             summary = read_summary(dir);
         } else {
-            let started_ms = last_run_start_timing(&log_path);
+            let start = last_run_start_info(&log_path);
             if let Some(cand) = read_summary(dir) {
                 let fin_ms = cand
                     .get("finished")
                     .and_then(Value::as_str)
                     .and_then(parse_iso_ms);
-                if !summary_superseded(fin_ms, started_ms) {
+                let superseded = summary_superseded(fin_ms, start.as_ref().and_then(|s| s.ms));
+                if !superseded {
                     summary = Some(cand);
+                } else if start.is_some_and(|s| s.ask) {
+                    // An ask supersedes the finish only while it works; when its heartbeat
+                    // ages the run is finished again, not an engine that died.
+                    summary = Some(cand);
+                    after_ask = true;
                 }
             }
         }
@@ -124,6 +145,13 @@ pub fn run_liveness_at(dir: &Path, now: i64, heartbeat_ms: i64) -> Liveness {
     if let Some(ref s) = summary {
         if let Some(fin_str) = s.get("finished").and_then(Value::as_str) {
             let fin_ms = parse_iso_ms(fin_str);
+            if after_ask {
+                let fresh = read_heartbeat(dir)
+                    .is_some_and(|h| now - h.mtime_ms < heartbeat_ms * 3);
+                if fresh {
+                    return Liveness::default();
+                }
+            }
             if s.get("stopped").and_then(Value::as_bool) == Some(true) {
                 return Liveness {
                     finished_ms: None,

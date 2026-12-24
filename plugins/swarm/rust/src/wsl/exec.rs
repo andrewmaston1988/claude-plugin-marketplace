@@ -36,6 +36,7 @@ pub async fn run_engine_in_copy(
         .args(argv)
         .current_dir(cwd)
         .env_remove("SWARM_CONFIRM_KEY")
+        .env_remove("SWARM_CONFIRM_REF")
         .env_remove("SWARM_CONFIRMED")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -159,6 +160,13 @@ pub fn compute_wsl_confirm_key(manifest_path: &Path, argv: &[String]) -> Option<
     crate::validated::validation_key(&files, parsed_args.as_ref()).ok()
 }
 
+/// The caller's manifest spelling, before path translation: the `confirm:` line names it
+/// instead of the staged copy the service runs and deletes with the run.
+pub fn confirm_ref_env(argv: &[String]) -> Option<(String, String)> {
+    let manifest = argv.iter().find(|a| !a.starts_with('-'))?;
+    Some(("SWARM_CONFIRM_REF".to_string(), manifest.clone()))
+}
+
 /// Stage a copy of a manifest JSON with Windows paths (`cwd`, `mustRead`, `prompt`, etc.)
 /// translated via `PathTranslator::inbound_value` (repo paths -> WSL snapshot worktree,
 /// other Windows paths -> `/mnt/<drive>/...`), preserving the original filename so
@@ -233,6 +241,7 @@ pub fn make_default_exec_handler(
                         .collect()
                 })
                 .unwrap_or_default();
+            let caller_ref = confirm_ref_env(&argv);
             if let Some(pairs) = req.get("pathMap").and_then(Value::as_array) {
                 let map: Vec<(String, String)> = pairs
                     .iter()
@@ -327,6 +336,7 @@ pub fn make_default_exec_handler(
             });
             let mut staged_manifest_dir: Option<PathBuf> = None;
             let mut service_confirm_key: Option<String> = None;
+            let mut confirm_ref: Option<String> = None;
             if let (Some(tr), Some(sdir)) = (translator.as_mut(), svc_dir.as_deref())
                 && matches!(cmd.as_str(), "run" | "validate")
             {
@@ -338,6 +348,7 @@ pub fn make_default_exec_handler(
                         if let Some((dir, staged)) = stage_translated_manifest(mpath, sdir, tr) {
                             *arg = staged.to_string_lossy().into_owned();
                             staged_manifest_dir = Some(dir);
+                            confirm_ref = caller_ref.as_ref().map(|(_, value)| value.clone());
                         }
                     }
                 }
@@ -361,6 +372,7 @@ pub fn make_default_exec_handler(
                 "SWARM_CONFIG",
                 "SWARM_CONFIRMED",
                 "SWARM_CONFIRM_KEY",
+                "SWARM_CONFIRM_REF",
                 "SWARM_LOGICAL_REPO",
                 "SWARM_SNAPSHOT_DIR",
                 "PATH",
@@ -380,6 +392,9 @@ pub fn make_default_exec_handler(
             env_pairs.push(("SWARM_HOME".to_string(), state.to_string_lossy().into_owned()));
             if let Some(ref key) = service_confirm_key {
                 env_pairs.push(("SWARM_CONFIRM_KEY".to_string(), key.clone()));
+            }
+            if let Some(ref original) = confirm_ref {
+                env_pairs.push(("SWARM_CONFIRM_REF".to_string(), original.clone()));
             }
             if let (Some(logical), Some(snap)) = (&primary_logical, &primary_snapshot) {
                 env_pairs.push(("SWARM_LOGICAL_REPO".to_string(), logical.clone()));
