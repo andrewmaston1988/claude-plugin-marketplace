@@ -258,6 +258,28 @@ pub fn fallback_warning(ids: &[String], reason: Option<&str>) -> String {
     )
 }
 
+/// The run-end sweep. On success each swept leaf gets a `reaped` settle row, so a later epoch
+/// does not sweep the same leaf again.
+pub fn reap_end_of_run(results_dir: &Path, records: &[LeafRecord], opts: &ReapOptions) -> ReapResult {
+    let result = reap_and_log(results_dir, records, opts);
+    if result.failure.is_none() {
+        let now = clock::now_ms();
+        for rec in records.iter().filter(|r| !r.reaped) {
+            let _ = append_run_log(
+                results_dir,
+                &json!({
+                    "ts": clock::ms_to_iso(now),
+                    "event": "leaf-settle",
+                    "id": rec.id,
+                    "settledMs": now,
+                    "reaped": true,
+                }),
+            );
+        }
+    }
+    result
+}
+
 pub fn reap_and_log(results_dir: &Path, records: &[LeafRecord], opts: &ReapOptions) -> ReapResult {
     let result = reap_leaves(records, opts);
     if let Some(ref fail) = result.failure {

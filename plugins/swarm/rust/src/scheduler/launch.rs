@@ -10,7 +10,7 @@ use crate::invocation::{CursorTreeGuard, hook_wrapper_path};
 use crate::io::Io;
 use crate::results::lock::LockError;
 use crate::results::log::append_run_log;
-use crate::results::store::write_result;
+use crate::results::store::{read_result, write_result};
 use crate::run_bases::base_for;
 use crate::runner::runner_of;
 use crate::scheduler::commit_gate::{
@@ -84,9 +84,35 @@ pub async fn launch_leaf(
     results_dir: &Path,
     governance_io: &GovernanceIo<'_>,
     reset_tree: bool,
+    cold: bool,
+    owns_tree: bool,
+    group_members: Vec<String>,
     cancelled: Option<Arc<AtomicBool>>,
 ) -> TaskRunResult {
     let task_id = task.get("id").and_then(Value::as_str).unwrap_or("leaf");
+    // A finished leaf (not cold: no --force, not named by or below --redo) keeps its ok result
+    // if this attempt meets its provider's limit.
+    let prior = (!cold).then(|| read_result(results_dir, task_id)).flatten();
+    let keep_prior = prior
+        .as_ref()
+        .is_some_and(|p| p.get("ok").and_then(Value::as_bool) == Some(true));
+    // The prompt names the output directory; it must exist when the leaf starts.
+    if let Some(out_dir) = task
+        .get("outputDir")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        && let Err(e) = std::fs::create_dir_all(out_dir)
+    {
+        let mut res = TaskRunResult {
+            ok: false,
+            output: format!("outputDir setup failed: {e}"),
+            error_code: Some("outputDir".to_string()),
+            ..TaskRunResult::default()
+        };
+        let row = res.to_json(task_id, "failed");
+        persist_leaf_result(results_dir, task_id, &row, &mut res, &cancelled);
+        return res;
+    }
     let mut runner = runner_of(task, cfg);
     let mut effective_task = task.clone();
     let resume = choose_resume(results_dir, task);
@@ -223,6 +249,7 @@ pub async fn launch_leaf(
         results_dir,
         governance_io,
         &cancelled,
+        keep_prior,
     )
     .await;
     cur.prompt_truncations = prompt_truncations;
@@ -254,77 +281,127 @@ pub async fn launch_leaf(
     // Drop Cursor's temporary `.cursor/{hooks,cli}.json` BEFORE the commit gate probes git status.
     drop(cursor_guard.take());
 
-    // 4. Commit gate & worktree collection
+    // 4. Commit gate & worktree collection. Only the tree's last member sees its final
+    // state; an earlier member leaves the tree for its successor and still records where.
     if let Some((tree_path, branch, base_sha, repo)) = prepared_tree {
-        if cur.ok && can_edit_files(&effective_task, &runner, cfg) {
-            match crate::worktree::measure_uncommitted(&tree_path) {
-                Ok(n) if n > 0 => {
-                    let had_session = cur.session_id.is_some();
-                    if cur.session_id.is_some() {
-                        let _reask_guard = if runner == "cursor" {
-                            CursorTreeGuard::install(&task_cwd, &hook_wrapper_path(plugin_root)).ok()
-                        } else {
-                            None
-                        };
-                        let ask = commit_ask_prompt(Some(n), &[task_id.to_string()]);
-                        let (_next, combined) = reask_leaf(
-                            &effective_task,
-                            &cur,
-                            &ask,
-                            cfg,
-                            io,
-                            plugin_root,
-                            results_dir,
-                            governance_io,
-                            cancelled.clone(),
-                        )
-                        .await;
-                        cur = combined;
+        if !owns_tree {
+            cur.branch = Some(branch);
+            cur.worktree = Some(tree_path.to_string_lossy().into_owned());
+        } else {
+            let member_ids = if group_members.is_empty() {
+                vec![task_id.to_string()]
+            } else {
+                group_members
+            };
+            if cur.ok && can_edit_files(&effective_task, &runner, cfg) {
+                match crate::worktree::measure_uncommitted(&tree_path) {
+                    Ok(n) if n > 0 => {
+                        let had_session = cur.session_id.is_some();
+                        if cur.session_id.is_some() {
+                            let _reask_guard = if runner == "cursor" {
+                                CursorTreeGuard::install(&task_cwd, &hook_wrapper_path(plugin_root)).ok()
+                            } else {
+                                None
+                            };
+                            let ask = commit_ask_prompt(Some(n), &member_ids);
+                            let (_next, combined) = reask_leaf(
+                                &effective_task,
+                                &cur,
+                                &ask,
+                                cfg,
+                                io,
+                                plugin_root,
+                                results_dir,
+                                governance_io,
+                                cancelled.clone(),
+                            )
+                            .await;
+                            cur = combined;
+                        }
+                        let after_files = crate::worktree::measure_uncommitted(&tree_path).ok();
+                        let commits_ahead = crate::worktree::count_commits_ahead(&tree_path, &base_sha).unwrap_or(0);
+                        let reverted = after_files == Some(0) && commits_ahead == 0;
+                        if after_files.is_none_or(|c| c > 0) || reverted {
+                            cur.ok = false;
+                            cur.raw_output = Some(cur.output.clone());
+                            cur.error_code = Some(UNCOMMITTED_WORK.to_string());
+                            cur.output = uncommitted_failure_message(
+                                &branch,
+                                after_files,
+                                commits_ahead,
+                                reverted,
+                                false,
+                                had_session,
+                                &member_ids,
+                            );
+                        }
                     }
-                    let after_files = crate::worktree::measure_uncommitted(&tree_path).ok();
-                    let commits_ahead = crate::worktree::count_commits_ahead(&tree_path, &base_sha).unwrap_or(0);
-                    let reverted = after_files == Some(0) && commits_ahead == 0;
-                    if after_files.is_none_or(|c| c > 0) || reverted {
+                    Ok(_) => {}
+                    Err(e) => {
                         cur.ok = false;
-                        cur.raw_output = Some(cur.output.clone());
-                        cur.error_code = Some(UNCOMMITTED_WORK.to_string());
-                        cur.output = uncommitted_failure_message(
-                            &branch,
-                            after_files,
-                            commits_ahead,
-                            reverted,
-                            false,
-                            had_session,
-                            &[task_id.to_string()],
-                        );
+                        cur.error_code = Some("worktree".to_string());
+                        cur.output = e;
                     }
                 }
-                Ok(_) => {}
+            }
+            match collect(&repo, &tree_path, &branch, &base_sha, !cur.ok) {
+                Ok(collected) => {
+                    cur.commits = collected.commits;
+                    if collected.kept {
+                        cur.branch = Some(collected.branch);
+                        cur.worktree = Some(collected.path.to_string_lossy().into_owned());
+                    }
+                }
                 Err(e) => {
-                    cur.ok = false;
-                    cur.error_code = Some("worktree".to_string());
-                    cur.output = e;
+                    // Preserve the tree when git probes fail and surface the error.
+                    cur.branch = Some(branch);
+                    cur.worktree = Some(tree_path.to_string_lossy().into_owned());
+                    if cur.ok {
+                        cur.ok = false;
+                        cur.error_code = Some("worktree".to_string());
+                        cur.output = e;
+                    }
                 }
             }
         }
-        match collect(&repo, &tree_path, &branch, &base_sha, !cur.ok) {
-            Ok(collected) => {
-                cur.commits = collected.commits;
-                if collected.kept {
-                    cur.branch = Some(collected.branch);
-                    cur.worktree = Some(collected.path.to_string_lossy().into_owned());
-                }
+    }
+
+    // The attempt met its provider's limit, but this leaf had already finished: its answer
+    // stands, it stays marked stale, and the result file is not replaced.
+    if keep_prior && (cur.quota_hit || cur.rate_limited) {
+        let attempt_state = cur.terminal_state();
+        let _ = append_run_log(
+            results_dir,
+            &json!({
+                "ts": clock::ms_to_iso(clock::now_ms()),
+                "event": "kept-ok-on-quota",
+                "id": task_id,
+                "state": attempt_state,
+            }),
+        );
+        if let Some(prior) = prior {
+            let mut kept = cur;
+            kept.ok = true;
+            kept.error_code = None;
+            kept.stop_reason = None;
+            kept.quota_hit = false;
+            kept.rate_limited = false;
+            kept.output = prior.get("output").and_then(Value::as_str).unwrap_or("").to_string();
+            kept.raw_output = prior.get("rawOutput").and_then(Value::as_str).map(str::to_string);
+            kept.output_json = prior.get("outputJson").cloned();
+            kept.session_id =
+                prior.get("sessionId").and_then(Value::as_str).map(str::to_string);
+            kept.citations = prior.get("citations").cloned();
+            kept.coverage = prior.get("coverage").cloned();
+            kept.api_key_source =
+                prior.get("apiKeySource").and_then(Value::as_str).map(str::to_string);
+            if let Some(b) = prior.get("branch").and_then(Value::as_str) {
+                kept.branch = Some(b.to_string());
             }
-            Err(e) => {
-                // Preserve the tree when git probes fail and surface the error.
-                cur.branch = Some(branch);
-                cur.worktree = Some(tree_path.to_string_lossy().into_owned());
-                if cur.ok {
-                    cur.ok = false;
-                    cur.error_code = Some("worktree".to_string());
-                    cur.output = e;
-                }
+            if let Some(w) = prior.get("worktree").and_then(Value::as_str) {
+                kept.worktree = Some(w.to_string());
             }
+            return kept;
         }
     }
 

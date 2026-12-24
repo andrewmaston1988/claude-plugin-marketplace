@@ -17,6 +17,7 @@ use crate::scheduler::RunPlanOptions;
 use crate::scheduler::closing::{deps_of, log_task_state};
 use crate::scheduler::launch::{launch_leaf, tree_name};
 use crate::scheduler::run_task::TaskRunResult;
+use crate::scheduler::tree_group::TreeGroups;
 
 /// The two free-memory thresholds the run loop keeps.
 pub struct MemoryLimits {
@@ -53,6 +54,7 @@ pub struct Valve {
     requeued: HashSet<String>,
     parks: usize,
     parked: bool,
+    last_stop_ms: Option<i64>,
 }
 
 impl Valve {
@@ -65,21 +67,28 @@ impl Valve {
         self.requeued.remove(id)
     }
 
-    /// Stop the newest leaf while the machine is under the valve, once per leaf.
+    /// Stop the newest leaf while the machine is under the valve: at most one leaf per
+    /// heartbeat, so a run under pressure loses a leaf a beat, not a loop pass.
     fn check(
         &mut self,
         results_dir: &Path,
         under_valve: bool,
         avail_mb: Option<u64>,
         running_order: &[(String, Arc<AtomicBool>)],
+        now_ms: i64,
+        heartbeat_ms: i64,
     ) {
         if under_valve
             && running_order.len() > 1
+            && self
+                .last_stop_ms
+                .is_none_or(|last| now_ms.saturating_sub(last) >= heartbeat_ms)
             && let Some((victim_id, victim_cancel)) = running_order.last()
             && !self.requeued.contains(victim_id)
         {
             victim_cancel.store(true, Ordering::Relaxed);
             self.requeued.insert(victim_id.clone());
+            self.last_stop_ms = Some(now_ms);
             self.parks += 1;
             self.parked = true;
             let _ = append_run_log(
@@ -95,8 +104,8 @@ impl Valve {
     }
 
     /// Whether a leaf must wait for free memory; a hold is counted once per stop.
-    fn hold(&mut self, under_min: bool, under_valve: bool) -> bool {
-        if !under_min && !under_valve {
+    fn hold(&mut self, under_min: bool) -> bool {
+        if !under_min {
             return false;
         }
         if !self.parked {
@@ -142,23 +151,36 @@ pub fn admit_ready(
     opts: &RunPlanOptions<'_>,
     join_set: &mut JoinSet<(String, TaskRunResult)>,
     limits: &MemoryLimits,
+    cold_ids: &HashSet<String>,
 ) -> usize {
     let ready = ready_tasks(tasks, states);
-    let avail_mb = limits.avail_mb(opts.io, !running.is_empty());
-    let under_valve = limits.under_valve(avail_mb);
-    let under_min = limits.under_min(avail_mb);
-    valve.check(opts.results_dir, under_valve, avail_mb, running_order);
-    if !under_min && !under_valve {
+    let mut avail_mb = limits.avail_mb(opts.io, !running.is_empty());
+    if !limits.under_min(avail_mb) {
         valve.parked = false;
     }
+    valve.check(
+        opts.results_dir,
+        limits.under_valve(avail_mb),
+        avail_mb,
+        running_order,
+        opts.io.now_ms(),
+        crate::config::heartbeat_ms(cfg),
+    );
 
     let mut started = 0usize;
+    let groups = TreeGroups::of(tasks);
     for t in ready {
         if running.len() >= concurrency {
             break;
         }
-        if !running.is_empty() && valve.hold(under_min, under_valve) {
-            break;
+        if !running.is_empty() {
+            // The first leaf of a run is never gated; the rest of its batch is measured now.
+            if avail_mb.is_none() {
+                avail_mb = limits.avail_mb(opts.io, true);
+            }
+            if valve.hold(limits.under_min(avail_mb)) {
+                break;
+            }
         }
         let id = t
             .get("id")
@@ -170,8 +192,15 @@ pub fn admit_ready(
         {
             let _ = std::fs::create_dir_all(dir);
         }
-        let first_use = tree_name(&t).is_some_and(|n| opened_trees.insert(n));
+        let tree = tree_name(&t);
+        let first_use = tree.as_ref().is_some_and(|n| opened_trees.insert(n.clone()));
         let reset_tree = opts.force && first_use;
+        let cold = opts.force || cold_ids.contains(&id);
+        let owns_tree = tree.as_deref().is_none_or(|name| groups.owns(name, &id));
+        let members = tree
+            .as_deref()
+            .map(|name| groups.members_of(name).to_vec())
+            .unwrap_or_default();
         let leaf_cancel = Arc::new(AtomicBool::new(false));
         states.insert(id.clone(), "running".to_string());
         log_task_state(opts.results_dir, &id, "running", None);
@@ -180,7 +209,18 @@ pub fn admit_ready(
         started += 1;
 
         spawn_leaf(
-            join_set, t, id, results, bases, cfg, opts, reset_tree, leaf_cancel,
+            join_set,
+            t,
+            id,
+            owns_tree,
+            members,
+            results,
+            bases,
+            cfg,
+            opts,
+            reset_tree,
+            cold,
+            leaf_cancel,
         );
     }
     started
@@ -193,11 +233,14 @@ fn spawn_leaf(
     join_set: &mut JoinSet<(String, TaskRunResult)>,
     task: Value,
     id: String,
+    owns_tree: bool,
+    members: Vec<String>,
     results: &HashMap<String, Value>,
     bases: &HashMap<String, String>,
     cfg: &Value,
     opts: &RunPlanOptions<'_>,
     reset_tree: bool,
+    cold: bool,
     leaf_cancel: Arc<AtomicBool>,
 ) {
     let dep_snap = results.clone();
@@ -235,6 +278,9 @@ fn spawn_leaf(
             &results_dir_buf,
             &gov,
             reset_tree,
+            cold,
+            owns_tree,
+            members,
             Some(leaf_cancel),
         )
         .await;

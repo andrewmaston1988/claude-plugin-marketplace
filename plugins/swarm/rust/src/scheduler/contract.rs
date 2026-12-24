@@ -25,7 +25,7 @@ pub use crate::scheduler::contract_eval::{
 pub const CONTRACT_SCHEMA_REASKS: usize = 3;
 pub const CONTRACT_COVERAGE_REASKS: usize = 4;
 
-fn merge_reask(cur: &TaskRunResult, next: &TaskRunResult) -> TaskRunResult {
+pub(crate) fn merge_reask(cur: &TaskRunResult, next: &TaskRunResult) -> TaskRunResult {
     let mut combined = cur.clone();
     combined.duration_ms = cur.duration_ms.saturating_add(next.duration_ms);
     combined.tokens = cur.tokens.add(next.tokens);

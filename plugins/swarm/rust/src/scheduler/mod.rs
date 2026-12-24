@@ -9,13 +9,17 @@ pub mod expansion;
 pub mod for_each;
 pub mod integrate;
 pub mod launch;
+pub mod preflight;
 pub mod reask;
 pub mod result;
 pub mod retry;
 pub mod run_task;
 pub mod session;
+pub mod spend;
 pub mod stale;
 pub mod steps;
+pub mod tree_group;
+pub mod tree_sampler;
 
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -110,6 +114,10 @@ pub async fn run_plan(
     let (mut results, mut states) = seed_initial_states(&tasks, results_dir, opts.force, opts.redo)?;
     closing::emit_skipped_run_log(&tasks, &states, &results, results_dir);
     reset_sessions(results_dir, &tasks, opts.force, opts.redo)?;
+    // A leaf named by `--redo`, or below one, is redone cold: it replaces its result.
+    let redo_seeds: HashSet<String> = opts.redo.iter().cloned().collect();
+    let cold_ids = crate::task_key::dependents_closure(&tasks, &redo_seeds);
+    preflight::check(cfg, &opts.governance_io.home, &tasks, &states, results_dir)?;
     let mut opened_trees: HashSet<String> = HashSet::new();
     let mut executed_any = false;
 
@@ -119,6 +127,8 @@ pub async fn run_plan(
     let mut running: HashSet<String> = HashSet::new();
     let mut running_order: Vec<(String, Arc<AtomicBool>)> = Vec::new();
     let mut valve = admit::Valve::default();
+    let mut spend = spend::Spend::new();
+    let tree_sampler = tree_sampler::TreeSampler::new();
     let mut join_set: JoinSet<(String, TaskRunResult)> = JoinSet::new();
     let mut last_hb = clock::now_ms();
     let mut truncations: Vec<Value> = Vec::new();
@@ -162,6 +172,7 @@ pub async fn run_plan(
                 }
             }
             last_hb = now;
+            tree_sampler.sample(results_dir, hb_ms);
         }
 
         let mut progressed = true;
@@ -206,12 +217,7 @@ pub async fn run_plan(
                 match eval_when(t, &results) {
                     Ok(false) => {
                         states.insert(id.to_string(), "skipped".to_string());
-                        let r = TaskRunResult {
-                            ok: true,
-                            output: "skipped (when=false)".to_string(),
-                            model: Some("skipped".to_string()),
-                            ..TaskRunResult::default()
-                        };
+                        let r = closing::skipped_result();
                         let val = r.to_json(id, "skipped");
                         let _ = append_run_log(
                             results_dir,
@@ -338,6 +344,7 @@ pub async fn run_plan(
                 opts,
                 &mut join_set,
                 &limits,
+                &cold_ids,
             );
             if started > 0 {
                 executed_any = true;
@@ -372,7 +379,19 @@ pub async fn run_plan(
                         let st = res.terminal_state();
                         log_task_state(results_dir, &id, st, Some(&res));
                         results.insert(id.clone(), res.to_json(&id, st));
+                        if st == "quota" {
+                            preflight::mark_waiting_on_quota(
+                                &tasks,
+                                &mut states,
+                                &mut results,
+                                results_dir,
+                                &id,
+                                &res.output,
+                                &cold_ids,
+                            );
+                        }
                         states.insert(id, st.to_string());
+                        spend.observe(&res, cfg, &tasks, &states, results_dir);
                     }
                 }
             }

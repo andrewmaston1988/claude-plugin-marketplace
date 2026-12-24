@@ -1,0 +1,129 @@
+//! The run's projected-spend warning: once, from the second finished leaf on, in dollars
+//! only when every finished leaf was billed on a real key.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+use crate::clock;
+use crate::estimate::project_run;
+use crate::inline_steps::is_agentless;
+use crate::results::log::append_run_log;
+use crate::scheduler::run_task::TaskRunResult;
+use crate::text::format_tokens;
+
+const DEFAULT_COST_WARN_USD: f64 = 10.0;
+const DEFAULT_COST_WARN_TOKENS: u64 = 5_000_000;
+
+#[derive(Default)]
+pub struct Spend {
+    completed: usize,
+    tokens: u64,
+    usd: f64,
+    every_leaf_billed: bool,
+    fired: bool,
+}
+
+impl Spend {
+    pub fn new() -> Self {
+        Self {
+            every_leaf_billed: true,
+            ..Self::default()
+        }
+    }
+
+    /// Whether the saved result was billed on a real API key, not a subscription or estimate.
+    fn real_key(res: &TaskRunResult) -> bool {
+        res.api_key_source
+            .as_deref()
+            .is_some_and(|s| !s.is_empty() && s != "none")
+    }
+
+    /// Leaves still waiting for a slot; a projection over them is the worst case.
+    fn remaining(tasks: &[Value], states: &HashMap<String, String>) -> usize {
+        tasks
+            .iter()
+            .filter(|t| !is_agentless(t))
+            .filter(|t| {
+                t.get("id").and_then(Value::as_str).is_some_and(|id| {
+                    matches!(
+                        states.get(id).map(String::as_str),
+                        Some("pending" | "running" | "retrying")
+                    )
+                })
+            })
+            .count()
+    }
+
+    /// Account for one settled leaf; warn once when the projection passes the limit.
+    pub fn observe(
+        &mut self,
+        res: &TaskRunResult,
+        cfg: &Value,
+        tasks: &[Value],
+        states: &HashMap<String, String>,
+        results_dir: &Path,
+    ) -> Option<Value> {
+        self.completed += 1;
+        self.tokens = self.tokens.saturating_add(res.tokens.work());
+        self.usd += res.cost_usd.unwrap_or(0.0);
+        self.every_leaf_billed &= res.cost_usd.is_some() && Self::real_key(res);
+
+        if cfg.get("costWarn").and_then(Value::as_bool) == Some(false) || self.fired {
+            return None;
+        }
+        let money_on = cfg
+            .pointer("/display/money")
+            .and_then(Value::as_bool)
+            == Some(true);
+        let use_usd = money_on && self.every_leaf_billed && self.usd > 0.0;
+        let (spent, threshold) = if use_usd {
+            (
+                self.usd,
+                cfg.get("costWarnUsd")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(DEFAULT_COST_WARN_USD),
+            )
+        } else {
+            (
+                self.tokens as f64,
+                cfg.get("costWarnTokens")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(DEFAULT_COST_WARN_TOKENS) as f64,
+            )
+        };
+        let remaining = Self::remaining(tasks, states);
+        let projected = project_run(spent, self.completed, remaining)?;
+        if projected < threshold {
+            return None;
+        }
+        self.fired = true;
+        let total = self.completed + remaining;
+        let text = if use_usd {
+            format!(
+                "⚠ projected ~${projected:.2} for this run (threshold ${threshold:.2}) — {}/{} leaves done",
+                self.completed, total
+            )
+        } else {
+            format!(
+                "⚠ projected ~{} tokens for this run (threshold {}) — {}/{} leaves done",
+                format_tokens(projected.round() as u64),
+                format_tokens(threshold.round() as u64),
+                self.completed,
+                total
+            )
+        };
+        crate::ui::out(&text);
+        let row = json!({
+            "ts": clock::ms_to_iso(clock::now_ms()),
+            "event": "cost-warn",
+            "unit": if use_usd { "usd" } else { "tokens" },
+            "projected": projected,
+            "threshold": threshold,
+            "text": text,
+        });
+        let _ = append_run_log(results_dir, &row);
+        Some(row)
+    }
+}

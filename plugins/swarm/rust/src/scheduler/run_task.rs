@@ -480,6 +480,7 @@ pub async fn run_task(
         runner: Some(dispatch.runner),
         tokens: parsed.usage,
         cost_usd: parsed.cost_usd,
+        api_key_source: parsed.api_key_source,
         num_turns: parsed.num_turns,
         error_code,
         stop_reason: parsed.stop_reason,

@@ -6,7 +6,7 @@ use crate::clock;
 use crate::leaf_records::read_leaf_records;
 use crate::md_to_html::render_run_pages;
 use crate::notify::notify_run_complete;
-use crate::reap::{ReapOptions, fallback_warning, reap_and_log};
+use crate::reap::{ReapOptions, fallback_warning, reap_end_of_run};
 use crate::reclaim::run_end_cleanup;
 use crate::results::log::append_run_log;
 
@@ -49,6 +49,18 @@ pub fn emit_run_start(
         evt["launcher"] = json!(launcher);
     }
     append_run_log(results_dir, &evt).map_err(|e| e.to_string())
+}
+
+/// A step its `when` skipped carries nothing: `{{result:}}` inlines an empty string and an
+/// expression over it sees `null`, as if the task had never produced a value.
+pub fn skipped_result() -> TaskRunResult {
+    TaskRunResult {
+        ok: true,
+        output: String::new(),
+        output_json: Some(Value::Null),
+        model: Some("skipped".to_string()),
+        ..TaskRunResult::default()
+    }
 }
 
 pub(crate) fn log_task_state(results_dir: &Path, id: &str, st: &str, res: Option<&TaskRunResult>) {
@@ -95,6 +107,10 @@ pub(crate) fn reusable_result(results_dir: &Path, id: &str, t: &Value) -> Result
 
 /// Seed initial `results` and `states` from cached ok rows, invalidating `--redo` and its
 /// full transitive dependent closure (regardless of task declaration order).
+///
+/// Tasks are decided in dependency order: a `when` whose own inputs are all reused is judged
+/// here, before anything below it is seeded. A step that is still false keeps its finished
+/// leaves reusable; one that has turned true leaves them to run again.
 pub fn seed_initial_states(
     tasks: &[Value],
     results_dir: &Path,
@@ -106,23 +122,53 @@ pub fn seed_initial_states(
     let mut cold: HashSet<String> = dependents_closure(tasks, &redo_seeds);
     let mut results: HashMap<String, Value> = HashMap::new();
     let mut states: HashMap<String, String> = HashMap::new();
+    let mut decided: HashSet<String> = HashSet::new();
 
-    for t in tasks {
-        let Some(id) = t.get("id").and_then(Value::as_str) else {
-            continue;
-        };
-        if !force && !cold.contains(id) {
-            let deps_cold = deps_of(t).iter().any(|d| cold.contains(d));
-            if !deps_cold
-                && let Some(prior) = reusable_result(results_dir, id, t)?
-            {
-                results.insert(id.to_string(), prior);
-                states.insert(id.to_string(), "skipped".to_string());
+    loop {
+        let mut progressed = false;
+        for t in tasks {
+            let Some(id) = t.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            if decided.contains(id) || !deps_of(t).iter().all(|d| decided.contains(d)) {
                 continue;
             }
+            decided.insert(id.to_string());
+            progressed = true;
+            let deps_cold = deps_of(t).iter().any(|d| cold.contains(d));
+            if !force && !cold.contains(id) && !deps_cold {
+                if let Some(prior) = reusable_result(results_dir, id, t)? {
+                    results.insert(id.to_string(), prior);
+                    states.insert(id.to_string(), "skipped".to_string());
+                    continue;
+                }
+                if guards.contains(id)
+                    && crate::scheduler::steps::eval_when(t, &results).is_ok_and(|pass| !pass)
+                {
+                    states.insert(id.to_string(), "skipped".to_string());
+                    results.insert(
+                        id.to_string(),
+                        skipped_result().to_json(id, "skipped"),
+                    );
+                    continue;
+                }
+            }
+            cold.insert(id.to_string());
+            states.insert(id.to_string(), "pending".to_string());
         }
-        cold.insert(id.to_string());
-        states.insert(id.to_string(), "pending".to_string());
+        // An input that is not a task here can never be decided; let it run rather than stall.
+        if !progressed {
+            for t in tasks {
+                if let Some(id) = t.get("id").and_then(Value::as_str)
+                    && !decided.contains(id)
+                {
+                    decided.insert(id.to_string());
+                    cold.insert(id.to_string());
+                    states.insert(id.to_string(), "pending".to_string());
+                }
+            }
+            break;
+        }
     }
     for id in dependents_closure(tasks, &cold) {
         if states.get(&id).map(String::as_str) == Some("skipped") {
@@ -212,7 +258,7 @@ pub fn finalize_run(
 
     let leaf_recs = read_leaf_records(results_dir, hb_ms);
     let reap_warning = if !leaf_recs.records.is_empty() {
-        reap_and_log(results_dir, &leaf_recs.records, &ReapOptions::default())
+        reap_end_of_run(results_dir, &leaf_recs.records, &ReapOptions::default())
             .failure
             .map(|f| fallback_warning(&f.ids, Some(&f.reason)))
     } else {
@@ -223,6 +269,7 @@ pub fn finalize_run(
     let mut worktrees_kept = Vec::new();
     let mut coverage_gaps = Vec::new();
     let mut prompt_cuts = Vec::new();
+    let groups = crate::scheduler::tree_group::TreeGroups::of(tasks);
     let mut all_ok = stop_reason.is_none();
     let mut digest_failed = false;
     let mut total_tokens = crate::tokens::Tokens::default();
@@ -248,10 +295,15 @@ pub fn finalize_run(
                 all_ok = false;
             }
         }
-        if let (Some(branch), Some(path)) = (
-            row.get("branch").and_then(Value::as_str),
-            row.get("worktree").and_then(Value::as_str),
-        ) {
+        // A middle member of a shared tree records where it worked but does not report the
+        // tree; the last member's row is the one row `worktreesKept` carries.
+        let reports_tree = groups.tree_of(id).is_none_or(|name| groups.owns(name, id));
+        if reports_tree
+            && let (Some(branch), Some(path)) = (
+                row.get("branch").and_then(Value::as_str),
+                row.get("worktree").and_then(Value::as_str),
+            )
+        {
             worktrees_kept.push(json!({ "id": id, "name": id, "branch": branch, "path": path }));
         }
         if let Some(cov) = row.get("coverage").and_then(Value::as_object)
