@@ -14,6 +14,7 @@ use crate::io::Io;
 use crate::results::log::append_run_log;
 use crate::results::store::transcript_path;
 use crate::scheduler::check_run::{CHECK_DEADLINE_MS, CheckOutcome, run_check};
+use crate::scheduler::reask::parse_json_detailed;
 use crate::scheduler::run_task::{TaskRunResult, run_task};
 
 pub use crate::contracts::CONTRACT_CHECK_REASKS;
@@ -345,6 +346,7 @@ pub async fn run_leaf_contracts(
                                 break;
                             }
                         } else {
+                            cur.raw_output = Some(cur.output.clone());
                             cur.ok = false;
                             cur.error_code = next.error_code.or_else(|| Some("check".to_string()));
                             cur.output = next.output;
@@ -353,6 +355,7 @@ pub async fn run_leaf_contracts(
                     }
                     CheckOutcome::Reject | CheckOutcome::Broken | CheckOutcome::Cancelled => {
                         cur.ok = false;
+                        cur.raw_output = Some(cur.output.clone());
                         cur.error_code = Some("check".to_string());
                         cur.output = chk.text;
                         break;
@@ -360,6 +363,15 @@ pub async fn run_leaf_contracts(
                 }
             }
         }
+    }
+
+    // A dependency's answer is data: expose it parsed whenever it is JSON, so a `forEach`,
+    // `when` or `compute` over a leaf that declared no `returns` is not handed plain text.
+    if cur.ok
+        && cur.output_json.is_none()
+        && let Some(value) = parse_json_detailed(&cur.output).value
+    {
+        cur.output_json = Some(value);
     }
 }
 
