@@ -231,6 +231,7 @@ pub async fn run_leaf_contracts(
             .unwrap_or("claude")
             .to_string();
         let mut attempts = 0usize;
+        let mut final_report = None;
         loop {
             let tx =
                 std::fs::read_to_string(transcript_path(results_dir, task_id)).unwrap_or_default();
@@ -250,6 +251,7 @@ pub async fn run_leaf_contracts(
                         "coverage": stamp,
                     }),
                 );
+                final_report = Some(cov);
                 break;
             }
             attempts += 1;
@@ -276,6 +278,18 @@ pub async fn run_leaf_contracts(
             } else {
                 break;
             }
+        }
+        // A leaf that engaged with none of the files it could have read never did the task:
+        // a partial read is a warning, and an unreadable transcript is the engine's gap.
+        if let Some(cov) = final_report
+            && cov.status == "incomplete"
+            && !cov.gaps.is_empty()
+            && cov.credited_lines == 0
+        {
+            cur.raw_output = Some(cur.output.clone());
+            cur.ok = false;
+            cur.error_code = Some("coverage".to_string());
+            cur.output = coverage_retry_block_for(&cov, &runner);
         }
     }
 
