@@ -155,7 +155,9 @@ pub fn decode_utf8_capped(bytes: &[u8]) -> String {
     String::from_utf8_lossy(&bytes[..end]).into_owned()
 }
 
-pub use crate::scheduler::classify::{config_patterns, matches_any_pattern};
+pub use crate::scheduler::classify::{
+    config_patterns, matches_any_pattern, matches_quota, matches_rate_limit,
+};
 
 #[cfg(test)]
 mod tests {

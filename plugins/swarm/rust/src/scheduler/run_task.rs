@@ -18,7 +18,7 @@ use crate::reap::kill_leaf_process_tree;
 use crate::results::log::append_run_log;
 use crate::scheduler::session::StreamLog;
 use crate::scheduler::reask::{
-    config_patterns, decode_utf8_capped, matches_any_pattern, write_schema_file,
+    config_patterns, decode_utf8_capped, matches_quota, matches_rate_limit, write_schema_file,
 };
 pub use crate::scheduler::reask::substitute_templates;
 use crate::stream::create_runner_parser;
@@ -156,6 +156,7 @@ pub async fn run_task(
     let rate_pats = config_patterns(cfg, "rateLimitPatterns", crate::config::DEFAULT_RATE_LIMIT_PATTERNS);
     let quota_pats_c = quota_pats.clone();
     let rate_pats_c = rate_pats.clone();
+    let provider_c = dispatch.provider.clone();
 
     struct OutState {
         parser: Box<dyn crate::stream::StreamParser>,
@@ -206,10 +207,10 @@ pub async fn run_task(
                     st.plain_head.push(ch);
                 }
             }
-            if !st.quota_hit && matches_any_pattern(line, &quota_pats_c) {
+            if !st.quota_hit && matches_quota(line, &quota_pats_c, Some(&provider_c)) {
                 st.quota_hit = true;
             }
-            if !st.rate_limited && matches_any_pattern(line, &rate_pats_c) {
+            if !st.rate_limited && matches_rate_limit(line, &rate_pats_c, Some(&provider_c)) {
                 st.rate_limited = true;
             }
             let mut rows: Vec<Value> = Vec::new();
@@ -344,8 +345,9 @@ pub async fn run_task(
     };
 
     let err_and_out = format!("{raw_stderr}\n{}", parsed.output);
-    let quota_hit = out_quota_hit || matches_any_pattern(&err_and_out, &quota_pats);
-    let rate_limited = !quota_hit && (out_rate_limited || matches_any_pattern(&err_and_out, &rate_pats));
+    let quota_hit = out_quota_hit || matches_quota(&err_and_out, &quota_pats, Some(&dispatch.provider));
+    let rate_limited = !quota_hit
+        && (out_rate_limited || matches_rate_limit(&err_and_out, &rate_pats, Some(&dispatch.provider)));
 
     // Claude legacy plain-text escape hatch: exit 0 with non-JSON stdout succeeds as plain text.
     let claude_plain_text = dispatch.parser == "claude"
