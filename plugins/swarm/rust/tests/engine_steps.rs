@@ -310,3 +310,45 @@ fn a_when_over_text_fails_with_the_teaching_error() {
     let guarded = json!({ "when": { "from": "list", "expr": "length(value) > 0" } });
     assert_eq!(swarm::scheduler::steps::eval_when(&guarded, &deps).unwrap(), true);
 }
+
+#[test]
+fn a_child_plan_remaps_must_read_to_a_siblings_result() {
+    use swarm::coverage::ReadSpan;
+
+    let dir = swarm::temp_dir::swarm_temp_dir("steps-a10").unwrap();
+    let results = dir.join("run");
+    let docs = results.join("results");
+    fs::create_dir_all(&docs).unwrap();
+    fs::write(docs.join("node~a.json"), "line one\nline two\n").unwrap();
+
+    let node = json!({
+        "id": "node",
+        "after": [],
+        "childPlan": { "tasks": [
+            { "id": "a", "prompt": "ALPHA a", "after": [] },
+            { "id": "b", "prompt": "read {{resultPath:a}}", "after": ["a"],
+              "mustRead": ["{{resultPath:a}}", { "path": "{{resultPath:a}}", "lines": [[1, 2]] }] }
+        ]}
+    });
+    let (_, children) = swarm::scheduler::for_each::expand_child_plan(&node).unwrap();
+    let b = children.iter().find(|c| c["id"] == "node~b").expect("the spliced child");
+    assert_eq!(b["mustRead"][0], "{{resultPath:node~a}}");
+    assert_eq!(b["mustRead"][1]["path"], "{{resultPath:node~a}}");
+
+    let deps = std::collections::HashMap::from([("node~a".to_string(), json!({ "output": "x" }))]);
+    let resolved = swarm::scheduler::reask::substitute_templates(
+        b["mustRead"][0].as_str().unwrap(),
+        &deps,
+        Some(&results),
+    );
+    assert_eq!(
+        Path::new(&resolved),
+        swarm::results::store::result_path(&results, "node~a"),
+        "the sibling's result was not found"
+    );
+    let spans = [ReadSpan { path: resolved.clone(), start: 1, end: None }];
+    let cov = swarm::coverage::compute_coverage_opt(&[json!(resolved)], Some(&spans), &results);
+    assert_eq!(cov.missed_items, 0, "{:?}", cov.missed);
+    assert_eq!(cov.required, 1, "the read was not credited");
+    let _ = fs::remove_dir_all(&dir);
+}

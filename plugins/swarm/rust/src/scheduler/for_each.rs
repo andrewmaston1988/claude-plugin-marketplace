@@ -153,6 +153,39 @@ pub fn expand_for_each(
     Ok((clone_ids, clones, truncated))
 }
 
+/// Rewrite child-local references in a prompt or a `mustRead` entry to their spliced ids.
+fn remap_refs(text: &str, id_map: &HashMap<String, String>) -> String {
+    let mut out = text.to_string();
+    for (local, full) in id_map {
+        out = out.replace(&format!("{{{{result:{local}}}}}"), &format!("{{{{result:{full}}}}}"));
+        out = out.replace(
+            &format!("{{{{resultPath:{local}}}}}"),
+            &format!("{{{{resultPath:{full}}}}}"),
+        );
+        out = out.replace(&format!("{{{{dep.{local}."), &format!("{{{{dep.{full}."));
+    }
+    out
+}
+
+fn remap_must_read(entries: &[Value], id_map: &HashMap<String, String>) -> Vec<Value> {
+    entries
+        .iter()
+        .map(|entry| match entry {
+            Value::String(s) => Value::String(remap_refs(s, id_map)),
+            Value::Object(map) => {
+                let mut next = map.clone();
+                for key in ["path", "index"] {
+                    if let Some(Value::String(s)) = next.get(key) {
+                        next.insert(key.to_string(), Value::String(remap_refs(s, id_map)));
+                    }
+                }
+                Value::Object(next)
+            }
+            other => other.clone(),
+        })
+        .collect()
+}
+
 /// Splice a `childPlan` / `manifest` task into namespaced child tasks using `child_id` (`parent~child`),
 /// remapping child-local references and worktree names, and returning `(sink_map, children)`.
 pub fn expand_child_plan(task: &Value) -> Result<(Map<String, Value>, Vec<Value>), String> {
@@ -205,13 +238,13 @@ pub fn expand_child_plan(task: &Value) -> Result<(Map<String, Value>, Vec<Value>
         {
             obj.insert("worktreeName".to_string(), json!(child_id(parent_id, &wt)));
         }
-        if let Some(mut p) = obj.get("prompt").and_then(Value::as_str).map(str::to_string) {
-            for (local, full) in &id_map {
-                p = p.replace(&format!("{{{{result:{local}}}}}"), &format!("{{{{result:{full}}}}}"));
-                p = p.replace(&format!("{{{{resultPath:{local}}}}}"), &format!("{{{{resultPath:{full}}}}}"));
-                p = p.replace(&format!("{{{{dep.{local}."), &format!("{{{{dep.{full}."));
-            }
-            obj.insert("prompt".to_string(), json!(p));
+        if let Some(p) = obj.get("prompt").and_then(Value::as_str).map(str::to_string) {
+            obj.insert("prompt".to_string(), json!(remap_refs(&p, &id_map)));
+        }
+        // A child's `mustRead` names a sibling's result by its local id; the check reads the
+        // spliced id, so the reference must be rewritten in the entry as well as the prompt.
+        if let Some(entries) = obj.get("mustRead").and_then(Value::as_array).cloned() {
+            obj.insert("mustRead".to_string(), Value::Array(remap_must_read(&entries, &id_map)));
         }
         if let Some(w) = obj.get_mut("when").and_then(Value::as_object_mut)
             && let Some(from) = w.get("from").and_then(Value::as_str).map(str::to_string)
