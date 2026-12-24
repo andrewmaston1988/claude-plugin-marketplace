@@ -105,7 +105,6 @@ pub async fn run_plan(
     closing::emit_skipped_run_log(&tasks, &states, &results, results_dir);
     reset_sessions(results_dir, &tasks, opts.force, opts.redo)?;
     let mut opened_trees: HashSet<String> = HashSet::new();
-    let mut passed_guards: HashSet<String> = HashSet::new();
     let mut executed_any = false;
 
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -242,12 +241,7 @@ pub async fn run_plan(
                         progressed = true;
                         continue;
                     }
-                    Ok(true) => {
-                        if let Err(e) = stale::mark_below(results_dir, &tasks, t, &mut passed_guards) {
-                            claim_lost_err = Some(e);
-                            break;
-                        }
-                    }
+                    Ok(true) => {}
                 }
 
                 if let Some(kind) = inline_kind(t) {

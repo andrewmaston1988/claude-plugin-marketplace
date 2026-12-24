@@ -9,7 +9,7 @@ use crate::wsl::run_mirror::{mirror_runs, stop_mirrored_run};
 pub const HEALTH_WAIT_SECS: u64 = 15;
 
 /// How long to wait for one answer. A busy machine can take seconds to give it.
-pub const STATUS_ANSWER_WAIT: Duration = Duration::from_secs(HEALTH_WAIT_SECS);
+const STATUS_ANSWER_WAIT: Duration = Duration::from_secs(HEALTH_WAIT_SECS);
 const HOLD_ANSWER_WAIT: Duration = Duration::from_secs(30);
 
 pub fn service_base_url(port: u16) -> String {
@@ -30,7 +30,7 @@ pub fn keepalive_argv(distro: &str) -> Vec<String> {
 }
 
 /// One `GET /v1/health`, answered within `timeout`.
-pub async fn health_once(base: &str, token: &str, timeout: Duration) -> Result<Value, String> {
+async fn health_once(base: &str, token: &str, timeout: Duration) -> Result<Value, String> {
     let headers = vec![("Authorization".to_string(), format!("Bearer {token}"))];
     let url = format!("{}/health", base.trim_end_matches('/'));
     let resp = HttpClient::new().get(&url, &headers, timeout).await?;
@@ -40,10 +40,26 @@ pub async fn health_once(base: &str, token: &str, timeout: Duration) -> Result<V
 /// Poll `GET /v1/health` until reachable or `max_wait` (default 15s) elapses. One attempt may
 /// take half the time left, so a slow answer is heard and a dead connection is still retried.
 pub async fn wait_for_health(base: &str, token: &str, max_wait: Duration) -> Result<Value, String> {
+    let short = Duration::from_secs(2);
+    poll_health(base, token, max_wait, |left| (left / 2).max(short)).await
+}
+
+/// Health for a status report: a refused connection is retried for 2 s, since the service may be
+/// starting, and one that is accepted gets longer to answer.
+pub async fn health_now(base: &str, token: &str) -> Result<Value, String> {
+    poll_health(base, token, Duration::from_secs(2), |_| STATUS_ANSWER_WAIT).await
+}
+
+async fn poll_health(
+    base: &str,
+    token: &str,
+    max_wait: Duration,
+    attempt: impl Fn(Duration) -> Duration,
+) -> Result<Value, String> {
     let deadline = Instant::now() + max_wait;
     loop {
-        let half_left = deadline.saturating_duration_since(Instant::now()) / 2;
-        let last_err = match health_once(base, token, half_left.max(Duration::from_secs(2))).await {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let last_err = match health_once(base, token, attempt(left)).await {
             Ok(health) => return Ok(health),
             Err(e) => e,
         };

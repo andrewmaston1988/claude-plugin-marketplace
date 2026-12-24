@@ -336,22 +336,44 @@ async fn blocked_and_stopped_leaves_keep_their_earlier_result() {
 }
 
 #[tokio::test]
-async fn a_leaf_below_a_skipped_step_resumes_until_that_step_runs() {
-    let (dir, shim) = scratch("sched-when-resume", &json!({ "beta": ["fail", "fail", "ok"] }));
-    let plan = |when: &str| {
-        let mut last = leaf(&dir, "last", "BETA");
-        last["after"] = json!(["extra"]);
-        json!([
-            { "id": "list", "compute": "true" },
-            { "id": "extra", "after": ["list"], "when": { "from": "list", "expr": when }, "compute": "true" },
-            last,
-        ])
-    };
+async fn a_leaf_below_a_skipped_step_resumes() {
+    let (dir, shim) = scratch("sched-when-resume", &json!({ "beta": ["fail"] }));
+    let mut last = leaf(&dir, "last", "BETA");
+    last["after"] = json!(["extra"]);
+    let tasks = json!([
+        { "id": "list", "compute": "true" },
+        { "id": "extra", "after": ["list"], "when": { "from": "list", "expr": "value == false" }, "compute": "true" },
+        last,
+    ]);
     let io = Io::live();
-    for when in ["value == false", "value == false", "value == true"] {
-        run(&dir, &shim, &plan(when), &io, false, &[]).await;
+    run(&dir, &shim, &tasks, &io, false, &[]).await;
+    run(&dir, &shim, &tasks, &io, false, &[]).await;
+    assert_eq!(beta_resumes(&dir), [None, Some("b-1".to_string())]);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_guard_inside_an_expansion_leaves_its_siblings_alone() {
+    let (dir, shim) = scratch("sched-when-siblings", &json!({ "beta": ["fail", "ok", "fail", "ok"] }));
+    let list = seed_list(&dir, &json!(["ALPHA one", "BETA two"]));
+    let mut each = leaf(&dir, "each", "{{item}}");
+    each["forEach"] = json!({ "from": "list" });
+    each["after"] = json!(["list"]);
+    each["when"] = json!({ "from": "list", "expr": "length(value) == 2" });
+    let (top, mut guarded) = (leaf(&dir, "top", "ALPHA top"), leaf(&dir, "guarded", "BETA guarded"));
+    guarded["after"] = json!(["top"]);
+    guarded["when"] = json!({ "from": "top", "expr": "true" });
+    let node = json!({ "id": "node", "after": ["each"], "childPlan": { "tasks": [top, guarded] } });
+    let tasks = json!([list, each, node]);
+    let io = Io::live();
+    for _ in 0..3 {
+        run(&dir, &shim, &tasks, &io, false, &[]).await;
     }
-    let first = Some("b-1".to_string());
-    assert_eq!(beta_resumes(&dir), [None, first, None], "resumed while skipped, cold once the step had output");
+    let (first, third) = (Some("b-1".to_string()), Some("b-3".to_string()));
+    assert_eq!(beta_resumes(&dir), [None, first, None, third], "an interrupted child started cold");
+    assert_eq!(calls(&dir).iter().filter(|c| c["beta"] == false).count(), 2, "a finished child ran again");
+    for id in ["each[0]", "node~top"] {
+        assert!(result(&dir, id).get("stale").is_none(), "{id} was marked out of date by its sibling");
+    }
     let _ = fs::remove_dir_all(&dir);
 }

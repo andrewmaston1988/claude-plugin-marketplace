@@ -13,7 +13,7 @@ use crate::results::store::{read_result, write_result};
 use crate::scheduler::session::covers;
 use crate::task_key::{STALE_FIELD, dependents_closure, deps_of};
 
-/// Tasks whose `when` last came out false, or that owe a result since their own went stale.
+/// Tasks whose `when` last came out false or failed, or that owe a result since theirs went stale.
 /// A task `when` skips stores nothing, so waiting to be judged again does not make its output new.
 /// Read before seeding marks anything.
 pub fn unsettled_guards(results_dir: &Path, tasks: &[Value]) -> HashSet<String> {
@@ -21,7 +21,11 @@ pub fn unsettled_guards(results_dir: &Path, tasks: &[Value]) -> HashSet<String> 
         .iter()
         .filter(|t| t.get("when").is_some_and(|w| !w.is_null()))
         .filter_map(|t| t.get("id").and_then(Value::as_str))
-        .filter(|id| read_result(results_dir, id).is_none_or(|r| r.get(STALE_FIELD).is_some()))
+        .filter(|id| {
+            read_result(results_dir, id).is_none_or(|r| {
+                r.get(STALE_FIELD).is_some() || r.get("errorCode").and_then(Value::as_str) == Some("when")
+            })
+        })
         .map(str::to_string)
         .collect()
 }
@@ -56,24 +60,6 @@ pub fn mark_replaced(
         }
     }
     Ok(())
-}
-
-/// A guard that lets its task run replaces what the tasks below it read while it was skipped.
-/// `passed` makes this once per run: a task waiting for a seat is judged on every pass.
-pub fn mark_below(
-    results_dir: &Path,
-    tasks: &[Value],
-    task: &Value,
-    passed: &mut HashSet<String>,
-) -> Result<(), String> {
-    let guarded = task.get("when").is_some_and(|w| !w.is_null());
-    let Some(id) = task.get("id").and_then(Value::as_str).filter(|_| guarded) else {
-        return Ok(());
-    };
-    if !passed.insert(id.to_string()) {
-        return Ok(());
-    }
-    mark_stale(results_dir, &downstream(tasks, &HashSet::from([id.to_string()])))
 }
 
 /// Mark the results of `ids`, and of the children they expand to, as built on input this run

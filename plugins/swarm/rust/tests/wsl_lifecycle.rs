@@ -305,6 +305,7 @@ async fn a_service_that_takes_seconds_to_answer_is_still_healthy() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}/v1", listener.local_addr().unwrap());
     let srv = tokio::spawn(async move {
+        drop(listener.accept().await.unwrap()); // still starting: the first caller is cut off
         loop {
             let (mut sock, _) = listener.accept().await.unwrap();
             tokio::spawn(async move {
@@ -314,7 +315,9 @@ async fn a_service_that_takes_seconds_to_answer_is_still_healthy() {
             });
         }
     });
+    let status = swarm::wsl::client::health_now(&base, "tok").await;
     let health = swarm::wsl::client::wait_for_health(&base, "tok", Duration::from_secs(8)).await;
     srv.abort();
+    assert_eq!(status.expect("status gave up on a service that was starting")["live"], 1);
     assert_eq!(health.expect("a slow answer is not a dead service")["live"], 1);
 }

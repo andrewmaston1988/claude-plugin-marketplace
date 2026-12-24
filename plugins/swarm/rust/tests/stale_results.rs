@@ -154,6 +154,11 @@ fn an_interrupted_leaf_below_a_skipped_step_still_resumes() {
         seed_initial_states(&tasks, dir, false, &[]).unwrap();
         assert_eq!(choose_resume(dir, &last).session_id.as_deref(), Some("died"), "its input did not change");
 
+        let failed = json!({ "id": "extra", "ok": false, "errorCode": "when", "output": "when eval error" });
+        write_result(dir, "extra", &failed).unwrap();
+        seed_initial_states(&tasks, dir, false, &[]).unwrap();
+        assert_eq!(choose_resume(dir, &last).session_id.as_deref(), Some("died"), "a broken `when` fed it nothing");
+
         write_result(dir, "last", &settled(&last, true, "died")).unwrap();
         seed_initial_states(&tasks, dir, false, &[]).unwrap();
         log_session(dir, "last", "again");
