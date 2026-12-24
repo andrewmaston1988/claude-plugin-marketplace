@@ -35,7 +35,7 @@ export interface TreeOptions {
   picked: string | null;
 }
 
-export const RAIL_X = [9, 31] as const;
+export const RAIL_X = [8, 24] as const;
 export const BIG_RUN = 60;
 /** Only a main rail longer than this has its calm stretches folded, so opening a branch never folds its neighbours. */
 export const LONG_RAIL = 15;
@@ -144,10 +144,10 @@ export function buildRunTree(tasks: readonly TaskRow[], o: TreeOptions): RunTree
       ? failed.length
         ? failed
         : busiest && members(busiest).some(isLive) ? [busiest] : []
-      : folding.filter((b) => members(b).some((t) => isBad(t) || isLive(t))),
+      : folding,
   );
 
-  const rowH = o.compact ? 44 : 32;
+  const rowH = o.compact ? 58 : 46;
   const rows: TreeRow[] = [];
   let top = 0;
   const push = (r: Omit<TreeRow, 'top' | 'height'>, height = rowH) => {
@@ -159,7 +159,7 @@ export function buildRunTree(tasks: readonly TaskRow[], o: TreeOptions): RunTree
   const foldedRow = (key: string, kind: 'branch' | 'stretch', name: string, of: TaskRow[], chains: TaskRow[][]) => {
     // A stretch of dozens keeps its height: its lines share the space instead of growing the row.
     const strip = Math.min(chains.length, 24) * FILL.line + FILL.gap;
-    push({ key, kind, level: 0, name, tasks: of, chains, open: false, fold: key }, Math.max(o.compact ? 68 : 48, strip + (o.compact ? 38 : 14)));
+    push({ key, kind, level: 0, name, tasks: of, chains, open: false, fold: key }, Math.max(rowH, strip + (o.compact ? 48 : 14)));
   };
 
   const foldedBranch = (b: Branch) =>
@@ -167,7 +167,8 @@ export function buildRunTree(tasks: readonly TaskRow[], o: TreeOptions): RunTree
 
   let calm: Branch[] = [];
   const flushCalm = () => {
-    if (calm.length < STRETCH_MIN) {
+    // A run that is calm from end to end has nothing to put beside the fold, so it stays a list.
+    if (calm.length < STRETCH_MIN || calm.length === all.length) {
       calm.forEach(foldedBranch);
     } else {
       const key = `stretch:${calm[0].root.id}`;
@@ -209,12 +210,12 @@ export function buildRunTree(tasks: readonly TaskRow[], o: TreeOptions): RunTree
       continue;
     }
     flushCalm();
-    push({ key: id, kind: 'branch', level: 0, name: id, tasks: [b.root], chains: [[b.root]], open: true, fold: id }, o.compact ? 48 : 40);
+    push({ key: id, kind: 'branch', level: 0, name: id, tasks: [b.root], chains: [[b.root]], open: true, fold: id });
     const urgent = (c: TaskRow[]) => c.some((t) => isBad(t) || isLive(t) || t.id === o.picked);
     const moreKey = `more:${id}`;
     const shown = narrowed
       ? b.chains.filter((c) => c.some(matches))
-      : b.chains.length > 3 && b.chains.some(urgent) && !o.folds.get(moreKey)
+      : tasks.length > BIG_RUN && b.chains.length > 3 && b.chains.some(urgent) && !o.folds.get(moreKey)
         ? b.chains.filter(urgent)
         : b.chains;
     for (const c of shown) agentRow(c, 1);

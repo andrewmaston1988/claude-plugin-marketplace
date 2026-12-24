@@ -31,9 +31,16 @@ describe('buildRunTree', () => {
     expect(rows[0].tasks.map((x) => x.id)).toEqual(['find-x', 'verify-x']);
   });
 
-  it('folds finished branches and opens a failed one on its failed lines only', () => {
-    const rows = buildRunTree(review(2, LENSES, (id) => (id === 'find-coherence-1' ? 'failed' : 'ok')), opts()).rows;
-    expect(rows.map((r) => r.name)).toEqual(['walk-0', 'walk-1', 'coherence-1', 'Show 3 more', 'gate']);
+  it('shows every line of a run of up to 60 agents, in any state', () => {
+    const lines = ['correctness', 'architecture', 'performance', 'coherence'];
+    const all = [0, 1].flatMap((w) => [`walk-${w}`, ...lines.map((l) => `${l}-${w}`)]);
+    expect(names(review(2, LENSES))).toEqual([...all, 'gate']);
+    expect(names(review(2, LENSES, (id) => (id === 'find-coherence-1' ? 'failed' : 'ok')))).toEqual([...all, 'gate']);
+  });
+
+  it('over 60 agents, opens a failed branch on its failed lines only', () => {
+    const rows = buildRunTree(review(7, LENSES, (id) => (id === 'find-coherence-1' ? 'failed' : 'ok')), opts()).rows;
+    expect(rows.slice(0, 4).map((r) => r.name)).toEqual(['walk-0', 'walk-1', 'coherence-1', 'Show 3 more']);
     expect(rows[0]).toMatchObject({ kind: 'branch', open: false });
     expect(rows[0].tasks).toHaveLength(9);
     expect(rows[0].chains).toHaveLength(5);
@@ -43,7 +50,6 @@ describe('buildRunTree', () => {
     const live = (id: string) => (/-3$/.test(id) && id.startsWith('find') ? 'running' : id === 'find-coherence-1' ? 'running' : 'ok');
     const open = (tasks: TaskRow[]) => buildRunTree(tasks, opts()).rows.filter((r) => r.open).map((r) => r.name);
     expect(open(review(7, LENSES, live))).toEqual(['walk-3']);
-    expect(open(review(6, LENSES, live))).toEqual(['walk-1', 'walk-3']);
     expect(open(review(7, LENSES, (id) => (id === 'verify-coherence-5' ? 'failed' : live(id))))).toEqual(['walk-5']);
   });
 
@@ -52,9 +58,12 @@ describe('buildRunTree', () => {
     expect(names(flat(19, 9))).toEqual(['9 agents', 'up-9', '9 agents']);
     expect(names(flat(18, 8))).toEqual([...Array.from({ length: 9 }, (_, i) => `up-${i}`), '9 agents']);
     expect(names(flat(15, -1))).toHaveLength(15);
-    expect(names(flat(16, -1))).toEqual(['16 agents']);
-    expect(names(flat(16, -1), { folds: new Map([['stretch:up-0', true]]) })).toHaveLength(17);
-    expect(names(flat(16, -1), { picked: 'up-3' })).toHaveLength(17);
+    expect(names(flat(19, 9), { folds: new Map([['stretch:up-0', true]]) })).toHaveLength(12);
+    expect(names(flat(19, 9), { picked: 'up-3' })).toHaveLength(12);
+  });
+
+  it('lists a long run that is calm from end to end instead of folding it to one row', () => {
+    expect(names(Array.from({ length: 72 }, (_, i) => t(`up-${i}`)))).toHaveLength(72);
   });
 
   it('keeps finished branches apart on a rail that already fits', () => {
@@ -75,7 +84,7 @@ describe('buildRunTree', () => {
   });
 
   it('opens the branch that holds the picked agent', () => {
-    expect(names(review(2, LENSES), { picked: 'verify-coherence-1' })).toEqual(['walk-0', 'walk-1', 'coherence-1', 'Show 3 more', 'gate']);
+    expect(names(review(7, LENSES), { picked: 'verify-coherence-1' }).slice(0, 4)).toEqual(['walk-0', 'walk-1', 'coherence-1', 'Show 3 more']);
   });
 
   it('survives a circle, an unknown dependency and an empty run', () => {
@@ -83,13 +92,6 @@ describe('buildRunTree', () => {
     expect(buildRunTree([t('a', ['b']), t('b', ['a'])], opts()).rows.flatMap((r) => r.tasks)).toHaveLength(2);
     expect(names([t('a', ['gone'])])).toEqual(['a']);
     expect(buildRunTree([], opts())).toEqual({ rows: [], height: 0, rail: '' });
-  });
-
-  it('keeps the largest unlinked run and a many-join build short once finished', () => {
-    expect(names(Array.from({ length: 72 }, (_, i) => t(`upscale-${i}`))).length).toBeLessThanOrEqual(15);
-    const build: TaskRow[] = [];
-    for (let i = 0; i < 14; i++) build.push(t(`lane-${i}a`), t(`lane-${i}b`), t(`join-${i}`, [`lane-${i}a`, `lane-${i}b`]), t(`check-${i}`, [`join-${i}`]));
-    expect(names(build).length).toBeLessThanOrEqual(15);
   });
 
   it('accounts for every agent exactly once', () => {

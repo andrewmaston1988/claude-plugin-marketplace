@@ -40,6 +40,16 @@ describe('RunTreeComponent', () => {
     fixture.destroy();
   });
 
+  it('says which model ran, what a working agent is doing, and why one failed', () => {
+    const { fixture, el } = draw([
+      { id: 'a', state: 'running', provider: 'ollama', model: 'flash:cloud', activity: 'Grep("handler")' },
+      { id: 'b', state: 'failed', error: 'No commit' },
+      { id: 'c', state: 'ok', provider: 'ollama', model: 'flash:cloud', activity: 'Read(x)' },
+    ] as Partial<TaskRow>[]);
+    expect([...el.querySelectorAll('.about')].map((e) => e.textContent?.trim())).toEqual(['Grep("handler")', 'No commit', 'flash']);
+    fixture.destroy();
+  });
+
   it('folds with a button and opens an agent with a link', () => {
     const { fixture, el } = draw([
       { id: 'walk', state: 'ok' },
@@ -49,10 +59,10 @@ describe('RunTreeComponent', () => {
     ], { compact: true });
     const folds: unknown[] = [];
     fixture.componentInstance.foldChange.subscribe((f) => folds.push(f));
-    const button = el.querySelector<HTMLButtonElement>('button[aria-expanded="false"]');
+    const button = el.querySelector<HTMLButtonElement>('button.fold');
     button?.click();
-    expect(folds).toEqual([{ id: 'walk', open: true }]);
-    expect(el.querySelector('a')?.getAttribute('href')).toBe('/run/demo/one/leaf/solo');
+    expect(folds).toEqual([{ id: 'walk', open: false }]);
+    expect([...el.querySelectorAll('a')].map((a) => a.getAttribute('href')?.split('/').pop())).toEqual(['walk', 'a', 'b', 'solo']);
     fixture.destroy();
   });
 });

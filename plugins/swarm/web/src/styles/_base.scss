@@ -110,3 +110,5 @@ circle:has(+ .ring) { animation: pulse 1.6s ease-in-out infinite; }
 .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (min-width: 68.75em) { .panel { padding: 20px 22px; } }
 .morelink { min-height: 40px; color: var(--ink); text-decoration: underline; }
+/* On a phone the panel is the screen: no gap round it, so the content gets the width. */
+@media (max-width: 68.74em) { .panel { margin-inline: -14px; padding: 14px 10px 14px 12px; border-radius: 0; } }

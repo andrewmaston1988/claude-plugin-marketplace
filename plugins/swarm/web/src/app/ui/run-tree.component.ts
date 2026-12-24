@@ -1,8 +1,10 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { TaskRow } from '../core/api/models';
 import { StateFilter, Tone, agentState, countText } from '../core/live/agent-state';
-import { shortDur } from '../core/live/live-math';
+import { fmtTok, shortDur, workTokens } from '../core/live/live-math';
+import { ProviderLogoComponent } from './provider-logo.component';
 import { RAIL_X, FILL, TreeRow, buildRunTree, dotY, spokesman } from '../core/run-tree/run-tree';
 
 interface Bar {
@@ -28,6 +30,11 @@ interface RowView extends TreeRow {
   word: string;
   time: string;
   counts: string;
+  provider: string;
+  model: string;
+  tokens: string;
+  /** What a working agent is doing, or why a failed one failed. */
+  now: string;
   bars: Bar[];
   strip: number;
   picked: boolean;
@@ -41,7 +48,7 @@ const tickText = (ms: number): string => (ms === 0 ? '0' : shortDur(ms));
 @Component({
   selector: 'swarm-run-tree',
   standalone: true,
-  imports: [RouterLink],
+  imports: [NgTemplateOutlet, RouterLink, ProviderLogoComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './run-tree.component.html',
   styleUrl: './run-tree.component.scss',
@@ -98,13 +105,14 @@ export class RunTreeComponent {
   readonly dots = computed<Dot[]>(() =>
     this.rows()
       .filter((r) => r.kind !== 'more' && r.tasks.length > 0)
-      .map((r) => ({ key: r.key, x: RAIL_X[r.level], y: dotY(r), r: r.level ? 5 : 6, tone: r.tone, upstream: r.upstream })),
+      .map((r) => ({ key: r.key, x: RAIL_X[r.level], y: dotY(r), r: r.level ? 4.5 : 5.5, tone: r.tone, upstream: r.upstream })),
   );
 
   private view(row: TreeRow, upstream: ReadonlySet<string>): RowView {
     const lead = spokesman(row.tasks);
     const state = lead ? agentState(lead, this.nowMs(), this.quietWarnMs()) : null;
     const folded = row.kind !== 'agent' && !row.open;
+    const spent = row.tasks.reduce((sum, t) => sum + workTokens(t.tokens), 0);
     return {
       ...row,
       lead: lead?.id ?? '',
@@ -112,6 +120,10 @@ export class RunTreeComponent {
       word: state?.word ?? '',
       time: state && lead ? this.timeOf(row.tasks, lead, state.tone, state.quietFor) : '',
       counts: folded ? countText(row.tasks, 2) : '',
+      provider: folded ? '' : (lead?.provider ?? ''),
+      model: folded ? '' : (lead?.model ?? '').replace(/:cloud$/, ''),
+      tokens: spent ? fmtTok(spent) : '',
+      now: (lead && (lead.error || (state?.tone === 'run' && (lead.activity || lead.summary)))) || '',
       bars: row.chains.flatMap((chain, line) => this.bars(chain, folded && row.kind !== 'more' ? line : null, row)),
       strip: Math.min(row.chains.length, 24) * FILL.line + FILL.gap,
       picked: !folded && row.tasks.some((t) => t.id === this.shown()),
