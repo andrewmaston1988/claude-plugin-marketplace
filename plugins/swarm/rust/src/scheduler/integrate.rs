@@ -33,6 +33,7 @@ fn branches_for(source: &str, dep_results: &HashMap<String, Value>) -> Vec<Strin
 }
 
 /// Execute an `integrate` step merging source branches into `integrate.into`.
+#[allow(clippy::too_many_arguments)]
 pub fn run_integrate(
     task: &Value,
     dep_results: &HashMap<String, Value>,
@@ -41,6 +42,7 @@ pub fn run_integrate(
     results_dir: &Path,
     dispatch_cwd: &Path,
     home: &Path,
+    force: bool,
 ) -> TaskRunResult {
     let Some(spec) = task.get("integrate").and_then(Value::as_object) else {
         return TaskRunResult {
@@ -102,7 +104,7 @@ pub fn run_integrate(
         }
     }
 
-    match integrate(repo, &into_tree, &into_branch, &base_sha, &sources) {
+    match integrate(repo, &into_tree, &into_branch, &base_sha, &sources, force) {
         Ok(out) => {
             let _ = crate::tree_records::write_tree_record(
                 results_dir,

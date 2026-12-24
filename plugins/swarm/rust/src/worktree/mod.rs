@@ -244,15 +244,24 @@ pub fn integrate(
     into_branch: &str,
     base_sha: &str,
     source_branches: &[String],
+    reset: bool,
 ) -> Result<IntegrateOutcome, String> {
     prepare_isolation(repo, into_tree, into_branch, base_sha, false)?;
-    // Refuse to start if an earlier merge left MERGE_HEAD unresolved.
+    // Refuse to start if an earlier merge left MERGE_HEAD unresolved. Probe before any reset:
+    // erasing the conflict state here would let the merge proceed as if nothing went wrong.
     let mh = git(&["rev-parse", "--verify", "-q", "MERGE_HEAD"], into_tree);
     if mh.status == Some(0) {
         return Err(format!(
             "integrate target {} already has an unfinished merge (MERGE_HEAD present)",
             into_tree.display()
         ));
+    }
+    if reset {
+        let r = git(&["reset", "--hard", base_sha], into_tree);
+        if r.status != Some(0) {
+            return Err(format!("git reset --hard failed: {}", r.stderr.trim()));
+        }
+        let _ = git(&["clean", "-fd"], into_tree);
     }
     let mut merged = Vec::new();
     let mut conflicts = Vec::new();
@@ -344,6 +353,7 @@ mod tests {
             "swarm/into",
             &base,
             &["swarm/a".into(), "swarm/b".into(), "swarm/c".into()],
+            false,
         )
         .unwrap();
         assert_eq!(out.merged, vec!["swarm/a"]);
@@ -355,7 +365,7 @@ mod tests {
         assert!(fs::read_to_string(into.join("file.txt")).unwrap().contains("<<<<<<<"));
         assert!(!into.join("c.txt").exists());
 
-        let err = integrate(&repo, &into, "swarm/into", &base, &["swarm/c".into()]).unwrap_err();
+        let err = integrate(&repo, &into, "swarm/into", &base, &["swarm/c".into()], false).unwrap_err();
         assert!(err.contains("MERGE_HEAD"));
 
         let _ = fs::remove_dir_all(&tmp);

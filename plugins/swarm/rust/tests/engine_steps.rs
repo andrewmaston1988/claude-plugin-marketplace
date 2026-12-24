@@ -352,3 +352,83 @@ fn a_child_plan_remaps_must_read_to_a_siblings_result() {
     assert_eq!(cov.required, 1, "the read was not credited");
     let _ = fs::remove_dir_all(&dir);
 }
+
+fn plan_two_runs(repo: &Path, script_alpha: &Value) -> Value {
+    let _ = script_alpha;
+    let mut alpha = tree_leaf(repo, "alpha", "ALPHA alpha", "work");
+    alpha["after"] = json!([]);
+    let join = integrate(repo, "join", "feat", &["alpha"]);
+    json!([alpha, join])
+}
+
+#[tokio::test]
+async fn force_rebuilds_an_integrate_tree_without_its_old_merges() {
+    let (dir, shim) = scratch(
+        "steps-d2-reset",
+        &json!({ "alpha": ["leave-committed", "leave-committed"] }),
+    );
+    let repo = dir.join("repo");
+    init_repo(&repo);
+    let results = dir.join("run");
+    let tasks = plan_two_runs(&repo, &json!(null));
+    run_in(&dir, &shim, &results, &tasks, false, &[]).await;
+
+    let joined = result(&results, "join");
+    let tree = PathBuf::from(joined["worktree"].as_str().expect("a kept integrate tree"));
+    fs::write(tree.join("earlier.txt"), "old merge\n").unwrap();
+    git(&tree, &["add", "earlier.txt"]);
+    git(&tree, &["commit", "-qm", "earlier"]);
+
+    run_in(&dir, &shim, &results, &tasks, true, &[]).await;
+    let again = result(&results, "join");
+    assert_eq!(again["ok"], true, "{again}");
+    assert!(
+        !tree.join("earlier.txt").exists(),
+        "--force kept the earlier run's merge in {}",
+        tree.display()
+    );
+    assert!(tree.join("left.txt").is_file(), "the forced run's merge is missing");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn force_still_refuses_an_integrate_tree_left_mid_merge() {
+    let (dir, shim) = scratch(
+        "steps-d2-merge",
+        &json!({ "alpha": ["leave-committed", "leave-committed"] }),
+    );
+    let repo = dir.join("repo");
+    let base = init_repo(&repo);
+    let base_branch = git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    let results = dir.join("run");
+    let tasks = plan_two_runs(&repo, &json!(null));
+    run_in(&dir, &shim, &results, &tasks, false, &[]).await;
+
+    let joined = result(&results, "join");
+    let tree = PathBuf::from(joined["worktree"].as_str().expect("a kept integrate tree"));
+    fs::write(tree.join("sub/seed.txt"), "ours\n").unwrap();
+    git(&tree, &["add", "sub/seed.txt"]);
+    git(&tree, &["commit", "-qm", "ours"]);
+    git(&repo, &["checkout", "-q", "-B", "theirs", &base]);
+    fs::write(repo.join("sub/seed.txt"), "theirs\n").unwrap();
+    git(&repo, &["add", "sub/seed.txt"]);
+    git(&repo, &["commit", "-qm", "theirs"]);
+    git(&repo, &["checkout", "-q", &base_branch]);
+    let merge = Command::new("git")
+        .args(["merge", "theirs"])
+        .current_dir(&tree)
+        .output()
+        .unwrap();
+    assert!(!merge.status.success(), "the setup merge was supposed to conflict");
+    git(&tree, &["rev-parse", "--verify", "-q", "MERGE_HEAD"]);
+
+    run_in(&dir, &shim, &results, &tasks, true, &[]).await;
+    let again = result(&results, "join");
+    assert_eq!(again["ok"], false, "a mid-merge tree was reset: {again}");
+    assert!(
+        again["output"].as_str().unwrap().contains("MERGE_HEAD"),
+        "the refusal does not name the unfinished merge: {again}"
+    );
+    git(&tree, &["rev-parse", "--verify", "-q", "MERGE_HEAD"]);
+    let _ = fs::remove_dir_all(&dir);
+}

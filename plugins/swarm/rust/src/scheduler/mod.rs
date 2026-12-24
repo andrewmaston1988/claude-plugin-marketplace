@@ -273,7 +273,7 @@ pub async fn run_plan(
                                 InlineKind::Compute => run_compute(t, &results),
                                 InlineKind::Aggregate => run_aggregate(t, &results),
                                 InlineKind::Integrate => {
-                                    run_integrate(t, &results, &bases, cfg, results_dir, opts.dispatch_cwd, &opts.governance_io.home)
+                                    run_integrate(t, &results, &bases, cfg, results_dir, opts.dispatch_cwd, &opts.governance_io.home, opts.force)
                                 }
                                 _ => unreachable!(),
                             };
