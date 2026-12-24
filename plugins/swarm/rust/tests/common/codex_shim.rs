@@ -113,6 +113,9 @@ pub fn no_repo_gov(home: &Path) -> GovernanceIo<'static> {
 
 /// `swarm run` through the real binary, on a one-leaf plan in `cwd`. Its state is `dir/home`.
 pub fn binary_run(dir: &Path, cwd: &Path, shim: &Path) -> std::process::Command {
+    // git names a repo by its real path, and a CI temp folder is often an alias of one.
+    let real = |p: &Path| swarm::paths::normalize(p).unwrap();
+    let (dir, cwd) = (&real(dir), &real(cwd));
     let slashed = |p: &Path| p.to_string_lossy().replace('\\', "/");
     let state = dir.join("home");
     fs::create_dir_all(&state).unwrap();
