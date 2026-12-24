@@ -492,5 +492,6 @@ pub async fn run_task(
         claim_lost: None,
         citations: None,
         coverage: None,
+        prompt_truncations: Vec::new(),
     }
 }

@@ -69,25 +69,50 @@ fn strip_markdown_fence(s: &str) -> &str {
     body[..end].trim()
 }
 
+/// An expanded prompt and every dep whose inlined answer was cut to fit `cap`.
+#[derive(Debug, Default)]
+pub struct Substitution {
+    pub text: String,
+    pub truncations: Vec<Value>,
+}
+
 /// Expand `{{result:<id>}}`, `{{resultPath:<id>}}`, `{{dep.<id>.output}}`, `{{dep.<id>.json.<path>}}`,
 /// `{{dep.<id>.branch}}`, and `{{dep.<id>.ok}}` in a single pass so substituted text is never
-/// re-interpolated (`src/scheduler/run-task.mjs:59`).
+/// re-interpolated (`src/scheduler/run-task.mjs:59`). A cut is never silent: the caller reports
+/// it, because a verifier fed a prefix of its finder's findings would report the rest as checked.
 pub fn substitute_templates(
     template: &str,
     dep_results: &HashMap<String, Value>,
     results_dir: Option<&Path>,
-) -> String {
+    cap: usize,
+) -> Substitution {
     let mut out = String::with_capacity(template.len());
+    let mut truncations = Vec::new();
     let mut rest = template;
     while let Some(open) = rest.find("{{") {
         out.push_str(&rest[..open]);
         let after_open = &rest[open + 2..];
         let Some(close) = after_open.find("}}") else {
             out.push_str(&rest[open..]);
-            return out;
+            break;
         };
         let token = &after_open[..close];
         if let Some(val) = resolve_template_token(token, dep_results, results_dir) {
+            if let Some(id) = token
+                .strip_prefix("result:")
+                .or_else(|| token.strip_prefix("result."))
+                && val.chars().count() > cap
+            {
+                let kept: String = val.chars().take(cap).collect();
+                truncations.push(serde_json::json!({
+                    "depId": id,
+                    "kept": kept.chars().count(),
+                    "total": val.chars().count(),
+                }));
+                out.push_str(&kept);
+                rest = &after_open[close + 2..];
+                continue;
+            }
             out.push_str(&val);
         } else {
             out.push_str("{{");
@@ -97,7 +122,10 @@ pub fn substitute_templates(
         rest = &after_open[close + 2..];
     }
     out.push_str(rest);
-    out
+    Substitution {
+        text: out,
+        truncations,
+    }
 }
 
 /// An item's own `{{` is escaped with this token, which the single pass turns back into `{{`
@@ -189,8 +217,9 @@ mod tests {
             "a".to_string(),
             json!({ "output": "SUBSTITUTED" }),
         )]);
-        let out = substitute_templates("x {{swarm:open}}result:a}} y", &deps, None);
-        assert_eq!(out, "x {{result:a}} y");
+        let out = substitute_templates("x {{swarm:open}}result:a}} y", &deps, None, 4000);
+        assert_eq!(out.text, "x {{result:a}} y");
+        assert!(out.truncations.is_empty());
     }
 
     #[test]

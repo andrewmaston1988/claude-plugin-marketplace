@@ -222,6 +222,7 @@ pub fn finalize_run(
     let mut summary_tasks = Vec::new();
     let mut worktrees_kept = Vec::new();
     let mut coverage_gaps = Vec::new();
+    let mut prompt_cuts = Vec::new();
     let mut all_ok = stop_reason.is_none();
     let mut digest_failed = false;
     let mut total_tokens = crate::tokens::Tokens::default();
@@ -259,6 +260,9 @@ pub fn finalize_run(
             let mut gap = cov.clone();
             gap.insert("id".to_string(), json!(id));
             coverage_gaps.push(Value::Object(gap));
+        }
+        if let Some(cuts) = row.get("promptTruncations").and_then(Value::as_array) {
+            prompt_cuts.extend(cuts.iter().cloned());
         }
         summary_tasks.push(row);
     }
@@ -339,6 +343,15 @@ pub fn finalize_run(
             .unwrap_or(0);
         let tot = tr.get("total").and_then(Value::as_u64).unwrap_or(0);
         closing = format!("{closing}\n⚠ {tid}: truncated to {kept} of {tot} items (maxItems cap)");
+    }
+    for tr in &prompt_cuts {
+        let id = tr.get("id").and_then(Value::as_str).unwrap_or("?");
+        let dep = tr.get("depId").and_then(Value::as_str).unwrap_or("?");
+        let kept = tr.get("kept").and_then(Value::as_u64).unwrap_or(0);
+        let total = tr.get("total").and_then(Value::as_u64).unwrap_or(0);
+        closing = format!(
+            "{closing}\n⚠ {id}: {{{{result:{dep}}}}} inlined {kept} of {total} chars — the rest was NOT seen by this leaf; use {{{{resultPath:{dep}}}}} to pass the whole result"
+        );
     }
     if let Some(warn) = reap_warning {
         closing = format!("{closing}\n{warn}");
