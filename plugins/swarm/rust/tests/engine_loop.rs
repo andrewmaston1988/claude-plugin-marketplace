@@ -258,6 +258,147 @@ async fn an_integrate_step_can_name_a_middle_member_of_a_shared_tree() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[cfg(windows)]
+#[test]
+fn a_slow_tree_listing_is_not_overlapped_by_the_next_beat() {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    let dir = swarm::temp_dir::swarm_temp_dir("loop-sampler-beat").unwrap();
+    let sampler = swarm::scheduler::tree_sampler::TreeSampler::new();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let slow = {
+        let calls = Arc::clone(&calls);
+        move || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(300));
+            Ok(HashMap::new())
+        }
+    };
+    sampler.sample_with(&dir, vec![("leaf".to_string(), 1)], slow);
+    let fast = {
+        let calls = Arc::clone(&calls);
+        move || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(HashMap::new())
+        }
+    };
+    sampler.sample_with(&dir, vec![("leaf".to_string(), 1)], fast);
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "a beat while a listing runs is skipped, not queued"
+    );
+
+    std::thread::sleep(Duration::from_millis(400));
+    let third = {
+        let calls = Arc::clone(&calls);
+        move || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(HashMap::new())
+        }
+    };
+    sampler.sample_with(&dir, vec![], third);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(calls.load(Ordering::SeqCst), 2, "the next beat after a finished listing runs");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_recorded_grandchild_is_killed_by_the_reap() {
+    use std::time::{Duration, Instant};
+
+    let dir = swarm::temp_dir::swarm_temp_dir("loop-sampler-tree").unwrap();
+    let results = dir.join("run");
+    fs::create_dir_all(&results).unwrap();
+    let script = dir.join("parent.mjs");
+    fs::write(
+        &script,
+        "import { spawn } from 'node:child_process';\n\
+         import { writeFileSync } from 'node:fs';\n\
+         const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { detached: true, stdio: 'ignore' });\n\
+         c.unref();\n\
+         writeFileSync('grandchild.pid', String(c.pid));\n\
+         setTimeout(() => {}, 60000);\n",
+    )
+    .unwrap();
+    let mut parent = Command::new("node").arg(&script).current_dir(&dir).spawn().unwrap();
+    let parent_pid = parent.id();
+    let started = swarm::clock::now_ms();
+    swarm::results::log::append_run_log(
+        &results,
+        &json!({
+            "ts": swarm::clock::ms_to_iso(started),
+            "event": "leaf-spawn",
+            "id": "leaf",
+            "pid": parent_pid,
+            "startedMs": started,
+            "host": "win32:test"
+        }),
+    )
+    .unwrap();
+
+    let pid_file = dir.join("grandchild.pid");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !pid_file.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let grandchild: u32 = fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+
+    let sampler = swarm::scheduler::tree_sampler::TreeSampler::new();
+    sampler.sample_with(
+        &results,
+        vec![("leaf".to_string(), parent_pid)],
+        swarm::process_listing::list_processes,
+    );
+    let log = results.join("run.log");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut recorded = false;
+    while Instant::now() < deadline && !recorded {
+        let text = fs::read_to_string(&log).unwrap_or_default();
+        recorded = text.contains("\"leaf-tree\"") && text.contains(&grandchild.to_string());
+        if !recorded {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    assert!(recorded, "the heartbeat records the grandchild as a leaf-tree row");
+
+    let recs = swarm::leaf_records::read_leaf_records(&results, 15_000).records;
+    assert!(
+        recs.iter().any(|r| r.tree.iter().any(|p| p.pid == grandchild)),
+        "the grandchild is recorded on the leaf's record"
+    );
+    let out = swarm::reap::reap_end_of_run(&results, &recs, &swarm::reap::ReapOptions::default());
+    assert!(
+        out.killed.iter().any(|k| k.pid == grandchild),
+        "the reap kills the recorded grandchild: {:?}",
+        out.killed
+    );
+    let log_text = fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        log_text.contains("\"reaped\":true") || log_text.contains("\"reaped\": true"),
+        "a swept leaf is settled as reaped so a later epoch skips it"
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut gone = false;
+    while Instant::now() < deadline && !gone {
+        gone = swarm::process_listing::list_processes()
+            .map(|p| !p.contains_key(&grandchild))
+            .unwrap_or(false);
+        if !gone {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    assert!(gone, "the grandchild is gone");
+    swarm::reap::kill_leaf_process_tree(parent_pid);
+    let _ = parent.kill();
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[cfg(unix)]
 fn wait_for(path: &Path, secs: u64) -> bool {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs);

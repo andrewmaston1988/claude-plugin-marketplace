@@ -6,7 +6,7 @@ use crate::clock;
 use crate::leaf_records::read_leaf_records;
 use crate::md_to_html::render_run_pages;
 use crate::notify::notify_run_complete;
-use crate::reap::{ReapOptions, fallback_warning, reap_and_log};
+use crate::reap::{ReapOptions, fallback_warning, reap_end_of_run};
 use crate::reclaim::run_end_cleanup;
 use crate::results::log::append_run_log;
 
@@ -258,7 +258,7 @@ pub fn finalize_run(
 
     let leaf_recs = read_leaf_records(results_dir, hb_ms);
     let reap_warning = if !leaf_recs.records.is_empty() {
-        reap_and_log(results_dir, &leaf_recs.records, &ReapOptions::default())
+        reap_end_of_run(results_dir, &leaf_recs.records, &ReapOptions::default())
             .failure
             .map(|f| fallback_warning(&f.ids, Some(&f.reason)))
     } else {

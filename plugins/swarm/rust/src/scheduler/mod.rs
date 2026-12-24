@@ -19,6 +19,7 @@ pub mod spend;
 pub mod stale;
 pub mod steps;
 pub mod tree_group;
+pub mod tree_sampler;
 
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -127,6 +128,7 @@ pub async fn run_plan(
     let mut running_order: Vec<(String, Arc<AtomicBool>)> = Vec::new();
     let mut valve = admit::Valve::default();
     let mut spend = spend::Spend::new();
+    let tree_sampler = tree_sampler::TreeSampler::new();
     let mut join_set: JoinSet<(String, TaskRunResult)> = JoinSet::new();
     let mut last_hb = clock::now_ms();
     let mut truncations: Vec<Value> = Vec::new();
@@ -170,6 +172,7 @@ pub async fn run_plan(
                 }
             }
             last_hb = now;
+            tree_sampler.sample(results_dir, hb_ms);
         }
 
         let mut progressed = true;
