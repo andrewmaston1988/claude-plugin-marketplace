@@ -102,7 +102,7 @@ pub fn render_status_row(task: &Value) -> String {
     let tok_total = task
         .get("tokens")
         .and_then(crate::tokens::Tokens::from_value)
-        .map(|t| format_tokens(t.total()))
+        .map(|t| format_tokens(t.work()))
         .unwrap_or_default();
     let cost = task
         .get("costUsd")
@@ -355,8 +355,8 @@ pub fn render_read_run(
         let tok = t
             .tokens
             .map(|tk| {
-                total_tok += tk.total();
-                format_tokens(tk.total())
+                total_tok += tk.work();
+                format_tokens(tk.work())
             })
             .unwrap_or_else(|| "—".to_string());
         let doing = match t.quiet_ms.filter(|q| live && *q >= quiet_warn_ms) {
@@ -404,6 +404,32 @@ mod tests {
     use crate::temp_dir::swarm_temp_dir;
     use serde_json::json;
     use std::fs;
+
+    #[test]
+    fn status_totals_leave_out_cached_reads() {
+        let dir = swarm_temp_dir("render-work-").unwrap();
+        let raw = [
+            json!({"ts":"2026-12-20T00:00:00.000Z","event":"run-start","pid":11,"tasks":[{"id":"a","model":"m"}]}),
+            json!({"ts":"2026-12-20T00:00:01.000Z","id":"a","state":"ok","durationMs":500,
+                   "tokens":{"input":1000,"output":500,"cacheCreation":250,"cacheRead":9000}}),
+        ]
+        .map(|r| r.to_string())
+        .join("\n")
+            + "\n";
+        fs::write(dir.join("run.log"), raw).unwrap();
+        fs::write(dir.join("heartbeat"), "2026-12-20T00:00:04.000Z 11\n").unwrap();
+        let now = crate::markers::parse_iso_ms("2026-12-20T00:00:05.000Z").unwrap();
+        let run = read_run_with_quiet(&dir, now, 60_000, 15_000).expect("read_run");
+        let out = render_read_run(&run, &dir, now, 60_000);
+        assert!(out.contains("1.8k"), "work tokens are the headline:\n{out}");
+        assert!(!out.contains("10.8k"), "cached reads stay out of the total:\n{out}");
+
+        let tokens = json!({"input":1000,"output":500,"cacheCreation":250,"cacheRead":9000});
+        let row = render_status_row(&json!({"id":"a","state":"ok","tokens":tokens}));
+        assert!(row.contains("1.8k tok"), "got:\n{row}");
+        assert!(!row.contains("10.8k"), "got:\n{row}");
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn is_failed_state_covers_all_non_ok_terminal_states() {
