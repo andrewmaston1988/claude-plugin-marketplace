@@ -80,40 +80,6 @@ a.pchip::after { content: ''; position: absolute; inset: -11px 0; }
   border: 1px solid var(--rule); border-radius: 10px; padding: 0 30px 0 12px; appearance: none;
 }
 
-.uhero { margin: 14px var(--gutter) 0; padding: 18px; border-radius: 16px; background: var(--accent-soft); border: 1px solid var(--rule); }
-.uhero .lbl { font-size: 11px; letter-spacing: 0.06em; color: var(--muted); }
-.uhero .fig { margin-top: 14px; display: flex; align-items: baseline; gap: 9px; }
-.uhero .fig b { font-size: 44px; font-variant-numeric: tabular-nums; letter-spacing: -0.04em; }
-.uhero .fig span { font-size: 15px; color: var(--muted); }
-.uhero .ubar { margin-top: 16px; height: 8px; }
-.uhero .sub, .upc .sub { margin-top: 10px; font-size: 11.5px; line-height: 1.4; color: var(--faint); }
-
-.card.upc { margin-top: 10px; padding: 14px; }
-.card.upc.bad { border-color: var(--bad-bg); }
-.card.upc.warn { border-color: var(--warn-bg); }
-.card.upc.unread { border-style: dashed; background: none; }
-.upc .top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.upc .nm { font-size: 14.5px; display: inline-flex; align-items: center; gap: 6px; }
-.upc .nm .stale { font-size: 10.5px; padding: 2px 7px; }
-.uspinner {
-  display: inline-block; width: 12px; height: 12px; flex: none;
-  border: 1.5px solid color-mix(in srgb, var(--run) 28%, transparent);
-  border-top-color: var(--run); border-radius: 50%;
-  animation: uspin 0.75s linear infinite;
-}
-@keyframes uspin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .uspinner { animation: none; opacity: 0.7; } }
-.upc.unread .nm { color: var(--faint); }
-.upc .val { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.upc .val.ok { color: var(--ok); }
-.upc .val.bad { color: var(--bad); }
-.upc .val.warn { color: var(--warn); }
-.ubar { margin-top: 11px; height: 5px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
-.ubar span { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
-.ubar span.ok { background: var(--ok); }
-.ubar span.warn { background: var(--warn); }
-.ubar span.bad { background: var(--bad); }
-
 .card.chero { background: var(--accent-soft); padding: 16px; cursor: pointer; }
 .card.chero.none { cursor: default; }
 .chero .fig { margin-top: 12px; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

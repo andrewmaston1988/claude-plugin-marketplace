@@ -1,65 +1,42 @@
-<swarm-seg-switcher
-  [options]="windowOptions"
-  [activeIndex]="window() === 'week' ? 0 : 1"
-  (choose)="setWindow($event)"
-/>
-
-@if (analytics.usageLoading() && !analytics.usage()) {
-  <div class="skeleton">
-    <div class="sk hero"></div>
-    <div class="sk"></div>
-  </div>
-} @else if (analytics.usageError()) {
-  <div class="note">Could not load usage: <code>{{ analytics.usageError() }}</code></div>
-} @else if (cards().length === 0) {
-  <div class="empty">no provider answered — run <code>swarm usage</code> to read them once.</div>
-} @else {
-  @if (hero(); as h) {
-    <div class="uhero" [class]="h.tone">
-      <div class="lbl">
-        MOST LEFT THIS {{ window() === 'week' ? 'WEEK' : 'SESSION' }} ·
-        <swarm-provider-logo [provider]="h.provider" />
-        {{ h.provider.toUpperCase() }}
-      </div>
-      <div class="fig">
-        <b>{{ h.left }}%</b>
-        <span>left</span>
-      </div>
-      <div class="ubar">
-        <span [class]="h.tone" [style.width.%]="h.left"></span>
-      </div>
-      <div class="sub">{{ heroNote() }}</div>
-    </div>
-  }
-
-  <div class="section dim">
-    <span>providers</span>
-    <span class="line"></span>
-  </div>
-
-  @for (c of cards(); track c.provider) {
-    <div class="card upc" [class.unread]="c.left === null" [class.refreshing]="c.refreshing" [class]="c.tone">
-      <div class="top">
-        <span class="nm">
-          <swarm-provider-logo [provider]="c.provider" />
-          {{ c.provider }}
-          @if (c.refreshing) {
-            <span class="uspinner" role="status" aria-label="Refreshing"></span>
+<h1 class="page-title">Allowance</h1>
+@if (rows().length) {
+  <section class="panel">
+    <ul>
+      @for (row of rows(); track row.provider) {
+        <li>
+          <div class="who">
+            <h2><swarm-provider-logo [provider]="row.provider" />{{ row.name }}</h2>&ngsp;
+            @if (row.reading || row.readAgo) { <p>{{ row.reading ? 'Reading now' : row.readAgo }}</p> }
+          </div>&ngsp;
+          @if (row.note) {
+            <p class="unread">{{ row.note }}</p>
+          } @else {
+            @for (limit of row.limits; track limit.name) {
+              <div class="limit">
+                <span>{{ limit.name }}</span>&ngsp;
+                @if (limit.left; as at) {
+                  <b [class]="at.tone">{{ at.left }}% left</b>&ngsp;
+                  <swarm-meter [left]="at.left" [tone]="at.tone" />
+                  <small>{{ at.reset }}</small>
+                } @else { <small class="none">{{ limit.none }}</small> }
+              </div>&ngsp;
+            }
+            @if (row.scoped.length) {
+              <ul class="scoped">
+                @for (part of row.scoped; track part.name + $index) {
+                  <li><span>{{ part.name }}</span>&ngsp;<b [class]="part.tone">{{ part.left }}% left</b>&ngsp;<small>{{ part.reset }}</small></li>
+                }
+              </ul>
+            }
           }
-          @if (c.staleLabel) { <span class="chip warn stale">{{ c.staleLabel }}</span> }
-        </span>
-        @if (c.left !== null) {
-          <span class="val" [class]="c.tone">{{ c.left }}%</span>
-        }
-      </div>
-      @if (c.left !== null) {
-        <div class="ubar">
-          <span [class]="c.tone" [style.width.%]="c.left"></span>
-        </div>
-        @if (c.note) { <div class="sub">{{ c.note }}</div> }
-      } @else {
-        <div class="sub">{{ c.unreadReason }}</div>
+        </li>
       }
-    </div>
-  }
+    </ul>
+  </section>
+} @else if (analytics.usageError()) {
+  <swarm-notice heading="Could not read the allowances" [text]="analytics.usageError()!" action="Try again" (act)="analytics.loadUsage(true)" />
+} @else if (analytics.usage()) {
+  <swarm-notice heading="No allowances yet" text="No provider has answered. Run this once to read them:"><code>swarm usage</code></swarm-notice>
+} @else {
+  <section class="panel"><swarm-skeleton label="Reading the allowances" [count]="5" /></section>
 }

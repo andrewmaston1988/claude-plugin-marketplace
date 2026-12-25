@@ -5,7 +5,6 @@ import { TokenService } from '../core/auth/token.service';
 import { LayoutService } from '../core/layout/layout.service';
 import { agoText } from '../core/live/live-math';
 import { SseService } from '../core/live/sse.service';
-import { AnalyticsState } from '../state/analytics.state';
 import { EstateState } from '../state/estate.state';
 import { ThemeService } from '../core/layout/theme.service';
 import { ScreenData } from '../app.routes';
@@ -34,7 +33,6 @@ interface Crumb {
 })
 export class ShellComponent implements OnInit {
   readonly estate = inject(EstateState);
-  readonly analytics = inject(AnalyticsState);
   readonly sse = inject(SseService);
   readonly layout = inject(LayoutService);
   readonly theme = inject(ThemeService);
@@ -84,18 +82,9 @@ export class ShellComponent implements OnInit {
     return [];
   });
 
-  readonly headerSub = computed(() => {
-    const view = this.estate.activeView();
-    if (view.name === 'usage') {
-      const n = this.analytics.usage()?.usages?.length ?? 0;
-      return n > 0 ? `${n} provider${n === 1 ? '' : 's'} · allowance remaining` : 'allowance remaining';
-    }
-    return '';
-  });
-
   /** Null on the screens that carry their own heading. */
   readonly heading = computed(() => {
-    if (['overview', 'runs', 'perf', 'cost'].includes(this.screen()?.screen ?? '')) return null;
+    if (['overview', 'runs', 'perf', 'cost', 'usage'].includes(this.screen()?.screen ?? '')) return null;
     const url = this.currentUrl().split('?')[0];
     const parts = url.split('/').filter(Boolean);
     if (parts[0] === 'run' && parts.length >= 3 && parts[3] !== 'digest' && parts[3] !== 'report') return null;
@@ -104,11 +93,7 @@ export class ShellComponent implements OnInit {
       if (sub === 'digest') return 'Digest';
       if (sub === 'report') return 'Report';
     }
-    const view = this.estate.activeView();
-    switch (view.name) {
-      case 'usage': return 'Allowance';
-      default: return 'swarm';
-    }
+    return null;
   });
 
   ngOnInit(): void {

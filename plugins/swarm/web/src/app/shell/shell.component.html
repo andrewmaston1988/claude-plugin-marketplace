@@ -44,7 +44,6 @@
         <a class="back" [routerLink]="crumbs()[crumbs().length - 2].link">Back to {{ crumbs()[crumbs().length - 2].label }}</a>
       }
       <h1>{{ h }}</h1>
-      @if (headerSub().trim()) { <p>{{ headerSub() }}</p> }
     </div>
   }
   <router-outlet />
