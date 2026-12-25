@@ -1,0 +1,18 @@
+import { describe, expect, it } from 'vitest';
+import { modelName, runTitle } from './names';
+
+describe('names', () => {
+  it('drops commits and the first run number, and keeps a later one', () => {
+    expect(runTitle('review-tutorial-and-handler-2d8fbb4-bbd9526-1')).toBe('Review tutorial and handler');
+    expect(runTitle('perf-audit-review-fix-2')).toBe('Perf audit review fix, run 2');
+    expect(runTitle('haiku-5-5-implement-1')).toBe('Haiku 5 5 implement');
+  });
+
+  it('never leaves a run without a name', () => {
+    expect(runTitle('2d8fbb4-1')).toBe('2d8fbb4-1');
+  });
+
+  it('drops the hosting tag from a model', () => {
+    expect([modelName('mimo-v2.6-pro:cloud'), modelName('flash:1017-cloud'), modelName('claude-opus-5-6')]).toEqual(['mimo-v2.6-pro', 'flash', 'claude-opus-5-6']);
+  });
+});

@@ -10,6 +10,10 @@ describe('readProse', () => {
     expect(blocks[3]).toEqual({ kind: 'code', text: '- not a list' });
   });
 
+  it('sets code names apart even without backticks', () => {
+    expect(readSpans('clears retry_offered and LineKey::RetryOffer, e.g. now').filter((s) => s.kind === 'code').map((s) => s.text)).toEqual(['retry_offered', 'LineKey::RetryOffer']);
+  });
+
   it('leaves stray marks alone', () => {
     expect(readSpans('2 ** 3 and `open').map((s) => s.kind)).toEqual(['text']);
   });

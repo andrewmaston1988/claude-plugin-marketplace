@@ -4,6 +4,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { LayoutService } from '../../core/layout/layout.service';
 import { StateFilter, countText, filterOf } from '../../core/live/agent-state';
 import { fmtTok, runEnded, shortDur, workTokens } from '../../core/live/live-math';
+import { runTitle } from '../../core/names';
 import { EstateState } from '../../state/estate.state';
 import { RunDetailState } from '../../state/run-detail.state';
 import { AgentViewComponent } from '../../ui/agent-view.component';
@@ -22,6 +23,7 @@ const TOOLS_FROM = 9;
   styleUrl: './run-detail.page.scss',
 })
 export class RunDetailPage implements OnDestroy {
+  readonly runTitle = runTitle;
   readonly detail = inject(RunDetailState);
   readonly estate = inject(EstateState);
   readonly layout = inject(LayoutService);

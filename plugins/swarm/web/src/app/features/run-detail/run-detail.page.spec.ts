@@ -41,7 +41,7 @@ describe('RunDetailPage', () => {
     const { fixture, text } = open({ finishedMs: 5000, tasks: [task('walk-0', 'ok')] });
     expect(text()).toContain('1 done');
     expect(text()).toContain('Took 4s');
-    expect(text()).toContain('walk-0');
+    expect(text()).toContain('Walk 0');
     fixture.destroy();
   });
 
@@ -72,12 +72,12 @@ describe('RunDetailPage', () => {
   it('leaves a branch folded by hand alone when the run updates', () => {
     const tasks = [task('walk', 'ok'), task('find-1', 'running', ['walk']), task('find-2', 'pending', ['walk'])];
     const { fixture, page, text, load } = open({ tasks });
-    expect(text()).toContain('find-1');
+    expect(text()).toContain('Find 1');
     page.detail.fold('walk', false);
     fixture.detectChanges();
-    expect(text()).not.toContain('find-1');
+    expect(text()).not.toContain('Find 1');
     load({ tasks: [...tasks] });
-    expect(text()).not.toContain('find-1');
+    expect(text()).not.toContain('Find 1');
     fixture.destroy();
   });
 });

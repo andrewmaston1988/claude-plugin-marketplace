@@ -131,9 +131,10 @@ export function spokesman(tasks: readonly TaskRow[]): TaskRow | undefined {
 const members = (b: Branch): TaskRow[] => (b.straight ? b.chains[0] : [b.root, ...b.chains.flat()]);
 
 export function buildRunTree(tasks: readonly TaskRow[], o: TreeOptions): RunTree {
-  const find = o.find.trim().toLowerCase();
+  const plain = (text: string) => text.trim().toLowerCase().replace(/[\s_-]+/g, '-');
+  const find = plain(o.find);
   const narrowed = o.filter !== 'all' || find !== '';
-  const matches = (t: TaskRow) => (o.filter === 'all' || filterOf(t) === o.filter) && t.id.toLowerCase().includes(find);
+  const matches = (t: TaskRow) => (o.filter === 'all' || filterOf(t) === o.filter) && plain(t.id).includes(find);
   const all = branches(tasks);
 
   const folding = all.filter((b) => !b.straight);
@@ -147,7 +148,7 @@ export function buildRunTree(tasks: readonly TaskRow[], o: TreeOptions): RunTree
       : folding,
   );
 
-  const rowH = o.compact ? 58 : 46;
+  const rowH = 46;
   const rows: TreeRow[] = [];
   let top = 0;
   const push = (r: Omit<TreeRow, 'top' | 'height'>, height = rowH) => {
@@ -159,7 +160,7 @@ export function buildRunTree(tasks: readonly TaskRow[], o: TreeOptions): RunTree
   const foldedRow = (key: string, kind: 'branch' | 'stretch', name: string, of: TaskRow[], chains: TaskRow[][]) => {
     // A stretch of dozens keeps its height: its lines share the space instead of growing the row.
     const strip = Math.min(chains.length, 24) * FILL.line + FILL.gap;
-    push({ key, kind, level: 0, name, tasks: of, chains, open: false, fold: key }, Math.max(rowH, strip + (o.compact ? 48 : 14)));
+    push({ key, kind, level: 0, name, tasks: of, chains, open: false, fold: key }, o.compact ? rowH : Math.max(rowH, strip + 14));
   };
 
   const foldedBranch = (b: Branch) =>

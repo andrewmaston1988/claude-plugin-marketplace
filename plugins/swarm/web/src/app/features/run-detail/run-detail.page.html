@@ -11,7 +11,7 @@
     <section class="panel">
       <div class="head">
         <div class="what">
-          <h1>{{ run.name }}</h1>
+          <h1 [title]="run.name">{{ runTitle(run.name) }}</h1>
           <p>{{ counts() }}</p>
           <p class="sub"><span class="bad">{{ outcome() }}</span>{{ timing() }}{{ spend() ? ', ' + spend() : '' }}</p>
         </div>

@@ -5,12 +5,19 @@
 }
 @for (e of section().entries.slice(0, limit()); track $index) {
   <details [open]="section().entries.length === 1">
+    @let text = lead(e.title);
     <summary>
-      @for (b of e.badges; track $index) { <span class="badge {{ b.tone }}">{{ b.text }}</span> }
-      <span class="title">{{ e.title }}</span>
-      @if (e.where && e.where !== e.title) { <span class="where">{{ e.where }}</span> }
+      @if (e.badges.length || (e.where && e.where !== e.title)) {
+        <span class="tag">
+          @for (b of e.badges; track $index) { <span class="badge {{ b.tone }}">{{ b.text }}</span> }
+          @if (e.where !== e.title) { <span class="where">{{ fileName(e.where) }}</span> }
+        </span>
+      }
+      <swarm-prose class="title" [text]="text.lead" />
     </summary>
     <div class="more">
+      @if (text.rest) { <swarm-prose [text]="text.rest" /> }
+      @if (e.where && e.where !== e.title) { <p class="path">{{ e.where }}</p> }
       @if (e.quote) { <pre>{{ e.quote }}</pre> }
       @for (n of e.notes; track n.label) { <h5>{{ n.label }}</h5> <swarm-prose [text]="n.value" /> }
       @if (e.facts.length) {

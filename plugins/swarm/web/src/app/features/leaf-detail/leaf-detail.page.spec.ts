@@ -35,7 +35,7 @@ describe('LeafDetailPage', () => {
 
     const text = fixture.nativeElement.textContent as string;
     expect(text).toContain('Working');
-    expect(text).toContain('Back to run-1');
+    expect(text).toContain('Back to Run');
     expect(text).not.toContain('Could not load');
     fixture.destroy();
   });

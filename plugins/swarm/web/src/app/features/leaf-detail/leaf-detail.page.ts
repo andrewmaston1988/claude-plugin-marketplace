@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, OnDestroy, computed, effect, inject } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
+import { runTitle } from '../../core/names';
 import { EstateState } from '../../state/estate.state';
 import { RunDetailState } from '../../state/run-detail.state';
 import { AgentViewComponent } from '../../ui/agent-view.component';
@@ -14,6 +15,7 @@ import { AgentViewComponent } from '../../ui/agent-view.component';
   styleUrl: './leaf-detail.page.scss',
 })
 export class LeafDetailPage implements OnDestroy {
+  readonly runTitle = runTitle;
   readonly detail = inject(RunDetailState);
   readonly estate = inject(EstateState);
   private readonly params = toSignal(inject(ActivatedRoute).paramMap);

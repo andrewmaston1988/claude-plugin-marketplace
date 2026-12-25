@@ -29,7 +29,7 @@ describe('RunsPage', () => {
     const fixture = TestBed.createComponent(RunsPage);
     fixture.detectChanges();
     const text = fixture.nativeElement.textContent as string;
-    expect(text).toContain('sweep-1');
+    expect(text).toContain('Sweep');
     expect(text).toContain('1 running');
   });
 });

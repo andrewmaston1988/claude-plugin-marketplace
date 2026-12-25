@@ -1,28 +1,15 @@
 @if (task(); as t) {
-  <div class="top">
-    @if (t.provider) { <swarm-provider-logo [provider]="t.provider" /> }
-    @if (panel()) { <h2 class="title">{{ t.id }}</h2> } @else { <h1 class="title">{{ t.id }}</h1> }
-  </div>
-  <p class="sub">
+  @if (panel()) { <h2 class="title">{{ title() }}</h2> } @else { <h1 class="title">{{ title() }}</h1> }
+  <p class="sub facts">
     <span [class.bad]="state()?.tone === 'bad' || t.state === 'blocked'">{{ stateLine() }}</span>
-    @if (t.model) { <a [routerLink]="['/perf/model', t.model]">{{ t.model }}</a> }
+    @if (t.model) {
+      <a [routerLink]="['/perf/model', t.model]">
+        @if (t.provider) { <swarm-provider-logo [provider]="t.provider" /> }
+        {{ model() }}
+      </a>
+    }
+    @if (tokens()) { <span>{{ tokens() }} tokens</span> }
   </p>
-
-  @if (facts().length) {
-    <dl>
-      @for (f of facts(); track f.label) {
-        <div><dt>{{ f.label }}</dt><dd>{{ f.value }}</dd></div>
-      }
-    </dl>
-  }
-
-  @if (line().length) {
-    <nav class="steps" aria-label="Agents in this line">
-      @for (id of line(); track id) {
-        <a [routerLink]="linkTo(id)" [queryParams]="panel() ? { agent: id } : null" [class.on]="id === t.id" [attr.aria-current]="id === t.id ? 'true' : null">{{ id }}</a>
-      }
-    </nav>
-  }
 
   @if (error(); as message) {
     <section class="wide">
@@ -32,10 +19,20 @@
   }
   @if (t.coverage?.warning; as warning) { <p class="warning">{{ warning }}</p> }
 
-  <div class="tabs" role="group" aria-label="Show">
-    <button type="button" [class.on]="tab() === 'result'" [attr.aria-pressed]="tab() === 'result'" (click)="show('result')">What came back</button>
-    <button type="button" [class.on]="tab() === 'prompt'" [attr.aria-pressed]="tab() === 'prompt'" (click)="show('prompt')">{{ leaf()?.authored ? 'Prompt' : 'Prompt sent' }}</button>
-  </div>
+  <nav class="tabs" aria-label="Show">
+    @for (step of steps(); track step.id) {
+      <a
+        [routerLink]="linkTo(step.id)"
+        [queryParams]="panel() ? { agent: step.id } : null"
+        [class.on]="step.id === t.id && tab() === 'result'"
+        [attr.aria-current]="step.id === t.id ? 'true' : null"
+        (click)="show('result')"
+      >{{ step.label }}</a>
+    } @empty {
+      <button type="button" [class.on]="tab() === 'result'" [attr.aria-pressed]="tab() === 'result'" (click)="show('result')">Answer</button>
+    }
+    <button type="button" class="ask" [class.on]="tab() === 'prompt'" [attr.aria-pressed]="tab() === 'prompt'" (click)="show('prompt')">Prompt</button>
+  </nav>
 
   @if (tab() === 'prompt') {
     @if (leaf()?.authored) { <p class="sub">As written. The sent version appears when it finishes.</p> }
@@ -74,20 +71,28 @@
         <p class="sub">{{ live() ? 'Appears when it finishes.' : loading() ? 'Loading' : (loadError() ?? 'Nothing came back.') }}</p>
       }
     }
-    @if (structured()) {
-      <button type="button" class="link" [attr.aria-pressed]="raw()" (click)="raw.set(!raw())">{{ raw() ? 'Back to the readable version' : 'Show the raw data' }}</button>
-    }
   }
 
-  @for (group of links(); track group.label) {
-    <div class="links">
-      <h3>{{ group.label }}</h3>
-      @for (id of group.shown; track id) {
-        <a [routerLink]="linkTo(id)" [queryParams]="panel() ? { agent: id } : null">{{ id }}</a>
+  <details class="part">
+    <summary><h3>Details</h3></summary>
+    <dl>
+      @for (f of facts(); track f.label) {
+        <div><dt>{{ f.label }}</dt><dd>{{ f.value }}</dd></div>
       }
-      @if (group.more) { <button type="button" class="link" (click)="allLinks.set(true)">{{ group.more }} more</button> }
-    </div>
-  }
+    </dl>
+    @for (group of links(); track group.label) {
+      <div class="links">
+        <h3>{{ group.label }}</h3>
+        @for (id of group.shown; track id) {
+          <a [routerLink]="linkTo(id)" [queryParams]="panel() ? { agent: id } : null">{{ id }}</a>
+        }
+        @if (group.more) { <button type="button" class="link" (click)="allLinks.set(true)">{{ group.more }} more</button> }
+      </div>
+    }
+    @if (structured()) {
+      <button type="button" class="link" [attr.aria-pressed]="raw()" (click)="show('result'); raw.set(!raw())">{{ raw() ? 'Back to the readable answer' : 'Show the answer as raw data' }}</button>
+    }
+  </details>
 } @else {
   <p class="sub">This run has no agent called {{ agentId() }}.</p>
 }

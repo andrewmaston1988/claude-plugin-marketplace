@@ -1,3 +1,5 @@
+import { humanLabel } from '../names';
+
 /** Turns whatever an agent returned into sections, entries and labelled facts, so no field name or bracket is shown raw. */
 export type BadgeTone = 'bad' | 'warn' | 'ok' | 'plain';
 
@@ -56,12 +58,6 @@ const isFields = (v: unknown): v is Fields => v !== null && typeof v === 'object
 const isBlank = (v: unknown): boolean =>
   v === null || v === undefined || (typeof v === 'string' && /^(n\/a|none)?$/i.test(v.trim())) ||
   (Array.isArray(v) ? v.length === 0 : typeof v === 'object' && Object.values(v as object).every(isBlank));
-
-/** "failure_scenario" and "topPriorityFixes" become "Failure scenario" and "Top priority fixes". */
-export function humanLabel(key: string): string {
-  const words = key.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim().toLowerCase();
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
 
 const plain = (v: unknown): string => (v === true ? 'Yes' : v === false ? 'No' : String(v));
 
@@ -126,4 +122,20 @@ export function readResult(value: unknown): ResultView {
     notes: titled && title ? [{ label: humanLabel(titled), value: title }, ...notes] : notes,
     sections: lists.sort(([a], [b]) => rank(a) - rank(b)).map(([key, v]) => readSection(humanLabel(key), Array.isArray(v) ? v : [v])),
   };
+}
+
+/** Where a long sentence turns from what is wrong to what follows from it. */
+const TURN = /[.;:]\s+| [—–] |, (?=(?:so|which|because|but|while|meaning|leaving|causing)\b)/g;
+
+/** A headline that ends on a whole thought, and the rest. Never cuts a sentence short. */
+export function splitLead(text: string): { lead: string; rest: string } {
+  if (text.length > 90) {
+    for (const turn of text.matchAll(TURN)) {
+      if (turn.index < 30) continue;
+      if (turn.index > 180) break;
+      const rest = text.slice(turn.index + turn[0].length);
+      return { lead: text.slice(0, turn.index), rest: rest.charAt(0).toUpperCase() + rest.slice(1) };
+    }
+  }
+  return { lead: text, rest: '' };
 }

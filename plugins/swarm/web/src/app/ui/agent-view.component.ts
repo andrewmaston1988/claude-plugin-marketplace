@@ -7,7 +7,8 @@ import { LeafDetail, RunDetail } from '../core/api/models';
 import { SwarmApiService } from '../core/api/swarm-api.service';
 import { agentState } from '../core/live/agent-state';
 import { LIVE_STATES, fmtTok, shortDur, workTokens } from '../core/live/live-math';
-import { lineOf } from '../core/run-tree/run-tree';
+import { humanLabel, modelName } from '../core/names';
+import { chainName, lineOf } from '../core/run-tree/run-tree';
 import { readResult } from '../core/results/read-result';
 import { JsonChunk, splitJson } from '../core/results/split-json';
 import { ProseComponent } from './prose.component';
@@ -91,9 +92,19 @@ export class AgentViewComponent {
     return s.word;
   });
 
-  readonly line = computed(() => {
-    const ids = lineOf(this.run().tasks, this.agentId()).map((t) => t.id);
-    return ids.length > 1 ? ids : [];
+  private readonly line = computed(() => lineOf(this.run().tasks, this.agentId()));
+  readonly title = computed(() => humanLabel(this.line().length > 1 ? chainName(this.line()) : this.agentId()));
+  /** Find, then verify: one tab each, named by what sets them apart. */
+  readonly steps = computed(() => {
+    const line = this.line();
+    if (line.length < 2) return [];
+    const shared = chainName(line);
+    return line.map(({ id }) => ({ id, label: humanLabel(id.endsWith(`-${shared}`) ? id.slice(0, -shared.length - 1) : id) }));
+  });
+  readonly model = computed(() => modelName(this.task()?.model ?? ''));
+  readonly tokens = computed(() => {
+    const tokens = this.leaf()?.tokens ?? this.task()?.tokens;
+    return workTokens(tokens) ? fmtTok(tokens) : '';
   });
 
   readonly prompt = computed(() => this.leaf()?.prompt ?? '');
@@ -115,12 +126,13 @@ export class AgentViewComponent {
     const turns = l?.numTurns ?? t?.numTurns ?? l?.turns ?? t?.turns;
     const out: { label: string; value: string }[] = [];
     if (turns != null) out.push({ label: 'Turns', value: String(turns) });
-    if (workTokens(tokens)) out.push({ label: 'Tokens', value: fmtTok(tokens) });
     if (tokens && typeof tokens === 'object' && tokens.output) {
       out.push({ label: 'Read in', value: fmtTok((tokens.input ?? 0) + (tokens.cacheCreation ?? 0)) }, { label: 'Written', value: fmtTok(tokens.output) });
     }
     const cost = l?.costText ?? t?.costText;
     if (cost) out.push({ label: 'Cost', value: cost });
+    if (t?.model) out.push({ label: 'Model', value: t.model });
+    out.push({ label: 'Agent', value: this.agentId() }, { label: 'Run', value: this.run().name });
     return out;
   });
 

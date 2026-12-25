@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { humanLabel, readResult } from './read-result';
+import { humanLabel } from '../names';
+import { readResult, splitLead } from './read-result';
 
 describe('readResult', () => {
   it('reads a finding: label, what is wrong, where, and the rest under plain names', () => {
@@ -34,6 +35,13 @@ describe('readResult', () => {
 
   it('keeps the top-level values of a flat answer', () => {
     expect(readResult({ ok: true, path: 'x.png', note: 'Saved' })).toMatchObject({ where: 'x.png', facts: [{ label: 'Ok', value: 'Yes' }, { label: 'Note', value: 'Saved' }], sections: [] });
+  });
+
+  it('ends a headline on a whole thought and keeps the rest', () => {
+    const text = 'forget_retry clears the copy but never retracts the queued bar, so after the player leaves the offer is still there and can be pressed';
+    expect(splitLead(text)).toEqual({ lead: 'forget_retry clears the copy but never retracts the queued bar', rest: 'So after the player leaves the offer is still there and can be pressed' });
+    const oneThought = 'word '.repeat(60).trim();
+    expect(splitLead(oneThought)).toEqual({ lead: oneThought, rest: '' });
   });
 
   it('turns field names into words', () => {

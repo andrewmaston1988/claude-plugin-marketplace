@@ -7,7 +7,7 @@
 </div>
 
 <ng-template #facts let-row>
-  <span class="name">{{ row.name }}</span>
+  <span class="name">{{ label(row.name) }}</span>
   <span class="about">
     @if (row.counts) { <span class="counts" [class.bad]="row.tone === 'bad'">{{ row.counts }}</span> }
     @if (row.provider) { <swarm-provider-logo [provider]="row.provider" /> }
@@ -59,7 +59,7 @@
             type="button"
             class="fold"
             [attr.aria-expanded]="row.open"
-            [attr.aria-label]="(row.open ? 'Fold ' : 'Unfold ') + row.name"
+            [attr.aria-label]="(row.open ? 'Fold ' : 'Unfold ') + label(row.name)"
             (click)="foldChange.emit({ id: row.key, open: !row.open })"
           >
             <svg viewBox="0 0 16 16" aria-hidden="true"><path [attr.d]="row.open ? 'M3 6l5 5 5-5' : 'M6 3l5 5-5 5'" /></svg>

@@ -1,6 +1,7 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { RunSummary } from '../core/api/models';
+import { runTitle } from '../core/names';
 import {
   PROVIDER_KEY,
   abortCounts,
@@ -31,6 +32,7 @@ interface StackItem {
 })
 export class RunRowComponent {
   readonly run = input.required<RunSummary>();
+  readonly title = computed(() => runTitle(this.run().name));
   readonly nowMs = input<number>(Date.now());
   readonly card = input<boolean>(false);
   readonly tableRow = input<boolean>(false);

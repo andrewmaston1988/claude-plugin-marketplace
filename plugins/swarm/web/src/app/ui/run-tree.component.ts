@@ -5,6 +5,7 @@ import { TaskRow } from '../core/api/models';
 import { StateFilter, Tone, agentState, countText } from '../core/live/agent-state';
 import { fmtTok, shortDur, workTokens } from '../core/live/live-math';
 import { ProviderLogoComponent } from './provider-logo.component';
+import { humanLabel, modelName } from '../core/names';
 import { RAIL_X, FILL, TreeRow, buildRunTree, dotY, spokesman } from '../core/run-tree/run-tree';
 
 interface Bar {
@@ -55,6 +56,7 @@ const tickText = (ms: number): string => (ms === 0 ? '0' : shortDur(ms));
   host: { '[class.compact]': 'compact()' },
 })
 export class RunTreeComponent {
+  readonly label = humanLabel;
   readonly tasks = input.required<readonly TaskRow[]>();
   readonly runLink = input.required<string[]>();
   readonly startMs = input.required<number>();
@@ -121,7 +123,7 @@ export class RunTreeComponent {
       time: state && lead ? this.timeOf(row.tasks, lead, state.tone, state.quietFor) : '',
       counts: folded ? countText(row.tasks, 2) : '',
       provider: folded ? '' : (lead?.provider ?? ''),
-      model: folded ? '' : (lead?.model ?? '').replace(/:cloud$/, ''),
+      model: folded ? '' : modelName(lead?.model ?? ''),
       tokens: spent ? fmtTok(spent) : '',
       now: (lead && (lead.error || (state?.tone === 'run' && (lead.activity || lead.summary)))) || '',
       bars: row.chains.flatMap((chain, line) => this.bars(chain, folded && row.kind !== 'more' ? line : null, row)),

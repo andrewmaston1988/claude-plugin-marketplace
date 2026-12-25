@@ -27,8 +27,8 @@ describe('OverviewPage', () => {
     const fixture = TestBed.createComponent(OverviewPage);
     fixture.detectChanges();
     const text = fixture.nativeElement.textContent as string;
-    expect(text).toContain('live-1');
-    expect(text).toContain('done-1');
+    expect(text).toContain('Live');
+    expect(text).toContain('Done');
     expect(text).toContain('80%');
     fixture.destroy();
   });

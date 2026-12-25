@@ -10,6 +10,11 @@ export type ProseBlock =
   | { kind: 'list'; ordered: boolean; items: { depth: number; spans: Span[] }[] }
   | { kind: 'table'; head: Span[][]; rows: Span[][][] };
 
+/** Code names written without backticks: `retry_offered`, `LineKey::RetryOffer`. */
+const CODE_NAME = /(\b[A-Za-z0-9]+(?:(?:_|::)[A-Za-z0-9]+)+(?:\(\))?)/;
+const markNames = (text: string): Span[] =>
+  text.split(CODE_NAME).flatMap((part, i): Span[] => (part === '' ? [] : [{ kind: i % 2 ? 'code' : 'text', text: part }]));
+
 export function readSpans(text: string): Span[] {
   return text
     .split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/)
@@ -18,7 +23,8 @@ export function readSpans(text: string): Span[] {
       if (part.length > 2 && part.startsWith('`') && part.endsWith('`')) return { kind: 'code', text: part.slice(1, -1) };
       if (part.length > 4 && part.startsWith('**') && part.endsWith('**')) return { kind: 'bold', text: part.slice(2, -2) };
       return { kind: 'text', text: part };
-    });
+    })
+    .flatMap((s) => (s.kind === 'text' ? markNames(s.text) : [s]));
 }
 
 const LIST = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;

@@ -41,11 +41,12 @@ describe('AgentViewComponent', () => {
     await t.ready;
     t.http.expectOne(URL).flush({ prompt: 'Look for faults', outputJson: { open_questions: [], concerns: [{ finding: 'Leaks', failure_scenario: 'On exit' }] } });
     await t.settle();
+    expect(t.el.querySelector('h1')?.textContent).toBe('Find');
     expect(t.text()).toContain('Leaks');
     expect(t.text()).toContain('Failure scenario');
     expect(t.text()).not.toMatch(/failure_scenario|open_questions|[{}[\]]/);
     expect(t.text()).not.toContain('Look for faults');
-    press(t.el, 'Prompt sent');
+    press(t.el, 'Prompt');
     await t.settle();
     expect(t.text()).toContain('Look for faults');
     t.fixture.destroy();
@@ -65,7 +66,7 @@ describe('AgentViewComponent', () => {
     t.http.expectOne(URL).flush({ prompt: 'Read the findings', output: 'All good' });
     await t.settle();
     expect(t.text()).toContain('All good');
-    press(t.el, 'Prompt sent');
+    press(t.el, 'Prompt');
     await t.settle();
     expect(t.text()).toContain('Read the findings');
     expect(t.text()).not.toContain('As written');
