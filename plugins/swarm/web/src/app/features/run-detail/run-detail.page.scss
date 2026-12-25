@@ -1,11 +1,14 @@
 :host { display: block; }
-h1 { font-size: 21px; line-height: 1.2; font-weight: 700; overflow-wrap: anywhere; }
+h1 { min-width: 0; font-size: 19px; line-height: 1.25; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.top { display: flex; align-items: center; gap: 10px; }
+.tone-done { color: var(--ok-ink); }
+.tone-run { color: var(--accent); }
+.tone-bad { color: var(--bad-ink); }
 .head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 20px; margin-bottom: 14px; }
 .what { flex: 1 1 260px; min-width: 0; }
 .what p:first-of-type { margin-top: 6px; }
 .docs { display: flex; gap: 10px; }
 .sub { color: var(--muted); }
-.bad { color: var(--bad-ink); }
 code { font-family: var(--mono); overflow-wrap: anywhere; }
 
 @media (min-width: 68.75em) {

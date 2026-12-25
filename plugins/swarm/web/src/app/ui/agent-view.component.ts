@@ -12,6 +12,7 @@ import { chainName, lineOf, placeOf } from '../core/run-tree/run-tree';
 import { readResult } from '../core/results/read-result';
 import { JsonChunk, splitJson } from '../core/results/split-json';
 import { ProseComponent } from './prose.component';
+import { StateIconComponent } from './state-icon.component';
 import { ResultSectionComponent } from './result-section.component';
 import { ProviderLogoComponent } from './provider-logo.component';
 
@@ -27,7 +28,7 @@ function resultParts(leaf: LeafDetail | null): JsonChunk[] {
 @Component({
   selector: 'swarm-agent-view',
   standalone: true,
-  imports: [RouterLink, ProseComponent, ProviderLogoComponent, ResultSectionComponent],
+  imports: [RouterLink, ProseComponent, ProviderLogoComponent, ResultSectionComponent, StateIconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './agent-view.component.html',
   styleUrl: './agent-view.component.scss',

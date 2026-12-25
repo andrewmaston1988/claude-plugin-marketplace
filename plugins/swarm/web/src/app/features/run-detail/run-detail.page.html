@@ -11,9 +11,12 @@
     <section class="panel">
       <div class="head">
         <div class="what">
-          <h1 [title]="run.name">{{ runTitle(run.name) }}</h1>
-          <p>{{ counts() }}</p>
-          <p class="sub"><span class="bad">{{ outcome() }}</span>{{ timing() }}{{ spend() ? ', ' + spend() : '' }}</p>
+          <div class="top">
+            <swarm-state-icon [tone]="status().tone" />
+            <h1 [title]="run.name">{{ runTitle(run.name) }}</h1>
+          </div>
+          <p><b class="tone-{{ status().tone }}">{{ status().word }}</b>{{ counts() ? ', ' + counts() : '' }}</p>
+          <p class="sub">{{ timing() }}{{ spend() ? ', ' + spend() : '' }}</p>
         </div>
         <div class="docs">
           @if (run.digestPath) { <a class="btn-line" [routerLink]="['/run', run.project, run.name, 'digest']">Digest</a> }

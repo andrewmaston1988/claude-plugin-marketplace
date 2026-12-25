@@ -1,9 +1,7 @@
 @if (task(); as t) {
   <div class="top">
-    @if (busy()) {
-      <svg class="busy" viewBox="0 0 24 24" aria-hidden="true"><circle class="dot" cx="12" cy="12" r="5" /><circle class="ring" pathLength="56" cx="12" cy="12" r="10" /></svg>
-    }
-    @if (panel()) { <h2 class="title">{{ title() }}</h2> } @else { <h1 class="title">{{ title() }}</h1> }
+    <swarm-state-icon [tone]="busy() ? 'run' : (state()?.tone ?? 'wait')" />
+    @if (panel()) { <h2 class="title" [title]="agentId()">{{ title() }}</h2> } @else { <h1 class="title" [title]="agentId()">{{ title() }}</h1> }
   </div>
 
   @if (steps().length) {

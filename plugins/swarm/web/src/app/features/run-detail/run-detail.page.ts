@@ -2,9 +2,10 @@ import { ChangeDetectionStrategy, Component, OnDestroy, computed, effect, inject
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { LayoutService } from '../../core/layout/layout.service';
-import { StateFilter, countText, filterOf } from '../../core/live/agent-state';
+import { Tone, StateFilter, countText, filterOf } from '../../core/live/agent-state';
 import { fmtTok, runEnded, shortDur, workTokens } from '../../core/live/live-math';
 import { runTitle } from '../../core/names';
+import { StateIconComponent } from '../../ui/state-icon.component';
 import { EstateState } from '../../state/estate.state';
 import { RunDetailState } from '../../state/run-detail.state';
 import { AgentViewComponent } from '../../ui/agent-view.component';
@@ -17,7 +18,7 @@ const TOOLS_FROM = 9;
 @Component({
   selector: 'swarm-run-detail-page',
   standalone: true,
-  imports: [RouterLink, AgentViewComponent, RunTreeComponent, TreeToolsComponent],
+  imports: [StateIconComponent, RouterLink, AgentViewComponent, RunTreeComponent, TreeToolsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './run-detail.page.html',
   styleUrl: './run-detail.page.scss',
@@ -56,11 +57,12 @@ export class RunDetailPage implements OnDestroy {
   readonly shown = computed(() => (this.layout.isDesktop() ? (this.picked() ?? this.firstShown()?.id ?? null) : null));
 
   readonly counts = computed(() => countText(this.detail.run()?.tasks ?? []));
-  readonly outcome = computed(() => {
+  readonly status = computed<{ tone: Tone; word: string }>(() => {
     const r = this.detail.run();
-    if (r?.stoppedMs) return 'Stopped by hand. ';
-    if (r?.abortedMs) return 'Cut off: swarm stopped running. ';
-    return '';
+    if (r?.stoppedMs) return { tone: 'bad', word: 'Stopped by hand' };
+    if (r?.abortedMs) return { tone: 'bad', word: 'Cut off: swarm stopped running' };
+    if (!this.endMs()) return { tone: 'run', word: 'Running' };
+    return r?.tasks.some((t) => filterOf(t) === 'failed') ? { tone: 'bad', word: 'Finished with failures' } : { tone: 'done', word: 'Finished' };
   });
   readonly timing = computed(() => {
     const r = this.detail.run();

@@ -45,6 +45,19 @@ describe('RunDetailPage', () => {
     fixture.destroy();
   });
 
+  it('says at the top whether the run is running, finished, failed or stopped', () => {
+    const { fixture, load } = open({ tasks: [task('a', 'running')] });
+    const top = () => [fixture.nativeElement.querySelector('swarm-state-icon').className, fixture.nativeElement.querySelector('.what b').textContent];
+    expect(top()).toEqual(['tone-run', 'Running']);
+    load({ finishedMs: 5000, tasks: [task('a', 'ok')] });
+    expect(top()).toEqual(['tone-done', 'Finished']);
+    load({ finishedMs: 5000, tasks: [task('a', 'ok'), task('b', 'failed')] });
+    expect(top()).toEqual(['tone-bad', 'Finished with failures']);
+    load({ stoppedMs: 5000, tasks: [task('a', 'ok')] });
+    expect(top()).toEqual(['tone-bad', 'Stopped by hand']);
+    fixture.destroy();
+  });
+
   it('offers the digest and the report only when the run has them', () => {
     const { fixture, text, load } = open({ finishedMs: 5000, tasks: [task('a', 'ok')] });
     expect(text()).not.toContain('Digest');
