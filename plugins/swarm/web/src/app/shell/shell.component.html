@@ -38,13 +38,5 @@
 }
 
 <main>
-  @if (heading(); as h) {
-    <div class="heading">
-      @if (crumbs().length > 0) {
-        <a class="back" [routerLink]="crumbs()[crumbs().length - 2].link">Back to {{ crumbs()[crumbs().length - 2].label }}</a>
-      }
-      <h1>{{ h }}</h1>
-    </div>
-  }
   <router-outlet />
 </main>

@@ -4,7 +4,7 @@ import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { NavigationStart, Router, provideRouter, withComponentInputBinding } from '@angular/router';
 import { EMPTY } from 'rxjs';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { routes } from '../app.routes';
 import { LayoutService } from '../core/layout/layout.service';
 import { SseService } from '../core/live/sse.service';
@@ -13,6 +13,7 @@ import { ShellComponent } from './shell.component';
 
 describe('ShellComponent with the real routes', () => {
   afterEach(() => TestBed.resetTestingModule());
+  beforeEach(() => vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }));
 
   const open = async (url: string, desktop = true) => {
     TestBed.configureTestingModule({

@@ -80,6 +80,35 @@ fn md_to_html_escapes_xss_badges_leading_verdicts_and_protects_code_fences() {
     assert!(!html.contains(r#"<cite class="cite">src/code.rs:42</cite>"#));
 }
 
+#[test]
+fn md_to_html_draws_tables_numbered_and_nested_lists_and_rules() {
+    let md = concat!(
+        "One line\nof one paragraph.\n\n",
+        "| Agent | Found |\n|---|:--:|\n| find-a | `a|b` and x \\| y |\n| <b> | 2 |\n\n---\n\n",
+        "2. second\n   goes on\n   - inside\n\n3. third\n\nAfter.\n\n| not a table |\n| at all |\n"
+    );
+    let html = render_markdown_to_html(md, "Test");
+    let body = html.split("<body>").nth(1).unwrap().replace('\n', "");
+    assert_eq!(
+        body,
+        concat!(
+            "<p>One line of one paragraph.</p>",
+            "<div class=\"table\"><table><thead><tr><th>Agent</th><th>Found</th></tr></thead><tbody>",
+            "<tr><td>find-a</td><td><code>a|b</code> and x | y</td></tr><tr><td>&lt;b&gt;</td><td>2</td></tr></tbody></table></div>",
+            "<hr><ol start=\"2\"><li>second goes on<ul><li>inside</li></ul></li><li>third</li></ol>",
+            "<p>After.</p><p>| not a table | | at all |</p></body></html>"
+        )
+    );
+}
+
+#[test]
+fn md_to_html_follows_the_dashboard_or_the_system_between_light_and_dark() {
+    let html = render_markdown_to_html("# A", "Test");
+    for part in ["name=\"viewport\"", "color-scheme: light dark", "[data-theme=\"dark\"] { color-scheme: dark; }", "[data-theme=\"light\"] { color-scheme: light; }"] {
+        assert!(html.contains(part), "{part}");
+    }
+}
+
 #[tokio::test]
 async fn run_check_handles_pass_reject_and_broken() {
     let dir = swarm::temp_dir::swarm_temp_dir("check-run-test").unwrap();

@@ -84,7 +84,6 @@ ul { list-style: none; margin: 0; padding: 0; }
 
 pre.out { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: var(--mono); font-size: 14px; line-height: 1.5; color: var(--ink); }
 
-iframe.digestframe { width: 100%; height: calc(100vh - 100px); border: 0; background: var(--ground); }
 circle:has(+ .ring) { animation: pulse 1.6s ease-in-out infinite; }
 .ring { fill: none; stroke: var(--run); stroke-width: 2; stroke-dasharray: 14 42; animation: dash 1.4s linear infinite; }
 

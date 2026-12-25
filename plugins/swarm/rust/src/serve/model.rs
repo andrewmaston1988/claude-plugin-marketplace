@@ -181,14 +181,12 @@ impl ModelHost {
         Some(stored)
     }
 
+    /// Drawn from the markdown each time, so pages saved by an older version get today's look.
     fn doc_payload(dir: &Path, name: &str, kind: &str) -> Option<String> {
-        let html_path = dir.join(format!("{kind}.html"));
-        if let Ok(s) = fs::read_to_string(&html_path) {
-            return Some(s);
+        match fs::read_to_string(dir.join(format!("{kind}.md"))) {
+            Ok(md) => Some(render_markdown_to_html(&md, &format!("{name} {kind}"))),
+            Err(_) => fs::read_to_string(dir.join(format!("{kind}.html"))).ok(),
         }
-        let md_path = dir.join(format!("{kind}.md"));
-        let md = fs::read_to_string(&md_path).ok()?;
-        Some(render_markdown_to_html(&md, &format!("{name} · {kind}")))
     }
 
     pub fn cost_deps(&self, cloud_suffix: &str) -> CostDeps {

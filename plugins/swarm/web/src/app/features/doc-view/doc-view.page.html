@@ -1,3 +1,29 @@
-@if (safeUrl(); as url) {
-  <iframe class="digestframe" [src]="url" title="Run document"></iframe>
+@if (detail.run(); as run) {
+  <section class="panel">
+    <a class="back" [routerLink]="['/run', project(), name()]"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5" /></svg>Back to the run</a>
+    <div class="head">
+      <div class="what">
+        <div class="top"><swarm-state-icon [tone]="status().tone" /><h1 [title]="run.name">{{ runTitle(run.name) }}</h1></div>
+        <p>{{ status().word }}</p>
+      </div>
+      @if (views().length) { <nav aria-label="What to read"><swarm-seg-switcher [options]="views()" [activeIndex]="kind() === 'digest' ? 0 : 1" /></nav> }
+    </div>
+    @if (!has()) {
+      <h2>No {{ kind() }}{{ ended() ? '' : ' yet' }}</h2>
+      <p>{{ ended() ? 'This run ended without one. Each agent’s answer is on the run’s page.' : 'It is written when the run ends.' }}</p>
+    } @else if (page() === 'failed') {
+      <h2>Could not open the {{ kind() }}</h2>
+      <p>The dashboard server did not send it.</p>
+      <button type="button" class="btn-line" (click)="page.set('loading')">Try again</button>
+    } @else {
+      @if (page() === 'loading') { <swarm-skeleton label="Loading the {{ kind() }}" [count]="6" /> }
+      <iframe #frame [class.open]="page() === 'open'" sandbox="allow-same-origin" [src]="url()" [title]="kind() === 'digest' ? 'Digest' : 'Report'" (load)="loaded()"></iframe>
+    }
+  </section>
+} @else if (detail.conflict(); as conflict) {
+  <swarm-notice heading="This run is in more than one place" [text]="conflict.remedy ?? conflict.message ?? 'Remove or rename one of the folders.'" [page]="true" />
+} @else if (detail.error()) {
+  <swarm-notice heading="Could not load this run" [text]="detail.error()!" [page]="true" />
+} @else {
+  <section class="panel"><swarm-skeleton label="Loading the run" [count]="6" [title]="true" /></section>
 }

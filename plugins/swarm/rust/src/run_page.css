@@ -1,0 +1,30 @@
+:root { color-scheme: light dark; --ground: light-dark(#ffffff, #181b24); --soft: light-dark(#f0f2f6, #222734); --ink: light-dark(#171a24, #e7e9f1); --muted: light-dark(#555c6e, #a3a9ba); --rule: light-dark(#d9dde6, #2b3040); --accent: light-dark(#4a5fd0, #8590f2); --ok: light-dark(#1c7352, #5ccfa0); --ok-bg: light-dark(#dff3ea, #123324); --warn: light-dark(#8a5a00, #dcae2c); --warn-bg: light-dark(#fbf0d6, #33280f); --bad: light-dark(#a81f3e, #ff9fb6); --bad-bg: light-dark(#fae3e8, #3a1a24); }
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+* { box-sizing: border-box; }
+body { max-width: 900px; margin: 0 auto; padding: 20px 16px 48px; background: var(--ground); color: var(--ink); font: 16px/1.55 "Figtree Variable", system-ui, sans-serif; overflow-wrap: anywhere; }
+h1 { margin: 0 0 16px; font-size: 24px; line-height: 1.25; }
+h2 { margin: 32px 0 8px; font-size: 19px; line-height: 1.3; }
+h3 { margin: 24px 0 6px; font-size: 16px; }
+p, ul, ol, pre { margin: 10px 0; }
+ul, ol { padding-left: 22px; }
+li { margin: 6px 0; }
+hr { margin: 28px 0; border: 0; border-top: 1px solid var(--rule); }
+code, cite, pre { font-family: "Cascadia Code", Consolas, ui-monospace, monospace; font-size: 14px; font-style: normal; }
+code, cite { padding: 1px 4px; border-radius: 4px; background: var(--soft); }
+cite { color: var(--accent); }
+pre { padding: 12px 14px; border-radius: 8px; background: var(--soft); overflow-x: auto; overflow-wrap: normal; }
+pre code { padding: 0; background: none; }
+.table { margin: 14px 0; overflow-x: auto; }
+table { width: 100%; min-width: 480px; border-collapse: collapse; font-size: 15px; font-variant-numeric: tabular-nums; }
+th, td { padding: 8px 12px 8px 0; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: top; }
+th { color: var(--muted); font-weight: 500; }
+.badge, .feel { padding: 1px 7px; border-radius: 4px; background: var(--soft); color: var(--muted); font-size: 13px; font-weight: 700; white-space: nowrap; }
+.b-proven, .b-confirmed { background: var(--ok-bg); color: var(--ok); }
+.b-open, .b-overclaim, .feel { background: var(--warn-bg); color: var(--warn); }
+.b-refuted { background: var(--bad-bg); color: var(--bad); }
+:where(h1, h2, h3, p, ul, ol) { max-width: 76ch; }
+/* Only the dashboard names a theme. It has its own margins, and makes the frame as tall as the page:
+   a scroll bar in there would narrow the text, make it taller, and so on without end. */
+:root[data-theme] { overflow: hidden; }
+:root[data-theme] body { max-width: none; margin: 0; padding: 0 0 8px; }

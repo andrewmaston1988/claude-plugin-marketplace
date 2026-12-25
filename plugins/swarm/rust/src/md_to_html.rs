@@ -107,86 +107,189 @@ fn inline_fmt(text: &str) -> String {
     t
 }
 
+/// Opens the item; the list closes it, after any list inside it.
 fn render_list_item(raw: &str) -> String {
     let trimmed = raw.trim();
     for &(word, cls) in VERDICTS {
         let bold_lead = format!("**{word}**");
         if let Some(rest) = trimmed.strip_prefix(&bold_lead) {
             return format!(
-                r#"<li><span class="badge {cls}">{word}</span>{}</li>"#,
+                r#"<li><span class="badge {cls}">{word}</span>{}"#,
                 inline_fmt(rest)
             );
         }
     }
-    format!("<li>{}</li>", inline_fmt(trimmed))
+    format!("<li>{}", inline_fmt(trimmed))
 }
 
-/// Lean standalone `report.md` -> `report.html` renderer.
-/// Preserves XSS escaping, leading-only verdict badges, fenced code protection,
-/// `path:line` citations, and operator-feel chips; never panics on malformed markdown.
-pub fn render_markdown_to_html(markdown: &str, title: &str) -> String {
-    let mut body = String::new();
-    let mut in_code = false;
-    let mut in_list = false;
+const PAGE_CSS: &str = include_str!("run_page.css");
 
-    for line in markdown.lines() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("```") {
-            if in_list {
-                body.push_str("</ul>\n");
-                in_list = false;
+fn numbered_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^(\d+)[.)] +(.*)$").unwrap())
+}
+
+fn is_rule(t: &str) -> bool {
+    t.len() >= 3 && ["-", "*", "_"].iter().any(|c| t.trim_matches(|x: char| c.starts_with(x)).is_empty())
+}
+
+/// The line under a table's headings: only bars, dashes, colons and spaces.
+fn is_table_divider(line: &str) -> bool {
+    let t = line.trim();
+    t.starts_with('|') && t.contains("--") && t.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '))
+}
+
+/// Cells of one table row. A bar inside a code span or after a backslash is text.
+fn table_cells(line: &str) -> Vec<String> {
+    let t = line.trim();
+    let t = t.strip_prefix('|').unwrap_or(t);
+    let mut cells = vec![String::new()];
+    let mut in_code = false;
+    let mut chars = t.chars().peekable();
+    while let Some(c) = chars.next() {
+        let last = cells.last_mut().expect("starts with one cell");
+        match c {
+            '\\' if chars.peek() == Some(&'|') => last.extend(chars.next()),
+            '`' => {
+                in_code = !in_code;
+                last.push(c);
             }
-            if !in_code {
-                body.push_str("<pre><code>");
-                in_code = true;
-            } else {
-                body.push_str("</code></pre>\n");
-                in_code = false;
-            }
-            continue;
+            '|' if !in_code => cells.push(String::new()),
+            _ => last.push(c),
         }
-        if in_code {
-            body.push_str(&escape_html(line));
-            body.push('\n');
-            continue;
+    }
+    if cells.len() > 1 && cells.last().is_some_and(|c| c.trim().is_empty()) {
+        cells.pop();
+    }
+    cells
+}
+
+fn table_row(line: &str, tag: &str) -> String {
+    let cells: String = table_cells(line)
+        .iter()
+        .map(|c| format!("<{tag}>{}</{tag}>", inline_fmt(c.trim())))
+        .collect();
+    format!("<tr>{cells}</tr>\n")
+}
+
+/// The open paragraph and lists, closed when something else starts.
+#[derive(Default)]
+struct Flow {
+    body: String,
+    paragraph: Vec<String>,
+    /// Indent and tag of each open list, outermost first. The last item of each is still open.
+    lists: Vec<(usize, &'static str)>,
+    item: String,
+}
+
+impl Flow {
+    fn end_text(&mut self) {
+        if !self.item.is_empty() {
+            let item = std::mem::take(&mut self.item);
+            self.body.push_str(&render_list_item(&item));
         }
-        if let Some(item) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
-            if !in_list {
-                body.push_str("<ul>\n");
-                in_list = true;
-            }
-            body.push_str(&render_list_item(item));
-            body.push('\n');
-            continue;
+        if !self.paragraph.is_empty() {
+            let text = std::mem::take(&mut self.paragraph).join(" ");
+            self.body.push_str(&format!("<p>{}</p>\n", inline_fmt(&text)));
         }
-        if in_list {
-            body.push_str("</ul>\n");
-            in_list = false;
+    }
+
+    fn close_list(&mut self) {
+        if let Some((_, tag)) = self.lists.pop() {
+            self.body.push_str(&format!("</li>\n</{tag}>"));
         }
-        if trimmed.is_empty() {
-            continue;
+    }
+
+    fn end_all(&mut self) {
+        self.end_text();
+        while !self.lists.is_empty() {
+            self.close_list();
         }
-        if let Some(h) = trimmed.strip_prefix("### ") {
-            body.push_str(&format!("<h3>{}</h3>\n", inline_fmt(h)));
-        } else if let Some(h) = trimmed.strip_prefix("## ") {
-            body.push_str(&format!("<h2>{}</h2>\n", inline_fmt(h)));
-        } else if let Some(h) = trimmed.strip_prefix("# ") {
-            body.push_str(&format!("<h1>{}</h1>\n", inline_fmt(h)));
+    }
+
+    fn list_item(&mut self, indent: usize, tag: &'static str, start: &str, text: &str) {
+        self.end_text();
+        while self.lists.last().is_some_and(|l| l.0 > indent || (l.0 == indent && l.1 != tag)) {
+            self.close_list();
+        }
+        if self.lists.last().is_some_and(|l| l.0 == indent) {
+            self.body.push_str("</li>\n");
         } else {
-            body.push_str(&format!("<p>{}</p>\n", inline_fmt(trimmed)));
+            let from = if start.is_empty() || start == "1" { String::new() } else { format!(" start=\"{start}\"") };
+            self.body.push_str(&format!("<{tag}{from}>\n"));
+            self.lists.push((indent, tag));
+        }
+        self.item = text.to_string();
+    }
+
+    fn block(&mut self, html: &str) {
+        self.end_all();
+        self.body.push_str(html);
+    }
+}
+
+/// `report.md` or `digest.md` as a page of its own, styled for light and dark.
+/// Escapes everything it is given, and draws malformed markdown as text; never panics.
+pub fn render_markdown_to_html(markdown: &str, title: &str) -> String {
+    let mut flow = Flow::default();
+    let mut in_code = false;
+    let mut lines = markdown.lines().peekable();
+
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim_start();
+        let indent = line.len() - trimmed.len();
+        let text = trimmed.trim_end();
+        if text.starts_with("```") {
+            if in_code {
+                flow.body.push_str("</code></pre>\n");
+            } else {
+                flow.block("<pre><code>");
+            }
+            in_code = !in_code;
+        } else if in_code {
+            flow.body.push_str(&escape_html(line));
+            flow.body.push('\n');
+        } else if text.is_empty() {
+            flow.end_text();
+        } else if is_rule(text) {
+            flow.block("<hr>\n");
+        } else if let Some(item) = text.strip_prefix("- ").or_else(|| text.strip_prefix("* ")) {
+            flow.list_item(indent, "ul", "", item);
+        } else if let Some(caps) = numbered_re().captures(text) {
+            flow.list_item(indent, "ol", &caps[1], &caps[2]);
+        } else if text.starts_with('|') && lines.peek().is_some_and(|next| is_table_divider(next)) {
+            lines.next();
+            flow.block("<div class=\"table\"><table>\n<thead>");
+            flow.body.push_str(&table_row(text, "th"));
+            flow.body.push_str("</thead>\n<tbody>\n");
+            while let Some(row) = lines.next_if(|l| l.trim_start().starts_with('|')) {
+                flow.body.push_str(&table_row(row, "td"));
+            }
+            flow.body.push_str("</tbody></table></div>\n");
+        } else if let Some((tag, h)) = [("h3", "### "), ("h2", "## "), ("h1", "# ")]
+            .iter()
+            .find_map(|(tag, mark)| text.strip_prefix(mark).map(|h| (tag, h)))
+        {
+            flow.block(&format!("<{tag}>{}</{tag}>\n", inline_fmt(h)));
+        } else if !flow.item.is_empty() {
+            flow.item.push(' ');
+            flow.item.push_str(text);
+        } else {
+            if indent == 0 && !flow.lists.is_empty() {
+                flow.end_all();
+            }
+            flow.paragraph.push(text.to_string());
         }
     }
+    flow.end_all();
     if in_code {
-        body.push_str("</code></pre>\n");
-    }
-    if in_list {
-        body.push_str("</ul>\n");
+        flow.body.push_str("</code></pre>\n");
     }
 
     format!(
-        "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>{}</title></head>\n<body>\n{}</body></html>\n",
+        "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{}</title>\n<style>{PAGE_CSS}</style></head>\n<body>\n{}</body></html>\n",
         escape_html(title),
-        body
+        flow.body
     )
 }
 

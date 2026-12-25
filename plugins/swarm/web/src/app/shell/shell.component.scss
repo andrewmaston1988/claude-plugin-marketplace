@@ -40,10 +40,6 @@ nav svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-wi
 }
 
 main { overflow-x: clip; padding: 0 0 calc(72px + env(safe-area-inset-bottom)); }
-.heading { margin: 0 var(--gutter) 12px; padding-top: 18px; }
-.heading p, .back { color: var(--muted); }
-.back { display: inline-block; padding: 6px 0 10px; }
-h1 { font-size: 23px; line-height: 1.25; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 @media (min-width: 68.75em) {
   header { justify-content: flex-start; gap: 24px; padding: 8px var(--gutter); }

@@ -2,26 +2,12 @@ import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } 
 import { NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
 import { filter } from 'rxjs';
 import { TokenService } from '../core/auth/token.service';
-import { LayoutService } from '../core/layout/layout.service';
 import { agoText } from '../core/live/live-math';
 import { SseService } from '../core/live/sse.service';
 import { EstateState } from '../state/estate.state';
 import { ThemeService } from '../core/layout/theme.service';
 import { ScreenData } from '../app.routes';
 import { ArtDefsComponent } from './art-defs.component';
-
-function safeDecode(s: string): string {
-  try {
-    return decodeURIComponent(s);
-  } catch {
-    return s;
-  }
-}
-
-interface Crumb {
-  label: string;
-  link?: string[];
-}
 
 @Component({
   selector: 'swarm-shell',
@@ -34,12 +20,9 @@ interface Crumb {
 export class ShellComponent implements OnInit {
   readonly estate = inject(EstateState);
   readonly sse = inject(SseService);
-  readonly layout = inject(LayoutService);
   readonly theme = inject(ThemeService);
   private readonly tokens = inject(TokenService);
   private readonly router = inject(Router);
-  /** Empty until the first navigation ends, so a direct link is not mistaken for the home page. */
-  private readonly currentUrl = signal<string>('');
 
   readonly brandImgUrl = this.tokens.withToken('/swarm-textured.png');
   readonly tabs: { id: ScreenData['tab']; label: string; link: string; icon: string }[] = [
@@ -59,43 +42,6 @@ export class ShellComponent implements OnInit {
     return at ? `refreshed ${agoText(at, this.estate.nowMs())}` : '';
   });
 
-  readonly crumbs = computed<Crumb[]>(() => {
-    const url = this.currentUrl().split('?')[0];
-    const parts = url.split('/').filter(Boolean);
-    if (parts[0] === 'run' && parts.length >= 3) {
-      const p = safeDecode(parts[1]);
-      const n = safeDecode(parts[2]);
-      if (parts.length === 3) {
-        return [{ label: 'Runs', link: ['/runs'] }, { label: n }];
-      }
-      const sub = parts[3];
-      const here =
-        sub === 'leaf' && parts[4]
-          ? safeDecode(parts[4])
-          : sub;
-      return [
-        { label: 'Runs', link: ['/runs'] },
-        { label: n, link: ['/run', p, n] },
-        { label: here },
-      ];
-    }
-    return [];
-  });
-
-  /** Null on the screens that carry their own heading. */
-  readonly heading = computed(() => {
-    if (['overview', 'runs', 'perf', 'cost', 'usage'].includes(this.screen()?.screen ?? '')) return null;
-    const url = this.currentUrl().split('?')[0];
-    const parts = url.split('/').filter(Boolean);
-    if (parts[0] === 'run' && parts.length >= 3 && parts[3] !== 'digest' && parts[3] !== 'report') return null;
-    if (parts[0] === 'run' && parts.length >= 3) {
-      const sub = parts[3];
-      if (sub === 'digest') return 'Digest';
-      if (sub === 'report') return 'Report';
-    }
-    return null;
-  });
-
   ngOnInit(): void {
     this.estate.start();
     if (this.router.navigated) this.syncScreen();
@@ -106,7 +52,6 @@ export class ShellComponent implements OnInit {
 
   /** The event only says when; what is open is in the router's state. */
   private syncScreen(): void {
-    this.currentUrl.set(this.router.url);
     let route = this.router.routerState.snapshot.root;
     while (route.firstChild) route = route.firstChild;
     const { tab, screen } = route.data as Partial<ScreenData>;

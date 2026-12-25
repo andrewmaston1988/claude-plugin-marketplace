@@ -117,3 +117,19 @@ fn dashboard_leaf_hydrates_missing_prompt_and_elided_output_from_output_json() {
     assert_eq!(leaf["result"]["output"], json!({ "findings": [{ "summary": "real bug" }] }));
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn document_pages_are_drawn_from_the_markdown_and_only_then_from_a_saved_page() {
+    let tmp = swarm_temp_dir("doc-pages-").unwrap();
+    fs::write(tmp.join("digest.md"), "# New look\n").unwrap();
+    fs::write(tmp.join("digest.html"), "<p>saved by an older version</p>").unwrap();
+    fs::write(tmp.join("report.html"), "<p>no markdown left</p>").unwrap();
+    let host = ModelHost::start(tmp.clone(), tmp.clone(), DaemonLog::new(&tmp));
+    let page = |method: &str| {
+        let sent = host.call(method, json!({ "dir": tmp.to_string_lossy(), "name": "run-1" })).unwrap();
+        sent["html"].as_str().unwrap_or_default().to_string()
+    };
+    assert!(page("digest_payload").contains("<h1>New look</h1>"));
+    assert_eq!(page("report_payload"), "<p>no markdown left</p>");
+    let _ = fs::remove_dir_all(&tmp);
+}
