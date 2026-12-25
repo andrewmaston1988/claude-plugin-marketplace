@@ -1,5 +1,5 @@
 import { NgTemplateOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, ElementRef, afterRenderEffect, computed, inject, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, afterRenderEffect, computed, input, output, viewChildren } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { TaskRow } from '../core/api/models';
 import { linkScroll } from '../core/layout/link-scroll';
@@ -62,7 +62,7 @@ const tickText = (ms: number): string => (ms === 0 ? 'Start' : shortDur(ms));
   host: { '[class.compact]': 'compact()' },
 })
 export class RunTreeComponent {
-  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly lines = viewChildren<ElementRef<HTMLElement>>('line');
   readonly label = humanLabel;
   readonly linkScroll = linkScroll;
   readonly tasks = input.required<readonly TaskRow[]>();
@@ -99,7 +99,7 @@ export class RunTreeComponent {
       const at = id === this.broughtIn ? -1 : this.tree().rows.findIndex((r) => r.kind === 'agent' && r.tasks.some((t) => t.id === id));
       if (at < 0) return;
       this.broughtIn = id;
-      this.host.nativeElement.querySelectorAll('li')[at]?.scrollIntoView?.({ block: 'nearest' });
+      this.lines()[at]?.nativeElement.scrollIntoView?.({ block: 'nearest' });
     });
   }
 
@@ -156,12 +156,12 @@ export class RunTreeComponent {
 
   /** One for each provider on the row, beating while any of its agents works. The model names are for a screen reader. */
   private logos(tasks: readonly TaskRow[]): Logo[] {
-    const ran = tasks.filter(modelOf);
+    const ran = tasks.filter((t) => t.provider && t.kind !== 'agentless');
     return [...new Set(ran.map((t) => t.provider ?? ''))].filter(Boolean).map((provider) => {
       const own = ran.filter((t) => t.provider === provider);
       return {
         provider,
-        models: [...new Set(own.map((t) => baseModel(t.model)))].join(', '),
+        models: [...new Set(own.filter(modelOf).map((t) => baseModel(t.model)))].join(', '),
         busy: own.some((t) => agentState(t).tone === 'run'),
       };
     });

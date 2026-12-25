@@ -65,6 +65,12 @@ describe('TemplateFrameComponent', () => {
     fixture.destroy();
   });
 
+  it('never hides the frame while it loads, because the browser then starts its page last', async () => {
+    const { frame } = await show();
+    expect(frame.style.height).toBe('0px');
+    expect(getComputedStyle(frame).visibility).toBe('visible');
+  });
+
   it('holds the height to its limits', async () => {
     const { say, frame } = await show();
     const heights: string[] = [];

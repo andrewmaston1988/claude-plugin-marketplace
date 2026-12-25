@@ -19,11 +19,16 @@ export class LeafDetailPage implements OnDestroy {
   readonly runTitle = runTitle;
   readonly detail = inject(RunDetailState);
   readonly estate = inject(EstateState);
-  private readonly params = toSignal(inject(ActivatedRoute).paramMap);
+  private readonly route = inject(ActivatedRoute);
+  private readonly params = toSignal(this.route.paramMap);
+  private readonly query = toSignal(this.route.queryParamMap);
 
   readonly project = computed(() => this.params()?.get('project') ?? '');
   readonly runName = computed(() => this.params()?.get('name') ?? '');
   readonly agentId = computed(() => this.params()?.get('id') ?? '');
+
+  /** Back to the view of the run this agent was opened from. */
+  readonly backParams = computed(() => ({ agent: this.agentId(), view: this.query()?.get('view') ?? null }));
 
   constructor() {
     effect(() => {

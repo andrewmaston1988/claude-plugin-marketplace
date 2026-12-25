@@ -19,7 +19,7 @@ const FIXED: Record<string, AgentState> = {
   'rate-limited': { word: 'Rate limit', tone: 'hold' },
   quota: { word: 'Out of quota', tone: 'hold' },
   pending: { word: 'Waiting', tone: 'wait' },
-  blocked: { word: 'Blocked', tone: 'wait' },
+  blocked: { word: 'Blocked', tone: 'bad' },
   failed: { word: 'Failed', tone: 'bad' },
   'failed:timeout': { word: 'Timed out', tone: 'bad' },
   'failed:stopped': { word: 'Stopped', tone: 'bad' },
@@ -29,9 +29,11 @@ const FIXED: Record<string, AgentState> = {
 export type StateInput = Pick<TaskRow, 'state' | 'durationMs' | 'lastEventMs' | 'quiet'>;
 
 /** The engine writes `skipped` both for work kept from an earlier attempt, which has a duration, and for a false condition, which has none. */
+export const ranNothing = (task: StateInput): boolean => task.state === 'skipped' && !task.durationMs;
+
 export function agentState(task: StateInput, now = 0, quietWarnMs?: number | null): AgentState {
   if (task.state === 'skipped') {
-    return { word: task.durationMs ? 'Kept' : 'Not needed', tone: 'kept' };
+    return { word: ranNothing(task) ? 'Not needed' : 'Kept', tone: 'kept' };
   }
   if (task.state === 'running') {
     const quiet = quietSecs(task, now);
@@ -85,7 +87,8 @@ export function runStatus(run: Pick<RunDetail, 'tasks' | 'finishedMs' | 'stopped
   if (run.stoppedMs) return { state: 'stopped', tone: 'bad', word: 'Stopped by hand' };
   if (run.abortedMs) return { state: 'cut off', tone: 'bad', word: 'Cut off: swarm stopped running' };
   if (!runEnded(run)) return { state: 'running', tone: 'run', word: 'Running' };
-  return run.tasks.some((t) => filterOf(t) === 'failed')
+  // Blocked, or left waiting for a limit, is work that was not done.
+  return run.tasks.some((t) => ['failed', 'blocked', 'working'].includes(filterOf(t)))
     ? { state: 'failed', tone: 'bad', word: 'Finished with failures' }
     : { state: 'finished', tone: 'done', word: 'Finished' };
 }

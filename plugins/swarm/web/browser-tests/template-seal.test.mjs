@@ -245,7 +245,7 @@ test("the page draws in the dashboard's font, and in the system's when the files
     setInterval(() => parent.postMessage({ kind: "width", width: s.getBoundingClientRect().width }, "*"), 50);
   </script>`;
   const send = (family) => evaluate(client, `(${pageFont})(${JSON.stringify(family)})
-    .then((faces) => { frame.contentWindow.postMessage({ kind: "font", faces }, "*"); return faces.length; }, () => "not fetched")`);
+    .then((faces) => { frame.contentWindow.postMessage({ kind: "font", faces }, "*"); return faces.length; })`);
   const drawn = () => until("a drawn page", async () => (await message("width")).width);
   // The probe font's letter is as wide as it is high; no system font's is.
   const PROBE_WIDTH = 4 * 40;
@@ -257,7 +257,7 @@ test("the page draws in the dashboard's font, and in the system's when the files
 
   await load(measure);
   const system = await drawn();
-  assert.equal(await send("Gone Font"), "not fetched");
+  assert.equal(await send("Gone Font"), 0);
   await sleep(300);
   assert.equal(await drawn(), system);
 });

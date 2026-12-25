@@ -81,6 +81,8 @@ describe('runStatus', () => {
       [run([{ id: 'a', state: 'running' }]), 'running'],
       [run(ok, { finishedMs: 9 }), 'finished'],
       [run([{ id: 'a', state: 'failed' }], { finishedMs: 9 }), 'failed'],
+      [run([{ id: 'a', state: 'blocked' }], { finishedMs: 9 }), 'failed'],
+      [run([{ id: 'a', state: 'quota' }], { finishedMs: 9 }), 'failed'],
       [run(ok, { stoppedMs: 9 }), 'stopped'],
       [run(ok, { abortedMs: 9 }), 'cut off'],
     ];

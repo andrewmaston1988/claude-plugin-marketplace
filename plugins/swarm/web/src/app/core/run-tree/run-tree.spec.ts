@@ -22,7 +22,7 @@ const opened = (...roots: string[]) => ({ folds: new Map(roots.map((r) => [`trac
 const LENSES = ['correctness', 'architecture', 'performance', 'coherence'];
 
 describe('buildRunTree', () => {
-  it('puts a join on the main rail and what follows it in its branch', () => {
+  it('starts a track at a join, holding the join and what follows it', () => {
     const rows = buildRunTree([t('a'), t('b'), t('join', ['a', 'b']), t('c', ['join'], 'failed'), t('d', ['join'])], opts(opened('join'))).rows;
     expect(rows.map((r) => [r.name, r.level])).toEqual([['a', 0], ['b', 0], ['join onwards', 0], ['join', 1], ['c', 1], ['d', 1]]);
   });

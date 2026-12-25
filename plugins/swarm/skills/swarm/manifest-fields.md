@@ -253,7 +253,7 @@ A top-level key, `"windows"` or `"wsl"`. Absent, the config decides: WSL mode on
 
 ### A page for the run's answers — `template`
 
-`"template": { "use": "review-board-3f9a1c", "reads": ["find-bugs", "check-bugs"] }`, at the top level, shows an HTML page you wrote beside the run's agents on the dashboard. `use` is the name `swarm template --author <file.html>` printed; `reads` lists the task ids whose answers the page gets. `run` refuses a name that is not saved and an id that is not in the manifest. It changes no task, so adding or changing it never re-runs a finished leaf. How to write the page: [templates.md](templates.md), or `swarm template`.
+`"template": {"use": "review-board-3f9a1c", "reads": ["find-bugs", "check-bugs"]}`, at the top level, shows an HTML page you wrote beside the run's agents on the dashboard. `use` is the name `swarm template --author <file.html>` printed; `reads` lists the task ids whose answers the page gets. `run` refuses a name that is not saved and an id that is not in the manifest. It changes no task, so adding or changing it never re-runs a finished leaf. How to write the page: [templates.md](templates.md), or `swarm template`.
 
 ### Child manifests — a reusable sub-pipeline as one node
 

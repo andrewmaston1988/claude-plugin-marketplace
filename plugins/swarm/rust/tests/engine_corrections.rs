@@ -8,7 +8,7 @@ use swarm::io::Io;
 
 #[path = "common/codex_shim.rs"]
 mod codex_shim;
-use codex_shim::{calls, leaf, run, run_cfg, write_shim};
+use codex_shim::{calls, leaf, run, run_cfg, write_command, write_shim};
 
 const TASK: &str = "ALPHA the whole task";
 
@@ -157,4 +157,37 @@ async fn the_closing_block_names_tokens_refuted_citations_cut_prompts_and_owed_g
     assert!(text.contains("3 results are awaiting grading"), "{text}");
     assert_eq!(out.summary["truncations"][0]["kind"], "prompt", "{}", out.summary);
     assert!(out.summary.get("gradeable").is_none(), "grading debt is never stored");
+}
+
+/// A good first answer that quotes "429"; `RESUMED` is what the correction ends with.
+const CORRECTED_SHIM: &str = r#"
+const again = process.argv.some((a) => a.includes("resume"));
+const say = (x) => console.log(JSON.stringify(x));
+say({ type: "system", subtype: "init", session_id: "c-1", model: "claude-sonnet-5-6" });
+say({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: "429 rate limit" }] } });
+const usage = { input_tokens: 1, output_tokens: 1 };
+if (again) { say({ type: "result", is_error: true, num_turns: 1, usage, ...RESUMED }); process.exitCode = 1; }
+else say({ type: "result", subtype: "success", result: "worked", num_turns: 1, usage });
+"#;
+
+#[tokio::test]
+async fn a_failed_correction_is_named_by_its_own_end_not_by_words_the_first_answer_quoted() {
+    for (resumed, state) in [
+        (r#"{ subtype: "error_max_structured_output_retries" }"#, "failed"),
+        (r#"{ subtype: "error_during_execution", result: "429 rate limit" }"#, "rate-limited"),
+    ] {
+        let dir = swarm::temp_dir::swarm_temp_dir("spend-correction").unwrap();
+        let claude = write_command(&dir, "claude_shim", &CORRECTED_SHIM.replace("RESUMED", resumed));
+        let checker = dir.join("check.mjs");
+        fs::write(&checker, "console.log('add a total'); process.exit(1);").unwrap();
+        let mut task = leaf(&dir, "one", TASK);
+        task["provider"] = json!("claude");
+        task["model"] = json!("claude-sonnet-5-6");
+        task["check"] = json!(["node", checker.to_string_lossy(), "{output}"]);
+        let shim = write_shim(&dir, &json!({}));
+        let extra = json!({ "claudePath": claude.to_string_lossy(), "retry": { "backoffMs": 0 } });
+        let out = run_cfg(&dir, &shim, &json!([task]), &Io::live(), false, &[], &extra).await.unwrap();
+        assert_eq!(out.summary["tasks"][0]["state"], state, "{}", out.summary);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

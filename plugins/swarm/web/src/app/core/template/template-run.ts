@@ -1,5 +1,5 @@
 import { LeafAnswer, RunDetail, TaskRow } from '../api/models';
-import { RunState, StateFilter, agentState, filterOf, isAgent, modelOf, runStatus } from '../live/agent-state';
+import { RunState, StateFilter, agentState, filterOf, isAgent, modelOf, ranNothing, runStatus } from '../live/agent-state';
 import { answerOf } from '../results/answer-parts';
 
 /** What a template is given. Fields may be added; none is ever removed or renamed, because saved templates never change. */
@@ -51,7 +51,7 @@ function readAgents(run: RunDetail, reads: readonly string[]): { row: TaskRow; t
 /** The agents that ended with a stored result. One whose condition was false ran nothing and has none. */
 export function answeredAgents(run: RunDetail, reads: readonly string[]): { id: string; attempt: string }[] {
   return readAgents(run, reads)
-    .filter(({ row }) => filterOf(row) === 'failed' || (filterOf(row) === 'done' && agentState(row).word !== 'Not needed'))
+    .filter(({ row }) => filterOf(row) === 'failed' || (filterOf(row) === 'done' && !ranNothing(row)))
     .map(({ row }) => ({ id: row.id, attempt: attemptOf(row) }));
 }
 

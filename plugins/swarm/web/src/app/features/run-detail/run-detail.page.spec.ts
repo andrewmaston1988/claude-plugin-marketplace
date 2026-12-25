@@ -38,10 +38,12 @@ describe('RunDetailPage', () => {
   };
 
   it('shows the counts, the time taken and the agents', () => {
-    const { fixture, text } = open({ finishedMs: 5000, tasks: [task('walk-0', 'ok')] });
+    const { fixture, text, load } = open({ finishedMs: 5000, tasks: [task('walk-0', 'ok')] });
     expect(text()).toContain('Finished, 1 agent');
     expect(text()).not.toContain('done');
     expect(text()).toContain('Took 4s');
+    load({ finishedMs: 5000, tasks: [task('walk-0', 'ok'), { ...task('sum', 'ok'), kind: 'agentless' }] });
+    expect(text()).toContain('Finished, 1 agent');
     expect(text()).toContain('Walk 0');
     fixture.destroy();
   });
@@ -150,7 +152,7 @@ describe('RunDetailPage', () => {
       expect(fixture.nativeElement.querySelector('swarm-run-tree, .side')).toBeNull();
       const go = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
       page.openAgent('a');
-      expect(go.mock.calls[0]).toEqual(desktop ? [['/run', 'demo', 'run-1'], { queryParams: { agent: 'a' } }] : [['/run', 'demo', 'run-1', 'leaf', 'a']]);
+      expect(go.mock.calls[0]).toEqual(desktop ? [['/run', 'demo', 'run-1'], { queryParams: { agent: 'a' } }] : [['/run', 'demo', 'run-1', 'leaf', 'a'], { queryParams: { view: 'template' } }]);
       fixture.destroy();
       TestBed.resetTestingModule();
     }

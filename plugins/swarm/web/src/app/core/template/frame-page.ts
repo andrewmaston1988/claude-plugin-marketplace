@@ -8,6 +8,9 @@ export const PAGE_VARIABLES = [
   '--sans', '--mono', '--gutter',
 ] as const;
 
+/** The most of an error's text the dashboard shows. */
+export const ERROR_LENGTH = 300;
+
 export const FRAME_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:";
 
 const BASE_STYLE = `
@@ -19,7 +22,7 @@ const SWARM_SCRIPT = `
 (() => {
   const dashboard = parent;
   const say = (message) => dashboard.postMessage(message, '*');
-  const fail = (error) => say({ kind: 'error', text: String(error?.message ?? error).slice(0, 300) });
+  const fail = (error) => say({ kind: 'error', text: String(error?.message ?? error).slice(0, ${ERROR_LENGTH}) });
   const listeners = [];
   const answers = new Map();
   let run = null;

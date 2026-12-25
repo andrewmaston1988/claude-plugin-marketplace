@@ -65,7 +65,8 @@ export class RunDetailPage implements OnDestroy {
   readonly counts = computed(() => {
     const tasks = this.detail.run()?.tasks ?? [];
     const clean = this.endMs() && tasks.length > 0 && tasks.every((t) => t.state === 'ok');
-    return clean ? `${tasks.length} agent${tasks.length === 1 ? '' : 's'}` : countText(tasks);
+    const agents = tasks.filter(isAgent).length;
+    return clean ? `${agents} agent${agents === 1 ? '' : 's'}` : countText(tasks);
   });
   readonly status = computed(() => runStatus(this.detail.run() ?? { tasks: [] }));
   readonly timing = computed(() => {
@@ -124,7 +125,7 @@ export class RunDetailPage implements OnDestroy {
     if (!run) return;
     const link = ['/run', run.project, run.name];
     if (this.layout.isDesktop()) void this.router.navigate(link, { queryParams: { agent: id } });
-    else void this.router.navigate([...link, 'leaf', id]);
+    else void this.router.navigate([...link, 'leaf', id], { queryParams: { view: 'template' } });
   }
 
   ngOnDestroy(): void {

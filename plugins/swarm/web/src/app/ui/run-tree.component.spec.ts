@@ -95,6 +95,12 @@ describe('RunTreeComponent', () => {
     fixture.destroy();
   });
 
+  it('shows the provider of an agent whose model is not known', () => {
+    const { fixture, el } = draw([{ id: 'a', state: 'ok', provider: 'ollama' }]);
+    expect(el.querySelectorAll('.pchip').length).toBe(1);
+    fixture.destroy();
+  });
+
   it('brings the picked agent into view once, not on every update', () => {
     const seen: (string | null | undefined)[] = [];
     const proto = Element.prototype as { scrollIntoView?: unknown };

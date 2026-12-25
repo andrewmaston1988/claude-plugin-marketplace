@@ -6,11 +6,20 @@ export interface FontFile {
   bytes: ArrayBuffer;
 }
 
-/** The files behind one of the page's own `@font-face` families. A sealed frame cannot fetch them, so they are sent to it. */
-export async function pageFont(family: string): Promise<FontFile[]> {
+/** The files behind the first family of a `font-family` list. A sealed frame cannot fetch them, so they are sent to it. Uses nothing outside itself: the browser tests run it alone. */
+export async function pageFont(stack: string): Promise<FontFile[]> {
+  // A browser extension's sheet may refuse to be read.
+  const rulesOf = (sheet: CSSStyleSheet) => {
+    try {
+      return [...sheet.cssRules];
+    } catch {
+      return [];
+    }
+  };
+  const family = stack.split(',')[0].replace(/["']/g, '').trim();
   const files: Promise<FontFile>[] = [];
   for (const sheet of document.styleSheets) {
-    for (const rule of sheet.cssRules) {
+    for (const rule of rulesOf(sheet)) {
       if (!(rule instanceof CSSFontFaceRule)) continue;
       const value = (name: string) => rule.style.getPropertyValue(name).trim();
       const address = /url\(["']?([^"')]+)/.exec(value('src'))?.[1];
@@ -29,5 +38,5 @@ export async function pageFont(family: string): Promise<FontFile[]> {
       );
     }
   }
-  return Promise.all(files);
+  return (await Promise.allSettled(files)).flatMap((f) => (f.status === 'fulfilled' ? [f.value] : []));
 }

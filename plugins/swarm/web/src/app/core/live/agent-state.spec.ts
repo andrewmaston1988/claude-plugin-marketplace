@@ -15,7 +15,7 @@ describe('agentState', () => {
     [{ state: 'failed:timeout' }, 'Timed out', 'bad'],
     [{ state: 'failed:stopped' }, 'Stopped', 'bad'],
     [{ state: 'aborted' }, 'Cut off', 'bad'],
-    [{ state: 'blocked' }, 'Blocked', 'wait'],
+    [{ state: 'blocked' }, 'Blocked', 'bad'],
     [{ state: 'something-new' }, 'something-new', 'wait'],
   ])('%o reads as %s', (task, word, tone) => {
     expect(agentState(task)).toMatchObject({ word, tone });
@@ -28,7 +28,7 @@ describe('agentState', () => {
   });
 
   it('gives the older screens the same colour for a state', () => {
-    expect(['ok', 'skipped', 'running', 'retrying', 'aborted', 'blocked', 'pending'].map(stateTone)).toEqual(['ok', 'ok', 'run', 'warn', 'bad', 'pend', 'pend']);
+    expect(['ok', 'skipped', 'running', 'retrying', 'aborted', 'blocked', 'pending'].map(stateTone)).toEqual(['ok', 'ok', 'run', 'warn', 'bad', 'bad', 'pend']);
   });
 
   it('tells an agent from a step swarm runs itself', () => {

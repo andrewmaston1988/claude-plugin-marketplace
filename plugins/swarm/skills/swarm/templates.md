@@ -15,7 +15,7 @@ Swarm never knows what the answers mean; the template does.
 
    ```json
    {
-     "template": { "use": "review-board-3f9a1c", "reads": ["find-bugs", "check-bugs"] },
+     "template": {"use": "review-board-3f9a1c", "reads": ["find-bugs", "check-bugs"]},
      "tasks": [
        { "id": "find-bugs", "provider": "ollama", "model": "glm-5.3:cloud", "prompt": "…" },
        { "id": "check-bugs", "after": ["find-bugs"], "provider": "ollama", "model": "glm-5.3:cloud", "prompt": "…" }
@@ -38,7 +38,7 @@ Draw the whole page from `run` each time; do not keep your own copy.
 | Field | Meaning |
 |---|---|
 | `run.name` | the run's name |
-| `run.state` | `running`, `finished`, `failed` (it ended and an agent failed), `stopped` (by hand) or `cut off` (swarm itself died) |
+| `run.state` | `running`, `finished`, `failed` (it ended and an agent failed, was blocked or was stopped by a limit), `stopped` (by hand) or `cut off` (swarm itself died) |
 | `run.agents` | every agent of the tasks in `reads`, in run order |
 | `run.agent(id)` | one agent. Always an object: one that has not started has `state: "waiting"` and `answer: null` |
 | `run.agentsOf(task)` | every agent of one task: the copies of a `forEach`, or the agents inside a child run |

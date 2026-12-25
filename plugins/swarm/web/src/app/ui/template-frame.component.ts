@@ -2,20 +2,17 @@ import { Component, ElementRef, computed, effect, inject, input, output, signal,
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { RunDetail, RunTemplate } from '../core/api/models';
 import { ThemeService } from '../core/layout/theme.service';
-import { PAGE_VARIABLES, framePage } from '../core/template/frame-page';
+import { ERROR_LENGTH, PAGE_VARIABLES, framePage } from '../core/template/frame-page';
 import { pageFont } from '../core/template/page-font';
 import { TemplateRun, answeredAgents, templateRun } from '../core/template/template-run';
 import { RunAnswersState } from '../state/run-answers.state';
 import { SkeletonComponent } from './skeleton.component';
 
 const HEIGHT = { least: 100, most: 20_000 };
-const ERROR_LENGTH = 300;
 
 /**
- * Runs a template in a sealed frame and keeps it up to date.
- * The seal has four parts, each needed: `sandbox` without `allow-same-origin`, a blob address and never
- * `srcdoc` (which shows the page our address, access code included), the policy in `framePage`, and
- * `frame-src` in `index.html`.
+ * Runs a template in a sealed frame and keeps it up to date. The address is a blob, never `srcdoc`, which
+ * shows the page our own address, access code included. `template-seal.test.mjs` tests each part of the seal.
  */
 @Component({
   selector: 'swarm-template-frame',
@@ -69,8 +66,8 @@ export class TemplateFrameComponent {
     });
     effect(() => {
       if (!this.ready()) return;
-      // Without the font files the page keeps the system font.
-      pageFont('Figtree Variable').then((faces) => this.send({ kind: 'font', faces }), () => undefined);
+      const stack = getComputedStyle(document.documentElement).getPropertyValue('--sans');
+      void pageFont(stack).then((faces) => this.send({ kind: 'font', faces }));
     });
   }
 

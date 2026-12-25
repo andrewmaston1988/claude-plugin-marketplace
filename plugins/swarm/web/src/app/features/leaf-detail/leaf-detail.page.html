@@ -1,5 +1,5 @@
 <section class="panel">
-  <a class="back" [routerLink]="['/run', project(), runName()]" [queryParams]="{ agent: agentId() }"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5" /></svg><span class="vh">Back to </span><span class="run">{{ runTitle(runName()) }}</span></a>
+  <a class="back" [routerLink]="['/run', project(), runName()]" [queryParams]="backParams()"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5" /></svg><span class="vh">Back to </span><span class="run">{{ runTitle(runName()) }}</span></a>
   @if (detail.run(); as run) {
     <swarm-agent-view [run]="run" [agentId]="agentId()" [nowMs]="estate.nowMs()" />
   } @else if (detail.error()) {

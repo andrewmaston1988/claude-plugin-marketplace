@@ -16,7 +16,7 @@ describe('LeafDetailPage', () => {
         provideRouter([]),
         provideHttpClient(),
         provideHttpClientTesting(),
-        { provide: ActivatedRoute, useValue: { paramMap: of(convertToParamMap({ project: 'demo', name: 'run-1', id: 'leaf-1' })) } },
+        { provide: ActivatedRoute, useValue: { paramMap: of(convertToParamMap({ project: 'demo', name: 'run-1', id: 'leaf-1' })), queryParamMap: of(convertToParamMap({ view: 'template' })) } },
       ],
     });
     const fixture = TestBed.createComponent(LeafDetailPage);
@@ -36,6 +36,7 @@ describe('LeafDetailPage', () => {
     const text = fixture.nativeElement.textContent as string;
     expect(text).toContain('Working');
     expect(text).toContain('Back to Run');
+    expect(fixture.nativeElement.querySelector('.back').getAttribute('href')).toBe('/run/demo/run-1?agent=leaf-1&view=template');
     expect(text).not.toContain('Could not load');
     fixture.destroy();
   });

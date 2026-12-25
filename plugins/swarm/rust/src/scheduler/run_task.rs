@@ -490,9 +490,10 @@ pub async fn run_task(
         error_code,
         stop_reason: parsed.stop_reason,
         shell_refused: parsed.shell_refused,
-        quota_hit,
-        quota_resets_at,
-        rate_limited,
+        // A leaf that answered met no limit, whatever words its transcript quotes.
+        quota_hit: quota_hit && !ok,
+        quota_resets_at: quota_resets_at.filter(|_| !ok),
+        rate_limited: rate_limited && !ok,
         ..TaskRunResult::default()
     }
 }

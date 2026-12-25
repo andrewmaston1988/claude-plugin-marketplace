@@ -30,7 +30,7 @@
 <div class="tree">
   <ul>
     @for (row of rows(); track row.key) {
-      <li [style.height.px]="row.height" [class.child]="row.level === 1">
+      <li #line [style.height.px]="row.height" [class.child]="row.level === 1">
         @if (row.kind === 'more') {
           <button type="button" class="more" (click)="foldChange.emit({ id: row.key, open: true })">
             <u>{{ row.name }}</u> <span class="counts">{{ row.counts }}</span>

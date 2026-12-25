@@ -77,7 +77,7 @@ pub fn manifest_host(raw: &Value, errors: &mut Vec<String>) -> Option<String> {
     }
 }
 
-const TEMPLATE_EXAMPLE: &str = r#"e.g. "template": {"use": "review-board-3f9a1c", "reads": ["find-bugs"]}"#;
+const TEMPLATE_EXAMPLE: &str = r#"e.g. "template": {"use": "review-board-3f9a1c", "reads": ["find-bugs", "check-bugs"]}"#;
 
 /// The page the dashboard shows this run's answers in. `run` checks that the page is saved before
 /// any hand-over to Ubuntu; every engine checks its shape and the ids it reads.
@@ -187,6 +187,17 @@ mod tests {
         assert!(errs.iter().any(|e| e.contains("host")), "got: {errs:?}");
         assert!(errs.iter().any(|e| e.contains("cwd")), "got: {errs:?}");
         assert!(errs.iter().any(|e| e.contains("may not set template")), "got: {errs:?}");
+    }
+
+    #[test]
+    fn the_template_example_is_one_run_would_take_and_the_books_show_the_same() {
+        let example = TEMPLATE_EXAMPLE.strip_prefix("e.g. ").unwrap();
+        let raw: Value = serde_json::from_str(&format!("{{{example}, \"tasks\": [{{\"id\": \"find-bugs\"}}, {{\"id\": \"check-bugs\"}}]}}")).unwrap();
+        let mut errs = Vec::new();
+        assert!(manifest_template(&raw, &mut errs).is_some(), "{errs:?}");
+        for book in [include_str!("../../../skills/swarm/templates.md"), include_str!("../../../skills/swarm/manifest-fields.md")] {
+            assert!(book.contains(example), "{example}");
+        }
     }
 
     #[test]

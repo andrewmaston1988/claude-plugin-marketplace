@@ -427,6 +427,9 @@ mod tests {
         assert_eq!(r_root_unauth.status, 401);
         let r_api_unauth = handle_request(&make_req("/api/runs", None), &cfg, &model, None, &cache);
         assert_eq!(r_api_unauth.status, 401);
+        for address in ["/api/runs/p/r/template", "/api/runs/p/r/answers"] {
+            assert_eq!(handle_request(&make_req(address, None), &cfg, &model, None, &cache).status, 401, "{address}");
+        }
 
         let r_missing_js = handle_request(&make_req("/nonexistent-12345678.js", None), &cfg, &model, None, &cache);
         assert_eq!(r_missing_js.status, 401);

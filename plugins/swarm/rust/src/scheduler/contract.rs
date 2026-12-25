@@ -38,6 +38,9 @@ pub(crate) fn merge_reask(cur: &TaskRunResult, next: &TaskRunResult) -> TaskRunR
     if next.session_id.is_some() {
         combined.session_id = next.session_id.clone();
     }
+    combined.quota_hit = next.quota_hit;
+    combined.quota_resets_at = next.quota_resets_at.clone();
+    combined.rate_limited = next.rate_limited;
     combined
 }
 
