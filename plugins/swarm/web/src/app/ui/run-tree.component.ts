@@ -122,8 +122,9 @@ export class RunTreeComponent {
       word: state?.word ?? '',
       time: state && lead ? this.timeOf(row.tasks, lead, state.tone, state.quietFor) : '',
       counts: folded ? countText(row.tasks, 2) : '',
-      provider: folded ? '' : (lead?.provider ?? ''),
-      model: folded ? '' : modelName(lead?.model ?? ''),
+      // A row that stands for several agents has no one provider, and a model only when they share it.
+      provider: row.tasks.length === 1 ? (lead?.provider ?? '') : '',
+      model: folded || row.tasks.some((t) => t.model !== lead?.model) ? '' : modelName(lead?.model ?? ''),
       tokens: spent ? fmtTok(spent) : '',
       now: (!folded && lead && (lead.error || (state?.tone === 'run' && (lead.activity || lead.summary)))) || '',
       bars: (row.open ? [] : row.chains).flatMap((chain, line) => this.bars(chain, folded && row.kind !== 'more' ? line : null, row)),

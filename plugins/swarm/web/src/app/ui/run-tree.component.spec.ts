@@ -62,6 +62,18 @@ describe('RunTreeComponent', () => {
     fixture.destroy();
   });
 
+  it('gives a shared row no provider icon, and a model only when its agents share one', () => {
+    const { fixture, el } = draw([
+      { id: 'solo', state: 'ok', provider: 'ollama', model: 'one' },
+      { id: 'find-x', state: 'ok', provider: 'ollama', model: 'one' },
+      { id: 'verify-x', state: 'ok', provider: 'claude', model: 'two', after: ['find-x'] },
+      { id: 'find-y', state: 'ok', provider: 'ollama', model: 'one' },
+      { id: 'verify-y', state: 'ok', provider: 'ollama', model: 'one', after: ['find-y'] },
+    ]);
+    expect([...el.querySelectorAll('.about')].map((e) => [e.querySelectorAll('swarm-provider-logo').length, e.textContent?.trim()])).toEqual([[1, 'one'], [0, ''], [0, 'one']]);
+    fixture.destroy();
+  });
+
   it('says what is happening in a folded track without quoting one of its agents', () => {
     const { fixture, el } = draw([
       { id: 'walk', state: 'ok' },

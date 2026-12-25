@@ -16,11 +16,6 @@ import { ResultSectionComponent } from './result-section.component';
 import { ProviderLogoComponent } from './provider-logo.component';
 
 const LINKS_SHOWN = 6;
-/** About two lines of a phone. Anything longer starts as a two-line preview. */
-const SHORT = 90;
-
-const oneLine = (text: string): string => text.replace(/[#*`]+/g, '').replace(/\s+/g, ' ').trim();
-
 function resultParts(leaf: LeafDetail | null): JsonChunk[] {
   if (!leaf) return [];
   if (leaf.outputJson && typeof leaf.outputJson === 'object') return [{ kind: 'json', value: leaf.outputJson }];
@@ -70,9 +65,6 @@ export class AgentViewComponent {
   readonly loading = computed(() => this.detail.isLoading() && !this.leaf());
   readonly loadError = computed(() => (this.detail.error() ? 'Could not load this agent.' : null));
 
-  private readonly chosen = linkedSignal<string, 'result' | 'prompt' | null>({ source: this.agentId, computation: () => null });
-  /** A finished agent opens on its answer; one still working has only its prompt. */
-  readonly tab = computed(() => this.chosen() ?? (this.live() || this.task()?.state === 'pending' ? 'prompt' : 'result'));
   readonly raw = linkedSignal({ source: this.agentId, computation: () => false });
   readonly allLinks = signal(false);
 
@@ -97,6 +89,8 @@ export class AgentViewComponent {
   });
 
   private readonly line = computed(() => lineOf(this.run().tasks, this.agentId()));
+  readonly rowId = computed(() => this.line()[0]?.id ?? this.agentId());
+  readonly busy = computed(() => this.line().some((t) => agentState(t).tone === 'run'));
   readonly place = computed(() => placeOf(this.run().tasks, this.agentId()));
   readonly title = computed(() => humanLabel(this.place().name));
   /** Agents that ran one after another: one tab each, named by what sets them apart. */
@@ -104,7 +98,7 @@ export class AgentViewComponent {
     const line = this.line();
     if (line.length < 2) return [];
     const shared = chainName(line);
-    return line.map(({ id }) => ({ id, label: humanLabel(id.endsWith(`-${shared}`) ? id.slice(0, -shared.length - 1) : id) }));
+    return line.map(({ id, provider }) => ({ id, provider, label: humanLabel(id.endsWith(`-${shared}`) ? id.slice(0, -shared.length - 1) : id) }));
   });
   readonly model = computed(() => modelName(this.task()?.model ?? ''));
   readonly tokens = computed(() => {
@@ -117,17 +111,6 @@ export class AgentViewComponent {
   readonly error = computed(() => this.leaf()?.error ?? this.task()?.error ?? null);
   readonly parts = computed(() => resultParts(this.leaf()));
   readonly answers = computed(() => this.parts().map((p) => (p.kind === 'json' ? { view: readResult(p.value), text: '' } : { view: null, text: p.text ?? '' })));
-  /** The start of the prompt or answer, or nothing when it is short enough to show whole. */
-  readonly caption = computed(() => {
-    if (this.tab() === 'prompt') return this.preview(this.prompt());
-    const said = this.answers().map(({ view, text }) => {
-      if (!view) return text;
-      const counts = view.groups.map((g) => `${g.label} ${g.count || 'none'}`).join(', ');
-      return [counts, ...view.facts.map((f) => `${f.label}: ${f.value}`), ...view.notes.map((n) => n.value)].filter(Boolean).join('. ');
-    });
-    return this.preview(said.join(' '), this.structured());
-  });
-  readonly opened = linkedSignal({ source: () => `${this.agentId()} ${this.tab()}`, computation: () => false });
   readonly structured = computed(() => this.parts().some((p) => p.kind === 'json'));
   readonly rawText = computed(() => {
     const l = this.leaf();
@@ -163,21 +146,6 @@ export class AgentViewComponent {
       .filter((g) => g.ids.length > 0)
       .map((g) => ({ ...g, shown: this.allLinks() ? g.ids : g.ids.slice(0, LINKS_SHOWN), more: this.allLinks() ? 0 : Math.max(0, g.ids.length - LINKS_SHOWN) }));
   });
-
-  show(tab: 'result' | 'prompt'): void {
-    this.chosen.set(tab);
-  }
-
-  showRaw(): void {
-    this.show('result');
-    this.raw.update((raw) => !raw);
-    this.opened.set(true);
-  }
-
-  private preview(text: string, always = false): string {
-    const line = oneLine(text);
-    return always || line.length > SHORT ? line.slice(0, 400) : '';
-  }
 
   linkTo(id: string): string[] {
     return this.panel() ? [] : ['/run', this.run().project, this.run().name, 'leaf', id];

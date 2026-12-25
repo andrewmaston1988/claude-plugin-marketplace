@@ -36,40 +36,45 @@ describe('AgentViewComponent', () => {
 
   const press = (el: HTMLElement, label: string) => [...el.querySelectorAll('button')].find((b) => b.textContent?.includes(label))?.click();
 
-  it('opens a finished agent on its answer in words, with the prompt one press away', async () => {
+  const parts = (el: HTMLElement) => [...el.querySelectorAll<HTMLDetailsElement>('details.part')].map((d) => [d.querySelector('summary')?.textContent?.trim(), d.open]);
+
+  it('lists the prompt and each part of the answer as closed headings, in words', async () => {
     const t = open('ok');
     await t.ready;
     t.http.expectOne(URL).flush({ prompt: 'Look for faults', outputJson: { open_questions: [], concerns: [{ finding: 'Leaks', failure_scenario: 'On exit' }], answers: [{ raised: 'Is it freed?', verdict: 'not mine' }] } });
     await t.settle();
     expect(t.el.querySelector('h1')?.textContent).toBe('Find');
-    expect(t.el.querySelector('.lines')?.textContent).toBe('Open questions none, Concerns 1, Answers 1');
-    expect(t.text()).not.toContain('Leaks');
-    press(t.el, 'Show the whole answer');
-    await t.settle();
-    expect(t.text()).toContain('Leaks');
+    expect(t.el.querySelector('.tabs')).toBeNull();
+    expect(parts(t.el)).toEqual([['Details', false], ['Prompt', false], ['Concerns 1', false], ['Answers 1', false]]);
     expect(t.text()).toContain('Failure scenario');
-    expect([...t.el.querySelectorAll('details.part')].map((d) => [d.querySelector('summary')?.textContent?.trim(), (d as HTMLDetailsElement).open])).toEqual([['Details', false], ['Concerns 1', false], ['Answers 1', false]]);
     expect(t.text()).not.toMatch(/failure_scenario|open_questions|[{}[\]]/);
-    expect(t.text()).not.toContain('Look for faults');
-    press(t.el, 'Prompt');
+    press(t.el, 'Show the raw answer');
     await t.settle();
-    expect(t.text()).toContain('Look for faults');
+    expect(t.text()).toContain('failure_scenario');
     t.fixture.destroy();
   });
 
-  it('shows only the start of a long prompt until it is opened', async () => {
+  it("gives each agent of a shared row its own tab, holding that agent's prompt", async () => {
     const t = open('ok');
     await t.ready;
-    t.http.expectOne(URL).flush({ prompt: `# Your job\n\n${'Read every file. '.repeat(60)}THE END`, output: 'All good' });
-    await t.settle();
-    expect(t.text()).toContain('All good');
-    press(t.el, 'Prompt');
-    await t.settle();
-    expect(t.el.querySelector('.lines')?.textContent).toMatch(/^Your job Read every file/);
-    expect(t.text()).not.toContain('THE END');
-    press(t.el, 'Show the whole prompt');
-    await t.settle();
-    expect(t.text()).toContain('THE END');
+    const tasks = [
+      { id: 'find-x', state: 'ok', provider: 'claude', model: 'one', depth: 0 },
+      { id: 'verify-x', state: 'running', provider: 'ollama', model: 'two', depth: 1, after: ['find-x'], startedMs: 1000 },
+    ] as TaskRow[];
+    t.fixture.componentRef.setInput('run', { project: 'demo', name: 'run-1', startedMs: 1000, tasks } as RunDetail);
+    for (const [id, model, prompt] of [['verify-x', 'two', 'Check it'], ['find-x', 'one', 'Look for it']]) {
+      t.fixture.componentRef.setInput('agentId', id);
+      await t.settle();
+      t.http.expectOne((r) => r.url.endsWith(id)).flush({ prompt });
+      await t.settle();
+      expect([...t.el.querySelectorAll('.tabs a')].map((a) => a.textContent?.trim())).toEqual(['Find', 'Verify']);
+      expect(t.el.querySelectorAll('.tabs a swarm-provider-logo')).toHaveLength(2);
+      expect(t.el.querySelector('.facts swarm-provider-logo')).toBeNull();
+      expect(t.el.querySelector('.tabs .on')?.textContent?.trim()).toBe(id.startsWith('find') ? 'Find' : 'Verify');
+      expect(t.el.querySelector('.facts')?.textContent).toContain(model);
+      expect(t.el.querySelector('pre')?.textContent).toBe(prompt);
+      expect(t.el.querySelector('.top .ring')).not.toBeNull();
+    }
     t.fixture.destroy();
   });
 
@@ -88,8 +93,6 @@ describe('AgentViewComponent', () => {
     t.http.expectOne(URL).flush({ prompt: 'Read the findings', output: 'All good' });
     await t.settle();
     expect(t.text()).toContain('All good');
-    press(t.el, 'Prompt');
-    await t.settle();
     expect(t.text()).toContain('Read the findings');
     expect(t.el.querySelector('.top .ring')).toBeNull();
     expect(t.text()).not.toContain('As written');

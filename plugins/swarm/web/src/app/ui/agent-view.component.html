@@ -1,16 +1,32 @@
 @if (task(); as t) {
   <div class="top">
-    @if (state()?.tone === 'run') {
+    @if (busy()) {
       <svg class="busy" viewBox="0 0 24 24" aria-hidden="true"><circle class="dot" cx="12" cy="12" r="5" /><circle class="ring" pathLength="56" cx="12" cy="12" r="10" /></svg>
     }
     @if (panel()) { <h2 class="title">{{ title() }}</h2> } @else { <h1 class="title">{{ title() }}</h1> }
   </div>
+
+  @if (steps().length) {
+    <nav class="tabs" aria-label="Agents">
+      @for (step of steps(); track step.id) {
+        <a
+          [routerLink]="linkTo(step.id)"
+          [queryParams]="panel() ? { agent: step.id } : null"
+          scroll="manual"
+          replaceUrl
+          [class.on]="step.id === t.id"
+          [attr.aria-current]="step.id === t.id ? 'true' : null"
+        >@if (step.provider) { <swarm-provider-logo [provider]="step.provider" /> }{{ step.label }}</a>
+      }
+    </nav>
+  }
+
   <p class="sub facts">
     @if (place().track) { <span>{{ place().track }}</span> }
     <span [class.working]="state()?.tone === 'run'" [class.bad]="state()?.tone === 'bad' || t.state === 'blocked'">{{ stateLine() }}</span>
     @if (t.model) {
       <a [routerLink]="['/perf/model', t.model]">
-        @if (t.provider) { <swarm-provider-logo [provider]="t.provider" /> }
+        @if (t.provider && !steps().length) { <swarm-provider-logo [provider]="t.provider" /> }
         {{ model() }}
       </a>
     }
@@ -25,6 +41,8 @@
   }
   @if (t.coverage?.warning; as warning) { <p class="warning">{{ warning }}</p> }
 
+  <!-- What is open stays open between the tabs, and closes again for another row of the tree. -->
+  @for (row of [rowId()]; track row) {
   <details class="part">
     <summary><h3>Details</h3></summary>
     <dl>
@@ -42,67 +60,49 @@
       </div>
     }
     @if (structured()) {
-      <button type="button" class="link" [attr.aria-pressed]="raw()" (click)="showRaw()">{{ raw() ? 'Back to the readable answer' : 'Show the answer as raw data' }}</button>
+      <button type="button" class="link" [attr.aria-pressed]="raw()" (click)="raw.set(!raw())">{{ raw() ? 'Hide the raw answer' : 'Show the raw answer' }}</button>
+      @if (raw()) { <pre class="out box">{{ rawText() }}</pre> }
     }
   </details>
 
-  <nav class="tabs" aria-label="Show">
-    @for (step of steps(); track step.id) {
-      <a
-        [routerLink]="linkTo(step.id)"
-        [queryParams]="panel() ? { agent: step.id } : null" [scroll]="panel() ? 'manual' : 'after-transition'"
-        [class.on]="step.id === t.id && tab() === 'result'"
-        [attr.aria-current]="step.id === t.id ? 'true' : null"
-        (click)="show('result')"
-      >{{ step.label }}</a>
-    } @empty {
-      <button type="button" [class.on]="tab() === 'result'" [attr.aria-pressed]="tab() === 'result'" (click)="show('result')">Answer</button>
-    }
-    <button type="button" class="ask" [class.on]="tab() === 'prompt'" [attr.aria-pressed]="tab() === 'prompt'" (click)="show('prompt')">Prompt</button>
-  </nav>
-
-  @if (caption(); as text) {
-    <button type="button" class="peek" [attr.aria-expanded]="opened()" (click)="opened.set(!opened())">
-      @if (!opened()) { <span class="lines">{{ text }}</span> }
-      <u>{{ opened() ? 'Show less' : tab() === 'prompt' ? 'Show the whole prompt' : 'Show the whole answer' }}</u>
-    </button>
+  @if (prompt()) {
+    <details class="part">
+      <summary><h3>Prompt</h3></summary>
+      @if (leaf()?.authored) { <p class="sub">As written. The sent version appears when it finishes.</p> }
+      <pre class="out box">{{ prompt() }}</pre>
+    </details>
   }
 
-  @if (caption() && !opened()) {
-  } @else if (tab() === 'prompt') {
-    @if (leaf()?.authored) { <p class="sub">As written. The sent version appears when it finishes.</p> }
-    @if (prompt()) {
-      <pre class="out box">{{ prompt() }}</pre>
-    } @else {
-      <p class="sub">{{ loading() ? 'Loading' : (loadError() ?? (t.model ? 'No prompt saved.' : 'This step runs without a model, so it has no prompt.')) }}</p>
-    }
-  } @else {
-    @if (raw()) {
-      <pre class="out box">{{ rawText() }}</pre>
-    } @else {
-      @for (a of answers(); track $index) {
-        @if (a.view; as v) {
-          @for (n of v.notes; track n.label) { <h3>{{ n.label }}</h3> <swarm-prose [text]="n.value" /> }
-          @if (v.facts.length) {
-            <dl>@for (f of v.facts; track f.label) { <div><dt>{{ f.label }}</dt><dd>{{ f.value }}</dd></div> }</dl>
-          }
-          @for (s of v.groups; track s.label) {
-            @if (s.count) {
-              <details class="part" [open]="v.groups.length === 1">
-                <summary><h3>{{ s.label }} <span>{{ s.count }}</span></h3></summary>
-                <swarm-result-section [section]="s" />
-              </details>
-            } @else {
-              <p class="none"><b>{{ s.label }}</b> none</p>
-            }
-          }
-        } @else {
-          <swarm-prose class="answer" [text]="a.text" />
-        }
-      } @empty {
-        <p class="sub">{{ live() ? 'Appears when it finishes.' : loading() ? 'Loading' : (loadError() ?? 'Nothing came back.') }}</p>
+  @for (a of answers(); track $index) {
+    @if (a.view; as v) {
+      @if (v.facts.length) {
+        <dl>@for (f of v.facts; track f.label) { <div><dt>{{ f.label }}</dt><dd>{{ f.value }}</dd></div> }</dl>
       }
+      @for (n of v.notes; track n.label) {
+        <details class="part">
+          <summary><h3>{{ n.label }}</h3></summary>
+          <swarm-prose class="answer" [text]="n.value" />
+        </details>
+      }
+      @for (s of v.groups; track s.label) {
+        @if (s.count) {
+          <details class="part">
+            <summary><h3>{{ s.label }} <span>{{ s.count }}</span></h3></summary>
+            <swarm-result-section [section]="s" />
+          </details>
+        } @else {
+          <p class="none"><b>{{ s.label }}</b> none</p>
+        }
+      }
+    } @else {
+      <details class="part">
+        <summary><h3>Answer</h3></summary>
+        <swarm-prose class="answer" [text]="a.text" />
+      </details>
     }
+  } @empty {
+    <p class="sub">{{ live() ? 'The answer appears when it finishes.' : loading() ? 'Loading' : (loadError() ?? 'Nothing came back.') }}</p>
+  }
   }
 } @else {
   <p class="sub">This run has no agent called {{ agentId() }}.</p>

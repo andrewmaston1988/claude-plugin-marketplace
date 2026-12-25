@@ -15,13 +15,9 @@ p.sub { margin-top: 6px; }
 .links, .wide { margin-top: 20px; min-width: 0; }
 .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 18px; }
 .facts a { display: inline-flex; align-items: center; gap: 6px; color: inherit; }
-.tabs { display: flex; gap: 22px; margin: 16px 0 6px; border-bottom: 2px solid var(--rule); overflow-x: auto; }
-.tabs > * { flex: none; display: flex; align-items: center; min-height: 44px; margin-bottom: -2px; border-bottom: 3px solid transparent; color: var(--muted); font-size: 17px; white-space: nowrap; }
+.tabs { display: flex; gap: 22px; margin: 12px 0 10px; box-shadow: inset 0 -2px var(--rule); overflow: auto hidden; }
+.tabs > * { flex: none; display: flex; align-items: center; gap: 8px; min-height: 44px; border-bottom: 3px solid transparent; color: var(--muted); font-size: 17px; white-space: nowrap; }
 .tabs .on { color: var(--ink); border-color: var(--ink); font-weight: 650; }
-.tabs .ask { position: sticky; right: 0; margin-left: auto; padding-left: 14px; background: var(--surface); }
-.peek { display: block; width: 100%; padding: 10px 0; text-align: left; }
-.peek u { display: inline-block; padding: 6px 0; }
-.lines { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; color: var(--muted); }
 .part { margin-top: 10px; }
 .part > summary { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; padding: 10px 28px 10px 0; cursor: pointer; border-bottom: 2px solid var(--rule); list-style: none; }
 .part > summary::after { content: ""; position: absolute; right: 6px; top: 17px; width: 8px; height: 8px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
@@ -30,7 +26,7 @@ p.sub { margin-top: 6px; }
 .part > summary h3 span { margin-left: 4px; color: var(--muted); font-weight: 500; }
 .none { padding: 12px 0; color: var(--muted); }
 .none b { font-size: 17px; font-weight: 650; }
-.answer { display: block; }
+.answer { display: block; margin-top: 10px; }
 .box { margin-top: 8px; padding: 12px 14px; border-radius: 8px; background: var(--surface-2); overflow-wrap: anywhere; }
 .link { min-height: 40px; color: var(--ink); text-decoration: underline; }
 
