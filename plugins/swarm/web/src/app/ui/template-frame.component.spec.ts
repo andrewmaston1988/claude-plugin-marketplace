@@ -15,14 +15,12 @@ const run = (b: object = { state: 'running' }) => ({
 });
 
 describe('TemplateFrameComponent', () => {
-  beforeEach(() => {
-    // Test files can share one document, and another may have left it light.
-    delete document.documentElement.dataset['theme'];
-    stubBlobAddress();
-  });
+  beforeEach(() => stubBlobAddress());
   afterEach(() => {
     TestBed.resetTestingModule();
     vi.unstubAllGlobals();
+    // Test files can share one document.
+    delete document.documentElement.dataset['theme'];
   });
 
   async function show() {

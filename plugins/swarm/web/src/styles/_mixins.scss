@@ -6,6 +6,8 @@ $desktop: 68.75em;
 @mixin desktop { @media (min-width: $desktop) { @content; } }
 @mixin phone { @media (max-width: $desktop - 0.01em) { @content; } }
 
+@mixin page-title { font-size: 23px; line-height: 1.25; font-weight: 700; @include desktop { font-size: 28px; } }
+
 /* A link whose press area is its whole row or panel, the nearest positioned box around it. Another link or button in that box needs `position: relative; z-index: 1`, or this one takes its clicks. */
 @mixin covers($radius: 6px) {
   &::after { content: ''; position: absolute; inset: 0; border-radius: $radius; }

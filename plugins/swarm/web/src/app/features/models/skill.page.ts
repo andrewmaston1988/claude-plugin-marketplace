@@ -1,6 +1,6 @@
 import { Component, computed, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { FEW_GRADES, aspectName, groupModels, scoreScale } from '../../core/scores/scores';
+import { aspectName, groupModels, scoreScale } from '../../core/scores/scores';
 import { NoticeComponent } from '../../ui/notice.component';
 import { modelScores, orEmpty } from './model-scores';
 import { ModelsHeadComponent } from './models-head.component';
@@ -14,7 +14,6 @@ import { RankListComponent } from './rank-list.component';
   templateUrl: './skill.page.html',
 })
 export class SkillPage {
-  readonly few = FEW_GRADES;
   readonly aspect = input.required<string>();
   readonly domain = input('', { transform: orEmpty });
   readonly scores = modelScores(this.domain);

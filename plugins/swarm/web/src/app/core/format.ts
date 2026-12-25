@@ -42,6 +42,9 @@ export const agoText = (ms: number, now: number): string => {
   return `${Math.round(s / 86400)} d ago`;
 };
 
+/** "27 Dec" */
+export const dayMonth = (at: Date): string => at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+
 /** "13:05" today, "Thu 19:06" in the last six days, "12 Dec, 19:06" before: a week ago the day would have the name of today. */
 export const whenText = (ms: number, now: number): string => {
   const [at, today] = [new Date(ms), new Date(now)];
@@ -49,7 +52,7 @@ export const whenText = (ms: number, now: number): string => {
   if (at.toDateString() === today.toDateString()) return time;
   return now - ms < 6 * 86_400_000
     ? `${at.toLocaleDateString('en-GB', { weekday: 'short' })} ${time}`
-    : `${at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, ${time}`;
+    : `${dayMonth(at)}, ${time}`;
 };
 
 /** A cloud model without its date and suffix, for an agent's row: one run seldom uses two versions of a model. */

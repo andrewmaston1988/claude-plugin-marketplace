@@ -2,6 +2,7 @@ import { Injectable, OnDestroy, inject, signal } from '@angular/core';
 import { Subscription, catchError, defer, of, switchMap, timer } from 'rxjs';
 import { RunAnswers } from '../core/api/models';
 import { SwarmApiService } from '../core/api/swarm-api.service';
+import { MIN_LIVE_POLL_MS } from '../core/live/poll';
 import { HeldAnswer, readAnswer } from '../core/template/template-run';
 import { EstateState } from './estate.state';
 
@@ -61,7 +62,7 @@ export class RunAnswersState implements OnDestroy {
     }
     let batch = first;
     const again = failed || this.triesOf(first[0]) > 0;
-    this.asking = timer(again ? Math.max(1000, this.estate.uiPollMs()) : 0)
+    this.asking = timer(again ? Math.max(MIN_LIVE_POLL_MS, this.estate.uiPollMs()) : 0)
       .pipe(
         switchMap(() =>
           // A failed request says nothing about any answer, so it costs none of them a try: an outage ends.

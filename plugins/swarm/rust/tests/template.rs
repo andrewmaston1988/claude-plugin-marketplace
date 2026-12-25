@@ -5,6 +5,7 @@ use std::process::{Command, Output};
 
 #[path = "common/codex_shim.rs"]
 mod codex_shim;
+mod common;
 
 const STARTER: &str = include_str!("../../skills/swarm/template-starter.html");
 const BOOK: &str = include_str!("../../skills/swarm/templates.md");
@@ -16,7 +17,8 @@ struct Home {
 
 impl Home {
     fn new() -> Self {
-        let root = swarm::temp_dir::swarm_temp_dir("template-cli-").unwrap();
+        // Windows may hand out a shortened temp folder (RUNNER~1); swarm compares full names.
+        let root = common::Install::real_path(&swarm::temp_dir::swarm_temp_dir("template-cli-").unwrap());
         let home = Self { repo: root.join("repo"), state: root.join("state") };
         fs::create_dir_all(&home.repo).unwrap();
         fs::create_dir_all(home.state.join("manifests")).unwrap();

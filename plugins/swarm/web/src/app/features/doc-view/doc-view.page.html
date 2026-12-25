@@ -9,10 +9,10 @@
       @if (views().length) { <nav aria-label="What to read"><swarm-seg-switcher [options]="views()" [activeIndex]="kind() === 'digest' ? 0 : 1" /></nav> }
     </div>
     @if (!has()) {
-      <h2>No {{ kind() }}{{ ended() ? '' : ' yet' }}</h2>
+      <h2 class="lead">No {{ kind() }}{{ ended() ? '' : ' yet' }}</h2>
       <p>{{ ended() ? 'This run ended without one. Each agent’s answer is on the run’s page.' : 'It is written when the run ends.' }}</p>
     } @else if (page() === 'failed') {
-      <h2>Could not open the {{ kind() }}</h2>
+      <h2 class="lead">Could not open the {{ kind() }}</h2>
       <p>The dashboard server did not send it.</p>
       <button type="button" class="btn-line" (click)="page.set('loading')">Try again</button>
     } @else {

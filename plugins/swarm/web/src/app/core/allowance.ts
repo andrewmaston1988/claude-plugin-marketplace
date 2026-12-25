@@ -1,5 +1,5 @@
 import { UsageEntry, UsageLimit, UsageResponse } from './api/models';
-import { PROVIDER_KEY, agoText } from './format';
+import { PROVIDER_KEY, agoText, dayMonth } from './format';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 /** Per cent left at which a limit turns red, then amber. */
@@ -57,9 +57,7 @@ export function formatReset(iso: string | null | undefined, nowMs = Date.now()):
   const d = new Date(ms);
   const pad = (n: number) => String(n).padStart(2, '0');
   const diffDays = (ms - nowMs) / 86_400_000;
-  if (diffDays >= 6) {
-    return `resets ${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`;
-  }
+  if (diffDays >= 6) return `resets ${dayMonth(d)}`;
   return `resets ${DAYS[d.getDay()]} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 

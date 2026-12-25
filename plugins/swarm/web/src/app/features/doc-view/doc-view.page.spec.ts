@@ -15,10 +15,12 @@ describe('Digest and Report', () => {
   const watched: { fire: () => void; stopped: boolean; on?: Element }[] = [];
   /** jsdom reports a frame of its own as loaded; only `arrive` may say so here. */
   const onlyMine = (e: Event) => e.isTrusted && e.target instanceof HTMLIFrameElement && e.stopImmediatePropagation();
-  afterEach(() => document.removeEventListener('load', onlyMine, true));
-  beforeEach(() => {
-    // Test files can share one document, and another may have left it light.
+  afterEach(() => {
+    document.removeEventListener('load', onlyMine, true);
+    // Test files can share one document.
     delete document.documentElement.dataset['theme'];
+  });
+  beforeEach(() => {
     document.addEventListener('load', onlyMine, true);
     watched.length = 0;
     vi.stubGlobal('ResizeObserver', class {

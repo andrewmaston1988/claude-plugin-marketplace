@@ -18,7 +18,7 @@ import { StateIconComponent } from './state-icon.component';
       <div class="head">
         <div class="top">
           <swarm-state-icon [tone]="status().tone" />
-          <h2>
+          <h2 class="lead">
             @if (open() === undefined) {
               <a class="title" [routerLink]="['/run', run().project, run().name]" [title]="run().name">{{ title() }}</a>
             } @else {
