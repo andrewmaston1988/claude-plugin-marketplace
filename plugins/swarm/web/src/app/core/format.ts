@@ -42,16 +42,18 @@ export const agoText = (ms: number, now: number): string => {
   return `${Math.round(s / 86400)} d ago`;
 };
 
+const LOCALE = 'en-GB';
+
 /** "27 Dec" */
-export const dayMonth = (at: Date): string => at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+export const dayMonth = (at: Date): string => at.toLocaleDateString(LOCALE, { day: 'numeric', month: 'short' });
 
 /** "13:05" today, "Thu 19:06" in the last six days, "12 Dec, 19:06" before: a week ago the day would have the name of today. */
 export const whenText = (ms: number, now: number): string => {
   const [at, today] = [new Date(ms), new Date(now)];
-  const time = at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const time = at.toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' });
   if (at.toDateString() === today.toDateString()) return time;
   return now - ms < 6 * 86_400_000
-    ? `${at.toLocaleDateString('en-GB', { weekday: 'short' })} ${time}`
+    ? `${at.toLocaleDateString(LOCALE, { weekday: 'short' })} ${time}`
     : `${dayMonth(at)}, ${time}`;
 };
 

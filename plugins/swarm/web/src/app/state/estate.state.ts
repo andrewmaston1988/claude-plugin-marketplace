@@ -37,11 +37,11 @@ export class EstateState implements OnDestroy {
   readonly nowMs = signal<number>(Date.now());
   readonly lastListAt = signal<number>(0);
   readonly uiPollMs = signal<number>(5000);
+  readonly activeView = signal<PollView>({ name: 'runs', run: null });
   private readonly poll$ = pollEvery(this.uiPollMs, MIN_LIVE_POLL_MS).pipe(filter(() => shouldPoll(this.activeView(), null)));
   readonly usagePollMs = signal<number>(60_000);
   readonly statsPollMs = signal<number>(300_000);
   readonly toast = signal<string | null>(null);
-  readonly activeView = signal<PollView>({ name: 'runs', run: null });
   readonly expandedGroups = signal<ReadonlySet<string>>(new Set());
   readonly openProjects = signal<ReadonlySet<string>>(new Set());
 

@@ -2,7 +2,7 @@ import { Component, input } from '@angular/core';
 import { FEW_GRADES } from '../../core/scores/scores';
 import { RankListComponent, RankRow } from './rank-list.component';
 
-/** The models that have a score but no fair place, in lists that start closed. */
+/** Models with few grades, which keep their place, and replaced models, which have none; both lists start closed. */
 @Component({
   selector: 'swarm-rank-groups',
   imports: [RankListComponent],
