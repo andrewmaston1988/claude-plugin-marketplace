@@ -86,6 +86,28 @@ describe('RunTreeComponent', () => {
     fixture.destroy();
   });
 
+  it('names a provider only for the models it ran', () => {
+    const { fixture, el } = draw([
+      { id: 'a', state: 'ok', provider: 'ollama' },
+      { id: 'b', state: 'ok', provider: 'ollama', model: 'one', after: ['a'] },
+    ]);
+    expect([...el.querySelectorAll('.pchip')].map((c) => c.textContent?.trim())).toEqual(['one']);
+    fixture.destroy();
+  });
+
+  it('brings the picked agent into view once, not on every update', () => {
+    const seen: (string | null | undefined)[] = [];
+    const proto = Element.prototype as { scrollIntoView?: unknown };
+    proto.scrollIntoView = function (this: Element) { seen.push(this.querySelector('.name')?.textContent); };
+    const tasks = [{ id: 'one', state: 'ok' }, { id: 'two', state: 'ok' }];
+    const { fixture } = draw(tasks, { picked: 'two' });
+    fixture.componentRef.setInput('tasks', [...tasks]);
+    fixture.detectChanges();
+    expect(seen).toEqual(['Two']);
+    delete proto.scrollIntoView;
+    fixture.destroy();
+  });
+
   it('says what is happening in a folded track without quoting one of its agents', () => {
     const { fixture, el } = draw([
       { id: 'walk', state: 'ok' },

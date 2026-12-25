@@ -4,7 +4,6 @@ import { LayoutService } from './core/layout/layout.service';
 import { CostPage } from './features/cost/cost.page';
 import { DocViewPage } from './features/doc-view/doc-view.page';
 import { LeafDetailPage } from './features/leaf-detail/leaf-detail.page';
-import { NodeDetailPage } from './features/node-detail/node-detail.page';
 import { OverviewPage } from './features/overview/overview.page';
 import { PerfPage } from './features/perf/perf.page';
 import { RunDetailPage } from './features/run-detail/run-detail.page';
@@ -29,7 +28,7 @@ export const routes: Routes = [
   { path: 'overview', component: OverviewPage, canActivate: [desktopOverviewGuard] },
   { path: 'run/:project/:name', component: RunDetailPage },
   { path: 'run/:project/:name/leaf/:id', component: LeafDetailPage },
-  { path: 'run/:project/:name/node/:id', component: NodeDetailPage },
+  { path: 'run/:project/:name/node/:id', redirectTo: 'run/:project/:name' },
   { path: 'run/:project/:name/digest', component: DocViewPage, data: { kind: 'digest' } },
   { path: 'run/:project/:name/report', component: DocViewPage, data: { kind: 'report' } },
   { path: 'perf', component: PerfPage, data: { tab: 'rank' } },

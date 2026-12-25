@@ -5,7 +5,8 @@ import { RouterLink } from '@angular/router';
 import { catchError, of, throwError } from 'rxjs';
 import { LeafDetail, RunDetail } from '../core/api/models';
 import { SwarmApiService } from '../core/api/swarm-api.service';
-import { agentState } from '../core/live/agent-state';
+import { linkScroll } from '../core/layout/link-scroll';
+import { agentState, modelOf } from '../core/live/agent-state';
 import { LIVE_STATES, fmtTok, shortDur, workTokens } from '../core/live/live-math';
 import { humanLabel } from '../core/names';
 import { chainName, lineOf, placeOf } from '../core/run-tree/run-tree';
@@ -36,6 +37,8 @@ function resultParts(leaf: LeafDetail | null): JsonChunk[] {
   styleUrl: './agent-view.component.scss',
 })
 export class AgentViewComponent {
+  readonly linkScroll = linkScroll;
+  readonly modelOf = modelOf;
   private readonly api = inject(SwarmApiService);
 
   readonly run = input.required<RunDetail>();
@@ -73,7 +76,7 @@ export class AgentViewComponent {
 
   readonly state = computed(() => {
     const t = this.task();
-    return t ? agentState(t, this.nowMs(), this.run().quietWarnMs ?? undefined) : null;
+    return t ? agentState(t, this.nowMs(), this.run().quietWarnMs) : null;
   });
 
   readonly stateLine = computed(() => {
@@ -96,6 +99,7 @@ export class AgentViewComponent {
   readonly busy = computed(() => this.line().some((t) => agentState(t).tone === 'run'));
   readonly place = computed(() => placeOf(this.run().tasks, this.agentId()));
   readonly title = computed(() => humanLabel(this.place().name));
+  readonly track = computed(() => humanLabel(this.place().track));
   /** Agents that ran one after another: one tab each, named by what sets them apart. */
   readonly steps = computed(() => {
     const line = this.line();
@@ -140,7 +144,7 @@ export class AgentViewComponent {
     }
     const cost = l?.costText ?? t?.costText;
     if (cost) out.push({ label: 'Cost', value: cost });
-    if (t?.model) out.push({ label: 'Model', value: t.model });
+    if (t && modelOf(t)) out.push({ label: 'Model', value: modelOf(t) });
     out.push({ label: 'Agent', value: this.agentId() }, { label: 'Run', value: this.run().name });
     return out;
   });

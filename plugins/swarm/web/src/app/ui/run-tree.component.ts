@@ -1,12 +1,13 @@
 import { NgTemplateOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, afterRenderEffect, computed, inject, input, output } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { TaskRow } from '../core/api/models';
-import { StateFilter, Tone, agentState, countText } from '../core/live/agent-state';
-import { fmtTok, shortDur, workTokens } from '../core/live/live-math';
+import { linkScroll } from '../core/layout/link-scroll';
+import { StateFilter, Tone, agentState, countText, modelOf } from '../core/live/agent-state';
+import { baseModel, fmtTok, shortDur, workTokens } from '../core/live/live-math';
 import { ProviderChipComponent } from './provider-chip.component';
-import { humanLabel, modelName } from '../core/names';
-import { RAIL_X, FILL, TreeRow, buildRunTree, dotY, nowText, spokesman } from '../core/run-tree/run-tree';
+import { humanLabel } from '../core/names';
+import { RAIL_X, FILL, TreeRow, buildRunTree, dotY, linesHeight, nowText, spokesman, stripHeight } from '../core/run-tree/run-tree';
 
 interface Bar {
   id: string;
@@ -61,14 +62,16 @@ const tickText = (ms: number): string => (ms === 0 ? 'Start' : shortDur(ms));
   host: { '[class.compact]': 'compact()' },
 })
 export class RunTreeComponent {
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   readonly label = humanLabel;
+  readonly linkScroll = linkScroll;
   readonly tasks = input.required<readonly TaskRow[]>();
   readonly runLink = input.required<string[]>();
   readonly startMs = input.required<number>();
   /** Null while the run is live. */
   readonly endMs = input.required<number | null>();
   readonly nowMs = input.required<number>();
-  readonly quietWarnMs = input(60_000);
+  readonly quietWarnMs = input<number | null>();
   readonly compact = input(false);
   readonly picked = input<string | null>(null);
   readonly shown = input<string | null>(null);
@@ -86,6 +89,19 @@ export class RunTreeComponent {
       picked: this.picked(),
     }),
   );
+
+  private broughtIn: string | null = null;
+
+  constructor() {
+    // Once for each agent picked, so a live run does not pull the page back on every update.
+    afterRenderEffect(() => {
+      const id = this.picked();
+      const at = id === this.broughtIn ? -1 : this.tree().rows.findIndex((r) => r.kind === 'agent' && r.tasks.some((t) => t.id === id));
+      if (at < 0) return;
+      this.broughtIn = id;
+      this.host.nativeElement.querySelectorAll('li')[at]?.scrollIntoView?.({ block: 'nearest' });
+    });
+  }
 
   private readonly clockEnd = computed(() => {
     const ends = this.tasks().map((t) => (t.startedMs && t.durationMs ? t.startedMs + t.durationMs : 0));
@@ -132,7 +148,7 @@ export class RunTreeComponent {
       tokens: spent ? fmtTok(spent) : '',
       now: folded ? '' : nowText(row.tasks),
       bars: (row.open ? [] : row.chains).flatMap((chain, line) => this.bars(chain, folded && row.kind !== 'more' ? line : null, row)),
-      strip: Math.min(row.chains.length, 24) * FILL.line + FILL.gap,
+      strip: stripHeight(row.chains.length),
       picked: row.kind === 'agent' && (!folded && row.tasks.some((t) => t.id === this.shown())),
       upstream: row.kind === 'agent' && (row.tasks.some((t) => upstream.has(t.id))),
     };
@@ -140,11 +156,12 @@ export class RunTreeComponent {
 
   /** One for each provider on the row, beating while any of its agents works. The model names are for a screen reader. */
   private logos(tasks: readonly TaskRow[]): Logo[] {
-    return [...new Set(tasks.filter((t) => t.model).map((t) => t.provider ?? ''))].filter(Boolean).map((provider) => {
-      const own = tasks.filter((t) => t.provider === provider);
+    const ran = tasks.filter(modelOf);
+    return [...new Set(ran.map((t) => t.provider ?? ''))].filter(Boolean).map((provider) => {
+      const own = ran.filter((t) => t.provider === provider);
       return {
         provider,
-        models: [...new Set(own.map((t) => modelName(t.model ?? '')))].join(', '),
+        models: [...new Set(own.map((t) => baseModel(t.model)))].join(', '),
         busy: own.some((t) => agentState(t).tone === 'run'),
       };
     });
@@ -164,7 +181,7 @@ export class RunTreeComponent {
   private bars(chain: readonly TaskRow[], line: number | null, row: TreeRow): Bar[] {
     const start = this.startMs();
     const span = this.clockEnd() - start;
-    const top = line === null ? 0 : line === 0 ? 0 : FILL.gap + ((line - 1) * Math.min(row.chains.length, 24) * FILL.line) / row.chains.length;
+    const top = line === null ? 0 : line === 0 ? 0 : FILL.gap + ((line - 1) * linesHeight(row.chains.length)) / row.chains.length;
     return chain.flatMap((t) => {
       const { tone } = agentState(t);
       const running = t.state === 'running';

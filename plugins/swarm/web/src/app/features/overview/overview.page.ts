@@ -10,9 +10,9 @@ import {
   fmtScore,
   fmtTok,
   runRowKey,
-  stateTone,
   workTokens,
 } from '../../core/live/live-math';
+import { stateTone } from '../../core/live/agent-state';
 import { AnalyticsState } from '../../state/analytics.state';
 import { EstateState } from '../../state/estate.state';
 import { RunDetailState } from '../../state/run-detail.state';

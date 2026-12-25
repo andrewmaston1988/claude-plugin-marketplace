@@ -45,12 +45,17 @@ export const STRETCH_MIN = 9;
 /** An open track's heading: one line of text. */
 const HEADER = 40;
 export const FILL = { gap: 6, line: 4 } as const;
+/** A stretch of dozens keeps its height: its lines share the space instead of growing the row. */
+export const linesHeight = (chains: number): number => Math.min(chains, 24) * FILL.line;
+export const stripHeight = (chains: number): number => linesHeight(chains) + FILL.gap;
 
 interface Branch {
   root: TaskRow;
   chains: TaskRow[][];
   /** The root and everything after it is one straight line, so it is a single row. */
   straight: boolean;
+  /** The root waited for several agents of this run. */
+  join: boolean;
 }
 
 const isBad = (t: TaskRow) => filterOf(t) === 'failed';
@@ -87,20 +92,21 @@ function branches(tasks: readonly TaskRow[]): Branch[] {
     });
 
   const build = (root: TaskRow): Branch => {
-    const after = kids.get(root.id) ?? [];
+    const next = kids.get(root.id) ?? [];
+    const join = (parents.get(root.id) ?? []).length > 0;
     // A join keeps a row to itself: what follows it hangs below, so the join stays easy to find.
-    if (after.length <= 1 && (parents.get(root.id) ?? []).length === 0) {
+    if (next.length <= 1 && !join) {
       const chain = line(root);
       const rest = below(chain[chain.length - 1]);
-      return rest.length ? { root, chains: [chain.slice(1), ...rest].filter((c) => c.length), straight: false } : { root, chains: [chain], straight: true };
+      return rest.length ? { root, chains: [chain.slice(1), ...rest].filter((c) => c.length), straight: false, join } : { root, chains: [chain], straight: true, join };
     }
     seen.add(root.id);
     const chains = below(root);
-    return { root, chains: chains.length ? chains : [[root]], straight: !chains.length };
+    return { root, chains: chains.length ? chains : [[root]], straight: !chains.length, join };
   };
   const out = roots.map(build);
   // Agents that only depend on each other in a circle have no root; show them rather than lose them.
-  for (const t of tasks) if (!seen.has(t.id)) out.push({ root: t, chains: [line(t)], straight: true });
+  for (const t of tasks) if (!seen.has(t.id)) out.push({ root: t, chains: [line(t)], straight: true, join: false });
   return out;
 }
 
@@ -121,8 +127,7 @@ function sharedName(chain: readonly TaskRow[]): string {
 
 /** The straight line an agent is part of. */
 export function lineOf(tasks: readonly TaskRow[], id: string): TaskRow[] {
-  const lines = branches(tasks).flatMap((b) => (b.straight ? b.chains : [[b.root], ...b.chains]));
-  return lines.find((line) => line.some((t) => t.id === id)) ?? [];
+  return branches(tasks).flatMap(linesOf).find((line) => line.some((t) => t.id === id)) ?? [];
 }
 
 const TROUBLE_FIRST = ['failed', 'working', 'blocked', 'waiting', 'done'] as const;
@@ -144,7 +149,7 @@ function trackNames(all: readonly Branch[]): Map<Branch, string> {
   const names = new Map<Branch, string>();
   let track = 0;
   for (const b of all) {
-    if (!b.straight) names.set(b, (b.root.after ?? b.root.dependsOn ?? []).length > 1 ? `${b.root.id} onwards` : `Track ${++track}`);
+    if (!b.straight) names.set(b, b.join ? `${b.root.id} onwards` : `Track ${++track}`);
   }
   return names;
 }
@@ -196,9 +201,7 @@ export function buildRunTree(tasks: readonly TaskRow[], o: TreeOptions): RunTree
     else push(row, rowH, extra ? 13 : rowH / 2);
   };
   const foldedRow = (key: string, kind: 'branch' | 'stretch', name: string, of: TaskRow[], chains: TaskRow[][]) => {
-    // A stretch of dozens keeps its height: its lines share the space instead of growing the row.
-    const strip = Math.min(chains.length, 24) * FILL.line + FILL.gap;
-    push({ key, kind, level: 0, name, tasks: of, chains, open: false, fold: key }, Math.max(rowH, 52, strip + (o.compact ? 62 : 14)), 18);
+    push({ key, kind, level: 0, name, tasks: of, chains, open: false, fold: key }, Math.max(rowH, 52, stripHeight(chains.length) + (o.compact ? 62 : 14)), 18);
   };
 
   const trackKey = (b: Branch) => `track:${b.root.id}`;

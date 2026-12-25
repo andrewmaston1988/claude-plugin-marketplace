@@ -15,7 +15,7 @@ body { overflow-x: clip; }
 
 a { color: var(--accent); text-decoration: none; }
 h1, h2, h3, h4, h5, p, dl, dd, ol { margin: 0; padding: 0; }
-:is(a, button, input, select, summary):focus-visible { outline: 3px solid var(--warn); outline-offset: 2px; }
+:is(a, button, input, select, summary):focus-visible { outline: 3px solid var(--run); outline-offset: 2px; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 ul { list-style: none; margin: 0; padding: 0; }
 
@@ -47,12 +47,15 @@ ul { list-style: none; margin: 0; padding: 0; }
 .row .name { font-size: 15px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .meta { font-size: 12px; color: var(--muted); white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; line-height: 1; }
 .row .sub { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; line-height: 1; }
+.leaf .body { flex-direction: row; align-items: center; gap: 8px; padding-block: 8px; }
+.leaf .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.leaf .right { flex: none; font-size: 12px; color: var(--muted); }
 .row.more { padding-left: var(--gutter); }
 
 .counts { display: inline-flex; align-items: center; gap: 8px; vertical-align: middle; line-height: 1; }
 .counts > span { line-height: 1; }
 .c-ok { color: var(--ok); }
-.c-run { color: var(--accent); }
+.c-run { color: var(--run); }
 .c-warn { color: var(--warn); }
 .c-bad { color: var(--bad-ink); }
 .c-pend { color: var(--faint); }
@@ -82,12 +85,11 @@ ul { list-style: none; margin: 0; padding: 0; }
 pre.out { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: var(--mono); font-size: 14px; line-height: 1.5; color: var(--ink); }
 
 iframe.digestframe { width: 100%; height: calc(100vh - 100px); border: 0; background: var(--ground); }
-.flash { animation: pulse 0.8s ease-in-out 3; }
 circle:has(+ .ring) { animation: pulse 1.6s ease-in-out infinite; }
-.ring { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 14 42; animation: dash 1.4s linear infinite; }
+.ring { fill: none; stroke: var(--run); stroke-width: 2; stroke-dasharray: 14 42; animation: dash 1.4s linear infinite; }
 
 @media (prefers-reduced-motion: reduce) {
-  .ring, circle:has(+ .ring), .skeleton .sk, .flash { animation: none !important; }
+  .ring, circle:has(+ .ring), .skeleton .sk { animation: none !important; }
 }
 
 .panel { background: var(--surface); padding: 18px var(--gutter) 12px; min-width: 0; }

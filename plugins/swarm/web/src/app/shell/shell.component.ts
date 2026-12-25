@@ -90,7 +90,7 @@ export class ShellComponent implements OnInit {
       }
       const sub = parts[3];
       const here =
-        (sub === 'leaf' || sub === 'node') && parts[4]
+        sub === 'leaf' && parts[4]
           ? safeDecode(parts[4])
           : sub;
       return [
@@ -180,7 +180,7 @@ export class ShellComponent implements OnInit {
       const parts = clean.split('/').filter(Boolean);
       const runName = parts[2] ? safeDecode(parts[2]) : null;
       const sub = parts[3];
-      const name = sub === 'leaf' || sub === 'node' || sub === 'digest' || sub === 'report' ? sub : 'run';
+      const name = sub === 'leaf' || sub === 'digest' || sub === 'report' ? sub : 'run';
       this.estate.setActiveView({ name, run: runName });
     } else if (clean.startsWith('/usage')) {
       this.estate.setActiveView({ name: 'usage', run: null });

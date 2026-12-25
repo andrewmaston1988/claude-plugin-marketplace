@@ -1,9 +1,10 @@
 import { ChangeDetectionStrategy, Component, OnDestroy, computed, effect, inject, linkedSignal, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
+import { TaskRow } from '../../core/api/models';
 import { LayoutService } from '../../core/layout/layout.service';
-import { Tone, StateFilter, countText, filterOf } from '../../core/live/agent-state';
-import { fmtTok, runEnded, shortDur, workTokens } from '../../core/live/live-math';
+import { Tone, StateFilter, countText, filterOf, isAgent } from '../../core/live/agent-state';
+import { fmtTok, runEndMs, shortDur, workTokens } from '../../core/live/live-math';
 import { runTitle } from '../../core/names';
 import { StateIconComponent } from '../../ui/state-icon.component';
 import { EstateState } from '../../state/estate.state';
@@ -40,24 +41,25 @@ export class RunDetailPage implements OnDestroy {
   readonly picked = computed(() => this.query()?.get('agent') ?? this.query()?.get('focus') ?? null);
   readonly conflictDirs = computed(() => this.detail.conflict()?.conflict ?? this.detail.conflict()?.dirs ?? []);
   readonly hasTools = computed(() => (this.detail.run()?.tasks.length ?? 0) >= TOOLS_FROM);
-  readonly ended = computed(() => runEnded(this.detail.run()));
-  readonly endMs = computed(() => {
-    const r = this.detail.run();
-    return r?.finishedMs || r?.stoppedMs || r?.abortedMs || null;
-  });
+  readonly endMs = computed(() => runEndMs(this.detail.run()));
 
   /** Chosen once per run, so the panel does not jump about while agents come and go. */
-  private readonly firstShown = linkedSignal<{ run: string; tasks: { id: string; state: string }[] }, { run: string; id: string } | null>({
+  private readonly firstShown = linkedSignal<{ run: string; tasks: TaskRow[] }, { run: string; id: string } | null>({
     source: () => ({ run: `${this.detail.run()?.project}/${this.detail.run()?.name}`, tasks: this.detail.run()?.tasks ?? [] }),
     computation: ({ run, tasks }, before) => {
       if (before?.value?.run === run) return before.value;
-      const pick = tasks.find((t) => filterOf(t) === 'failed') ?? tasks.find((t) => filterOf(t) === 'working') ?? tasks[tasks.length - 1];
+      const pick = tasks.find((t) => filterOf(t) === 'failed') ?? tasks.find((t) => filterOf(t) === 'working') ?? tasks.filter(isAgent).at(-1) ?? tasks.at(-1);
       return pick ? { run, id: pick.id } : null;
     },
   });
   readonly shown = computed(() => (this.layout.isDesktop() ? (this.picked() ?? this.firstShown()?.id ?? null) : null));
 
-  readonly counts = computed(() => countText(this.detail.run()?.tasks ?? []));
+  /** "Finished, 12 done" says it twice, so a clean finish gives the number of agents. */
+  readonly counts = computed(() => {
+    const tasks = this.detail.run()?.tasks ?? [];
+    const clean = this.endMs() && tasks.length > 0 && tasks.every((t) => t.state === 'ok');
+    return clean ? `${tasks.length} agent${tasks.length === 1 ? '' : 's'}` : countText(tasks);
+  });
   readonly status = computed<{ tone: Tone; word: string }>(() => {
     const r = this.detail.run();
     if (r?.stoppedMs) return { tone: 'bad', word: 'Stopped by hand' };

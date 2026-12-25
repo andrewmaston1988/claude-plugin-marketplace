@@ -81,9 +81,6 @@ export const fmtScore = (v: number | null | undefined): string =>
 export const fmtMult = (m: number | null | undefined): string =>
   m == null ? '—' : `${m >= 10 ? Math.round(m) : Math.round(m * 10) / 10}×`;
 
-export const waveOpen = (wave: number, closedWaves: ReadonlySet<number>): boolean =>
-  !closedWaves.has(wave);
-
 export const projectOpen = (project: string, openProjects: ReadonlySet<string>): boolean =>
   openProjects.has(project);
 
@@ -95,12 +92,6 @@ export const showAllRow = (
 export const expandQuery = (expanded: Iterable<string> | null | undefined): string => {
   const parts = [...(expanded ?? [])].map((g) => `expand=${encodeURIComponent(g)}`);
   return parts.length ? `?${parts.join('&')}` : '';
-};
-
-export const elapsedText = (task: Pick<TaskRow, 'state' | 'startedMs' | 'durationMs'>, now: number): string | null => {
-  if (task.state === 'running') return fmtDur(now - (task.startedMs || now));
-  if (task.durationMs != null) return fmtDur(task.durationMs);
-  return null;
 };
 
 export const quietSecs = (task: Pick<TaskRow, 'state' | 'lastEventMs'>, now: number): number | null => {
@@ -133,8 +124,12 @@ export const projectOrder = (byProject: ReadonlyMap<string, readonly RunSummary[
   });
 };
 
-export const runEnded = (run: Pick<RunDetail, 'finishedMs' | 'abortedMs' | 'stoppedMs'> | null | undefined): boolean =>
-  !!(run && (run.finishedMs || run.abortedMs || run.stoppedMs));
+type RunEnd = Pick<RunDetail, 'finishedMs' | 'abortedMs' | 'stoppedMs'> | null | undefined;
+
+/** Null while the run is live. */
+export const runEndMs = (run: RunEnd): number | null => run?.finishedMs || run?.stoppedMs || run?.abortedMs || null;
+
+export const runEnded = (run: RunEnd): boolean => runEndMs(run) !== null;
 
 export const reconnectDelay = (attempt: number): number =>
   Math.min(30_000, 1_000 * 2 ** attempt);
@@ -170,14 +165,6 @@ export const finishedSince = (
 export const runRowKey = (r: Pick<RunSummary, 'project' | 'name' | 'rootLabel'>): string =>
   r.rootLabel ? `${r.rootLabel}/${r.project}/${r.name}` : `${r.project}/${r.name}`;
 
-export const stateTone = (state: string): 'ok' | 'run' | 'warn' | 'bad' | 'pend' => {
-  if (state === 'ok' || state === 'skipped') return 'ok';
-  if (state === 'running') return 'run';
-  if (state === 'retrying' || state === 'rate-limited' || state === 'quota') return 'warn';
-  if (state === 'failed' || state === 'failed:timeout' || state === 'failed:stopped' || state === 'blocked' || state === 'aborted') return 'bad';
-  return 'pend';
-};
-
 export const STATE_GLYPH: Record<string, string> = {
   ok: '✓',
   skipped: '✓',
@@ -194,7 +181,7 @@ export const STATE_GLYPH: Record<string, string> = {
 };
 
 export const baseModel = (m: string | null | undefined): string =>
-  (m ?? '').replace(/(:|-)cloud$/, '');
+  (m ?? '').replace(/(:|-)(\d+-)?cloud$/, '');
 
 export const PROVIDER_KEY = (raw: string | null | undefined): string => {
   const s = (raw ?? '').toLowerCase();

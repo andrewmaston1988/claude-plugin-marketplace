@@ -16,14 +16,16 @@ nav {
 }
 nav a {
   position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px;
-  padding: 9px 0 10px; color: #fff; font-size: 14px; font-weight: 500;
+  padding: 9px 0 10px; color: #b4bbcc; font-size: 14px; font-weight: 500;
 }
 nav a.wide { display: none; }
-nav a.on { font-weight: 700; color: #ffc94a; }
+nav a.on { font-weight: 700; color: #fff; box-shadow: inset 0 3px #fff; }
+/* The header and menu stay dark in both themes, so they need the light blue. */
+a:focus-visible, button:focus-visible { outline-color: #4da3ff; }
 nav svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
 .live {
   position: absolute; top: 4px; left: calc(50% + 8px); min-width: 20px; padding: 0 5px; border-radius: 10px;
-  background: #dcae2c; color: #101219; font-size: 14px; font-weight: 700; line-height: 20px; text-align: center;
+  background: #4da3ff; color: #0a0c11; font-size: 14px; font-weight: 700; line-height: 20px; text-align: center;
 }
 
 .end { display: flex; align-items: center; gap: 12px; min-width: 0; }
@@ -50,7 +52,7 @@ h1 { font-size: 23px; line-height: 1.25; font-weight: 700; white-space: nowrap; 
   nav { position: static; gap: 4px; padding: 0; }
   nav a { flex: none; flex-direction: row; gap: 8px; padding: 10px 14px; border-radius: 8px; font-size: 16px; }
   nav a.wide { display: flex; }
-  nav a.on { background: rgb(255 255 255 / 0.16); color: #fff; }
+  nav a.on { background: rgb(255 255 255 / 0.16); box-shadow: none; }
   nav svg { width: 18px; height: 18px; }
   .live { position: static; }
   .toast { right: 24px; bottom: 24px; }

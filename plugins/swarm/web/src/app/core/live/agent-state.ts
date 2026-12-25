@@ -1,6 +1,9 @@
 import { TaskRow } from '../api/models';
 import { quietSecs } from './live-math';
 
+/** How long without a sign of life counts as quiet, when the run does not say. */
+const QUIET_WARN_MS = 60_000;
+
 export type Tone = 'done' | 'run' | 'hold' | 'wait' | 'kept' | 'bad';
 
 export interface AgentState {
@@ -26,18 +29,31 @@ const FIXED: Record<string, AgentState> = {
 export type StateInput = Pick<TaskRow, 'state' | 'durationMs' | 'lastEventMs' | 'quiet'>;
 
 /** The engine writes `skipped` both for work kept from an earlier attempt, which has a duration, and for a false condition, which has none. */
-export function agentState(task: StateInput, now = 0, quietWarnMs = 60_000): AgentState {
+export function agentState(task: StateInput, now = 0, quietWarnMs?: number | null): AgentState {
   if (task.state === 'skipped') {
     return { word: task.durationMs ? 'Kept' : 'Not needed', tone: 'kept' };
   }
   if (task.state === 'running') {
     const quiet = quietSecs(task, now);
-    return task.quiet || (quiet != null && quiet * 1000 >= quietWarnMs)
+    return task.quiet || (quiet != null && quiet * 1000 >= (quietWarnMs ?? QUIET_WARN_MS))
       ? { word: 'Quiet', tone: 'run', quietFor: Math.max(0, quiet ?? 0) }
       : { word: 'Working', tone: 'run' };
   }
   return FIXED[task.state] ?? { word: task.state, tone: 'wait' };
 }
+
+const OLD_TONES: Record<Tone, 'ok' | 'run' | 'warn' | 'bad' | 'pend'> = { done: 'ok', kept: 'ok', run: 'run', hold: 'warn', wait: 'pend', bad: 'bad' };
+
+/** The colour names the older screens style by. */
+export const stateTone = (state: string) => OLD_TONES[agentState({ state }).tone];
+
+const STEP_KINDS = new Set(['digest', 'agentless', 'manifest', 'forEach', 'container']);
+
+/** An agent somebody wrote a prompt for, not a step swarm runs itself. */
+export const isAgent = (t: Pick<TaskRow, 'kind'>): boolean => !STEP_KINDS.has(t.kind ?? '');
+
+/** Empty for a step without an agent, which carries a word such as "integrate" where a model would be. */
+export const modelOf = (t: Pick<TaskRow, 'kind' | 'model'>): string => (t.kind === 'agentless' ? '' : (t.model ?? ''));
 
 export type StateFilter = 'all' | 'working' | 'waiting' | 'blocked' | 'failed' | 'done';
 

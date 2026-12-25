@@ -83,6 +83,23 @@ describe('buildRunTree', () => {
     expect(rows[0].chains).toHaveLength(5);
   });
 
+  it('over 60 agents, an opened track shows its working lines first too', () => {
+    const run = review(7, LENSES, (id) => (id === 'verify-coherence-1' ? 'running' : 'ok'));
+    expect(names(run, opened('walk-1')).slice(0, 4)).toEqual(['Track 1', 'Track 2', 'coherence', 'Show 4 more']);
+  });
+
+  it('keeps 14 groups that each end in a join to 14 rows', () => {
+    const run = Array.from({ length: 14 }, (_, i) => [t(`a-${i}`), t(`b-${i}`, [`a-${i}`]), t(`c-${i}`, [`a-${i}`]), t(`join-${i}`, [`b-${i}`, `c-${i}`])]).flat();
+    const rows = buildRunTree(run, opts()).rows;
+    expect(rows.flatMap((r) => r.tasks)).toHaveLength(56);
+    expect(rows.length).toBeLessThanOrEqual(28);
+  });
+
+  it('calls a group after a join only when the agents joined are in the run', () => {
+    const run = [t('step', ['gone-1', 'gone-2']), t('x', ['step']), t('y', ['step'])];
+    expect(names(run)).toEqual(['Track 1']);
+  });
+
   it('folds nine calm rows of a long rail but not eight, and never hides a failure', () => {
     const flat = (n: number, bad: number) => Array.from({ length: n }, (_, i) => t(`up-${i}`, [], i === bad ? 'failed' : 'ok'));
     expect(names(flat(19, 9))).toEqual(['9 agents', 'up-9', '9 agents']);

@@ -11,17 +11,18 @@
 
 .tree { position: relative; }
 ul { margin: 0; padding: 0; list-style: none; }
-li { display: flex; }
+/* Clear of the header above and the menu below when a picked row is brought into view. */
+li { display: flex; scroll-margin-block: 80px; }
 .rails { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 .rails path { fill: none; stroke: var(--rail-line); stroke-width: 2; }
 .rails circle { stroke: var(--tone); fill: var(--tone); stroke-width: 2.5; }
 .rails .tone-wait, .rails .tone-hold { fill: var(--surface); }
 .rails .back { fill: var(--surface); stroke: none; }
-.rails .ring { fill: none; stroke: var(--accent); stroke-width: 2; }
+.rails .ring { fill: none; stroke: var(--run); stroke-width: 2; }
 .rails .ring-mark { fill: none; stroke: var(--ink); stroke-width: 2; }
 
 .tone-done { --tone: var(--ok); }
-.tone-run { --tone: var(--accent); }
+.tone-run { --tone: var(--run); }
 .tone-hold { --tone: var(--warn); }
 .tone-wait, .tone-kept { --tone: var(--rail-line); }
 .tone-bad { --tone: var(--bad); }

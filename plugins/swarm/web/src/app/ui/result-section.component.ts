@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, forwardRef, input, linkedSignal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, forwardRef, input, linkedSignal } from '@angular/core';
 import { Section } from '../core/results/read-result';
 import { ProseComponent } from './prose.component';
 
@@ -14,5 +14,7 @@ const FIRST_SHOWN = 12;
 })
 export class ResultSectionComponent {
   readonly section = input.required<Section>();
-  readonly limit = linkedSignal({ source: this.section, computation: () => FIRST_SHOWN });
+  private readonly name = computed(() => this.section().label);
+  /** Follows the name, so the same list fetched again stays open. */
+  readonly limit = linkedSignal({ source: this.name, computation: () => FIRST_SHOWN });
 }

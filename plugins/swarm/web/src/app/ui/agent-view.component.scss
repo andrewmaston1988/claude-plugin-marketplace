@@ -5,7 +5,7 @@ h3 { font-size: 17px; font-weight: 650; }
 .sub { color: var(--muted); }
 p.sub { margin-top: 6px; }
 .bad { color: var(--bad-ink); font-weight: 600; }
-.working { color: var(--accent); font-weight: 600; }
+.working { color: var(--run); font-weight: 600; }
 .top { display: flex; align-items: center; gap: 10px; }
 .warning { margin-top: 14px; padding: 12px 14px; border-radius: 8px; background: var(--warn-bg); }
 
@@ -13,6 +13,7 @@ p.sub { margin-top: 6px; }
 .links, .wide { margin-top: 20px; min-width: 0; }
 .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 18px; }
 nav { display: block; margin: 12px 0 10px; --seg-min: 84px; }
+@media (min-width: 68.75em) { nav { display: flex; --seg-min: 96px; } nav swarm-seg-switcher { flex: 0 1 auto; min-width: 0; } }
 .part { margin-top: 10px; }
 .part > summary { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; padding: 10px 28px 10px 0; cursor: pointer; border-bottom: 2px solid var(--rule); list-style: none; }
 .part > summary::after { content: ""; position: absolute; right: 6px; top: 17px; width: 8px; height: 8px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }

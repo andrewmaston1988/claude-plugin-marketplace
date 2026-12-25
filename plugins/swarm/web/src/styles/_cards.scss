@@ -18,7 +18,7 @@
 
 .chips { display: flex; gap: 8px; flex-wrap: wrap; padding: 12px var(--gutter) 0; }
 .chip { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); background: var(--surface-2); border-radius: 999px; padding: 8px 12px; }
-.chip.run { color: var(--accent); background: var(--accent-soft); }
+.chip.run { color: var(--run); background: color-mix(in srgb, var(--run) 16%, transparent); }
 .chip.ok { color: var(--ok); background: var(--ok-bg); }
 .chip.bad { color: var(--bad); background: var(--bad-bg); }
 .chip.warn { color: var(--warn); background: var(--warn-bg); }
@@ -58,7 +58,8 @@ a.pchip::after { content: ''; position: absolute; inset: -11px 0; }
 .pdisc { transform-box: fill-box; transform-origin: center; filter: drop-shadow(0 1.5px 1.5px rgb(0 0 0 / 0.24)); }
 .vchip.good, .vchip.ok { --pc: var(--ok); }
 .vchip.bad { --pc: var(--bad); }
-.vchip.run, .vchip.front { --pc: var(--accent); }
+.vchip.run { --pc: var(--run); }
+.vchip.front { --pc: var(--accent); }
 .vchip.warn { --pc: var(--warn); }
 
 .seg { padding: 12px var(--gutter) 0; }
@@ -96,8 +97,8 @@ a.pchip::after { content: ''; position: absolute; inset: -11px 0; }
 .upc .nm .stale { font-size: 10.5px; padding: 2px 7px; }
 .uspinner {
   display: inline-block; width: 12px; height: 12px; flex: none;
-  border: 1.5px solid color-mix(in srgb, var(--accent) 28%, transparent);
-  border-top-color: var(--accent); border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--run) 28%, transparent);
+  border-top-color: var(--run); border-radius: 50%;
   animation: uspin 0.75s linear infinite;
 }
 @keyframes uspin { to { transform: rotate(360deg); } }

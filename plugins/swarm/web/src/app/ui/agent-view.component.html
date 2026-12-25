@@ -9,10 +9,10 @@
   }
 
   <p class="sub facts">
-    @if (place().track) { <span>{{ place().track }}</span> }
-    <span [class.working]="state()?.tone === 'run'" [class.bad]="state()?.tone === 'bad' || t.state === 'blocked'">{{ stateLine() }}</span>
-    @if (t.model) {
-      <swarm-provider-chip [provider]="t.provider" [model]="t.model" [link]="['/perf/model', t.model]" [busy]="state()?.tone === 'run'" />
+    @if (track()) { <span>{{ track() }}</span> }
+    <span [class.working]="state()?.tone === 'run'" [class.bad]="state()?.tone === 'bad'">{{ stateLine() }}</span>
+    @if (modelOf(t); as model) {
+      <swarm-provider-chip [provider]="t.provider" [model]="model" [link]="['/perf/model', model]" [busy]="state()?.tone === 'run'" />
     }
     @if (tokens()) { <span>{{ tokens() }} tokens</span> }
   </p>
@@ -38,7 +38,7 @@
       <div class="links">
         <h3>{{ group.label }}</h3>
         @for (id of group.shown; track id) {
-          <a [routerLink]="linkTo(id)" [queryParams]="panel() ? { agent: id } : null" [scroll]="panel() ? 'manual' : 'after-transition'">{{ id }}</a>
+          <a [routerLink]="linkTo(id)" [queryParams]="panel() ? { agent: id } : null" [scroll]="linkScroll(panel())">{{ id }}</a>
         }
         @if (group.more) { <button type="button" class="link" (click)="allLinks.set(true)">{{ group.more }} more</button> }
       </div>

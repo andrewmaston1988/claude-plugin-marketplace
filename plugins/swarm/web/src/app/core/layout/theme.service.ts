@@ -11,7 +11,10 @@ export class ThemeService {
   constructor() {
     effect(() => {
       const theme = this.theme();
-      this.doc.documentElement.dataset['theme'] = theme;
+      const root = this.doc.documentElement;
+      root.dataset['theme'] = theme;
+      const head = getComputedStyle(root).getPropertyValue('--head').trim();
+      if (head) this.doc.querySelector('meta[name=theme-color]')?.setAttribute('content', head);
       try {
         localStorage.setItem(KEY, theme);
       } catch {
@@ -24,11 +27,8 @@ export class ThemeService {
     this.theme.update((t) => (t === 'dark' ? 'light' : 'dark'));
   }
 
+  /** index.html reads the saved choice before the first paint. */
   private stored(): Theme {
-    try {
-      return localStorage.getItem(KEY) === 'light' ? 'light' : 'dark';
-    } catch {
-      return 'dark';
-    }
+    return this.doc.documentElement.dataset['theme'] === 'light' ? 'light' : 'dark';
   }
 }

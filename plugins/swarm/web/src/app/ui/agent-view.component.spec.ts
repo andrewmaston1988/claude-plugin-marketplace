@@ -78,6 +78,29 @@ describe('AgentViewComponent', () => {
     t.fixture.destroy();
   });
 
+  it('keeps a long list open when the answer is fetched again', async () => {
+    const t = open('running');
+    await t.ready;
+    const outputJson = { sites: Array.from({ length: 20 }, (_, i) => `site ${i}`) };
+    t.http.expectOne(URL).flush({ prompt: 'p', outputJson });
+    await t.settle();
+    press(t.el, 'Show all 20');
+    await t.run('ok');
+    t.http.expectOne(URL).flush({ prompt: 'p', outputJson });
+    await t.settle();
+    expect(t.el.querySelectorAll('swarm-result-section li')).toHaveLength(20);
+    t.fixture.destroy();
+  });
+
+  it('gives a step without an agent no model pill', async () => {
+    const t = open('ok');
+    t.fixture.componentRef.setInput('run', { project: 'demo', name: 'run-1', startedMs: 1000, tasks: [{ id: 'find', state: 'ok', kind: 'agentless', model: 'integrate' }] } as RunDetail);
+    await t.settle();
+    expect(t.el.querySelector('.pchip')).toBeNull();
+    expect(t.text()).not.toContain('integrate');
+    t.fixture.destroy();
+  });
+
   it('holds the place of the prompt and answer while they load', async () => {
     const t = open('ok');
     await t.ready;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { modelName, runTitle } from './names';
+import { runTitle } from './names';
 
 describe('names', () => {
   it('drops commits and the first run number, and keeps a later one', () => {
@@ -17,7 +17,9 @@ describe('names', () => {
     expect(runTitle('2d8fbb4-1')).toBe('2d8fbb4-1');
   });
 
-  it('drops the hosting tag from a model', () => {
-    expect([modelName('mimo-v2.6-pro:cloud'), modelName('flash:1017-cloud'), modelName('claude-opus-5-6')]).toEqual(['mimo-v2.6-pro', 'flash', 'claude-opus-5-6']);
+  it('takes only the last part before the run number for a time, and never a time to come', () => {
+    expect(runTitle('review02-build-check-1')).toBe('Review02 build check');
+    expect(runTitle('build-review02-1')).toBe('Build review02');
+    expect(runTitle('my2aizd2-build-check-1')).toBe('My2aizd2 build check');
   });
 });

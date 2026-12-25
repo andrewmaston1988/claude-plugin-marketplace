@@ -1,5 +1,3 @@
-import { TaskRow } from '../api/models';
-
 /**
  * Transitive reduction: drop edge U -> N when U is already an ancestor of another
  * upstream of N. Cycle-safe via a visiting set.
@@ -34,14 +32,4 @@ export function reduceEdges(targetsByKey: ReadonlyMap<string, readonly string[] 
     reduced.set(key, kept);
   }
   return reduced;
-}
-
-export function nodeSubgraph(tasks: readonly TaskRow[], nodeId: string): TaskRow[] {
-  return tasks.filter(
-    (t) =>
-      t.id === nodeId ||
-      t.parent === nodeId ||
-      t.id.startsWith(`${nodeId}/`) ||
-      t.id.startsWith(`${nodeId}:`),
-  );
 }

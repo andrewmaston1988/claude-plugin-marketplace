@@ -4,7 +4,7 @@ import {
   STATE_GLYPH,
   abortCounts,
   agoText,
-  elapsedText,
+  baseModel,
   expandQuery,
   finishedSince,
   fmtDur,
@@ -12,12 +12,12 @@ import {
   fmtTok,
   projectOrder,
   reconnectDelay,
+  runEndMs,
   runEnded,
   runRowKey,
   runState,
   shouldPoll,
   showAllRow,
-  stateTone,
   workTokens,
 } from './live-math';
 
@@ -49,13 +49,10 @@ describe('live-math', () => {
     expect(runRowKey({ project: 'p', name: 'n' })).toBe('p/n');
   });
 
-  it('STATE_GLYPH and stateTone match parity table', () => {
+  it('STATE_GLYPH has a sign for each state', () => {
     expect(STATE_GLYPH['retrying']).toBe('↻');
     expect(STATE_GLYPH['quota']).toBe('⏳');
     expect(STATE_GLYPH['blocked']).toBe('⊘');
-    expect(stateTone('retrying')).toBe('warn');
-    expect(stateTone('running')).toBe('run');
-    expect(stateTone('aborted')).toBe('bad');
   });
 
   it('formats durations, tokens, multipliers, and relative ages', () => {
@@ -75,7 +72,9 @@ describe('live-math', () => {
     expect(shouldPoll({ name: 'run', run: 'r1' }, { finishedMs: 123 })).toBe(false);
     expect(runEnded({ abortedMs: 10 })).toBe(true);
     expect(reconnectDelay(2)).toBe(4000);
-    expect(elapsedText({ state: 'running', startedMs: 1000 }, 6000)).toBe('00:05');
+    expect(['mimo-v2.6-pro:cloud', 'flash:1017-cloud', 'glm-cloud', 'claude-opus-5-6'].map(baseModel)).toEqual(['mimo-v2.6-pro', 'flash', 'glm', 'claude-opus-5-6']);
+    expect(runEndMs({ stoppedMs: 10 })).toBe(10);
+    expect(runEndMs({})).toBeNull();
 
     const { finished } = finishedSince(new Map([['p/a', true]]), [
       { project: 'p', name: 'a', active: false, startedMs: 1, mtimeMs: 2, byState: {} },

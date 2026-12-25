@@ -3,7 +3,7 @@
     <div class="seg-ind" aria-hidden="true"></div>
     @for (opt of options(); track opt.value; let i = $index) {
       @if (opt.link) {
-        <a class="seg-label" [class.on]="i === activeIndex()" [routerLink]="opt.link" [queryParams]="opt.queryParams" [replaceUrl]="!!opt.inPlace" [scroll]="opt.inPlace ? 'manual' : 'after-transition'" [attr.aria-current]="i === activeIndex() ? 'true' : null" [attr.title]="opt.label" [attr.aria-label]="iconsOnly() ? opt.label : null">
+        <a class="seg-label" [class.on]="i === activeIndex()" [routerLink]="opt.link" [queryParams]="opt.queryParams" [replaceUrl]="!!opt.inPlace" [scroll]="linkScroll(!!opt.inPlace)" [attr.aria-current]="i === activeIndex() ? 'true' : null" [attr.title]="opt.label" [attr.aria-label]="iconsOnly() ? opt.label : null">
           @if (opt.provider) { <swarm-provider-logo [provider]="opt.provider" [attr.role]="iconsOnly() ? 'img' : null" [attr.aria-label]="iconsOnly() ? opt.label : null" /> }
           <span class="seg-text">{{ opt.label }}</span>
         </a>

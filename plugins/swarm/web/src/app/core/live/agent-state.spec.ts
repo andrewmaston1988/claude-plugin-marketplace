@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentState, countText } from './agent-state';
+import { agentState, countText, isAgent, stateTone } from './agent-state';
 
 describe('agentState', () => {
   it.each([
@@ -14,6 +14,7 @@ describe('agentState', () => {
     [{ state: 'failed' }, 'Failed', 'bad'],
     [{ state: 'failed:timeout' }, 'Timed out', 'bad'],
     [{ state: 'failed:stopped' }, 'Stopped', 'bad'],
+    [{ state: 'aborted' }, 'Cut off', 'bad'],
     [{ state: 'blocked' }, 'Blocked', 'wait'],
     [{ state: 'something-new' }, 'something-new', 'wait'],
   ])('%o reads as %s', (task, word, tone) => {
@@ -24,6 +25,14 @@ describe('agentState', () => {
     const task = { state: 'running', lastEventMs: 1_000 };
     expect(agentState(task, 60_000, 60_000).word).toBe('Working');
     expect(agentState(task, 62_000, 60_000)).toEqual({ word: 'Quiet', tone: 'run', quietFor: 61 });
+  });
+
+  it('gives the older screens the same colour for a state', () => {
+    expect(['ok', 'skipped', 'running', 'retrying', 'aborted', 'blocked', 'pending'].map(stateTone)).toEqual(['ok', 'ok', 'run', 'warn', 'bad', 'pend', 'pend']);
+  });
+
+  it('tells an agent from a step swarm runs itself', () => {
+    expect([undefined, 'leaf', 'clone', 'child', 'digest', 'agentless', 'manifest'].map((kind) => isAgent({ kind }))).toEqual([true, true, true, true, false, false, false]);
   });
 
   it('counts trouble first', () => {

@@ -1,5 +1,5 @@
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 import { of } from 'rxjs';
@@ -39,7 +39,8 @@ describe('RunDetailPage', () => {
 
   it('shows the counts, the time taken and the agents', () => {
     const { fixture, text } = open({ finishedMs: 5000, tasks: [task('walk-0', 'ok')] });
-    expect(text()).toContain('1 done');
+    expect(text()).toContain('Finished, 1 agent');
+    expect(text()).not.toContain('done');
     expect(text()).toContain('Took 4s');
     expect(text()).toContain('Walk 0');
     fixture.destroy();
@@ -73,6 +74,28 @@ describe('RunDetailPage', () => {
     expect(page.shown()).toBe('c');
     load({ tasks: [task('a', 'failed'), task('b', 'running'), task('c', 'failed')] });
     expect(page.shown()).toBe('c');
+    fixture.destroy();
+  });
+
+  it('asks the server for the run in the address', () => {
+    const { fixture } = open({ tasks: [task('a', 'ok')] });
+    TestBed.inject(HttpTestingController).expectOne('/api/runs/demo/run-1');
+    fixture.destroy();
+  });
+
+  it('opens a real agent first, not the digest that comes last', () => {
+    const { fixture, page } = open({ finishedMs: 5000, tasks: [task('a', 'ok'), task('b', 'ok'), { ...task('__digest', 'ok'), kind: 'digest' }] }, { desktop: true });
+    expect(page.shown()).toBe('b');
+    fixture.destroy();
+  });
+
+  it('offers the state slider only when there is more than one state, and the search either way', () => {
+    const ten = Array.from({ length: 10 }, (_, i) => task(`a${i}`, 'ok'));
+    const { fixture, load } = open({ finishedMs: 5000, tasks: ten });
+    const tools = () => ['swarm-seg-switcher', 'input'].map((q) => !!fixture.nativeElement.querySelector(`swarm-tree-tools ${q}`));
+    expect(tools()).toEqual([false, true]);
+    load({ tasks: [...ten, task('b', 'failed')] });
+    expect(tools()).toEqual([true, true]);
     fixture.destroy();
   });
 

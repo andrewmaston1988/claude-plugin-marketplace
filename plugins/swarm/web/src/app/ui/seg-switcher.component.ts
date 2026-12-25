@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { linkScroll } from '../core/layout/link-scroll';
 import { ProviderLogoComponent } from './provider-logo.component';
 
 export interface SegOption {
@@ -20,6 +21,7 @@ export interface SegOption {
   templateUrl: './seg-switcher.component.html',
 })
 export class SegSwitcherComponent {
+  readonly linkScroll = linkScroll;
   readonly options = input.required<readonly SegOption[]>();
   readonly activeIndex = input<number>(0);
   readonly iconsOnly = input<boolean>(false);

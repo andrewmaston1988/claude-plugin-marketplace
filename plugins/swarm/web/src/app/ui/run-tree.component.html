@@ -44,7 +44,7 @@
             [routerLink]="compact() ? runLink().concat('leaf', row.lead) : []"
             [queryParams]="compact() ? null : { agent: row.lead }"
             queryParamsHandling="merge"
-            [scroll]="compact() ? 'after-transition' : 'manual'"
+            [scroll]="linkScroll(!compact())"
             [attr.aria-current]="row.picked ? 'true' : null"
           >
             <ng-container [ngTemplateOutlet]="facts" [ngTemplateOutletContext]="{ $implicit: row }" />

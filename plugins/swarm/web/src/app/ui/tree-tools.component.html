@@ -1,4 +1,7 @@
-<swarm-seg-switcher role="group" aria-label="Show agents by state" [options]="choices()" [activeIndex]="active()" (select)="pick($event)" />
+<!-- "All" and one state would show the same agents. -->
+@if (choices().length > 2) {
+  <swarm-seg-switcher role="group" aria-label="Show agents by state" [options]="choices()" [activeIndex]="active()" (select)="pick($event)" />
+}
 <label class="find">
   <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11 11l4 4M7 12A5 5 0 107 2a5 5 0 000 10z" /></svg>
   <input #box type="search" placeholder="Find an agent" aria-label="Find an agent" [value]="find()" (input)="find.set(box.value)" />

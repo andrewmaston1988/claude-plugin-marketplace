@@ -49,7 +49,7 @@ function readSection(label: string, list: readonly unknown[]): Section {
   return { label, count: kept.length, lines: kept.filter((v) => !isFields(v)).map(plain), entries: kept.filter(isFields).map(readEntry) };
 }
 
-/** The whole answer. A list that came back empty keeps its heading, so it reads as "none" and not as missing. */
+/** The whole answer. A top-level list that came back empty keeps its heading, so it reads as "none" and not as missing; inside an item it is left out. */
 export function readResult(value: unknown): Entry {
   const fields: Fields = Array.isArray(value) ? { results: value } : isFields(value) ? value : { result: value };
   const lists = Object.entries(fields).filter(([, v]) => Array.isArray(v) || isFields(v));

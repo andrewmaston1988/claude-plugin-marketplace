@@ -19,7 +19,7 @@ import { Tone } from '../core/live/agent-state';
   `,
   styles: `
     :host { flex: none; display: block; width: 26px; height: 26px; --tone: var(--rail-line); }
-    :host(.tone-run) { --tone: var(--accent); }
+    :host(.tone-run) { --tone: var(--run); }
     :host(.tone-done) { --tone: var(--ok); }
     :host(.tone-hold) { --tone: var(--warn); }
     :host(.tone-bad) { --tone: var(--bad); }

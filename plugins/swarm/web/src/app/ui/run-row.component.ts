@@ -94,7 +94,7 @@ export class RunRowComponent {
 
   readonly dotColor = computed(() => {
     const s = this.state();
-    if (s === 'run') return 'var(--accent)';
+    if (s === 'run') return 'var(--run)';
     if (s === 'bad') return 'var(--bad)';
     if (s === 'warn') return 'var(--warn)';
     if (this.isStale()) return 'var(--rule)';
