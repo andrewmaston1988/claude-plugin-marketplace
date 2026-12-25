@@ -28,6 +28,11 @@ describe('readResult', () => {
     expect(sections[0].entries[0]).toMatchObject({ title: 'Token', facts: [], notes: [], groups: [] });
   });
 
+  it('tells replies to another agent from findings', () => {
+    const { sections } = readResult({ concerns: [{ finding: 'Leaks', label: 'BLOCKER' }], answers: [{ raised: 'Is it freed?', verdict: 'not mine' }], open_questions: [] });
+    expect(sections.map((s) => [s.label, s.replies])).toEqual([['Concerns', false], ['Answers', true], ['Open questions', false]]);
+  });
+
   it('nests what an entry holds', () => {
     const [items] = readResult([{ name: 'cache', writers: [{ file: 'w.rs', line: 1 }], kinds: ['a', 'b'] }]).sections;
     expect(items.entries[0].groups.map((g) => [g.label, g.entries.map((e) => e.title), g.lines])).toEqual([['Writers', ['w.rs:1'], []], ['Kinds', [], ['a', 'b']]]);

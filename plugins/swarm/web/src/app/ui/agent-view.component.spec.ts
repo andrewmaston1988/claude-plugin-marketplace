@@ -39,11 +39,13 @@ describe('AgentViewComponent', () => {
   it('opens a finished agent on its answer in words, with the prompt one press away', async () => {
     const t = open('ok');
     await t.ready;
-    t.http.expectOne(URL).flush({ prompt: 'Look for faults', outputJson: { open_questions: [], concerns: [{ finding: 'Leaks', failure_scenario: 'On exit' }] } });
+    t.http.expectOne(URL).flush({ prompt: 'Look for faults', outputJson: { open_questions: [], concerns: [{ finding: 'Leaks', failure_scenario: 'On exit' }], answers: [{ raised: 'Is it freed?', verdict: 'not mine' }] } });
     await t.settle();
     expect(t.el.querySelector('h1')?.textContent).toBe('Find');
     expect(t.text()).toContain('Leaks');
     expect(t.text()).toContain('Failure scenario');
+    const holding = [...t.el.querySelectorAll('details.part')].filter((d) => d.textContent?.includes('Is it freed?'));
+    expect(holding.map((d) => d.querySelector('summary')?.textContent?.trim())).toEqual(['Details']);
     expect(t.text()).not.toMatch(/failure_scenario|open_questions|[{}[\]]/);
     expect(t.text()).not.toContain('Look for faults');
     press(t.el, 'Prompt');

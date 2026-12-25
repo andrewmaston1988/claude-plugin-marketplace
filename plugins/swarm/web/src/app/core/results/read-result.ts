@@ -31,6 +31,8 @@ export interface Section {
   count: number;
   /** "1 blocker, 2 advisory" */
   tally: string;
+  /** Replies one agent owes another, such as "not mine": a check on the review, not a result of it. */
+  replies: boolean;
   lines: string[];
   entries: Entry[];
 }
@@ -103,6 +105,7 @@ function readSection(label: string, list: readonly unknown[]): Section {
   for (const e of entries) if (e.badges[0]) counts.set(e.badges[0].text.toLowerCase(), (counts.get(e.badges[0].text.toLowerCase()) ?? 0) + 1);
   return {
     label,
+    replies: kept.length > 0 && kept.every((v) => isFields(v) && 'raised' in v && 'verdict' in v),
     count: kept.length,
     tally: [...counts].map(([word, n]) => `${n} ${word}`).join(', '),
     lines: kept.filter((v) => !isFields(v)).map(plain),
