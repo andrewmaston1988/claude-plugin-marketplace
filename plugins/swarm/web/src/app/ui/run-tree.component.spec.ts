@@ -22,7 +22,7 @@ describe('RunTreeComponent', () => {
       { id: 'a', state: 'failed', after: ['walk'] },
       { id: 'b', state: 'ok', after: ['walk'] },
       { id: 'gate', state: 'ok', after: ['a', 'b'] },
-    ]);
+    ], { folds: new Map([['track:walk', true]]) });
     const heights = [...el.querySelectorAll('li')].map((li) => parseFloat(li.style.height));
     const middles = heights.map((h, i) => heights.slice(0, i).reduce((x, y) => x + y, 0) + h / 2);
     expect([...el.querySelectorAll('circle')].map((c) => Number(c.getAttribute('cy')))).toEqual(middles);
@@ -62,13 +62,24 @@ describe('RunTreeComponent', () => {
     fixture.destroy();
   });
 
+  it('says what is happening in a folded track without quoting one of its agents', () => {
+    const { fixture, el } = draw([
+      { id: 'walk', state: 'ok' },
+      { id: 'a', state: 'running', after: ['walk'], activity: 'Read(x)' },
+      { id: 'b', state: 'pending', after: ['walk'] },
+      { id: 'solo', state: 'ok' },
+    ]);
+    expect(el.querySelector('.folded .about')?.textContent?.trim()).toBe('1 working, 1 waiting');
+    fixture.destroy();
+  });
+
   it('folds with a button and opens an agent with a link', () => {
     const { fixture, el } = draw([
       { id: 'walk', state: 'ok' },
       { id: 'a', state: 'ok', after: ['walk'] },
       { id: 'b', state: 'ok', after: ['walk'] },
       { id: 'solo', state: 'ok' },
-    ], { compact: true });
+    ], { compact: true, folds: new Map([['track:walk', true]]) });
     const folds: unknown[] = [];
     fixture.componentInstance.foldChange.subscribe((f) => folds.push(f));
     const button = el.querySelector<HTMLButtonElement>('button.track');

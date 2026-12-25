@@ -1,9 +1,11 @@
 :host { --name: clamp(220px, 34%, 340px); --state: 128px; --fold: 34px; display: block; font-size: 16px; }
 
-.axis { height: 22px; padding: 0 calc(var(--state) + var(--fold)) 0 var(--name); font-size: 14px; color: var(--muted); }
-.axis .clock { display: block; height: auto; }
-.axis .clock span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
-.axis .clock .first { transform: none; }
+.axis { display: grid; grid-template-columns: var(--name) minmax(0, 1fr) var(--state); margin-bottom: 8px; padding-right: var(--fold); font-size: 14px; line-height: 20px; color: var(--muted); }
+.axis .scale { grid-column: 2; position: relative; height: 26px; border-bottom: 1px solid var(--rule); }
+.axis .scale span { position: absolute; top: 0; height: 26px; transform: translateX(-50%); white-space: nowrap; }
+.axis .scale span::after { content: ''; position: absolute; left: 50%; bottom: 0; width: 1px; height: 5px; background: var(--rail-line); }
+.axis .scale .first { transform: none; }
+.axis .scale .first::after { left: 0; }
 
 .tree { position: relative; }
 ul { margin: 0; padding: 0; list-style: none; }
@@ -12,6 +14,7 @@ li { display: flex; }
 .rails path { fill: none; stroke: var(--rail-line); stroke-width: 2; }
 .rails circle { stroke: var(--tone); fill: var(--tone); stroke-width: 2.5; }
 .rails .tone-wait, .rails .tone-hold { fill: var(--surface); }
+.rails .back { fill: var(--surface); stroke: none; }
 .rails .ring { fill: none; stroke: var(--accent); stroke-width: 2; }
 .rails .ring-mark { fill: none; stroke: var(--ink); stroke-width: 2; }
 
@@ -26,7 +29,7 @@ li { display: flex; }
   grid-template: "name clock state" auto "about clock tokens" auto / var(--name) minmax(0, 1fr) var(--state);
   padding-right: var(--fold); border-radius: 6px; color: var(--ink); text-align: left; line-height: 20px;
 }
-.line:hover { background: var(--surface-2); }
+@media (hover: hover) { .line:hover { background: var(--surface-2); } }
 .line.picked { background: var(--picked); }
 .line:focus-visible { outline-offset: -3px; }
 
@@ -37,7 +40,7 @@ li { display: flex; }
 .busy .name { font-weight: 700; }
 .now, .model { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .now { color: var(--ink); }
-.counts { font-weight: 400; color: var(--muted); }
+.counts { min-width: 0; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 .more { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 15px; }
 
 .clock { grid-area: clock; align-self: center; position: relative; min-width: 0; height: 12px; }
@@ -58,19 +61,25 @@ li { display: flex; }
 
 .folded .clock i { height: 3px; border-radius: 1.5px; box-shadow: none; }
 .line.folded { position: relative; }
+.folded:not(.track) { align-content: start; grid-template-rows: 20px auto; padding-top: 8px; }
+.folded:not(.track) .clock { align-self: start; }
 .fold { position: absolute; right: 8px; top: 50%; width: 16px; height: 16px; margin-top: -8px; fill: none; stroke: var(--muted); stroke-width: 2; }
 .track .name { font-size: 17px; font-weight: 700; }
 .track .about, .track .clock, .track .tokens { display: none; }
 .track .state:not(.bad) { color: var(--muted); }
 
 :host(.compact) {
-  .axis { padding: 0 0 0 18px; }
+  .axis { display: block; padding: 0 0 0 18px; }
+  .axis .scale { display: block; }
   .line {
     grid-template: "name state" auto "about tokens" auto "clock clock" auto / minmax(0, 1fr) auto;
     row-gap: 2px; padding-right: 0;
   }
   .clock { margin: 1px 0 0 18px; height: 5px; }
   .clock i { box-shadow: none; border-radius: 2.5px; }
-  .folded { padding-right: 30px; }
+  .folded:not(.track) { grid-template-rows: 20px auto auto; }
+  .folded :is(.state, .tokens) { padding-right: 30px; }
+  .folded .clock { margin-top: 5px; }
+  .folded:not(.track) .fold { top: 28px; }
   .track .clock { display: none; }
 }

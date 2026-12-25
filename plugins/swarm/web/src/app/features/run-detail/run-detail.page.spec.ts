@@ -69,15 +69,15 @@ describe('RunDetailPage', () => {
     fixture.destroy();
   });
 
-  it('leaves a branch folded by hand alone when the run updates', () => {
+  it('starts with a track folded, and keeps one opened by hand open when the run updates', () => {
     const tasks = [task('walk', 'ok'), task('find-1', 'running', ['walk']), task('find-2', 'pending', ['walk'])];
     const { fixture, page, text, load } = open({ tasks });
-    expect(text()).toContain('Find 1');
-    page.detail.fold('track:walk', false);
+    expect(text()).not.toContain('Find 1');
+    page.detail.fold('track:walk', true);
     fixture.detectChanges();
-    expect(text()).not.toContain('Find 1');
+    expect(text()).toContain('Find 1');
     load({ tasks: [...tasks] });
-    expect(text()).not.toContain('Find 1');
+    expect(text()).toContain('Find 1');
     fixture.destroy();
   });
 });

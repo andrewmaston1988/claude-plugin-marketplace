@@ -16,16 +16,18 @@ const review = (walks: number, lenses: string[], state: (id: string) => string =
   out.push(t('gate', out.map((x) => x.id)));
   return out.map((x) => ({ ...x, state: state(x.id) }));
 };
+/** Tracks opened by hand, by the agent that starts each. */
+const opened = (...roots: string[]) => ({ folds: new Map(roots.map((r) => [`track:${r}`, true] as const)) });
 const LENSES = ['correctness', 'architecture', 'performance', 'coherence'];
 
 describe('buildRunTree', () => {
   it('puts a join on the main rail and what follows it in its branch', () => {
-    const rows = buildRunTree([t('a'), t('b'), t('join', ['a', 'b']), t('c', ['join'], 'failed'), t('d', ['join'])], opts()).rows;
+    const rows = buildRunTree([t('a'), t('b'), t('join', ['a', 'b']), t('c', ['join'], 'failed'), t('d', ['join'])], opts(opened('join'))).rows;
     expect(rows.map((r) => [r.name, r.level])).toEqual([['a', 0], ['b', 0], ['join onwards', 0], ['join', 1], ['c', 1], ['d', 1]]);
   });
 
   it('heads each group as a numbered track, with the agent that opens it inside', () => {
-    const rows = buildRunTree(review(2, ['correctness', 'performance']), opts()).rows;
+    const rows = buildRunTree(review(2, ['correctness', 'performance']), opts(opened('walk-0', 'walk-1'))).rows;
     expect(rows.map((r) => [r.name, r.level])).toEqual([
       ['Track 1', 0], ['walk', 1], ['correctness', 1], ['performance', 1],
       ['Track 2', 0], ['walk', 1], ['correctness', 1], ['performance', 1],
@@ -34,7 +36,7 @@ describe('buildRunTree', () => {
   });
 
   it('keeps the numbers where dropping them would give two lines one name', () => {
-    expect(names([t('seed'), t('part-1', ['seed']), t('part-2', ['seed'])])).toEqual(['Track 1', 'seed', 'part-1', 'part-2']);
+    expect(names([t('seed'), t('part-1', ['seed']), t('part-2', ['seed'])], opened('seed'))).toEqual(['Track 1', 'seed', 'part-1', 'part-2']);
   });
 
   it('gives an agent its own name when its line shares none', () => {
@@ -57,26 +59,27 @@ describe('buildRunTree', () => {
     expect(rows[0].tasks.map((x) => x.id)).toEqual(['find-x', 'verify-x']);
   });
 
-  it('shows every line of a run of up to 60 agents, in any state', () => {
-    const lines = ['correctness', 'architecture', 'performance', 'coherence'];
-    const all = [0, 1].flatMap((w) => [`Track ${w + 1}`, 'walk', ...lines]);
-    expect(names(review(2, LENSES))).toEqual([...all, 'gate']);
-    expect(names(review(2, LENSES, (id) => (id === 'find-coherence-1' ? 'failed' : 'ok')))).toEqual([...all, 'gate']);
+  it('starts with every track folded, whatever its agents are doing', () => {
+    for (const state of ['ok', 'running', 'failed']) {
+      const rows = buildRunTree(review(2, LENSES, (id) => (id === 'find-coherence-1' ? state : 'ok')), opts()).rows;
+      expect(rows.map((r) => [r.name, r.open])).toEqual([['Track 1', false], ['Track 2', false], ['gate', false]]);
+    }
   });
 
-  it('over 60 agents, opens a failed branch on its failed lines only', () => {
-    const rows = buildRunTree(review(7, LENSES, (id) => (id === 'find-coherence-1' ? 'failed' : 'ok')), opts()).rows;
+  it('shows every line of an opened track in a run of up to 60 agents, in any state', () => {
+    const both = opened('walk-0', 'walk-1');
+    const lines = ['correctness', 'architecture', 'performance', 'coherence'];
+    const all = [0, 1].flatMap((w) => [`Track ${w + 1}`, 'walk', ...lines]);
+    expect(names(review(2, LENSES), both)).toEqual([...all, 'gate']);
+    expect(names(review(2, LENSES, (id) => (id === 'find-coherence-1' ? 'failed' : 'ok')), both)).toEqual([...all, 'gate']);
+  });
+
+  it('over 60 agents, an opened track shows its failed lines first', () => {
+    const rows = buildRunTree(review(7, LENSES, (id) => (id === 'find-coherence-1' ? 'failed' : 'ok')), opts(opened('walk-1'))).rows;
     expect(rows.slice(0, 4).map((r) => r.name)).toEqual(['Track 1', 'Track 2', 'coherence', 'Show 4 more']);
     expect(rows[0]).toMatchObject({ kind: 'branch', open: false });
     expect(rows[0].tasks).toHaveLength(9);
     expect(rows[0].chains).toHaveLength(5);
-  });
-
-  it('opens only the busiest branch over 60 agents, and only failed ones when any failed', () => {
-    const live = (id: string) => (/-3$/.test(id) && id.startsWith('find') ? 'running' : id === 'find-coherence-1' ? 'running' : 'ok');
-    const open = (tasks: TaskRow[]) => buildRunTree(tasks, opts()).rows.filter((r) => r.open).map((r) => r.name);
-    expect(open(review(7, LENSES, live))).toEqual(['Track 4']);
-    expect(open(review(7, LENSES, (id) => (id === 'verify-coherence-5' ? 'failed' : live(id))))).toEqual(['Track 6']);
   });
 
   it('folds nine calm rows of a long rail but not eight, and never hides a failure', () => {

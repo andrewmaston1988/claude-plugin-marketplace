@@ -8,9 +8,12 @@ import { EstateState } from '../../state/estate.state';
 import { OverviewPage } from './overview.page';
 
 describe('OverviewPage', () => {
-  afterEach(() => TestBed.resetTestingModule());
+  afterEach(() => {
+    TestBed.resetTestingModule();
+    localStorage.clear();
+  });
 
-  it('renders live runs, recent finished runs, and usage/cost flyout', () => {
+  it('renders live runs, recent finished runs, and usage and cost once opened', () => {
     TestBed.configureTestingModule({
       imports: [OverviewPage],
       providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()],
@@ -26,10 +29,13 @@ describe('OverviewPage', () => {
 
     const fixture = TestBed.createComponent(OverviewPage);
     fixture.detectChanges();
-    const text = fixture.nativeElement.textContent as string;
-    expect(text).toContain('Live');
-    expect(text).toContain('Done');
-    expect(text).toContain('80%');
+    const text = () => fixture.nativeElement.textContent as string;
+    expect(text()).toContain('Live');
+    expect(text()).toContain('Done');
+    expect(text()).not.toContain('80%');
+    fixture.nativeElement.querySelector('.ovtoggle').click();
+    fixture.detectChanges();
+    expect(text()).toContain('80%');
     fixture.destroy();
   });
 });

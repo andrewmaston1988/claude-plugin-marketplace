@@ -90,7 +90,7 @@ circle:has(+ .ring) { animation: pulse 1.6s ease-in-out infinite; }
   .ring, circle:has(+ .ring), .skeleton .sk, .flash { animation: none !important; }
 }
 
-.panel { background: var(--surface); padding: 12px var(--gutter); min-width: 0; }
+.panel { background: var(--surface); padding: 18px var(--gutter) 12px; min-width: 0; }
 .btn, .btn-line { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 16px; border-radius: 8px; font-weight: 600; }
 .btn { background: var(--button); color: var(--button-ink); }
 .btn-line { border: 2px solid var(--rule); color: var(--ink); }

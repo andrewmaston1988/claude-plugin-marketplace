@@ -34,7 +34,7 @@ interface RowView extends TreeRow {
   provider: string;
   model: string;
   tokens: string;
-  /** What a working agent is doing, or why a failed one failed. */
+  /** What a working agent is doing, or why a failed one failed. A group is not an agent, so it has none. */
   now: string;
   bars: Bar[];
   strip: number;
@@ -125,7 +125,7 @@ export class RunTreeComponent {
       provider: folded ? '' : (lead?.provider ?? ''),
       model: folded ? '' : modelName(lead?.model ?? ''),
       tokens: spent ? fmtTok(spent) : '',
-      now: (lead && (lead.error || (state?.tone === 'run' && (lead.activity || lead.summary)))) || '',
+      now: (!folded && lead && (lead.error || (state?.tone === 'run' && (lead.activity || lead.summary)))) || '',
       bars: (row.open ? [] : row.chains).flatMap((chain, line) => this.bars(chain, folded && row.kind !== 'more' ? line : null, row)),
       strip: Math.min(row.chains.length, 24) * FILL.line + FILL.gap,
       picked: row.kind === 'agent' && (!folded && row.tasks.some((t) => t.id === this.shown())),

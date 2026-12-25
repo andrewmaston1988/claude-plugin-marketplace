@@ -53,7 +53,6 @@ interface Branch {
 
 const isBad = (t: TaskRow) => filterOf(t) === 'failed';
 const isLive = (t: TaskRow) => filterOf(t) === 'working';
-const count = (tasks: readonly TaskRow[], test: (t: TaskRow) => boolean) => tasks.filter(test).length;
 
 function branches(tasks: readonly TaskRow[]): Branch[] {
   const byId = new Map(tasks.map((t) => [t.id, t]));
@@ -177,16 +176,6 @@ export function buildRunTree(tasks: readonly TaskRow[], o: TreeOptions): RunTree
   const all = branches(tasks);
   const tracks = trackNames(all);
 
-  const folding = all.filter((b) => !b.straight);
-  const failed = folding.filter((b) => members(b).some(isBad));
-  const busiest = [...folding].sort((a, b) => count(members(b), isLive) - count(members(a), isLive))[0];
-  const automatic = new Set(
-    tasks.length > BIG_RUN
-      ? failed.length
-        ? failed
-        : busiest && members(busiest).some(isLive) ? [busiest] : []
-      : folding,
-  );
 
   const rowH = o.compact ? 58 : 46;
   const rows: TreeRow[] = [];
@@ -200,7 +189,7 @@ export function buildRunTree(tasks: readonly TaskRow[], o: TreeOptions): RunTree
   const foldedRow = (key: string, kind: 'branch' | 'stretch', name: string, of: TaskRow[], chains: TaskRow[][]) => {
     // A stretch of dozens keeps its height: its lines share the space instead of growing the row.
     const strip = Math.min(chains.length, 24) * FILL.line + FILL.gap;
-    push({ key, kind, level: 0, name, tasks: of, chains, open: false, fold: key }, Math.max(rowH, strip + (o.compact ? 48 : 14)));
+    push({ key, kind, level: 0, name, tasks: of, chains, open: false, fold: key }, Math.max(rowH, 52, strip + (o.compact ? 62 : 14)));
   };
 
   const trackKey = (b: Branch) => `track:${b.root.id}`;
@@ -248,7 +237,7 @@ export function buildRunTree(tasks: readonly TaskRow[], o: TreeOptions): RunTree
     const lines = linesOf(b);
     const byHand = o.folds.get(id);
     const holdsPicked = byHand === undefined && of.some((t) => t.id === o.picked);
-    if (!(narrowed || (byHand ?? (automatic.has(b) || holdsPicked)))) {
+    if (!(narrowed || (byHand ?? holdsPicked))) {
       settle(b);
       continue;
     }

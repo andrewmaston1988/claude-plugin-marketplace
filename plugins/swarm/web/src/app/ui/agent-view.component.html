@@ -24,7 +24,7 @@
     @for (step of steps(); track step.id) {
       <a
         [routerLink]="linkTo(step.id)"
-        [queryParams]="panel() ? { agent: step.id } : null"
+        [queryParams]="panel() ? { agent: step.id } : null" [scroll]="panel() ? 'manual' : 'after-transition'"
         [class.on]="step.id === t.id && tab() === 'result'"
         [attr.aria-current]="step.id === t.id ? 'true' : null"
         (click)="show('result')"
@@ -54,7 +54,7 @@
           }
           @for (s of v.groups; track s.label) {
             @if (s.count) {
-              <details class="part" [open]="v.groups.length === 1">
+              <details class="part">
                 <summary><h3>{{ s.label }} <span>{{ s.count }}</span></h3></summary>
                 <swarm-result-section [section]="s" />
               </details>
@@ -82,7 +82,7 @@
       <div class="links">
         <h3>{{ group.label }}</h3>
         @for (id of group.shown; track id) {
-          <a [routerLink]="linkTo(id)" [queryParams]="panel() ? { agent: id } : null">{{ id }}</a>
+          <a [routerLink]="linkTo(id)" [queryParams]="panel() ? { agent: id } : null" [scroll]="panel() ? 'manual' : 'after-transition'">{{ id }}</a>
         }
         @if (group.more) { <button type="button" class="link" (click)="allLinks.set(true)">{{ group.more }} more</button> }
       </div>

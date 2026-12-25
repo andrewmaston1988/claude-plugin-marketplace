@@ -24,12 +24,11 @@ const HUB_FINISHED = 5;
 const FLYOUT_KEY = 'swarm.ovFlyout';
 
 function readFlyoutPref(): boolean {
-  if (typeof localStorage === 'undefined') return true;
+  if (typeof localStorage === 'undefined') return false;
   try {
-    const raw = localStorage.getItem(FLYOUT_KEY);
-    return raw === null ? true : raw !== '0';
+    return localStorage.getItem(FLYOUT_KEY) === '1';
   } catch {
-    return true;
+    return false;
   }
 }
 
