@@ -1,5 +1,5 @@
-import { TaskRow } from '../api/models';
-import { quietSecs } from './live-math';
+import { RunDetail, TaskRow } from '../api/models';
+import { quietSecs, runEnded } from './live-math';
 
 /** How long without a sign of life counts as quiet, when the run does not say. */
 const QUIET_WARN_MS = 60_000;
@@ -70,6 +70,24 @@ export function filterOf(task: StateInput): Exclude<StateFilter, 'all'> {
     default:
       return 'done';
   }
+}
+
+export type RunState = 'running' | 'finished' | 'failed' | 'stopped' | 'cut off';
+
+export interface RunStatus {
+  state: RunState;
+  tone: Tone;
+  word: string;
+}
+
+/** The run's one state, for the run screen and for templates. */
+export function runStatus(run: Pick<RunDetail, 'tasks' | 'finishedMs' | 'stoppedMs' | 'abortedMs'>): RunStatus {
+  if (run.stoppedMs) return { state: 'stopped', tone: 'bad', word: 'Stopped by hand' };
+  if (run.abortedMs) return { state: 'cut off', tone: 'bad', word: 'Cut off: swarm stopped running' };
+  if (!runEnded(run)) return { state: 'running', tone: 'run', word: 'Running' };
+  return run.tasks.some((t) => filterOf(t) === 'failed')
+    ? { state: 'failed', tone: 'bad', word: 'Finished with failures' }
+    : { state: 'finished', tone: 'done', word: 'Finished' };
 }
 
 const COUNT_WORDS: Record<string, string> = {

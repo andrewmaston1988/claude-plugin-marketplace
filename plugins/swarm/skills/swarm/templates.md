@@ -62,7 +62,7 @@ Anything else is text, so expect text even from an agent you asked for JSON.
 
 ## Colours and font
 
-The page starts with the dashboard's font, text colour and background. These CSS variables follow
+The page starts with the dashboard's font, text colour, background and side margins. These CSS variables follow
 its light and dark modes:
 
 | Variable | Use |
@@ -77,6 +77,7 @@ its light and dark modes:
 | `--warn`, `--warn-bg` | needs a look: a mark, a background |
 | `--bad`, `--bad-ink`, `--bad-bg` | wrong: a mark, text, a background |
 | `--sans`, `--mono` | the two fonts |
+| `--gutter` | the space at the sides, already set on `body` |
 
 ## Three pieces to start from
 

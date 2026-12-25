@@ -113,6 +113,21 @@ export default {
           timeoutMs: TEN_MIN,
         },
         {
+          // What a template's sealed frame stops. Here because this suite has a browser in CI.
+          label: "template",
+          cwd: ".",
+          globs: ["plugins/swarm/web/browser-tests/*.test.mjs"],
+          paths: [
+            "plugins/swarm/web/browser-tests/**",
+            "plugins/swarm/web/src/index.html",
+            "plugins/swarm/web/src/app/core/template/**",
+            "plugins/swarm/web/src/app/ui/template-frame.component.*",
+            "plugins/swarm/skills/swarm/template-starter.html",
+          ],
+          env: { UI_PROBE_REQUIRE_BROWSER: "1" },
+          timeoutMs: TEN_MIN,
+        },
+        {
           // The bakeoff protocol smoke test is offline: every egress point is a
           // fake injected at call time, so it needs neither a browser nor the
           // plugin's env.

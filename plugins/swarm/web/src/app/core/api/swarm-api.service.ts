@@ -6,7 +6,9 @@ import {
   CostResponse,
   LeafDetail,
   PerfResponse,
+  RunAnswers,
   RunDetail,
+  RunTemplate,
   RunsResponse,
   UsageResponse,
 } from './models';
@@ -22,6 +24,19 @@ export class SwarmApiService {
   getRun(project: string, name: string): Observable<RunDetail> {
     return this.http.get<RunDetail>(
       `/api/runs/${encodeURIComponent(project)}/${encodeURIComponent(name)}`,
+    );
+  }
+
+  getTemplate(project: string, name: string): Observable<RunTemplate> {
+    return this.http.get<RunTemplate>(
+      `/api/runs/${encodeURIComponent(project)}/${encodeURIComponent(name)}/template`,
+    );
+  }
+
+  getAnswers(project: string, name: string, ids: readonly string[]): Observable<RunAnswers> {
+    return this.http.get<RunAnswers>(
+      `/api/runs/${encodeURIComponent(project)}/${encodeURIComponent(name)}/answers`,
+      { params: new HttpParams().set('ids', ids.join(',')) },
     );
   }
 

@@ -1,0 +1,7 @@
+:host { display: block; }
+iframe { display: block; width: 100%; border: 0; }
+/* Still laid out, so the page can measure itself before it is shown. */
+.unseen { visibility: hidden; }
+.wait { padding: 12px var(--gutter); }
+.problem { margin: 12px var(--gutter) 0; padding: 12px 14px; border-radius: 8px; background: var(--bad-bg); }
+.text { margin-top: 4px; font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }

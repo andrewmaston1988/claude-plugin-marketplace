@@ -1,0 +1,10 @@
+@if (error(); as text) {
+  <div class="problem" role="status">
+    <p><b>This page hit an error</b>, so it may not show everything. The agents and their answers are under Agents.</p>
+    <p class="text">{{ text }}</p>
+  </div>
+}
+@if (!height()) { <div class="wait"><swarm-skeleton label="Loading the page" [count]="5" /></div> }
+@if (address(); as url) {
+  <iframe #frame sandbox="allow-scripts" referrerpolicy="no-referrer" [title]="template().title" [class.unseen]="!height()" [style.height.px]="height()" [src]="url"></iframe>
+}

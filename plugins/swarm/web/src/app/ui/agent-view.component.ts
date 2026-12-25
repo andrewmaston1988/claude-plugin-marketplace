@@ -10,8 +10,8 @@ import { agentState, modelOf } from '../core/live/agent-state';
 import { LIVE_STATES, fmtTok, shortDur, workTokens } from '../core/live/live-math';
 import { humanLabel } from '../core/names';
 import { chainName, lineOf, placeOf } from '../core/run-tree/run-tree';
+import { resultParts } from '../core/results/answer-parts';
 import { readResult } from '../core/results/read-result';
-import { JsonChunk, splitJson } from '../core/results/split-json';
 import { ProseComponent } from './prose.component';
 import { StateIconComponent } from './state-icon.component';
 import { ResultSectionComponent } from './result-section.component';
@@ -20,13 +20,6 @@ import { SegSwitcherComponent } from './seg-switcher.component';
 import { SkeletonComponent } from './skeleton.component';
 
 const LINKS_SHOWN = 6;
-function resultParts(leaf: LeafDetail | null): JsonChunk[] {
-  if (!leaf) return [];
-  if (leaf.outputJson && typeof leaf.outputJson === 'object') return [{ kind: 'json', value: leaf.outputJson }];
-  if (leaf.output && typeof leaf.output === 'object') return [{ kind: 'json', value: leaf.output }];
-  const text = leaf.output != null ? String(leaf.output) : (leaf.text ?? '');
-  return text ? splitJson(text) : [];
-}
 
 @Component({
   selector: 'swarm-agent-view',

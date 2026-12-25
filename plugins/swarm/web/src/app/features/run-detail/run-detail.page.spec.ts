@@ -1,10 +1,10 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
+import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { of } from 'rxjs';
 import { signal } from '@angular/core';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LayoutService } from '../../core/layout/layout.service';
 import { RunDetailPage } from './run-detail.page';
 
@@ -115,5 +115,44 @@ describe('RunDetailPage', () => {
     load({ tasks: [...tasks] });
     expect(text()).toContain('Find 1');
     fixture.destroy();
+  });
+
+  const withTemplate = async (query = {}, desktop = false) => {
+    const opened = open({ finishedMs: 5000, tasks: [task('a', 'ok')] }, { desktop, query });
+    TestBed.inject(HttpTestingController).expectOne('/api/runs/demo/run-1/template').flush({ title: 'Review', html: '<title>Review</title>', reads: ['a'] });
+    await opened.fixture.whenStable();
+    const root: HTMLElement = opened.fixture.nativeElement;
+    return { ...opened, views: () => [...root.querySelectorAll('.views .seg-label')].map((l) => l.textContent!.trim()), frame: () => root.querySelector('swarm-template-frame') };
+  };
+
+  it('offers the page of a run that has one, after Agents, and does not load it until it is picked', async () => {
+    const { fixture, views, frame, text } = await withTemplate();
+    expect(views()).toEqual(['Agents', 'Review']);
+    expect(frame()).toBeNull();
+    expect(text()).toContain('A');
+    fixture.destroy();
+  });
+
+  it('shows no slider for a run without a page', async () => {
+    const { fixture } = open({ finishedMs: 5000, tasks: [task('a', 'ok')] }, { query: { view: 'template' } });
+    TestBed.inject(HttpTestingController).expectOne('/api/runs/demo/run-1/template').flush('none', { status: 404, statusText: 'Not Found' });
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('.views, swarm-template-frame')).toBeNull();
+    expect(fixture.nativeElement.querySelector('swarm-run-tree')).not.toBeNull();
+    fixture.destroy();
+  });
+
+  it('shows the page in place of the agents, and opens an agent beside the tree or on its own page', async () => {
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:test', revokeObjectURL: () => undefined }));
+    for (const desktop of [true, false]) {
+      const { fixture, page, frame } = await withTemplate({ view: 'template' }, desktop);
+      expect(frame()).not.toBeNull();
+      expect(fixture.nativeElement.querySelector('swarm-run-tree, .side')).toBeNull();
+      const go = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+      page.openAgent('a');
+      expect(go.mock.calls[0]).toEqual(desktop ? [['/run', 'demo', 'run-1'], { queryParams: { agent: 'a' } }] : [['/run', 'demo', 'run-1', 'leaf', 'a']]);
+      fixture.destroy();
+      TestBed.resetTestingModule();
+    }
   });
 });
