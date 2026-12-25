@@ -95,4 +95,5 @@ circle:has(+ .ring) { animation: pulse 1.6s ease-in-out infinite; }
 .btn { background: var(--button); color: var(--button-ink); }
 .btn-line { border: 2px solid var(--rule); color: var(--ink); }
 .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 68.74em) { body:has(.panel) { background: var(--surface); } }
 @media (min-width: 68.75em) { .panel { margin-inline: var(--gutter); padding: 14px 16px; border-radius: 10px; } }
