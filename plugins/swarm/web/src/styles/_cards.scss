@@ -32,11 +32,11 @@
   display: inline-flex; align-items: center; gap: 0.4em;
 }
 .pchip:has(.pdisc) {
-  padding: 0 10px 0 0; border: 0;
+  padding: 0 8px 0 0; border: 0;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pc, var(--muted)) 40%, transparent);
 }
 .pchip:has(.pdisc) .pdisc { width: calc(1lh + 8px); height: calc(1lh + 8px); margin: 0; vertical-align: 0; filter: none; }
-.pchip:has(.pdisc) { min-width: 0; font-size: 13px; line-height: 14px; }
+.pchip:has(.pdisc) { min-width: 0; gap: 4px; font-size: 13px; line-height: 14px; }
 .pchip > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pchip .pdisc { flex: none; }
 .pchip.icon:has(.pdisc) { padding: 0; }

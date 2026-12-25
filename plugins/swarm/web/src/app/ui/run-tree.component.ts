@@ -51,7 +51,7 @@ interface RowView extends TreeRow {
 
 const TICK_STEPS = [30, 60, 120, 300, 600, 1200, 1800, 3600, 7200, 14_400, 28_800, 86_400].map((s) => s * 1000);
 
-const tickText = (ms: number): string => (ms === 0 ? '0' : shortDur(ms));
+const tickText = (ms: number): string => (ms === 0 ? 'Start' : shortDur(ms));
 
 @Component({
   selector: 'swarm-run-tree',
@@ -94,15 +94,16 @@ export class RunTreeComponent {
     return Math.max(this.endMs() ?? this.nowMs(), this.startMs() + 1000, ...ends);
   });
 
+  /** Time since the run started, ending on how long the whole run took. */
   readonly ticks = computed(() => {
     const span = this.clockEnd() - this.startMs();
-    const step = TICK_STEPS.find((s) => span / s <= (this.compact() ? 2.5 : 6)) ?? span;
+    const step = TICK_STEPS.find((s) => span / s <= (this.compact() ? 4 : 6)) ?? span;
     const out: { at: number; text: string }[] = [];
     for (let ms = 0; ms <= span; ms += step) {
       const at = (ms / span) * 100;
-      if (at <= 92) out.push({ at, text: tickText(ms) });
+      if (at <= (this.compact() ? 80 : 92)) out.push({ at, text: tickText(ms) });
     }
-    return out;
+    return [...out, { at: 100, text: shortDur(span) }];
   });
 
   readonly rows = computed<RowView[]>(() => {

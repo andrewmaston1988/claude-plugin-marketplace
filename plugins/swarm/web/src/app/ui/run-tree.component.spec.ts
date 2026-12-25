@@ -52,6 +52,16 @@ describe('RunTreeComponent', () => {
     fixture.destroy();
   });
 
+  it('marks the time since the run started, ending on the length of the run', () => {
+    const { fixture, el } = draw([{ id: 'a', state: 'ok', startedMs: 1000, durationMs: 895_000 }]);
+    fixture.componentRef.setInput('compact', true);
+    fixture.componentRef.setInput('startMs', 1000);
+    fixture.componentRef.setInput('endMs', 896_000);
+    fixture.detectChanges();
+    expect([...el.querySelectorAll('.scale span')].map((e) => e.textContent?.trim())).toEqual(['Start', '5m', '10m', '14m']);
+    fixture.destroy();
+  });
+
   it('says which model ran, what a working agent is doing, and why one failed', () => {
     const { fixture, el } = draw([
       { id: 'a', state: 'running', provider: 'ollama', model: 'flash:cloud', activity: 'Grep("handler")' },

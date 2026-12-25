@@ -1,10 +1,12 @@
-:host { --name: clamp(220px, 34%, 340px); --state: 128px; --fold: 34px; display: block; font-size: 16px; }
+:host { --name: clamp(220px, 46%, 360px); --state: 128px; --fold: 34px; display: block; font-size: 16px; }
 
 .axis { display: grid; grid-template-columns: var(--name) minmax(0, 1fr) var(--state); margin-bottom: 8px; padding-right: var(--fold); font-size: 14px; line-height: 20px; color: var(--muted); }
 .axis .scale { grid-column: 2; position: relative; height: 26px; border-bottom: 1px solid var(--rule); }
 .axis .scale span { position: absolute; top: 0; height: 26px; transform: translateX(-50%); white-space: nowrap; }
 .axis .scale span::after { content: ''; position: absolute; left: 50%; bottom: 0; width: 1px; height: 5px; background: var(--rail-line); }
 .axis .scale .first { transform: none; }
+.axis .scale .last { transform: translateX(-100%); }
+.axis .scale .last::after { left: auto; right: 0; }
 .axis .scale .first::after { left: 0; }
 
 .tree { position: relative; }
@@ -34,14 +36,14 @@ li { display: flex; }
 .line:focus-visible { outline-offset: -3px; }
 
 .name { grid-area: name; padding: 0 10px 0 18px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.about { grid-area: about; display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 10px 0 18px; font-size: 14px; color: var(--muted); }
+.about { grid-area: about; display: flex; align-items: center; gap: 5px; min-width: 0; padding: 0 10px 0 18px; font-size: 14px; color: var(--muted); }
 .child .name, .child .about { padding-left: 30px; }
 .child .more { padding-left: 30px; }
 .busy .name { font-weight: 700; }
 .about swarm-provider-chip { display: flex; min-width: 0; max-width: 100%; }
 .about swarm-provider-chip:not(:last-child) { flex-shrink: 0.4; }
 .about swarm-provider-chip:has(.pchip.icon) { flex-shrink: 0; }
-.now { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.now { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .now { color: var(--ink); }
 .counts { min-width: 0; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 .more { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 15px; }
@@ -78,6 +80,9 @@ li { display: flex; }
     grid-template: "name state" auto "about tokens" auto "clock clock" auto / minmax(0, 1fr) auto;
     row-gap: 2px; padding-right: 0;
   }
+  /* The chips take the whole line but for the tokens, not just the width the state above leaves. */
+  .about { grid-column: 1 / -1; padding-right: 46px; }
+  .folded .about { padding-right: 84px; }
   .clock { margin: 1px 0 0 18px; height: 5px; }
   .clock i { box-shadow: none; border-radius: 2.5px; }
   .folded:not(.track) { grid-template-rows: 20px auto auto; }
