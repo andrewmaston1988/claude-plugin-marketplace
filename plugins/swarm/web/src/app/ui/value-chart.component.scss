@@ -1,0 +1,34 @@
+:host { display: block; }
+.frame { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
+.y, .x { display: flex; justify-content: space-between; font-size: 14px; color: var(--muted); }
+.y { flex-direction: column; align-items: flex-end; }
+.x { margin: 4px 0 0 46px; }
+.plot { position: relative; min-width: 0; border: solid var(--rule); border-width: 0 0 1px 1px; }
+svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+polyline { fill: none; stroke: var(--rail-line); stroke-width: 2; vector-effect: non-scaling-stroke; }
+
+button { position: absolute; width: 24px; height: 24px; margin: -12px 0 0 -12px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
+button::before { content: ''; position: absolute; inset: 7px; border-radius: 50%; background: var(--dot, var(--muted)); box-shadow: 0 0 0 2px var(--surface); }
+button.thin::before { background: var(--surface); border: 2px solid var(--dot, var(--muted)); }
+button.best { --dot: var(--gold-ink); z-index: 1; }
+button.picked { --dot: var(--accent); z-index: 2; }
+button.best::before, button.picked::before { inset: 5px; }
+button.on::after { content: ''; position: absolute; inset: 1px; border: 2px solid var(--ink); border-radius: 50%; }
+button:focus-visible { outline: 3px solid var(--run); outline-offset: 0; }
+
+.label { position: absolute; font-size: 13px; line-height: 18px; white-space: nowrap; color: var(--ink); pointer-events: none; }
+.right { transform: translate(11px, -50%); }
+.left:not(p) { transform: translate(calc(-100% - 11px), -50%); }
+.above { transform: translate(-50%, calc(-100% - 11px)); }
+.below { transform: translate(-50%, 11px); }
+
+.named { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: 44px; margin-top: 6px; }
+.named a { min-width: 0; padding: 10px 0; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.named a:hover { text-decoration: underline; }
+.key { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 14px; color: var(--muted); }
+.key li { display: flex; align-items: center; gap: 7px; }
+.key i { width: 10px; height: 10px; border-radius: 50%; }
+.key .best { background: var(--gold-ink); }
+.key .thin { border: 2px solid var(--muted); }
+.key .line { width: 18px; height: 2px; border-radius: 0; background: var(--rail-line); }
+p.left { margin-top: 8px; font-size: 14px; color: var(--muted); }

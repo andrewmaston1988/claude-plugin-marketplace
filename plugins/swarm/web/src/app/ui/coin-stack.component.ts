@@ -16,6 +16,16 @@ const stackTop = (n: number): number => 108 - 21 * (n - 1) - 26;
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './coin-stack.component.html',
+  styles: `
+    .cbadge { font-size: 11px; flex: none; }
+    .cbadge.none { color: var(--faint); }
+    .cbadge.coins { display: inline-flex; align-items: flex-end; }
+    .coins.claude svg { filter: hue-rotate(-24deg) saturate(0.9); }
+    .coins.codex svg { filter: hue-rotate(125deg) saturate(0.8); }
+    .coins.antigravity svg { filter: hue-rotate(195deg) saturate(0.9); }
+    .coins.ollama svg { filter: grayscale(1) brightness(1.2); }
+    .coins.cursor { --coin-edge: #1b1a18; --coin-top: #1b1a18; --coin-face: #222120; --coin-robot: #1b1a18; --coin-screen: #222120; --coin-eye: #eeeeee; --coin-line: #999999; }
+  `,
 })
 export class CoinStackComponent {
   readonly coins = input<number | null | undefined>(null);

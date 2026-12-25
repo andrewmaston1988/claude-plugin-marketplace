@@ -46,10 +46,9 @@ export class SwarmApiService {
     );
   }
 
-  getPerf(domain?: string, model?: string): Observable<PerfResponse> {
+  getPerf(domain?: string): Observable<PerfResponse> {
     let params = new HttpParams();
     if (domain) params = params.set('domain', domain);
-    if (model) params = params.set('model', model);
     return this.http.get<PerfResponse>('/api/perf', { params });
   }
 

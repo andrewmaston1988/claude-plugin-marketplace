@@ -138,4 +138,11 @@ describe('AnalyticsState', () => {
     expect(state.usage()?.usages?.[0].provider).toBe('claude');
     expect(state.usage()?.usages?.[0].state).toBe('stale');
   });
+
+  it('asks once while an answer is on its way', () => {
+    const { state, http } = perf();
+    state.loadPerf('x');
+    state.loadPerf('x', true);
+    expect(http.match(() => true)).toHaveLength(1);
+  });
 });

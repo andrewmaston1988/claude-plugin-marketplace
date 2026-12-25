@@ -81,9 +81,6 @@ export class ShellComponent implements OnInit {
         { label: here },
       ];
     }
-    if (parts[0] === 'perf' && parts.length >= 2) {
-      return [{ label: 'Models', link: ['/perf'] }, { label: safeDecode(parts[2] ?? '') }];
-    }
     return [];
   });
 
@@ -93,13 +90,12 @@ export class ShellComponent implements OnInit {
       const n = this.analytics.usage()?.usages?.length ?? 0;
       return n > 0 ? `${n} provider${n === 1 ? '' : 's'} · allowance remaining` : 'allowance remaining';
     }
-    if (view.name === 'cost') return 'Relative cost within each provider';
     return '';
   });
 
   /** Null on the screens that carry their own heading. */
   readonly heading = computed(() => {
-    if (['overview', 'runs'].includes(this.screen()?.screen ?? '')) return null;
+    if (['overview', 'runs', 'perf', 'cost'].includes(this.screen()?.screen ?? '')) return null;
     const url = this.currentUrl().split('?')[0];
     const parts = url.split('/').filter(Boolean);
     if (parts[0] === 'run' && parts.length >= 3 && parts[3] !== 'digest' && parts[3] !== 'report') return null;
@@ -108,11 +104,9 @@ export class ShellComponent implements OnInit {
       if (sub === 'digest') return 'Digest';
       if (sub === 'report') return 'Report';
     }
-    if (parts[0] === 'perf') return parts[1] === 'model' ? safeDecode(parts[2]) : null;
     const view = this.estate.activeView();
     switch (view.name) {
       case 'usage': return 'Allowance';
-      case 'cost': return 'Cost';
       default: return 'swarm';
     }
   });

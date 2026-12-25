@@ -1,0 +1,60 @@
+<header>
+  <a class="back" routerLink="/perf" [queryParams]="query()">All models</a>
+  <h1 class="page-title" [title]="model()">@for (provider of providers(); track provider) { <swarm-provider-logo [provider]="provider" /> }<span>{{ name() }}</span></h1>
+  @if (row(); as row) {
+    <p class="facts">
+      @if (row.combined != null) { <span>Score <b>{{ fmtScore(row.combined) }}</b></span>&ngsp; }
+      @if (row.place) { <span>Place <b>{{ row.place }}</b></span>&ngsp; }
+      @if (cost()?.row?.multiplier != null) { <span>Cost <b>{{ cost()!.text }}</b><swarm-coin-stack [coins]="cost()!.row.coins" [provider]="cost()!.section.provider" /></span> }
+    </p>
+    @if (newer(); as next) { <p>Replaced by <a class="link" [routerLink]="next.link" [queryParams]="query()">{{ next.name }}</a>, so it has no place in the ranking.</p> }
+  }
+  @if (!scores.off()) { <swarm-domain-select [domains]="domains()" [value]="domain()" (valueChange)="choose($event)" /> }
+</header>
+<swarm-scores-wait [scores]="scores" />
+
+@if (scores.perf()) {
+  @if (!known()) {
+    <swarm-notice heading="Nothing is known about this model" [text]="domain() ? 'It has done no graded work of this kind. Choose another kind of work above.' : 'It has no grades and no cost here. Check its name in the list of models.'" />
+  } @else {
+    <div class="columns">
+      <section class="panel">
+        <h2>Skills</h2>
+        <p class="ends"><span>{{ skillScale()[0] }}</span><span>The gold line is the best model</span><span>{{ skillScale()[1] }}</span></p>
+        <ul>
+          @for (skill of skills(); track skill.id) {
+            <li>
+              <a [routerLink]="skill.link" [queryParams]="query()">{{ skill.name }}</a>
+              <swarm-score-dot [score]="skill.score" [best]="skill.best" [scale]="skillScale()" />
+              <b [class.top]="skill.isBest">{{ fmtScore(skill.score) }}@if (skill.isBest) {<span class="vh"> the best</span>}</b>
+              <small>{{ skill.n ? skill.n + (skill.n === 1 ? ' grade' : ' grades') : 'not graded' }}</small>
+            </li>
+          }
+        </ul>
+      </section>
+      <div>
+        <section class="panel">
+          <div class="panel-head"><h2>Score against cost</h2>@if (cost(); as cost) { <a [routerLink]="['/cost', cost.section.provider]">{{ cost.name }} costs</a> }</div>
+          @if (cost(); as cost) {
+            @if (costProviders().length > 1) { <nav aria-label="Provider"><swarm-seg-switcher [options]="costProviders()" [activeIndex]="costIndex()" /></nav> }
+            @if (!cost.placed) { <p class="quiet">{{ cost.row.multiplier == null ? 'No cost has been measured for this model.' : 'This model has a cost but no score beside it, so it is not on the chart.' }}</p> }
+            <swarm-value-chart [rows]="cost.section.rows" [best]="cost.section.best" [picked]="cost.placed ? cost.row.model : null" [compact]="true" />
+            @if (domain()) { <p class="quiet">Cost and its scores cover every kind of work.</p> }
+          } @else {
+            <p class="quiet">No cost has been measured for this model.</p>
+          }
+        </section>
+        <section class="panel">
+          <div class="panel-head"><h2>Work that went wrong</h2><a routerLink="/perf/reliability" [queryParams]="query()">Compare all models</a></div>
+          @if (trust(); as trust) {
+            @if (trust.share !== null) {
+              <span class="bar" aria-hidden="true"><i [style.width.%]="trust.width"></i></span>
+              <p>{{ trust.parts || 'Nothing went wrong' }}, of {{ trust.total }}</p>
+            } @else { <p>No work to judge.</p> }
+            @if (trust.infra) { <p class="quiet">Not its fault: {{ trust.infra }} lost to limits and faults.</p> }
+          } @else { <p class="quiet">No work to judge.</p> }
+        </section>
+      </div>
+    </div>
+  }
+}

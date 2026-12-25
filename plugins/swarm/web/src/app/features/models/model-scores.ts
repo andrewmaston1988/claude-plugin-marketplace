@@ -19,7 +19,7 @@ export interface ModelScores {
 export function modelScores(domain: Signal<string>): ModelScores {
   const analytics = inject(AnalyticsState);
   const estate = inject(EstateState);
-  const load = (force: boolean) => analytics.loadPerf(domain() || undefined, undefined, force);
+  const load = (force: boolean) => analytics.loadPerf(domain(), force);
   effect(() => {
     domain();
     untracked(() => load(false));
@@ -34,6 +34,13 @@ export function modelScores(domain: Signal<string>): ModelScores {
     error: computed(() => (analytics.perfWantedDomain() === domain() ? analytics.perfError() : null)),
     retry: () => load(true),
   };
+}
+
+/** The kinds of work to choose from, with the chosen one always among them. */
+export function domainsOf(scores: ModelScores): string[] {
+  const domain = scores.domain();
+  const known = scores.perf()?.domains ?? [];
+  return domain && !known.includes(domain) ? [domain, ...known] : known;
 }
 
 /** An address without the parameter gives no value at all. */

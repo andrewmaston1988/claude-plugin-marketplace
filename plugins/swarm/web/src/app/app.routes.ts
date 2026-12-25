@@ -4,12 +4,12 @@ import { runTitle } from './core/names';
 import { CostPage } from './features/cost/cost.page';
 import { DocViewPage } from './features/doc-view/doc-view.page';
 import { LeafDetailPage } from './features/leaf-detail/leaf-detail.page';
+import { ModelPage } from './features/models/model.page';
 import { RankingPage } from './features/models/ranking.page';
 import { SkillPage } from './features/models/skill.page';
 import { SkillsPage } from './features/models/skills.page';
 import { TrustPage } from './features/models/trust.page';
 import { OverviewPage } from './features/overview/overview.page';
-import { PerfPage } from './features/perf/perf.page';
 import { RunDetailPage } from './features/run-detail/run-detail.page';
 import { RunsPage } from './features/runs/runs.page';
 import { UsagePage } from './features/usage/usage.page';
@@ -46,7 +46,7 @@ export const routes: Routes = [
   { path: 'perf/reliability', title: 'Models', component: TrustPage, data: at('perf') },
   { path: 'perf/leaders', redirectTo: 'perf/coverage' },
   { path: 'perf/aspect/:aspect', title: 'Models', component: SkillPage, data: at('perf') },
-  { path: 'perf/model/:model', title: 'Models', component: PerfPage, data: at('perf') },
+  { path: 'perf/model/:model', title: 'Models', component: ModelPage, data: at('perf') },
   { path: 'perf/cost', redirectTo: 'cost', pathMatch: 'full' },
   { path: 'cost', title: 'Cost', component: CostPage, data: at('cost') },
   { path: 'cost/:provider', title: 'Cost', component: CostPage, data: at('cost') },

@@ -73,7 +73,7 @@ describe('ShellComponent with the real routes', () => {
     ['/perf/reliability', '/perf/reliability', 'swarm-trust-page', 'Models', 'perf'],
     ['/perf/leaders', '/perf/coverage', 'swarm-skills-page', 'Models', 'perf'],
     ['/perf/aspect/depth', '/perf/aspect/depth', 'swarm-skill-page', 'Models', 'perf'],
-    ['/perf/model/x', '/perf/model/x', 'swarm-perf-page', 'Models', 'perf'],
+    ['/perf/model/x', '/perf/model/x', 'swarm-model-page', 'Models', 'perf'],
     ['/perf/cost', '/cost', 'swarm-cost-page', 'Cost', 'cost'],
     ['/cost/ollama', '/cost/ollama', 'swarm-cost-page', 'Cost', 'cost'],
     ['/usage/week', '/usage/week', 'swarm-usage-page', 'Allowance', 'usage'],

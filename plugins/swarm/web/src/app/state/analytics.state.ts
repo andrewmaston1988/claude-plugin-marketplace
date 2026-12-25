@@ -110,10 +110,8 @@ export class AnalyticsState {
   readonly perfDomain = signal('');
   /** The kind of work last asked for. */
   readonly perfWantedDomain = signal('');
-  private perfWanted = '';
   private perfFetchedAt = 0;
-  private perfKey = '';
-  private perfInFlightKey: string | null = null;
+  private perfInFlight: string | null = null;
 
   readonly cost = signal<CostResponse | null>(null);
   readonly costLoading = signal<boolean>(false);
@@ -141,7 +139,6 @@ export class AnalyticsState {
     if (cachedPerf) {
       this.perf.set(cachedPerf.data);
       this.perfFetchedAt = cachedPerf.at;
-      this.perfKey = '|';
     }
     const cachedCost = readStorage<CostResponse>('/api/cost');
     if (cachedCost) {
@@ -155,33 +152,30 @@ export class AnalyticsState {
     }
   }
 
-  loadPerf(domain?: string, model?: string, force = false): void {
-    const key = `${domain ?? ''}|${model ?? ''}`;
-    if (key !== this.perfWanted) this.perfError.set(null);
-    this.perfWanted = key;
-    this.perfWantedDomain.set(domain ?? '');
-    if (!force && this.perf() && this.perfKey === key && Date.now() - this.perfFetchedAt < TTL_MS) return;
-    if (this.perfInFlightKey === key) return;
-    this.perfInFlightKey = key;
+  loadPerf(domain = '', force = false): void {
+    if (domain !== this.perfWantedDomain()) this.perfError.set(null);
+    this.perfWantedDomain.set(domain);
+    if (!force && this.perf() && this.perfDomain() === domain && Date.now() - this.perfFetchedAt < TTL_MS) return;
+    if (this.perfInFlight === domain) return;
+    this.perfInFlight = domain;
     if (!this.perf()) this.perfLoading.set(true);
     this.api
-      .getPerf(domain, model)
+      .getPerf(domain)
       .pipe(
         catchError((err: unknown) => {
-          if (this.perfWanted === key) this.perfError.set(loadError(err));
+          if (this.perfWantedDomain() === domain) this.perfError.set(loadError(err));
           return of(null);
         }),
       )
       .subscribe((data) => {
-        if (this.perfInFlightKey === key) this.perfInFlightKey = null;
-        if (this.perfWanted !== key) return;
+        if (this.perfInFlight === domain) this.perfInFlight = null;
+        if (this.perfWantedDomain() !== domain) return;
         this.perfLoading.set(false);
         if (!data) return;
         this.perf.set(data);
-        this.perfDomain.set(domain ?? '');
-        this.perfKey = key;
+        this.perfDomain.set(domain);
         this.perfFetchedAt = Date.now();
-        if (!domain && !model) writeStorage('/api/perf', data);
+        if (!domain) writeStorage('/api/perf', data);
         this.perfError.set(null);
       });
   }
