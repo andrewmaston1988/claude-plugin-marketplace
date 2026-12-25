@@ -174,10 +174,10 @@ export function buildRunTree(tasks: readonly TaskRow[], o: TreeOptions): RunTree
   const plain = (text: string) => text.trim().toLowerCase().replace(/[\s_-]+/g, '-');
   const find = plain(o.find);
   const narrowed = o.filter !== 'all' || find !== '';
-  const matches = (t: TaskRow) => (o.filter === 'all' || filterOf(t) === o.filter) && plain(t.id).includes(find);
+  const inState = (t: TaskRow) => o.filter === 'all' || filterOf(t) === o.filter;
+  const matches = (t: TaskRow) => inState(t) && plain(t.id).includes(find);
   const all = branches(tasks);
   const tracks = trackNames(all);
-
 
   const rowH = o.compact ? 42 : 46;
   const rows: TreeRow[] = [];
@@ -186,8 +186,10 @@ export function buildRunTree(tasks: readonly TaskRow[], o: TreeOptions): RunTree
     rows.push({ ...r, top, height, dot });
     top += height;
   };
-  const agentRow = (chain: TaskRow[], level: 0 | 1, name = chainName(chain)) => {
-    const row: Omit<TreeRow, 'top' | 'height' | 'dot'> = { key: chain[0].id, kind: 'agent', level, name, tasks: chain, chains: [chain], open: false, fold: null };
+  /** Named after the whole line, but it stands only for the agents in the chosen state. */
+  const agentRow = (line: TaskRow[], level: 0 | 1, name = chainName(line)) => {
+    const chain = line.filter(inState);
+    const row: Omit<TreeRow, 'top' | 'height' | 'dot'> = { key: line[0].id, kind: 'agent', level, name, tasks: chain, chains: [chain], open: false, fold: null };
     // What an agent is doing takes a line of its own under the name.
     const extra = nowText(chain) !== '';
     if (o.compact) push(row, extra ? 62 : rowH, 16);
@@ -249,7 +251,7 @@ export function buildRunTree(tasks: readonly TaskRow[], o: TreeOptions): RunTree
       continue;
     }
     flushCalm();
-    push({ key: id, kind: 'branch', level: 0, name: tracks.get(b) ?? '', tasks: of, chains: lines, open: true, fold: id }, HEADER);
+    push({ key: id, kind: 'branch', level: 0, name: tracks.get(b) ?? '', tasks: of.filter(inState), chains: lines.map((c) => c.filter(inState)), open: true, fold: id }, HEADER);
     const urgent = (c: TaskRow[]) => c.some((t) => isBad(t) || isLive(t) || t.id === o.picked);
     const moreKey = `more:${id}`;
     const shown = narrowed

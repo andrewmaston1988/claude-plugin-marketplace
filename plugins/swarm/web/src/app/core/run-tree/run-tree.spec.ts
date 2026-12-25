@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TaskRow } from '../api/models';
+import { filterOf } from '../live/agent-state';
 import { TreeOptions, buildRunTree, chainName, dotY, placeOf } from './run-tree';
 
 const t = (id: string, after: string[] = [], state = 'ok'): TaskRow => ({ id, after, state });
@@ -110,6 +111,27 @@ describe('buildRunTree', () => {
     expect(names(review(3, LENSES), { find: 'coherence-2' })).toEqual(['Track 3', 'coherence']);
     const one = review(3, LENSES, (id) => (id === 'find-coherence-1' ? 'failed' : 'ok'));
     expect(names(one, { filter: 'failed' })).toEqual(['Track 2', 'coherence']);
+  });
+
+  it('with a state chosen, shows only the agents in that state', () => {
+    const states: Record<string, string> = { 'find-coherence-0': 'running', 'verify-coherence-0': 'pending', 'verify-performance-0': 'running', gate: 'pending' };
+    const run = [...review(1, LENSES, (id) => states[id] ?? 'ok'), t('find-alone', [], 'running'), t('verify-alone', ['find-alone'], 'pending')];
+    for (const filter of ['working', 'waiting', 'done'] as const) {
+      const rows = buildRunTree(run, opts({ filter })).rows;
+      expect(rows.flatMap((r) => r.tasks).filter((x) => filterOf(x) !== filter)).toEqual([]);
+      expect(rows.flatMap((r) => r.chains.flat()).filter((x) => filterOf(x) !== filter)).toEqual([]);
+      const shown = rows.filter((r) => !r.open).flatMap((r) => r.tasks.map((x) => x.id));
+      expect(shown.sort()).toEqual(run.filter((x) => filterOf(x) === filter).map((x) => x.id).sort());
+    }
+    const waiting = buildRunTree(run, opts({ filter: 'waiting' })).rows;
+    expect(waiting.map((r) => [r.name, r.tasks.map((x) => x.id)])).toEqual([
+      ['Track 1', ['verify-coherence-0']], ['coherence', ['verify-coherence-0']], ['gate', ['gate']], ['alone', ['verify-alone']],
+    ]);
+  });
+
+  it('keeps the whole line for a name search', () => {
+    const run = [t('find-x', [], 'running'), t('verify-x', ['find-x'], 'pending')];
+    expect(buildRunTree(run, opts({ find: 'verify' })).rows[0].tasks.map((x) => x.id)).toEqual(['find-x', 'verify-x']);
   });
 
   it('opens the branch that holds the picked agent', () => {
