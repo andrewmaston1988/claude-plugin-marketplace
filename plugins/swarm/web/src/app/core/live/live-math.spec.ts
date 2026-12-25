@@ -1,13 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   PROVIDER_KEY,
-  STATE_GLYPH,
   abortCounts,
   agoText,
   baseModel,
   expandQuery,
   finishedSince,
-  fmtDur,
   fmtMult,
   fmtTok,
   projectOrder,
@@ -15,7 +13,6 @@ import {
   runEndMs,
   runEnded,
   runRowKey,
-  runState,
   shouldPoll,
   showAllRow,
   workTokens,
@@ -34,13 +31,6 @@ describe('live-math', () => {
     expect(out).toEqual({ ok: 2, failed: 1, aborted: 5 });
   });
 
-  it('runState classifies active, warn, bad, and ok runs', () => {
-    expect(runState({ active: true, byState: { running: 2 } })).toBe('run');
-    expect(runState({ active: true, byState: { 'rate-limited': 1 } })).toBe('warn');
-    expect(runState({ active: false, aborted: true, byState: { ok: 2 } })).toBe('bad');
-    expect(runState({ active: false, byState: { ok: 3 } })).toBe('ok');
-  });
-
   it('PROVIDER_KEY maps anthropic to claude and runRowKey prefixes rootLabel', () => {
     expect(PROVIDER_KEY('anthropic')).toBe('claude');
     expect(PROVIDER_KEY('Claude')).toBe('claude');
@@ -49,15 +39,7 @@ describe('live-math', () => {
     expect(runRowKey({ project: 'p', name: 'n' })).toBe('p/n');
   });
 
-  it('STATE_GLYPH has a sign for each state', () => {
-    expect(STATE_GLYPH['retrying']).toBe('↻');
-    expect(STATE_GLYPH['quota']).toBe('⏳');
-    expect(STATE_GLYPH['blocked']).toBe('⊘');
-  });
-
-  it('formats durations, tokens, multipliers, and relative ages', () => {
-    expect(fmtDur(65_000)).toBe('01:05');
-    expect(fmtDur(3_660_000)).toBe('1h01');
+  it('formats tokens, multipliers, and relative ages', () => {
     expect(fmtTok(1_500_000)).toBe('1.5M');
     expect(fmtTok(14_200)).toBe('14k');
     expect(fmtMult(2.34)).toBe('2.3×');

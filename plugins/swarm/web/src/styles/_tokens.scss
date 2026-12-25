@@ -15,11 +15,7 @@
   --picked: #2b3146;
   --button: #e7e9f1;
   --button-ink: #101219;
-  --gold: #e3b341;
-  --silver: #b9c0cc;
-  --bronze: #c98a5b;
   --accent: #8590f2;
-  --accent-soft: #252b42;
   /* Working now. The accent is for scores, choices, links and section headings. */
   --run: #4da3ff;
   --ok: #5ccfa0;
@@ -35,12 +31,10 @@
   --bad-bg: #3a1a24;
   --sans: "Figtree Variable", system-ui, sans-serif;
   --mono: "SF Mono", "Cascadia Code", "JetBrains Mono", Consolas, ui-monospace, monospace;
-  --rail: 28px;
 
   --p-claude: #d97757;
   --p-codex: #3fb68b;
   --p-ollama: #c3c8d0;
-  --p-cursor: #1b1a18;
   --p-antigravity: #4285f4;
 }
 
@@ -60,7 +54,6 @@
   --button: #232836;
   --button-ink: #ffffff;
   --accent: #4a5fd0;
-  --accent-soft: #e3e7fb;
   --run: #0b6bcb;
   --ok: #2f9d74;
   --ok-ink: #1c7352;
@@ -85,19 +78,4 @@
   to { stroke-dashoffset: -56; }
 }
 
-@keyframes discArrive {
-  0% { transform: scale(1); filter: brightness(0.5) drop-shadow(0 1.5px 1.5px rgb(0 0 0 / 0.24)); }
-  50% { transform: scale(1.075); filter: brightness(1) drop-shadow(0 1.5px 2.8px rgb(0 0 0 / 0.38)); }
-  100% { transform: scale(1); filter: brightness(1) drop-shadow(0 1.5px 1.5px rgb(0 0 0 / 0.24)); }
-}
-
-@keyframes discBeat {
-  0%, 56%, 68%, 80%, 100% { transform: scale(1); }
-  62% { transform: scale(1.08); }
-  74% { transform: scale(1.045); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  :is(.pitem, .pchip).pulse .pdisc { animation: none; }
-}
 @media (min-width: 68.75em) { :root { --gutter: 16px; } }

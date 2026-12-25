@@ -19,6 +19,7 @@ export interface SegOption {
   imports: [RouterLink, ProviderLogoComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './seg-switcher.component.html',
+  styleUrl: './seg-switcher.component.scss',
 })
 export class SegSwitcherComponent {
   readonly linkScroll = linkScroll;

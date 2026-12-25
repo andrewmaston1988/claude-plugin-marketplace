@@ -30,33 +30,6 @@ export const abortCounts = (byState: Record<string, number> | null | undefined):
   return out;
 };
 
-export const runState = (
-  r: Pick<RunSummary, 'active' | 'aborted' | 'stopped' | 'byState'>,
-): 'ok' | 'run' | 'warn' | 'bad' => {
-  const by = r.byState ?? {};
-  if (r.active) {
-    if ((by['rate-limited'] ?? 0) + (by['quota'] ?? 0) + (by['retrying'] ?? 0) > 0) return 'warn';
-    return 'run';
-  }
-  if (r.aborted || r.stopped) return 'bad';
-  const bad =
-    (by['failed'] ?? 0) +
-    (by['failed:timeout'] ?? 0) +
-    (by['failed:stopped'] ?? 0) +
-    (by['blocked'] ?? 0) +
-    (by['aborted'] ?? 0);
-  return bad > 0 ? 'bad' : 'ok';
-};
-
-export const fmtDur = (ms: number | null | undefined): string => {
-  if (ms == null) return '—';
-  const s = Math.max(0, Math.round(ms / 1000));
-  const m = Math.floor(s / 60);
-  return m >= 60
-    ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`
-    : `${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
-};
-
 /** "45s", "2m 5s", "38m", "1h 5m". */
 export const shortDur = (ms: number): string => {
   const s = Math.max(0, Math.round(ms / 1000));
@@ -80,9 +53,6 @@ export const fmtScore = (v: number | null | undefined): string =>
 
 export const fmtMult = (m: number | null | undefined): string =>
   m == null ? '—' : `${m >= 10 ? Math.round(m) : Math.round(m * 10) / 10}×`;
-
-export const projectOpen = (project: string, openProjects: ReadonlySet<string>): boolean =>
-  openProjects.has(project);
 
 export const showAllRow = (
   group: string,
@@ -182,21 +152,6 @@ export const finishedSince = (
 
 export const runRowKey = (r: Pick<RunSummary, 'project' | 'name' | 'rootLabel'>): string =>
   r.rootLabel ? `${r.rootLabel}/${r.project}/${r.name}` : `${r.project}/${r.name}`;
-
-export const STATE_GLYPH: Record<string, string> = {
-  ok: '✓',
-  skipped: '✓',
-  running: '◐',
-  retrying: '↻',
-  'rate-limited': '⧖',
-  quota: '⏳',
-  failed: '✗',
-  'failed:timeout': '✗',
-  'failed:stopped': '✗',
-  blocked: '⊘',
-  pending: '·',
-  aborted: '✕',
-};
 
 export const baseModel = (m: string | null | undefined): string =>
   (m ?? '').replace(/(:|-)(\d+-)?cloud$/, '');

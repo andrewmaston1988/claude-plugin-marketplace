@@ -44,11 +44,6 @@ export function agentState(task: StateInput, now = 0, quietWarnMs?: number | nul
   return FIXED[task.state] ?? { word: task.state, tone: 'wait' };
 }
 
-const OLD_TONES: Record<Tone, 'ok' | 'run' | 'warn' | 'bad' | 'pend'> = { done: 'ok', kept: 'ok', run: 'run', hold: 'warn', wait: 'pend', bad: 'bad' };
-
-/** The colour names the older screens style by. */
-export const stateTone = (state: string) => OLD_TONES[agentState({ state }).tone];
-
 const STEP_KINDS = new Set(['digest', 'agentless', 'manifest', 'forEach', 'container']);
 
 /** An agent somebody wrote a prompt for, not a step swarm runs itself. */

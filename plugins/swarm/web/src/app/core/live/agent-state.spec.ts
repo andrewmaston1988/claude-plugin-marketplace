@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TaskRow } from '../api/models';
-import { agentState, countText, countWords, isAgent, runStatus, stateCounts, stateTone, summaryStatus } from './agent-state';
+import { agentState, countText, countWords, isAgent, runStatus, stateCounts, summaryStatus } from './agent-state';
 
 describe('agentState', () => {
   it.each([
@@ -26,10 +26,6 @@ describe('agentState', () => {
     const task = { state: 'running', lastEventMs: 1_000 };
     expect(agentState(task, 60_000, 60_000).word).toBe('Working');
     expect(agentState(task, 62_000, 60_000)).toEqual({ word: 'Quiet', tone: 'run', quietFor: 61 });
-  });
-
-  it('gives the older screens the same colour for a state', () => {
-    expect(['ok', 'skipped', 'running', 'retrying', 'aborted', 'blocked', 'pending'].map(stateTone)).toEqual(['ok', 'ok', 'run', 'warn', 'bad', 'bad', 'pend']);
   });
 
   it('tells an agent from a step swarm runs itself', () => {

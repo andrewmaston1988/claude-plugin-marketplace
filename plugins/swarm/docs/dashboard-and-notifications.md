@@ -6,13 +6,15 @@ reaches for swarm.
 ## Dashboard
 
 A read-only web dashboard over `~/.swarm/output/` (reading the legacy `~/.swarm/runs/` during cutover), built for a phone on your local network. It
-shows:
+has five screens:
 
-- every project's runs
-- a run's live graph and roster
-- a leaf's tokens, activity and output
-- a finished run's digest
-- a Performance page that ranks models by their scores
+- **Overview**: the runs working now, what finished last, and how much of each allowance is left
+- **Runs**: every project's runs, newest first. A run opens on its agents in order, with a time
+  bar for each. An agent opens on its answer, with its prompt, model, time and tokens. A finished
+  run links to its digest and report
+- **Models**: which model scored best, overall and for each skill, and which ones finish their work
+- **Cost**: what each model costs against how well it scores, one provider at a time
+- **Allowance**: what is left with each provider this week and this session
 
 It refreshes itself while a run is live. The Angular 22 TypeScript dashboard is compiled at build time and embedded directly into the single Rust `swarm` binary with no Node.js runtime dependency.
 
