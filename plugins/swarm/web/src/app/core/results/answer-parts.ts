@@ -6,7 +6,12 @@ type Stored = Pick<LeafDetail, 'output' | 'outputJson' | 'text'>;
 /** The one rule for which stored field holds an agent's answer. */
 export function resultParts(leaf: Stored | null): JsonChunk[] {
   if (!leaf) return [];
-  if (leaf.outputJson && typeof leaf.outputJson === 'object') return [{ kind: 'json', value: leaf.outputJson }];
+  if (leaf.outputJson && typeof leaf.outputJson === 'object') {
+    // The block alone would lose what the agent wrote around it.
+    const block = JSON.stringify(leaf.outputJson);
+    const written = typeof leaf.output === 'string' ? splitJson(leaf.output) : [];
+    return written.some((p) => p.kind === 'json' && JSON.stringify(p.value) === block) ? written : [{ kind: 'json', value: leaf.outputJson }];
+  }
   if (leaf.output && typeof leaf.output === 'object') return [{ kind: 'json', value: leaf.output }];
   const text = leaf.output != null ? String(leaf.output) : (leaf.text ?? '');
   return text ? splitJson(text) : [];

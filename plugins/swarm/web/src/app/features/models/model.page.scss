@@ -3,8 +3,8 @@
 header { display: grid; gap: 6px; margin: 0 var(--gutter) 14px; }
 header .page-title { display: flex; align-items: center; gap: 10px; min-width: 0; margin: 0; }
 .page-title span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.back { justify-self: start; padding: 10px 0; color: var(--muted); }
-.back:hover, .link:hover, li a:hover { text-decoration: underline; }
+a[swarmBack] { justify-self: start; }
+.link:hover, li a:hover { text-decoration: underline; }
 .link { font-weight: 700; }
 .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 22px; min-height: 26px; color: var(--muted); }
 .facts span { display: inline-flex; align-items: center; gap: 7px; }

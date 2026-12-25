@@ -7,6 +7,7 @@ import { runStatus } from '../../core/live/agent-state';
 import { runEnded } from '../../core/live/live-math';
 import { runTitle } from '../../core/names';
 import { RunDetailState } from '../../state/run-detail.state';
+import { BackLinkComponent } from '../../ui/back-link.component';
 import { NoticeComponent } from '../../ui/notice.component';
 import { SegOption, SegSwitcherComponent } from '../../ui/seg-switcher.component';
 import { SkeletonComponent } from '../../ui/skeleton.component';
@@ -16,7 +17,7 @@ type Kind = 'digest' | 'report';
 
 @Component({
   selector: 'swarm-doc-view-page',
-  imports: [NoticeComponent, RouterLink, SegSwitcherComponent, SkeletonComponent, StateIconComponent],
+  imports: [BackLinkComponent, NoticeComponent, RouterLink, SegSwitcherComponent, SkeletonComponent, StateIconComponent],
   templateUrl: './doc-view.page.html',
   styleUrl: './doc-view.page.scss',
 })

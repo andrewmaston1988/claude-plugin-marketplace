@@ -67,6 +67,16 @@ describe('TemplateFrameComponent', () => {
     fixture.destroy();
   });
 
+  it('sends the font to a page that is ready, and again when it reloads', async () => {
+    const { say, sent } = await show();
+    expect(sent('font')).toEqual([]);
+    await say({ kind: 'ready' });
+    await vi.waitFor(() => expect(sent('font')).toHaveLength(1));
+    expect(sent('font')[0]['faces']).toEqual([]);
+    await say({ kind: 'ready' });
+    await vi.waitFor(() => expect(sent('font')).toHaveLength(2));
+  });
+
   it('never hides the frame while it loads, because the browser then starts its page last', async () => {
     const { frame } = await show();
     expect(frame.style.height).toBe('0px');

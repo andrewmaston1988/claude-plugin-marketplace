@@ -1,6 +1,6 @@
 @if (detail.run(); as run) {
   <section class="panel">
-    <a class="back" [routerLink]="['/run', project(), name()]"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5" /></svg>Back to the run</a>
+    <a swarmBack [routerLink]="['/run', project(), name()]">Back to the run</a>
     <div class="head">
       <div class="what">
         <div class="top"><swarm-state-icon [tone]="status().tone" /><h1 [title]="run.name">{{ runTitle(run.name) }}</h1></div>

@@ -4,12 +4,13 @@ import { runTitle } from '../../core/names';
 import { EstateState } from '../../state/estate.state';
 import { RunDetailState } from '../../state/run-detail.state';
 import { AgentViewComponent } from '../../ui/agent-view.component';
+import { BackLinkComponent } from '../../ui/back-link.component';
 import { SkeletonComponent } from '../../ui/skeleton.component';
 
 @Component({
   selector: 'swarm-leaf-detail-page',
   standalone: true,
-  imports: [SkeletonComponent, RouterLink, AgentViewComponent],
+  imports: [BackLinkComponent, SkeletonComponent, RouterLink, AgentViewComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './leaf-detail.page.html',
   styleUrl: './leaf-detail.page.scss',

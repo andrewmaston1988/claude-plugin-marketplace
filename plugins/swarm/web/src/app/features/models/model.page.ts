@@ -3,6 +3,7 @@ import { Router, RouterLink } from '@angular/router';
 import { fmtMult, fmtScore, modelLabel } from '../../core/format';
 import { humanLabel } from '../../core/names';
 import { GRADES_HINT, groupModels, scoreScale, skillRows, trustOf } from '../../core/scores/scores';
+import { BackLinkComponent } from '../../ui/back-link.component';
 import { CoinStackComponent } from '../../ui/coin-stack.component';
 import { DomainSelectComponent } from '../../ui/domain-select.component';
 import { MeterComponent } from '../../ui/meter.component';
@@ -17,7 +18,7 @@ import { ScoresWaitComponent } from './scores-wait.component';
 /** One model: how good it is at each skill, what it costs for that, and how often it goes wrong. */
 @Component({
   selector: 'swarm-model-page',
-  imports: [RouterLink, CoinStackComponent, DomainSelectComponent, MeterComponent, NoticeComponent, ProviderLogoComponent, ScoreDotComponent, ScoresWaitComponent, SegSwitcherComponent, ValueChartComponent],
+  imports: [RouterLink, BackLinkComponent, CoinStackComponent, DomainSelectComponent, MeterComponent, NoticeComponent, ProviderLogoComponent, ScoreDotComponent, ScoresWaitComponent, SegSwitcherComponent, ValueChartComponent],
   templateUrl: './model.page.html',
   styleUrl: './model.page.scss',
 })

@@ -92,7 +92,7 @@ describe('Digest and Report', () => {
 
   it('goes back to its run', async () => {
     const page = await open('digest', { digestPath: 'd' });
-    expect(page.el.querySelector('.back')!.getAttribute('href')).toBe('/run/a/b');
+    expect(page.el.querySelector('[swarmBack]')!.getAttribute('href')).toBe('/run/a/b');
   });
 
   it('shows the page once it has the theme and its full height, and keeps both up to date', async () => {

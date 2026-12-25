@@ -1,5 +1,5 @@
 <header>
-  <a class="back" routerLink="/perf" [queryParams]="query()">All models</a>
+  <a swarmBack routerLink="/perf" [queryParams]="query()">All models</a>
   <h1 class="page-title" [title]="model()">@for (provider of providers(); track provider) { <swarm-provider-logo [provider]="provider" /> }<span>{{ name() }}</span></h1>
   @if (row(); as row) {
     <p class="facts">

@@ -35,7 +35,7 @@ describe('LeafDetailPage', () => {
     const text = fixture.nativeElement.textContent as string;
     expect(text).toContain('Working');
     expect(text).toContain('Back to Run');
-    expect(fixture.nativeElement.querySelector('.back').getAttribute('href')).toBe('/run/demo/run-1?agent=leaf-1&view=template');
+    expect(fixture.nativeElement.querySelector('[swarmBack]').getAttribute('href')).toBe('/run/demo/run-1?agent=leaf-1&view=template');
     expect(text).not.toContain('Could not load');
     fixture.destroy();
   });
