@@ -88,7 +88,7 @@ describe('buildRunTree', () => {
     expect(names(run, opened('walk-1')).slice(0, 4)).toEqual(['Track 1', 'Track 2', 'coherence', 'Show 4 more']);
   });
 
-  it('keeps 14 groups that each end in a join to 14 rows', () => {
+  it('keeps 14 groups that each end in a join to two rows each', () => {
     const run = Array.from({ length: 14 }, (_, i) => [t(`a-${i}`), t(`b-${i}`, [`a-${i}`]), t(`c-${i}`, [`a-${i}`]), t(`join-${i}`, [`b-${i}`, `c-${i}`])]).flat();
     const rows = buildRunTree(run, opts()).rows;
     expect(rows.flatMap((r) => r.tasks)).toHaveLength(56);
