@@ -148,7 +148,7 @@ export function buildRunTree(tasks: readonly TaskRow[], o: TreeOptions): RunTree
       : folding,
   );
 
-  const rowH = 46;
+  const rowH = o.compact ? 58 : 46;
   const rows: TreeRow[] = [];
   let top = 0;
   const push = (r: Omit<TreeRow, 'top' | 'height'>, height = rowH) => {
@@ -160,7 +160,7 @@ export function buildRunTree(tasks: readonly TaskRow[], o: TreeOptions): RunTree
   const foldedRow = (key: string, kind: 'branch' | 'stretch', name: string, of: TaskRow[], chains: TaskRow[][]) => {
     // A stretch of dozens keeps its height: its lines share the space instead of growing the row.
     const strip = Math.min(chains.length, 24) * FILL.line + FILL.gap;
-    push({ key, kind, level: 0, name, tasks: of, chains, open: false, fold: key }, o.compact ? rowH : Math.max(rowH, strip + 14));
+    push({ key, kind, level: 0, name, tasks: of, chains, open: false, fold: key }, Math.max(rowH, strip + (o.compact ? 48 : 14)));
   };
 
   const foldedBranch = (b: Branch) =>

@@ -50,7 +50,12 @@ li { display: flex; }
 .fold svg { width: 16px; height: 16px; fill: none; stroke: var(--muted); stroke-width: 2; }
 
 :host(.compact) {
-  .axis, .clock { display: none; }
-  .line { grid-template: "name state" auto "about tokens" auto / minmax(0, 1fr) auto; padding-right: 0; }
+  .axis { padding: 0 0 0 18px; }
+  .line {
+    grid-template: "name state" auto "about tokens" auto "clock clock" auto / minmax(0, 1fr) auto;
+    row-gap: 2px; padding-right: 0;
+  }
+  .clock { margin: 1px 0 0 18px; height: 5px; }
+  .clock i { box-shadow: none; border-radius: 2.5px; }
   li:has(.fold) .state, li:has(.fold) .tokens { margin-right: 32px; }
 }
