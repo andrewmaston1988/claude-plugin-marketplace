@@ -2,7 +2,8 @@ import { Component, computed, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { RunSummary } from '../core/api/models';
 import { countWords, stateCounts, summaryStatus } from '../core/live/agent-state';
-import { fmtTok, runEndMs, shortDur, whenText } from '../core/live/live-math';
+import { fmtTok, shortDur, whenText } from '../core/format';
+import { runEndMs } from '../core/live/live-math';
 import { runTitle } from '../core/names';
 import { StateBarComponent } from './state-bar.component';
 import { StateIconComponent } from './state-icon.component';
@@ -46,5 +47,5 @@ export class RunLineComponent {
     const [start, end] = [this.run().startedMs, this.endMs()];
     return start && end ? shortDur(end - start) : '–';
   });
-  readonly tokens = computed(() => fmtTok(this.run().tokens).replace('—', '–'));
+  readonly tokens = computed(() => fmtTok(this.run().tokens));
 }

@@ -12,7 +12,7 @@ import { ScoresWaitComponent } from './scores-wait.component';
   template: `
     <h1 class="page-title">Models</h1>
     <div class="tools">
-      <swarm-seg-switcher [options]="tabs()" [activeIndex]="part()" />
+      <swarm-seg-switcher [options]="tabs()" [activeIndex]="active()" />
       @if (!scores().off()) {
         <swarm-domain-select [domains]="domains()" [value]="scores().domain()" (valueChange)="choose($event)" />
       }
@@ -20,15 +20,15 @@ import { ScoresWaitComponent } from './scores-wait.component';
     <swarm-scores-wait [scores]="scores()" />
   `,
   styles: `
+    @use 'mixins' as *;
     .tools { display: grid; gap: 10px; margin-bottom: 14px; }
     swarm-domain-select { margin-inline: var(--gutter); }
-    @media (min-width: 68.75em) { .tools { grid-template-columns: 420px 260px; justify-content: space-between; align-items: end; } }
+    @include desktop { .tools { grid-template-columns: 420px 260px; justify-content: space-between; align-items: end; } }
   `,
 })
 export class ModelsHeadComponent {
   private readonly router = inject(Router);
-  /** Ranking, Skills or Trust, counted from 0. */
-  readonly part = input.required<0 | 1 | 2>();
+  readonly part = input.required<'ranking' | 'skills' | 'trust'>();
   readonly scores = input.required<ModelScores>();
 
   readonly domains = computed(() => domainsOf(this.scores()));
@@ -41,6 +41,7 @@ export class ModelsHeadComponent {
       { label: 'Trust', value: 'trust', link: ['/perf/reliability'], queryParams },
     ];
   });
+  readonly active = computed(() => this.tabs().findIndex((tab) => tab.value === this.part()));
 
   choose(domain: string): void {
     void this.router.navigate([], { queryParams: { domain: domain || null } });

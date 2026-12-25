@@ -1,16 +1,22 @@
 <ng-template #inline let-spans>@for (s of spans; track $index) {@switch (s.kind) {@case ('code') {<code>{{ s.text }}</code>}@case ('bold') {<strong>{{ s.text }}</strong>}@default {{{ s.text }}}}}</ng-template>
+<ng-template #listing let-list>
+  @if (list.start === null) {
+    <ul><ng-container [ngTemplateOutlet]="items" [ngTemplateOutletContext]="{ $implicit: list.items }" /></ul>
+  } @else {
+    <ol [attr.start]="list.start === 1 ? null : list.start"><ng-container [ngTemplateOutlet]="items" [ngTemplateOutletContext]="{ $implicit: list.items }" /></ol>
+  }
+</ng-template>
+<ng-template #items let-items>
+  @for (item of items; track $index) {
+    <li><ng-container [ngTemplateOutlet]="inline" [ngTemplateOutletContext]="{ $implicit: item.spans }" />@for (list of item.lists; track $index) { <ng-container [ngTemplateOutlet]="listing" [ngTemplateOutletContext]="{ $implicit: list }" /> }</li>
+  }
+</ng-template>
 @for (b of blocks(); track $index) {
   @switch (b.kind) {
     @case ('heading') { <h4><ng-container [ngTemplateOutlet]="inline" [ngTemplateOutletContext]="{ $implicit: b.spans }" /></h4> }
     @case ('para') { <p><ng-container [ngTemplateOutlet]="inline" [ngTemplateOutletContext]="{ $implicit: b.spans }" /></p> }
     @case ('code') { <pre>{{ b.text }}</pre> }
-    @case ('list') {
-      <ul [class.ordered]="b.ordered">
-        @for (item of b.items; track $index) {
-          <li [style.margin-left.px]="item.depth * 18"><ng-container [ngTemplateOutlet]="inline" [ngTemplateOutletContext]="{ $implicit: item.spans }" /></li>
-        }
-      </ul>
-    }
+    @case ('list') { <ng-container [ngTemplateOutlet]="listing" [ngTemplateOutletContext]="{ $implicit: b }" /> }
     @case ('table') {
       <div class="scroll">
         <table>

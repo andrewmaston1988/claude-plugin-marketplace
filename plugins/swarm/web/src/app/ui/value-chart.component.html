@@ -21,7 +21,7 @@
   <ul class="key">
     @if (best()) { <li><i class="best"></i>Best value</li> }
     <li><i class="line"></i>Nothing cheaper scores higher</li>
-    @if (thin()) { <li><i class="thin"></i>Fewer than 20 grades</li> }
+    @if (thin()) { <li><i class="thin"></i>Fewer than {{ few }} grades</li> }
   </ul>
 }
 @if (chart().left) { <p class="left">{{ chart().left }} {{ chart().left === 1 ? 'model has' : 'models have' }} no cost or no score, so {{ chart().left === 1 ? 'it is' : 'they are' }} not on the chart.</p> }

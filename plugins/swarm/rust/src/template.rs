@@ -1,4 +1,4 @@
-//! Pages a run brings for the dashboard to show its answers in (`skills/swarm/templates.md`).
+//! Pages a run brings for the dashboard to show its answers in.
 //! A saved page never changes: its name ends in a piece of its own hash.
 
 use std::fs;
@@ -118,8 +118,8 @@ pub fn author(home: &Path, file: &Path) -> Result<String, Error> {
         )));
     }
     let text = String::from_utf8(bytes).map_err(|e| {
-        let good = e.utf8_error().valid_up_to();
-        let line = e.as_bytes()[..good].iter().filter(|b| **b == b'\n').count() + 1;
+        let good = String::from_utf8_lossy(&e.as_bytes()[..e.utf8_error().valid_up_to()]);
+        let line = line_of(&good, good.len());
         Error::new(format!("{shown} is not UTF-8 text\n  - line {line}: save the file as UTF-8"))
     })?;
     let html = text.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n");

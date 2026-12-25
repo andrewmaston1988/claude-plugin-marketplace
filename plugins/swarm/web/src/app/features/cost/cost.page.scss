@@ -1,3 +1,5 @@
+@use 'mixins' as *;
+
 nav { display: block; margin-bottom: 14px; }
 h2 { font-size: 16px; font-weight: 700; }
 .claim { max-width: 72ch; margin: 2px 0 16px; }
@@ -9,9 +11,7 @@ li { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 12
 .plain li { grid-template-columns: minmax(0, 1fr) 124px; }
 @media (hover: hover) { li:not(.heads):hover { background: var(--surface-2); } }
 li > a { min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-li > a::after { content: ''; position: absolute; inset: 0; border-radius: 6px; }
-li > a:focus-visible { outline: none; }
-li > a:focus-visible::after { outline: 3px solid var(--run); outline-offset: -3px; }
+li > a { @include covers; }
 .heads { padding: 0 0 6px; border: 0; font-size: 14px; color: var(--muted); }
 .price { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .price b { min-width: 48px; text-align: right; }
@@ -21,7 +21,7 @@ li > a:focus-visible::after { outline: 3px solid var(--run); outline-offset: -3p
 .note-line { margin-top: 12px; font-size: 14px; color: var(--muted); }
 .names li { display: block; }
 
-@media (min-width: 68.75em) {
+@include desktop {
   nav { max-width: 720px; }
   li { grid-template-columns: minmax(0, 34%) 150px 70px minmax(0, 1fr); min-height: 46px; padding: 4px 0; }
   .plain li { grid-template-columns: minmax(0, 34%) 150px; }

@@ -215,7 +215,7 @@ included weekly figures it could measure. Stored readings add nothing.
   neither free nor expensive.
 
 **Newer and older models.** The dashboard's Cost screen shows the newest model in each
-family, whether or not it is denylisted. The Performance screen's coverage grid and
+family, whether or not it is denylisted. The Models screen's Skills table and
 drill-in keep all generations; its ranked list and leaders hide superseded models by the
 rule under Reading `perf`. On the graded screens, an older model is replaced only once a
 later generation in its family has 5 graded rows.

@@ -18,7 +18,6 @@ import { ModelScores } from './model-scores';
       }
     }
   `,
-  styles: `code { font-family: var(--mono); font-size: 14px; }`,
 })
 export class ScoresWaitComponent {
   readonly scores = input.required<ModelScores>();

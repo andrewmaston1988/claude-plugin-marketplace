@@ -7,7 +7,8 @@ import { TaskRow } from '../../core/api/models';
 import { SwarmApiService } from '../../core/api/swarm-api.service';
 import { LayoutService } from '../../core/layout/layout.service';
 import { StateFilter, countText, filterOf, isAgent, runStatus } from '../../core/live/agent-state';
-import { fmtTok, runEndMs, shortDur, workTokens } from '../../core/live/live-math';
+import { fmtTok, shortDur, whenText, workTokens } from '../../core/format';
+import { reconnectDelay, runEndMs } from '../../core/live/live-math';
 import { runTitle } from '../../core/names';
 import { StateIconComponent } from '../../ui/state-icon.component';
 import { EstateState } from '../../state/estate.state';
@@ -78,8 +79,7 @@ export class RunDetailPage implements OnDestroy {
     if (!r) return '';
     const end = this.endMs();
     if (!end) return `${shortDur(this.estate.nowMs() - r.startedMs)} so far`;
-    const at = new Date(end).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
-    return `Took ${shortDur(r.durationMs ?? end - r.startedMs)}, ended ${at}`;
+    return `Took ${shortDur(r.durationMs ?? end - r.startedMs)}, ended ${whenText(end, this.estate.nowMs())}`;
   });
   readonly spend = computed(() => {
     const r = this.detail.run();
@@ -88,12 +88,12 @@ export class RunDetailPage implements OnDestroy {
     return [total ? `${fmtTok(total)} tokens` : '', r.costText ?? ''].filter(Boolean).join(', ');
   });
 
-  /** A run without its own page answers 404. Nothing here may stop the agents being shown. */
+  /** 404: this run has no page of its own. Anything else is the server's trouble, and a finished run asks for nothing more by itself, so keep trying. */
   private readonly templateLoad = rxResource({
     params: () => ({ project: this.project(), name: this.name() }),
     stream: ({ params }) =>
       this.api.getTemplate(params.project, params.name).pipe(
-        retry({ count: 2, delay: (err: unknown) => (err instanceof HttpErrorResponse && err.status === 404 ? throwError(() => err) : timer(1000)) }),
+        retry({ delay: (err: unknown, tries) => (err instanceof HttpErrorResponse && err.status === 404 ? throwError(() => err) : timer(reconnectDelay(tries - 1))) }),
         catchError(() => of(null)),
       ),
   });

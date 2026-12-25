@@ -1,5 +1,5 @@
 import { UsageEntry, UsageLimit, UsageResponse } from './api/models';
-import { PROVIDER_KEY, agoText } from './live/live-math';
+import { PROVIDER_KEY, agoText } from './format';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 /** Per cent left at which a limit turns red, then amber. */

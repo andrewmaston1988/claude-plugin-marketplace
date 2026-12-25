@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
-import { PROVIDER_KEY } from '../core/live/live-math';
+import { PROVIDER_KEY } from '../core/format';
 
 const DISCS: Record<string, { disc: string; ring: string; mark?: string }> = {
   claude: { disc: '#D97757', ring: '#b75e42', mark: '#fff' },

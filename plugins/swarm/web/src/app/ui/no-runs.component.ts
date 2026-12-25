@@ -6,7 +6,6 @@ import { NoticeComponent } from './notice.component';
 @Component({
   selector: 'swarm-no-runs',
   imports: [NoticeComponent],
-  styles: `code { font-family: var(--mono); }`,
   template: `
     @if (estate.error(); as error) {
       <swarm-notice heading="Could not load the runs" [text]="error" action="Try again" [page]="page()" (act)="estate.refresh()" />

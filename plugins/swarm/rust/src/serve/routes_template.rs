@@ -1,6 +1,6 @@
-//! The page a run brings (`skills/swarm/templates.md`) and the answers that page is given.
+//! The page a run brings and the answers that page is given.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -48,10 +48,11 @@ pub fn answers(dir: &Path, req: &Request, cfg: &RouteConfig) -> Response {
         return not_found();
     };
     let states: HashMap<&str, &str> = run.tasks.iter().map(|t| (t.id.as_str(), t.state.as_str())).collect();
-    let answers = req
-        .query_get("ids")
-        .unwrap_or_default()
+    let ids = req.query_get("ids").unwrap_or_default();
+    let answers = ids
         .split(',')
+        .collect::<HashSet<_>>()
+        .into_iter()
         .filter_map(|id| {
             let state = states.get(id)?;
             let stored = ModelHost::stored_result(dir, id)?;

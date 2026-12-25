@@ -80,6 +80,19 @@ fn md_to_html_escapes_xss_badges_leading_verdicts_and_protects_code_fences() {
     assert!(!html.contains(r#"<cite class="cite">src/code.rs:42</cite>"#));
 }
 
+/// The dashboard draws the same markdown with its own reader; its tests use the same file.
+#[test]
+fn md_to_html_and_the_dashboard_draw_lists_alike() {
+    let cases: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("../../web/src/app/testing/markdown-lists.json")).unwrap();
+    assert!(!cases.is_empty());
+    for case in &cases {
+        let html = render_markdown_to_html(case["markdown"].as_str().unwrap(), "Test");
+        let body = html.split("<body>").nth(1).unwrap().split("</body>").next().unwrap().replace('\n', "");
+        assert_eq!(body, case["html"].as_str().unwrap(), "{}", case["markdown"]);
+    }
+}
+
 #[test]
 fn md_to_html_draws_tables_numbered_and_nested_lists_and_rules() {
     let md = concat!(

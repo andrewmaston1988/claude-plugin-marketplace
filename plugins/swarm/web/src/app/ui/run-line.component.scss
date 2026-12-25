@@ -1,9 +1,9 @@
+@use 'mixins' as *;
+
 /* The name's link covers the row; the digest link sits above it. */
 :host { position: relative; color: var(--ink); }
 .run { min-width: 0; color: inherit; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.run::after { content: ''; position: absolute; inset: 0; border-radius: 6px; }
-.run:focus-visible { outline: none; }
-.run:focus-visible::after { outline: 3px solid var(--run); outline-offset: -3px; }
+.run { @include covers; }
 .digest { position: relative; z-index: 1; flex: none; padding: 10px 0; }
 .digest:hover { text-decoration: underline; }
 swarm-state-icon { width: 18px; height: 18px; }

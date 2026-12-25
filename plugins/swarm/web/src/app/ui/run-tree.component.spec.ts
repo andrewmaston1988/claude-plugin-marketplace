@@ -140,4 +140,10 @@ describe('RunTreeComponent', () => {
     expect([...el.querySelectorAll('a')].map((a) => a.getAttribute('href')?.split('/').pop())).toEqual(['walk', 'a', 'b', 'solo']);
     fixture.destroy();
   });
+
+  it('picks an agent beside the tree where there is room for it', () => {
+    const { fixture, el } = draw([{ id: 'a', state: 'ok' }, { id: 'b', state: 'ok' }]);
+    expect([...el.querySelectorAll('a.line')].map((a) => a.getAttribute('href'))).toEqual(['/?agent=a', '/?agent=b']);
+    fixture.destroy();
+  });
 });

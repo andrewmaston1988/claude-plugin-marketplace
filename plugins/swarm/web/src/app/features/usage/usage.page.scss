@@ -1,3 +1,5 @@
+@use 'mixins' as *;
+
 section > ul > li { display: grid; gap: 12px 28px; padding: 18px 0; border-top: 1px solid var(--rule); }
 section > ul > li:first-child { padding-top: 4px; border: 0; }
 .who p, small, .unread { font-size: 14px; color: var(--muted); }
@@ -10,9 +12,8 @@ b.bad { color: var(--bad-ink); }
 .scoped { padding-left: 14px; font-size: 14px; }
 .scoped li { display: flex; flex-wrap: wrap; gap: 0 10px; padding: 4px 0; }
 .scoped span { flex: 1 1 120px; min-width: 0; overflow-wrap: anywhere; }
-code { font-family: var(--mono); font-size: 14px; }
 
-@media (min-width: 68.75em) {
+@include desktop {
   section > ul > li { grid-template-columns: 190px minmax(0, 1fr) minmax(0, 1fr); }
   .unread, .scoped { grid-column: 2 / -1; }
   .scoped { padding-left: 0; }

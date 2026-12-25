@@ -58,5 +58,5 @@
 } @else if (detail.error()) {
   <swarm-notice heading="Could not load this run" [text]="detail.error()!" [page]="true" />
 } @else {
-  <section class="panel"><swarm-skeleton label="Loading the run" [count]="6" [title]="true" /></section>
+  <section class="panel"><h1 class="vh">{{ runTitle(name()) }}</h1><swarm-skeleton label="Loading the run" [count]="6" [title]="true" /></section>
 }

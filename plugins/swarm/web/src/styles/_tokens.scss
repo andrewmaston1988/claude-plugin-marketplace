@@ -1,3 +1,5 @@
+@use 'mixins' as *;
+
 :root {
   color-scheme: dark;
   /* The one gap between any page and the side of the screen. */
@@ -78,4 +80,4 @@
   to { stroke-dashoffset: -56; }
 }
 
-@media (min-width: 68.75em) { :root { --gutter: 16px; } }
+@include desktop { :root { --gutter: 16px; } }

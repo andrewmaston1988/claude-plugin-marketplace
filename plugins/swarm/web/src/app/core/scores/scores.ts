@@ -16,6 +16,15 @@ const ASPECT_NAMES: Record<string, string> = {
 };
 /** Below this many pieces of work, one failure moves the share by more than 5 points. */
 export const FEW_JOBS = 20;
+/** The server marks a score `provisional` below these: a model's own, and the one beside its cost. For words only. */
+export const FEW_GRADES = 5;
+export const FEW_COST_GRADES = 20;
+/** How many models a list shows before "Show all". */
+export const FIRST_MODELS = 15;
+export const GRADES_HINT = "Grades in the model's most-graded skill";
+
+/** Grading can be off in the settings, or for the answer on screen, which may be older. */
+export const gradingOn = (setting: boolean, answer: { grading?: boolean } | null | undefined): boolean => setting && answer?.grading !== false;
 
 export const aspectName = (id: string): string => ASPECT_NAMES[id] ?? humanLabel(id);
 
@@ -72,7 +81,8 @@ export function scoreScale(values: readonly (number | null | undefined)[]): [num
   return [Math.max(0, Math.min(Math.floor(Math.min(...scores)), high - 2)), high];
 }
 
-const WENT_WRONG = [
+/** Every outcome of the server's that is the model's own fault. */
+export const WENT_WRONG = [
   ['wrong', 'wrong'],
   ['failed', 'failed'],
   ['timeout', 'timed out'],

@@ -1,3 +1,5 @@
+@use 'mixins' as *;
+
 .live { display: grid; grid-template-columns: minmax(0, 1fr); }
 
 .idle { margin-bottom: 14px; color: var(--muted); }
@@ -13,7 +15,7 @@ h2 { font-size: 16px; font-weight: 700; margin-bottom: 8px; }
 .last { grid-area: last; display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 15px; color: var(--muted); }
 .last > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .last swarm-state-icon { width: 16px; height: 16px; }
-.fold { grid-area: fold; width: 16px; height: 16px; fill: none; stroke: var(--muted); stroke-width: 2; }
+swarm-chevron { grid-area: fold; }
 .runs { padding-bottom: 14px; }
 .runs .btn-line { margin-top: 12px; }
 
@@ -25,7 +27,7 @@ th:nth-child(4) { width: 90px; }
 th:nth-child(5) { width: 100px; padding-right: 8px; }
 .num { text-align: right; }
 
-@media (min-width: 68.75em) {
+@include desktop {
   .live { gap: 12px; margin-bottom: 12px; }
   .live:empty { display: none; }
   .project { grid-template: "label total last fold" auto / minmax(0, 34%) 100px minmax(0, 1fr) 16px; min-height: 48px; padding: 0 8px; }

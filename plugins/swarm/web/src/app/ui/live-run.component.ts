@@ -2,8 +2,9 @@ import { Component, computed, input, output } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { RunSummary } from '../core/api/models';
 import { countWords, stateCounts, summaryStatus } from '../core/live/agent-state';
-import { PROVIDER_KEY, shortDur } from '../core/live/live-math';
+import { PROVIDER_KEY, shortDur } from '../core/format';
 import { runTitle } from '../core/names';
+import { ChevronComponent } from './chevron.component';
 import { ProviderChipComponent } from './provider-chip.component';
 import { StateBarComponent } from './state-bar.component';
 import { StateIconComponent } from './state-icon.component';
@@ -11,7 +12,7 @@ import { StateIconComponent } from './state-icon.component';
 /** A running run: how it stands, and its agents where the page puts them between the tags. */
 @Component({
   selector: 'swarm-live-run',
-  imports: [RouterLink, ProviderChipComponent, StateBarComponent, StateIconComponent],
+  imports: [RouterLink, ChevronComponent, ProviderChipComponent, StateBarComponent, StateIconComponent],
   template: `
     <section class="panel">
       <div class="head">
@@ -28,9 +29,7 @@ import { StateIconComponent } from './state-icon.component';
             @for (p of providers(); track p.name) { <swarm-provider-chip [provider]="p.name" [busy]="p.busy" [iconOnly]="true" /> }
           </span>
           <span class="time">{{ elapsed() }}<span class="vh"> so far</span></span>
-          @if (open() !== undefined) {
-            <svg class="fold" viewBox="0 0 16 16" aria-hidden="true"><path [attr.d]="open() ? 'M3 6l5 5 5-5' : 'M6 3l5 5-5 5'" /></svg>
-          }
+          @if (open() !== undefined) { <swarm-chevron [open]="!!open()" /> }
         </div>
         <swarm-state-bar [counts]="counts()" />
         <p class="sub"><span>{{ words() }}</span>&ngsp;<span class="project">{{ run().groupLabel ?? run().project }}</span></p>

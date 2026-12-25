@@ -53,7 +53,7 @@
         } @else {
           <button type="button" class="line folded" [class.track]="row.open" [attr.aria-expanded]="row.open" (click)="foldChange.emit({ id: row.key, open: !row.open })">
             <ng-container [ngTemplateOutlet]="facts" [ngTemplateOutletContext]="{ $implicit: row }" />
-            <svg class="fold" viewBox="0 0 16 16" aria-hidden="true"><path [attr.d]="row.open ? 'M3 6l5 5 5-5' : 'M6 3l5 5-5 5'" /></svg>
+            <swarm-chevron [open]="row.open" />
           </button>
         }
       </li>

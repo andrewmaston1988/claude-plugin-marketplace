@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { PROVIDER_KEY, baseModel } from '../core/live/live-math';
+import { PROVIDER_KEY, baseModel } from '../core/format';
 import { ProviderLogoComponent } from './provider-logo.component';
 
 @Component({

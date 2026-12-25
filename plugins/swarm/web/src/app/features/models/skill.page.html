@@ -1,4 +1,4 @@
-<swarm-models-head [part]="1" [scores]="scores" />
+<swarm-models-head part="skills" [scores]="scores" />
 @if (scores.perf()) {
   @if (!known()) {
     <swarm-notice heading="There is no skill called that" text="It may have been renamed. All the skills are on one page."><a class="btn-line more" routerLink="/perf/coverage" [queryParams]="query()">All skills</a></swarm-notice>
@@ -14,7 +14,7 @@
     @if (groups().few.length) {
       <details class="panel fold">
         <summary><h2>Few grades</h2>&ngsp;<span>{{ groups().few.length }}</span></summary>
-        <p>Fewer than 5 grades, so the score can still move a lot.</p>
+        <p>Fewer than {{ few }} grades, so the score can still move a lot.</p>
         <swarm-rank-list [rows]="groups().few" [scale]="scale()" [domain]="domain()" />
       </details>
     }

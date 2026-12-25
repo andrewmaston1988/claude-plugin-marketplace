@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { TaskRow } from '../api/models';
-import { agentState, countText, countWords, isAgent, runStatus, stateCounts, summaryStatus } from './agent-state';
+import { agentState, countText, countWords, isAgent, runStatus, runsAfter, stateCounts, summaryStatus } from './agent-state';
+
+it('reads what an agent waits for under either name', () => {
+  expect([runsAfter({ after: ['a'] }), runsAfter({ dependsOn: ['b'] }), runsAfter({}), runsAfter(null)]).toEqual([['a'], ['b'], [], []]);
+});
 
 describe('agentState', () => {
   it.each([

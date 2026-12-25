@@ -1,16 +1,16 @@
-<swarm-models-head [part]="0" [scores]="scores" />
+<swarm-models-head part="ranking" [scores]="scores" />
 @if (scores.perf()) {
   @if (groups().ranked.length) {
     <section class="panel">
       <swarm-rank-list [rows]="groups().ranked" [scale]="scale()" [skills]="skills()" [domain]="domain()" [gradesHint]="gradesHint" />
     </section>
   } @else {
-    <swarm-notice heading="No model has enough grades yet" text="A model joins the ranking after 5 grades. Choose another kind of work, or grade a finished run with:"><code>swarm grade --init &lt;run folder&gt;</code></swarm-notice>
+    <swarm-no-grades heading="No model has enough grades yet" why="A model joins the ranking after {{ few }} grades." [domain]="domain()" />
   }
   @if (groups().few.length) {
     <details class="panel fold">
       <summary><h2>Few grades</h2>&ngsp;<span>{{ groups().few.length }}</span></summary>
-      <p>Fewer than 5 grades, so the score can still move a lot.</p>
+      <p>Fewer than {{ few }} grades, so the score can still move a lot.</p>
       <swarm-rank-list [rows]="groups().few" [scale]="scale()" [skills]="skills()" [domain]="domain()" [gradesHint]="gradesHint" />
     </details>
   }

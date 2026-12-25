@@ -65,7 +65,7 @@
         @if (row.week; as week) {
           <span class="reset">{{ week.reset }}</span>
           <b [class]="week.tone">{{ week.left }}%</b>
-          <swarm-meter [left]="week.left" [tone]="week.tone" />
+          <swarm-meter [percent]="week.left" [tone]="week.tone" />
         } @else {
           <span class="reset">{{ row.note || 'no weekly limit' }}</span>
         }

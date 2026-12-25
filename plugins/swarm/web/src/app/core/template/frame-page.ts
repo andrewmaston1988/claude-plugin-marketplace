@@ -1,7 +1,7 @@
 // The page a template runs in: the policy, then the `swarm` script, then the template.
 // Imports nothing, so the browser tests can load this file in Node as it is.
 
-/** The dashboard's variables a template can use. The table in `skills/swarm/templates.md` lists the same names. */
+/** The dashboard's variables a template can use. Template authors are given the same list, and a test compares the two. */
 export const PAGE_VARIABLES = [
   '--ground', '--surface', '--surface-2', '--ink', '--muted', '--rule', '--accent', '--run',
   '--ok', '--ok-ink', '--ok-bg', '--warn', '--warn-bg', '--bad', '--bad-ink', '--bad-bg',

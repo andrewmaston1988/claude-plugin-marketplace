@@ -1,13 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  PROVIDER_KEY,
   abortCounts,
-  agoText,
-  baseModel,
   expandQuery,
   finishedSince,
-  fmtMult,
-  fmtTok,
   projectOrder,
   reconnectDelay,
   runEndMs,
@@ -15,36 +10,17 @@ import {
   runRowKey,
   shouldPoll,
   showAllRow,
-  workTokens,
 } from './live-math';
 
 describe('live-math', () => {
-  it('workTokens excludes cacheRead and sums input + output + cacheCreation', () => {
-    expect(workTokens(null)).toBe(0);
-    expect(workTokens(4200)).toBe(4200);
-    expect(workTokens({ input: 100, output: 50, cacheCreation: 25, cacheRead: 99999 })).toBe(175);
-    expect(workTokens({ total: 500 })).toBe(500);
-  });
-
   it('abortCounts moves live states into aborted', () => {
     const out = abortCounts({ ok: 2, running: 1, pending: 3, retrying: 1, failed: 1 });
     expect(out).toEqual({ ok: 2, failed: 1, aborted: 5 });
   });
 
-  it('PROVIDER_KEY maps anthropic to claude and runRowKey prefixes rootLabel', () => {
-    expect(PROVIDER_KEY('anthropic')).toBe('claude');
-    expect(PROVIDER_KEY('Claude')).toBe('claude');
-    expect(PROVIDER_KEY('openai')).toBe('codex');
+  it('tells runs of one name apart by their folder', () => {
     expect(runRowKey({ project: 'p', name: 'n', rootLabel: 'wsl' })).toBe('wsl/p/n');
     expect(runRowKey({ project: 'p', name: 'n' })).toBe('p/n');
-  });
-
-  it('formats tokens, multipliers, and relative ages', () => {
-    expect(fmtTok(1_500_000)).toBe('1.5M');
-    expect(fmtTok(14_200)).toBe('14k');
-    expect(fmtMult(2.34)).toBe('2.3×');
-    expect(fmtMult(12.4)).toBe('12×');
-    expect(agoText(1000, 31_000)).toBe('30s ago');
   });
 
   it('handles expandQuery, showAllRow, shouldPoll, finishedSince, and projectOrder', () => {
@@ -54,7 +30,6 @@ describe('live-math', () => {
     expect(shouldPoll({ name: 'run', run: 'r1' }, { finishedMs: 123 })).toBe(false);
     expect(runEnded({ abortedMs: 10 })).toBe(true);
     expect(reconnectDelay(2)).toBe(4000);
-    expect(['mimo-v2.6-pro:cloud', 'flash:1017-cloud', 'glm-cloud', 'claude-opus-5-6'].map(baseModel)).toEqual(['mimo-v2.6-pro', 'flash', 'glm', 'claude-opus-5-6']);
     expect(runEndMs({ stoppedMs: 10 })).toBe(10);
     expect(runEndMs({})).toBeNull();
 

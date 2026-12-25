@@ -9,10 +9,14 @@ import { routes } from '../app.routes';
 import { LayoutService } from '../core/layout/layout.service';
 import { SseService } from '../core/live/sse.service';
 import { EstateState } from '../state/estate.state';
+import { stubBlobAddress } from '../testing/blob-address';
 import { ShellComponent } from './shell.component';
 
 describe('ShellComponent with the real routes', () => {
-  afterEach(() => TestBed.resetTestingModule());
+  afterEach(() => {
+    TestBed.resetTestingModule();
+    vi.unstubAllGlobals();
+  });
   beforeEach(() => vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }));
 
   const open = async (url: string, desktop = true) => {
@@ -77,14 +81,29 @@ describe('ShellComponent with the real routes', () => {
     ['/perf/model/x', '/perf/model/x', 'swarm-model-page', 'Models', 'perf'],
     ['/perf/cost', '/cost', 'swarm-cost-page', 'Cost', 'cost'],
     ['/cost/ollama', '/cost/ollama', 'swarm-cost-page', 'Cost', 'cost'],
-    ['/usage/week', '/usage/week', 'swarm-usage-page', 'Allowance', 'usage'],
-    ['/usage/session', '/usage/session', 'swarm-usage-page', 'Allowance', 'usage'],
+    ['/usage', '/usage', 'swarm-usage-page', 'Allowance', 'usage'],
+    ['/usage/week', '/usage', 'swarm-usage-page', 'Allowance', 'usage'],
     ['/nothing', '/overview', 'swarm-overview-page', 'Overview', 'overview'],
   ])('opens %s', async (from, url, page, menu, screen) => {
     const app = await open(from);
     expect(app.seen()).toEqual({ url, page, menu, navigations: 1 });
     expect(app.view()).toEqual({ name: screen, run: from.startsWith('/run/') ? 'b' : null });
     expect(app.fixture.nativeElement.querySelectorAll('h1').length).toBeLessThanOrEqual(1);
+    app.fixture.destroy();
+  });
+
+  it('announces a finished run from a box that is always there, and leaves the button a button', async () => {
+    const app = await open('/runs');
+    const el: HTMLElement = app.fixture.nativeElement;
+    const box = el.querySelector('[role="status"]:not(.lost)')!;
+    expect(box.textContent!.trim()).toBe('');
+    TestBed.inject(EstateState).toast.set('Run finished: Tidy up');
+    app.fixture.detectChanges();
+    const button = box.querySelector('button')!;
+    expect([button.textContent, button.getAttribute('role')]).toEqual(['Run finished: Tidy up', null]);
+    button.click();
+    app.fixture.detectChanges();
+    expect(box.querySelector('button')).toBeNull();
     app.fixture.destroy();
   });
 
@@ -97,7 +116,7 @@ describe('ShellComponent with the real routes', () => {
   });
 
   it("keeps the title slider's view apart from the route's screen", async () => {
-    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:test', revokeObjectURL: () => undefined }));
+    stubBlobAddress();
     const app = await open('/run/a/b');
     await app.go('/run/a/b?view=template');
     expect(app.seen().menu).toBe('Runs');

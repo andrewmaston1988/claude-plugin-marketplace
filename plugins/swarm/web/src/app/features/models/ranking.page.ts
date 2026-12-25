@@ -1,15 +1,15 @@
 import { Component, computed, input } from '@angular/core';
 import { humanLabel } from '../../core/names';
-import { aspectName, groupModels, scoreScale } from '../../core/scores/scores';
-import { modelLabel } from '../../core/live/live-math';
-import { NoticeComponent } from '../../ui/notice.component';
+import { FEW_GRADES, GRADES_HINT, aspectName, groupModels, scoreScale } from '../../core/scores/scores';
+import { modelLabel } from '../../core/format';
 import { modelScores, orEmpty } from './model-scores';
 import { ModelsHeadComponent } from './models-head.component';
+import { NoGradesComponent } from './no-grades.component';
 import { RankListComponent } from './rank-list.component';
 
 @Component({
   selector: 'swarm-ranking-page',
-  imports: [ModelsHeadComponent, NoticeComponent, RankListComponent],
+  imports: [ModelsHeadComponent, NoGradesComponent, RankListComponent],
   templateUrl: './ranking.page.html',
 })
 export class RankingPage {
@@ -35,5 +35,6 @@ export class RankingPage {
   readonly scale = computed(() => scoreScale([...this.groups().ranked, ...this.groups().few, ...this.groups().replaced].map((row) => row.combined)));
   readonly ungraded = computed(() => this.groups().ungraded.map((row) => modelLabel(row.model)).join(', '));
   readonly skills = computed(() => (this.scores.perf()?.universals ?? []).map((id) => ({ id, name: aspectName(id) })));
-  readonly gradesHint = "Grades in the model's most-graded skill";
+  readonly gradesHint = GRADES_HINT;
+  readonly few = FEW_GRADES;
 }

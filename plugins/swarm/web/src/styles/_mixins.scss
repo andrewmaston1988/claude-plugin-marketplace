@@ -1,0 +1,20 @@
+/* Shared rules that put nothing in the page until something uses them. */
+
+/* `layout.service.ts` asks the browser for the same width, and its test compares the two. */
+$desktop: 68.75em;
+
+@mixin desktop { @media (min-width: $desktop) { @content; } }
+@mixin phone { @media (max-width: $desktop - 0.01em) { @content; } }
+
+/* A link whose press area is its whole row or panel, the nearest positioned box around it. */
+@mixin covers($radius: 6px) {
+  &::after { content: ''; position: absolute; inset: 0; border-radius: $radius; }
+  &:focus-visible { outline: none; }
+  &:focus-visible::after { outline: 3px solid var(--run); outline-offset: -3px; }
+}
+
+/* Drawn on `summary::after`: points right while closed and down while open. */
+@mixin chevron($open) {
+  content: ''; width: 8px; height: 8px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(-45deg);
+  @at-root #{$open} { transform: rotate(45deg); }
+}

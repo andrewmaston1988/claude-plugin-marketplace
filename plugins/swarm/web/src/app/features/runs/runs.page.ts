@@ -1,8 +1,10 @@
 import { Component, computed, inject } from '@angular/core';
 import { LayoutService } from '../../core/layout/layout.service';
 import { summaryStatus } from '../../core/live/agent-state';
-import { lastEnded, runEndMs, runRowKey, showAllRow, whenText } from '../../core/live/live-math';
+import { whenText } from '../../core/format';
+import { lastEnded, runEndMs, runRowKey, showAllRow } from '../../core/live/live-math';
 import { EstateState } from '../../state/estate.state';
+import { ChevronComponent } from '../../ui/chevron.component';
 import { NoRunsComponent } from '../../ui/no-runs.component';
 import { RunLineComponent } from '../../ui/run-line.component';
 import { SkeletonComponent } from '../../ui/skeleton.component';
@@ -11,7 +13,7 @@ import { LiveRunComponent } from '../../ui/live-run.component';
 
 @Component({
   selector: 'swarm-runs-page',
-  imports: [LiveRunComponent, NoRunsComponent, RunLineComponent, SkeletonComponent, StateIconComponent],
+  imports: [ChevronComponent, LiveRunComponent, NoRunsComponent, RunLineComponent, SkeletonComponent, StateIconComponent],
   templateUrl: './runs.page.html',
   styleUrl: './runs.page.scss',
 })

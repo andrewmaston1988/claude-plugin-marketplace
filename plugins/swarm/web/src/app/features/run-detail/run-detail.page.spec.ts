@@ -5,12 +5,17 @@ import { Router, provideRouter } from '@angular/router';
 import { signal } from '@angular/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LayoutService } from '../../core/layout/layout.service';
+import { stubBlobAddress } from '../../testing/blob-address';
 import { RunDetailPage } from './run-detail.page';
 
 const task = (id: string, state: string, after: string[] = []) => ({ id, state, after, depth: 0 });
 
 describe('RunDetailPage', () => {
-  afterEach(() => TestBed.resetTestingModule());
+  afterEach(() => {
+    TestBed.resetTestingModule();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
 
   const open = (run: object, { desktop = false, query = {} } = {}) => {
     TestBed.configureTestingModule({
@@ -141,8 +146,34 @@ describe('RunDetailPage', () => {
     fixture.destroy();
   });
 
+  it('finds the page of a run however long the server was in trouble', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    const { fixture, text } = open({ finishedMs: 5000, tasks: [task('a', 'ok')] });
+    const http = TestBed.inject(HttpTestingController);
+    for (let i = 0; i < 5; i++) {
+      http.expectOne('/api/runs/demo/run-1/template').flush('down', { status: 500, statusText: 'Down' });
+      expect(text()).toContain('Finished, 1 agent');
+      await vi.advanceTimersByTimeAsync(30_000);
+    }
+    http.expectOne('/api/runs/demo/run-1/template').flush({ title: 'Review', html: '<title>Review</title>', reads: ['a'] });
+    await vi.advanceTimersByTimeAsync(10);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.views').textContent).toContain('Review');
+    fixture.destroy();
+  });
+
+  it('has its heading while the run is still loading', () => {
+    const { fixture, page } = open({});
+    page.detail.run.set(null);
+    page.detail.error.set(null);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('swarm-skeleton')).not.toBeNull();
+    expect([...fixture.nativeElement.querySelectorAll('h1')].map((h: Element) => h.textContent)).toEqual([page.runTitle('run-1')]);
+    fixture.destroy();
+  });
+
   it('shows the page in place of the agents, and opens an agent beside the tree or on its own page', async () => {
-    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:test', revokeObjectURL: () => undefined }));
+    stubBlobAddress();
     for (const desktop of [true, false]) {
       const { fixture, page, frame } = await withTemplate({ view: 'template' }, desktop);
       expect(frame()).not.toBeNull();

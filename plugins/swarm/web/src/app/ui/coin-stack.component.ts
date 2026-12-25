@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
-import { PROVIDER_KEY } from '../core/live/live-math';
+import { PROVIDER_KEY } from '../core/format';
 
 const COIN_JITTER: readonly [number, number][] = [
   [88, -1],

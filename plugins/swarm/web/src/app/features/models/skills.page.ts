@@ -1,19 +1,18 @@
 import { Component, computed, inject, input, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { LayoutService } from '../../core/layout/layout.service';
-import { fmtScore, modelLabel } from '../../core/live/live-math';
-import { groupModels, scoreScale, skillRows } from '../../core/scores/scores';
-import { NoticeComponent } from '../../ui/notice.component';
+import { fmtScore, modelLabel } from '../../core/format';
+import { FEW_GRADES, FIRST_MODELS, groupModels, scoreScale, skillRows } from '../../core/scores/scores';
 import { ProviderLogoComponent } from '../../ui/provider-logo.component';
 import { modelScores, orEmpty } from './model-scores';
 import { ModelsHeadComponent } from './models-head.component';
+import { NoGradesComponent } from './no-grades.component';
 
-const FIRST = 15;
 const TOP = 3;
 
 @Component({
   selector: 'swarm-skills-page',
-  imports: [RouterLink, ModelsHeadComponent, NoticeComponent, ProviderLogoComponent],
+  imports: [RouterLink, ModelsHeadComponent, NoGradesComponent, ProviderLogoComponent],
   templateUrl: './skills.page.html',
   styleUrl: './skills.page.scss',
 })
@@ -22,6 +21,7 @@ export class SkillsPage {
   readonly domain = input('', { transform: orEmpty });
   readonly scores = modelScores(this.domain);
   readonly all = signal(false);
+  readonly few = FEW_GRADES;
   readonly query = computed(() => (this.domain() ? { domain: this.domain() } : null));
 
   readonly models = computed(() => {
@@ -52,7 +52,7 @@ export class SkillsPage {
       }),
     }));
   });
-  readonly shown = computed(() => (this.all() ? this.table() : this.table().slice(0, FIRST)));
+  readonly shown = computed(() => (this.all() ? this.table() : this.table().slice(0, FIRST_MODELS)));
 
   /** For a phone: the best few of each skill. */
   readonly skills = computed(() => {

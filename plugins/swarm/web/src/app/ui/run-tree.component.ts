@@ -3,8 +3,9 @@ import { ChangeDetectionStrategy, Component, ElementRef, afterRenderEffect, comp
 import { RouterLink } from '@angular/router';
 import { TaskRow } from '../core/api/models';
 import { linkScroll } from '../core/layout/link-scroll';
-import { StateFilter, Tone, agentState, countText, modelOf } from '../core/live/agent-state';
-import { baseModel, fmtTok, shortDur, workTokens } from '../core/live/live-math';
+import { StateFilter, Tone, agentState, countText, modelOf, runsAfter } from '../core/live/agent-state';
+import { baseModel, fmtTok, shortDur, workTokens } from '../core/format';
+import { ChevronComponent } from './chevron.component';
 import { ProviderChipComponent } from './provider-chip.component';
 import { humanLabel } from '../core/names';
 import { RAIL_X, FILL, TreeRow, buildRunTree, dotY, linesHeight, nowText, spokesman, stripHeight } from '../core/run-tree/run-tree';
@@ -56,7 +57,7 @@ const tickText = (ms: number): string => (ms === 0 ? 'Start' : shortDur(ms));
 @Component({
   selector: 'swarm-run-tree',
   standalone: true,
-  imports: [NgTemplateOutlet, RouterLink, ProviderChipComponent],
+  imports: [NgTemplateOutlet, RouterLink, ChevronComponent, ProviderChipComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './run-tree.component.html',
   styleUrl: './run-tree.component.scss',
@@ -123,7 +124,7 @@ export class RunTreeComponent {
 
   readonly rows = computed<RowView[]>(() => {
     const shown = this.tasks().find((t) => t.id === this.shown());
-    const upstream = new Set(shown?.after ?? shown?.dependsOn ?? []);
+    const upstream = new Set(runsAfter(shown));
     return this.tree().rows.map((row) => this.view(row, upstream));
   });
 

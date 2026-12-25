@@ -16,7 +16,7 @@
                 <span>{{ limit.name }}</span>&ngsp;
                 @if (limit.left; as at) {
                   <b [class]="at.tone">{{ at.left }}% left</b>&ngsp;
-                  <swarm-meter [left]="at.left" [tone]="at.tone" />
+                  <swarm-meter [percent]="at.left" [tone]="at.tone" />
                   <small>{{ at.reset }}</small>
                 } @else { <small class="none">{{ limit.none }}</small> }
               </div>&ngsp;

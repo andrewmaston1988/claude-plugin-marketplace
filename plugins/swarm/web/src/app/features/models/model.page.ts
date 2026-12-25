@@ -1,11 +1,11 @@
 import { Component, computed, inject, input } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { LayoutService } from '../../core/layout/layout.service';
-import { fmtMult, fmtScore, modelLabel } from '../../core/live/live-math';
+import { fmtMult, fmtScore, modelLabel } from '../../core/format';
 import { humanLabel } from '../../core/names';
-import { groupModels, scoreScale, skillRows, trustOf } from '../../core/scores/scores';
+import { GRADES_HINT, groupModels, scoreScale, skillRows, trustOf } from '../../core/scores/scores';
 import { CoinStackComponent } from '../../ui/coin-stack.component';
 import { DomainSelectComponent } from '../../ui/domain-select.component';
+import { MeterComponent } from '../../ui/meter.component';
 import { NoticeComponent } from '../../ui/notice.component';
 import { ProviderLogoComponent } from '../../ui/provider-logo.component';
 import { ScoreDotComponent } from '../../ui/score-dot.component';
@@ -17,13 +17,13 @@ import { ScoresWaitComponent } from './scores-wait.component';
 /** One model: how good it is at each skill, what it costs for that, and how often it goes wrong. */
 @Component({
   selector: 'swarm-model-page',
-  imports: [RouterLink, CoinStackComponent, DomainSelectComponent, NoticeComponent, ProviderLogoComponent, ScoreDotComponent, ScoresWaitComponent, SegSwitcherComponent, ValueChartComponent],
+  imports: [RouterLink, CoinStackComponent, DomainSelectComponent, MeterComponent, NoticeComponent, ProviderLogoComponent, ScoreDotComponent, ScoresWaitComponent, SegSwitcherComponent, ValueChartComponent],
   templateUrl: './model.page.html',
   styleUrl: './model.page.scss',
 })
 export class ModelPage {
   private readonly router = inject(Router);
-  readonly layout = inject(LayoutService);
+  readonly gradesHint = GRADES_HINT;
   readonly fmtScore = fmtScore;
   readonly model = input.required<string>();
   readonly domain = input('', { transform: orEmpty });
@@ -75,7 +75,7 @@ export class ModelPage {
     const row = this.scores.perf()?.views?.reliability?.find((r) => r.model === this.model());
     if (!row) return null;
     const { share, parts, infra } = trustOf(row);
-    return { total: row.total, parts, infra, width: (share ?? 0) * 100, share };
+    return { total: row.total, parts, infra, percent: (share ?? 0) * 100, share };
   });
   readonly known = computed(() => !!this.row() || !!this.costs().length || !!this.trust());
 

@@ -64,6 +64,7 @@ export class RunAnswersState implements OnDestroy {
     this.asking = timer(again ? Math.max(1000, this.estate.uiPollMs()) : 0)
       .pipe(
         switchMap(() =>
+          // A failed request says nothing about any answer, so it costs none of them a try: an outage ends.
           defer(() => {
             batch = this.batch();
             return batch.length ? this.api.getAnswers(project, name, batch.map((w) => w.id)) : of({ answers: {} });

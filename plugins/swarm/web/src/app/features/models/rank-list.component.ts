@@ -2,11 +2,10 @@ import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, inject, input, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { LayoutService } from '../../core/layout/layout.service';
-import { fmtScore, modelLabel } from '../../core/live/live-math';
+import { fmtScore, modelLabel } from '../../core/format';
+import { FIRST_MODELS } from '../../core/scores/scores';
 import { ProviderLogoComponent } from '../../ui/provider-logo.component';
 import { ScoreDotComponent } from '../../ui/score-dot.component';
-
-const FIRST = 15;
 
 export interface RankRow {
   model: string;
@@ -40,7 +39,7 @@ export class RankListComponent {
   readonly all = signal(false);
   readonly query = computed(() => (this.domain() ? { domain: this.domain() } : null));
   readonly items = computed(() =>
-    (this.all() ? this.rows() : this.rows().slice(0, FIRST)).map((row) => ({
+    (this.all() ? this.rows() : this.rows().slice(0, FIRST_MODELS)).map((row) => ({
       ...row,
       label: modelLabel(row.model),
       link: ['/perf/model', row.model],

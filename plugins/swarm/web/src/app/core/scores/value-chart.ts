@@ -1,5 +1,5 @@
 import { CostBest, CostSectionRow } from '../api/models';
-import { fmtMult, modelLabel } from '../live/live-math';
+import { fmtMult, modelLabel } from '../format';
 import { scoreScale } from './scores';
 
 export interface ChartPoint {

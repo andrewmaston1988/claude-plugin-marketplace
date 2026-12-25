@@ -54,6 +54,16 @@ describe('AgentViewComponent', () => {
     t.fixture.destroy();
   });
 
+  it('says what to do when an agent cannot be loaded, without the address', async () => {
+    const t = open('ok');
+    await t.ready;
+    t.http.expectOne(URL).flush('no', { status: 401, statusText: 'No' });
+    await t.settle();
+    expect(t.text()).toContain('Open the dashboard from its full link.');
+    expect(t.text()).not.toContain('/api/');
+    t.fixture.destroy();
+  });
+
   it("gives each agent of a shared row its own tab, holding that agent's prompt", async () => {
     const t = open('ok');
     await t.ready;

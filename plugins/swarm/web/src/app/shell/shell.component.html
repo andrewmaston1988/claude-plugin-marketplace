@@ -33,9 +33,9 @@
   </div>
 </header>
 
-@if (estate.toast(); as toast) {
-  <button type="button" class="toast" role="status" (click)="estate.dismissToast()">{{ toast }}</button>
-}
+<div role="status">
+  @if (estate.toast(); as toast) { <button type="button" class="toast" (click)="estate.dismissToast()">{{ toast }}</button> }
+</div>
 
 <main>
   <router-outlet />

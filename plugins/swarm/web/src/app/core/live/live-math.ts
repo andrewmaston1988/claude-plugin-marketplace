@@ -1,13 +1,4 @@
-import { RunDetail, RunSummary, TaskRow, TokenCounts } from '../api/models';
-
-export const workTokens = (t: number | TokenCounts | null | undefined): number => {
-  if (t == null) return 0;
-  if (typeof t === 'number') return Number.isFinite(t) ? t : 0;
-  if (t.input == null && t.output == null && t.cacheCreation == null && typeof t.total === 'number') {
-    return t.total;
-  }
-  return (t.input ?? 0) + (t.output ?? 0) + (t.cacheCreation ?? 0);
-};
+import { RunDetail, RunSummary, TaskRow } from '../api/models';
 
 export const LIVE_STATES: ReadonlySet<string> = new Set([
   'running',
@@ -30,30 +21,6 @@ export const abortCounts = (byState: Record<string, number> | null | undefined):
   return out;
 };
 
-/** "45s", "2m 5s", "38m", "1h 5m". */
-export const shortDur = (ms: number): string => {
-  const s = Math.max(0, Math.round(ms / 1000));
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 10) return s % 60 ? `${m}m ${s % 60}s` : `${m}m`;
-  if (m < 60) return `${m}m`;
-  return m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m / 60}h`;
-};
-
-export const fmtTok = (n: number | TokenCounts | null | undefined): string => {
-  const v = workTokens(n);
-  if (!v) return '—';
-  if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
-  if (v >= 1e3) return `${Math.round(v / 1e3)}k`;
-  return String(v);
-};
-
-export const fmtScore = (v: number | null | undefined): string =>
-  v == null ? '—' : v.toFixed(2);
-
-export const fmtMult = (m: number | null | undefined): string =>
-  m == null ? '—' : `${m >= 10 ? Math.round(m) : Math.round(m * 10) / 10}×`;
-
 export const showAllRow = (
   group: string,
   opts: { open: boolean; total: number; shown: number; expanded: ReadonlySet<string> },
@@ -67,14 +34,6 @@ export const expandQuery = (expanded: Iterable<string> | null | undefined): stri
 export const quietSecs = (task: Pick<TaskRow, 'state' | 'lastEventMs'>, now: number): number | null => {
   if (task.state !== 'running' || task.lastEventMs == null) return null;
   return Math.round((now - task.lastEventMs) / 1000);
-};
-
-export const agoText = (ms: number, now: number): string => {
-  const s = Math.round((now - ms) / 1000);
-  if (s < 60) return `${s}s ago`;
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
-  return `${Math.round(s / 86400)} d ago`;
 };
 
 export const projectOrder = (byProject: ReadonlyMap<string, readonly RunSummary[]>): string[] => {
@@ -106,16 +65,6 @@ export const lastEnded = (runs: readonly RunSummary[]): RunSummary | null =>
     const [a, b] = [runEndMs(r) ?? 0, runEndMs(last) ?? 0];
     return a > b || (a === b && r.mtimeMs > last.mtimeMs) ? r : last;
   }, null);
-
-/** "13:05" today, "Thu 19:06" in the last week, "12 Dec, 19:06" before. */
-export const whenText = (ms: number, now: number): string => {
-  const [at, today] = [new Date(ms), new Date(now)];
-  const time = at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-  if (at.toDateString() === today.toDateString()) return time;
-  return now - ms < 6 * 86_400_000
-    ? `${at.toLocaleDateString('en-GB', { weekday: 'short' })} ${time}`
-    : `${at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, ${time}`;
-};
 
 export const runEnded = (run: RunEnd): boolean => runEndMs(run) !== null;
 
@@ -153,21 +102,3 @@ export const finishedSince = (
 export const runRowKey = (r: Pick<RunSummary, 'project' | 'name' | 'rootLabel'>): string =>
   r.rootLabel ? `${r.rootLabel}/${r.project}/${r.name}` : `${r.project}/${r.name}`;
 
-export const baseModel = (m: string | null | undefined): string =>
-  (m ?? '').replace(/(:|-)(\d+-)?cloud$/, '');
-
-/** A model's name where models stand side by side: two dated versions of one model keep their dates. */
-export const modelLabel = (model: string): string => model.replace(/[:-]cloud$/, '');
-
-/** The server's reason for "best value", with models named as they are everywhere else. */
-export const claimText = (claim: string): string => claim.replace(/[:-]cloud\b/g, '');
-
-export const PROVIDER_KEY = (raw: string | null | undefined): string => {
-  const s = (raw ?? '').toLowerCase();
-  if (s.includes('claude') || s.includes('anthropic')) return 'claude';
-  if (s.includes('codex') || s.includes('openai')) return 'codex';
-  if (s.includes('cursor')) return 'cursor';
-  if (s.includes('antigravity') || s.includes('gemini')) return 'antigravity';
-  if (s.includes('ollama')) return 'ollama';
-  return s || 'unknown';
-};

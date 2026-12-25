@@ -6,8 +6,10 @@ import { catchError, of, throwError } from 'rxjs';
 import { LeafDetail, RunDetail } from '../core/api/models';
 import { SwarmApiService } from '../core/api/swarm-api.service';
 import { linkScroll } from '../core/layout/link-scroll';
-import { agentState, modelOf } from '../core/live/agent-state';
-import { LIVE_STATES, fmtTok, shortDur, workTokens } from '../core/live/live-math';
+import { agentState, modelOf, runsAfter } from '../core/live/agent-state';
+import { fmtTok, shortDur, workTokens } from '../core/format';
+import { LIVE_STATES } from '../core/live/live-math';
+import { loadError } from '../core/load-error';
 import { humanLabel } from '../core/names';
 import { chainName, lineOf, placeOf } from '../core/run-tree/run-tree';
 import { resultParts } from '../core/results/answer-parts';
@@ -51,7 +53,7 @@ export class AgentViewComponent {
     stream: ({ params }) => {
       const [project, name, id] = JSON.parse(params) as [string, string, string];
       return this.api.getLeaf(project, name, id).pipe(
-        catchError((err: unknown) => (err instanceof HttpErrorResponse && err.status === 404 ? of(null) : throwError(() => err))),
+        catchError((err: unknown) => (err instanceof HttpErrorResponse && err.status === 404 ? of(null) : throwError(() => new Error(loadError(err))))),
       );
     },
   });
@@ -62,7 +64,7 @@ export class AgentViewComponent {
     computation: (now, before) => now.value ?? (before?.source.id === now.id ? before.value : null),
   });
   readonly loading = computed(() => this.detail.isLoading() && !this.leaf());
-  readonly loadError = computed(() => (this.detail.error() ? 'Could not load this agent.' : null));
+  readonly loadError = computed(() => this.detail.error()?.message ?? null);
 
   readonly raw = linkedSignal({ source: this.agentId, computation: () => false });
   readonly allLinks = signal(false);
@@ -145,9 +147,9 @@ export class AgentViewComponent {
   readonly links = computed(() => {
     const t = this.task();
     const id = this.agentId();
-    const feeds = t?.feeds?.length ? t.feeds : this.run().tasks.filter((o) => (o.after ?? o.dependsOn ?? []).includes(id)).map((o) => o.id);
+    const feeds = t?.feeds?.length ? t.feeds : this.run().tasks.filter((o) => runsAfter(o).includes(id)).map((o) => o.id);
     return [
-      { label: 'Runs after', ids: t?.after ?? t?.dependsOn ?? [] },
+      { label: 'Runs after', ids: runsAfter(t) },
       { label: 'Feeds', ids: feeds },
     ]
       .filter((g) => g.ids.length > 0)

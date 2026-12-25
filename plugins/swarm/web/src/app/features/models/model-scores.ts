@@ -2,6 +2,7 @@ import { Signal, computed, effect, inject, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { PerfResponse } from '../../core/api/models';
 import { pollEvery } from '../../core/live/poll';
+import { gradingOn } from '../../core/scores/scores';
 import { AnalyticsState } from '../../state/analytics.state';
 import { EstateState } from '../../state/estate.state';
 
@@ -26,7 +27,7 @@ export function modelScores(domain: Signal<string>): ModelScores {
   });
   pollEvery(estate.statsPollMs).pipe(takeUntilDestroyed()).subscribe(() => load(true));
 
-  const off = computed(() => !estate.grading() || analytics.perf()?.grading === false);
+  const off = computed(() => !gradingOn(estate.grading(), analytics.perf()));
   return {
     domain,
     off,

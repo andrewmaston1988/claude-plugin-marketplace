@@ -50,6 +50,8 @@ const STEP_KINDS = new Set(['digest', 'agentless', 'manifest', 'forEach', 'conta
 export const isAgent = (t: Pick<TaskRow, 'kind'>): boolean => !STEP_KINDS.has(t.kind ?? '');
 
 /** Empty for a step without an agent, which carries a word such as "integrate" where a model would be. */
+/** The agents it waits for. A manifest may use either name. */
+export const runsAfter = (t: Pick<TaskRow, 'after' | 'dependsOn'> | null | undefined): string[] => t?.after ?? t?.dependsOn ?? [];
 export const modelOf = (t: Pick<TaskRow, 'kind' | 'model'>): string => (t.kind === 'agentless' ? '' : (t.model ?? ''));
 
 export type StateFilter = 'all' | 'working' | 'waiting' | 'blocked' | 'failed' | 'done';

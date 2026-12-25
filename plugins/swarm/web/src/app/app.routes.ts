@@ -51,6 +51,6 @@ export const routes: Routes = [
   { path: 'cost', title: 'Cost', component: CostPage, data: at('cost') },
   { path: 'cost/:provider', title: 'Cost', component: CostPage, data: at('cost') },
   { path: 'usage', title: 'Allowance', component: UsagePage, data: at('usage') },
-  { path: 'usage/:window', title: 'Allowance', component: UsagePage, data: at('usage') },
+  { path: 'usage/:window', redirectTo: 'usage' },
   { path: '**', redirectTo: 'overview' },
 ];

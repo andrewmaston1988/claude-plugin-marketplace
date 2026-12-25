@@ -5,6 +5,9 @@ use serde_json::{Value, json};
 
 use crate::contracts::identity_of;
 
+/// Below this many grades a score beside a cost is marked provisional. The rankings have a lower limit, `PROVISIONAL_N`.
+const FEW_COST_GRADES: u64 = 20;
+
 pub fn providers_of(value: &Value) -> Vec<String> {
     let mut providers: Vec<String> = value
         .get("providers")
@@ -172,7 +175,7 @@ pub fn build_cost_sections(
                         .copied();
                     let wtd = pt.and_then(|p| p.get("wtd").and_then(Value::as_f64));
                     let n = pt.and_then(|p| p.get("n").and_then(Value::as_u64)).unwrap_or(0);
-                    let provisional = n > 0 && n < 20;
+                    let provisional = n > 0 && n < FEW_COST_GRADES;
                     let on_frontier = pt
                         .and_then(|p| p.get("onFrontier").and_then(Value::as_bool))
                         .unwrap_or(false);

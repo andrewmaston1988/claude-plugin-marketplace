@@ -1,7 +1,7 @@
-<swarm-models-head [part]="1" [scores]="scores" />
+<swarm-models-head part="skills" [scores]="scores" />
 @if (scores.perf()) {
   @if (!models().length) {
-    <swarm-notice heading="No grades for this kind of work yet" text="Choose another kind of work above." />
+    <swarm-no-grades [heading]="domain() ? 'No grades for this kind of work yet' : 'No grades yet'" [domain]="domain()" />
   } @else if (layout.isDesktop()) {
     <section class="panel">
       <table>
@@ -27,7 +27,7 @@
           }
         </tbody>
       </table>
-      <p class="key">The best model for each skill is outlined. Dotted scores rest on fewer than 5 grades.</p>
+      <p class="key">The best model for each skill is outlined. Dotted scores rest on fewer than {{ few }} grades.</p>
       @if (shown().length < table().length) { <button type="button" class="btn-line more" (click)="all.set(true)">Show all {{ table().length }}</button> }
     </section>
   } @else {

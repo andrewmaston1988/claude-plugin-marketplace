@@ -36,7 +36,7 @@ describe('placePoints', () => {
   });
 
   it.each([[295, 240], [340, 240], [640, 340]])('never overlaps two labels, nor a point, at %i wide', (width, height) => {
-    const sections = saved.perf.views.cost.sections as unknown as CostSection[];
+    const sections: CostSection[] = saved.perf.views.cost.sections;
     expect(sections).toHaveLength(5);
     for (const { provider, rows, best } of sections) {
       const { labels, points } = placePoints(rows, { width, height, picked: rows[0].model, best });

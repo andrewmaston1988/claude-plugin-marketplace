@@ -5,6 +5,7 @@ import { TestBed } from '@angular/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThemeService } from '../core/layout/theme.service';
 import { FRAME_POLICY, PAGE_VARIABLES, framePage } from '../core/template/frame-page';
+import { stubBlobAddress } from '../testing/blob-address';
 import { TemplateFrameComponent } from './template-frame.component';
 
 const template = { title: 'Review', html: '<title>Review</title>', reads: ['a', 'b'] };
@@ -14,10 +15,11 @@ const run = (b: object = { state: 'running' }) => ({
 });
 
 describe('TemplateFrameComponent', () => {
-  beforeEach(() => {
-    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:test'), revokeObjectURL: vi.fn() }));
+  beforeEach(stubBlobAddress);
+  afterEach(() => {
+    TestBed.resetTestingModule();
+    vi.unstubAllGlobals();
   });
-  afterEach(() => TestBed.resetTestingModule());
 
   async function show() {
     TestBed.configureTestingModule({ imports: [TemplateFrameComponent], providers: [provideHttpClient(), provideHttpClientTesting()] });
@@ -74,11 +76,11 @@ describe('TemplateFrameComponent', () => {
   it('holds the height to its limits', async () => {
     const { say, frame } = await show();
     const heights: string[] = [];
-    for (const height of [5, 640, 10_000_000, NaN, '900']) {
+    for (const height of [5, NaN, 640, '900', 10_000_000]) {
       await say({ kind: 'height', height });
       heights.push(frame.style.height);
     }
-    expect(heights).toEqual(['100px', '640px', '20000px', '20000px', '20000px']);
+    expect(heights).toEqual(['100px', '100px', '640px', '640px', '20000px']);
   });
 
   it("shows the page's error as text, cut short", async () => {
@@ -111,13 +113,17 @@ describe('TemplateFrameComponent', () => {
     const { say, sent, answer } = await show();
     await say({ kind: 'ready' });
     await answer({ a: { ok: true, output: 'one' } });
+    const before = sent('run').length;
     await say({ kind: 'ready' });
-    expect(sent('run').at(-1)!['changed']).toEqual([['a', 'one']]);
+    expect(sent('run').slice(before).map((m) => m['changed'])).toEqual([[['a', 'one']]]);
   });
 
   it('sends the colours of the mode that is on, and again when it is switched', async () => {
     const { say, sent, fixture } = await show();
+    document.documentElement.style.setProperty('--ink', ' #123456');
     await say({ kind: 'ready' });
+    document.documentElement.style.removeProperty('--ink');
+    expect(sent('look')[0]['variables']['--ink']).toBe('#123456');
     TestBed.inject(ThemeService).toggle();
     await fixture.whenStable();
     expect(sent('look').map((m) => m['scheme'])).toEqual(['dark', 'light']);

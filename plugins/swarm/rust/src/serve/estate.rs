@@ -232,13 +232,18 @@ fn project_row_from_json(
     obj.insert("providers".into(), json!(providers));
     obj.insert("providerTokens".into(), Value::Object(provider_tokens));
     obj.insert("providersRunning".into(), json!(providers_running));
-    obj.insert("hasDigest".into(), json!(run.is_some_and(|x| x.get("digestPath").is_some_and(|v| !v.is_null()) || x.get("reportPath").is_some_and(|v| !v.is_null()))));
+    obj.insert("hasDigest".into(), json!(run.is_some_and(has_document)));
     if has_cost {
         if let Ok(cv) = serde_json::to_value(&cost) {
             obj.insert("cost".into(), cv);
         }
     }
     Value::Object(obj)
+}
+
+/// The same three the document page offers.
+fn has_document(run: &Value) -> bool {
+    ["digestPath", "reportPath", "reportHtmlPath"].iter().any(|key| run.get(key).is_some_and(|path| !path.is_null()))
 }
 
 /// Port of `filterRuns(rows, { finishedPerProject, expanded })` (`src/serve/estate.mjs:85-97`).
@@ -320,6 +325,14 @@ mod tests {
 
     fn scan(home: &Path, cache: &mut EstateCache, now: i64) -> Value {
         build_snapshot(home, cache, now, 15_000, 60_000, &CostDeps::default()).0.remove(0)
+    }
+
+    #[test]
+    fn a_saved_report_page_alone_counts_as_a_document() {
+        for key in ["digestPath", "reportPath", "reportHtmlPath"] {
+            assert!(has_document(&json!({ "digestPath": null, key: "a" })), "{key}");
+        }
+        assert!(!has_document(&json!({ "digestPath": null, "reportPath": null })));
     }
 
     #[test]

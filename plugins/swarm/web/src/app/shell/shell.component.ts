@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } 
 import { NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
 import { filter } from 'rxjs';
 import { TokenService } from '../core/auth/token.service';
-import { agoText } from '../core/live/live-math';
+import { agoText } from '../core/format';
 import { SseService } from '../core/live/sse.service';
 import { EstateState } from '../state/estate.state';
 import { ThemeService } from '../core/layout/theme.service';

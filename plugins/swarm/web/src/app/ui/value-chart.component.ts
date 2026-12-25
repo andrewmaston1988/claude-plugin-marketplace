@@ -1,7 +1,8 @@
 import { Component, computed, input, linkedSignal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { CostBest, CostSectionRow } from '../core/api/models';
-import { fmtMult, fmtScore } from '../core/live/live-math';
+import { fmtMult, fmtScore } from '../core/format';
+import { FEW_COST_GRADES } from '../core/scores/scores';
 import { placePoints } from '../core/scores/value-chart';
 
 /** The narrowest each size is drawn, in pixels, and its height. */
@@ -18,6 +19,7 @@ const WIDE = { width: 640, height: 340 };
 export class ValueChartComponent {
   readonly fmtScore = fmtScore;
   readonly fmtMult = fmtMult;
+  readonly few = FEW_COST_GRADES;
   readonly rows = input.required<readonly CostSectionRow[]>();
   readonly best = input<CostBest | null>(null);
   /** The model the page is about. */

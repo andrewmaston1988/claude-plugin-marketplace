@@ -23,7 +23,6 @@ import { ChangeDetectionStrategy, Component, computed, input } from '@angular/co
     .rows .bar { width: 100%; height: 5px; }
     .sections { display: grid; align-content: center; height: 46px; margin-top: 10px; border-bottom: 2px solid var(--rule); }
     @keyframes arrive { from { opacity: 0; } }
-    @keyframes pulse { 50% { opacity: 0.35; } }
     @media (prefers-reduced-motion: reduce) { :host, i { animation: none; } }
   `,
 })

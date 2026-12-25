@@ -3,9 +3,10 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { CostSection, CostSectionRow } from '../../core/api/models';
 import { LayoutService } from '../../core/layout/layout.service';
-import { claimText, fmtMult, fmtScore, modelLabel } from '../../core/live/live-math';
+import { claimText, fmtMult, fmtScore, modelLabel } from '../../core/format';
 import { pollEvery } from '../../core/live/poll';
 import { humanLabel } from '../../core/names';
+import { FEW_COST_GRADES, gradingOn } from '../../core/scores/scores';
 import { AnalyticsState } from '../../state/analytics.state';
 import { EstateState } from '../../state/estate.state';
 import { CoinStackComponent } from '../../ui/coin-stack.component';
@@ -18,7 +19,7 @@ import { ValueChartComponent } from '../../ui/value-chart.component';
 function verdictOf(row: CostSectionRow, section: CostSection): string {
   const beatenBy = row.dominatedBy?.slice(row.dominatedBy.indexOf('/') + 1);
   const said = row.weighted == null ? 'not graded' : row.onFrontier || row.model === section.best?.model ? 'best at its price' : beatenBy ? `beaten by ${modelLabel(beatenBy)}` : '';
-  return [said, row.provisional ? 'fewer than 20 grades' : ''].filter(Boolean).join(', ');
+  return [said, row.provisional ? `fewer than ${FEW_COST_GRADES} grades` : ''].filter(Boolean).join(', ');
 }
 
 @Component({
@@ -33,7 +34,7 @@ export class CostPage {
   private readonly estate = inject(EstateState);
   readonly provider = input<string>();
 
-  readonly graded = computed(() => this.estate.grading() && this.analytics.cost()?.grading !== false);
+  readonly graded = computed(() => gradingOn(this.estate.grading(), this.analytics.cost()));
   private readonly sections = computed(() => this.analytics.cost()?.sections ?? []);
   readonly index = computed(() => Math.max(0, this.sections().findIndex((s) => s.provider === this.provider())));
   readonly providers = computed<SegOption[]>(() =>

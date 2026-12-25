@@ -4,10 +4,17 @@ export interface Span {
   text: string;
 }
 
+export interface ProseList {
+  kind: 'list';
+  /** The first number, or null for bullets. */
+  start: number | null;
+  items: { spans: Span[]; lists: ProseList[] }[];
+}
+
 export type ProseBlock =
+  | ProseList
   | { kind: 'heading' | 'para'; spans: Span[] }
   | { kind: 'code'; text: string }
-  | { kind: 'list'; ordered: boolean; items: { depth: number; spans: Span[] }[] }
   | { kind: 'table'; head: Span[][]; rows: Span[][][] };
 
 /** Code names written without backticks: `retry_offered`, `LineKey::RetryOffer`. */
@@ -35,6 +42,8 @@ export function readProse(raw: string): ProseBlock[] {
   const lines = raw.replace(/\r/g, '').split('\n');
   const out: ProseBlock[] = [];
   let para: string[] = [];
+  /** The lists the next item could belong to, outermost first. */
+  let open: { indent: number; list: ProseList }[] = [];
   const flush = () => {
     if (para.length) out.push({ kind: 'para', spans: readSpans(para.join('\n')) });
     para = [];
@@ -60,15 +69,24 @@ export function readProse(raw: string): ProseBlock[] {
       out.push({ kind: 'table', head, rows });
     } else if (item) {
       flush();
-      const entry = { depth: Math.min(3, Math.floor(item[1].length / 2)), spans: readSpans(item[3]) };
-      const last = out[out.length - 1];
-      if (last?.kind === 'list') last.items.push(entry);
-      else out.push({ kind: 'list', ordered: /\d/.test(item[2]), items: [entry] });
+      if (out.at(-1)?.kind !== 'list') open = [];
+      const indent = item[1].length;
+      const start = /\d/.test(item[2]) ? parseInt(item[2], 10) : null;
+      const over = (l: (typeof open)[number]) => l.indent > indent || (l.indent === indent && (l.list.start === null) !== (start === null));
+      while (open.length && over(open[open.length - 1])) open.pop();
+      let at = open.at(-1);
+      if (at?.indent !== indent) {
+        const list: ProseList = { kind: 'list', start, items: [] };
+        if (at) at.list.items.at(-1)!.lists.push(list);
+        else out.push(list);
+        at = { indent, list };
+        open.push(at);
+      }
+      at.list.items.push({ spans: readSpans(item[3]), lists: [] });
     } else if (line.trim() === '' || /^\s*-{3,}\s*$/.test(line)) {
       flush();
     } else {
-      const last = out[out.length - 1];
-      if (!para.length && /^\s{2,}\S/.test(line) && last?.kind === 'list') last.items[last.items.length - 1].spans.push(...readSpans(` ${line.trim()}`));
+      if (!para.length && /^\s{2,}\S/.test(line) && out.at(-1)?.kind === 'list') open.at(-1)!.list.items.at(-1)!.spans.push(...readSpans(` ${line.trim()}`));
       else para.push(line);
     }
   }

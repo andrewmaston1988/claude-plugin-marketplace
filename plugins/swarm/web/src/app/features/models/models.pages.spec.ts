@@ -109,7 +109,7 @@ describe('Models screens', () => {
   it('shows a dash for a skill a model has no grade in, and names the best for a screen reader', async () => {
     await open('/perf/coverage');
     const cells = all('tbody tr').map((row) => [...row.querySelectorAll('td')].map(textOf));
-    expect(cells).toEqual([['8.50', '7.50 best'], ['8.70 best', '—'], ['—', '—']]);
+    expect(cells).toEqual([['8.50', '7.50 best'], ['8.70 best', '–'], ['–', '–']]);
   });
 
   it('lists the best models of each skill on a phone', async () => {
@@ -130,8 +130,23 @@ describe('Models screens', () => {
   it('puts the least trusted first and says what is not their fault', async () => {
     await open('/perf/reliability');
     expect(all('section li').map(textOf)).toEqual(['fresh25% 10 wrong, of 40 Not its fault: 3 lost to limits and faults', 'top0% Nothing went wrong, of 60']);
-    expect(all('.bar i').map((bar) => bar.style.width)).toEqual(['83.3333%', '0%']);
+    expect(all('swarm-meter i').map((bar) => bar.style.width)).toEqual(['83.3333%', '0%']);
     expect(textOf(all('details')[0])).toContain('No work to judge');
+  });
+
+  it('says to choose another kind of work only when one is chosen', async () => {
+    const none = scores({ overall: [], report: [], views: { reliability: [], cost: { sections: [] } } as never });
+    for (const page of ['/perf', '/perf/coverage', '/perf/reliability']) {
+      await harness.navigateByUrl(page);
+      http.match('/api/perf').forEach((r) => r.flush(none));
+      harness.detectChanges();
+      expect(text(), page).toContain('Grade a finished run with');
+      expect(text(), page).not.toContain('Choose another kind');
+      await harness.navigateByUrl(`${page}?domain=rust`);
+      http.match('/api/perf?domain=rust').forEach((r) => r.flush(none));
+      harness.detectChanges();
+      expect(text(), page).toContain('Choose another kind of work above, or grade a finished run with');
+    }
   });
 
   it('keeps the kind of work between tabs', async () => {
@@ -170,7 +185,7 @@ describe('Models screens', () => {
   it('shows one model with its place, skills, cost and work', async () => {
     await open('/perf/model/top', model());
     expect(textOf(all('h1')[0])).toBe('top');
-    expect(textOf(all('.facts')[0])).toBe('Score 9.00 Place 1 Cost 3×');
+    expect(textOf(all('.facts')[0])).toBe('Score 9.00 Place 1 Grades 60 Cost 3×');
     expect(all('.columns section:first-child li').slice(0, 2).map(textOf)).toEqual(['Depth8.5060 grades', 'Reading code7.50 the best12 grades']);
     expect(text()).toContain('Nothing went wrong, of 60');
   });

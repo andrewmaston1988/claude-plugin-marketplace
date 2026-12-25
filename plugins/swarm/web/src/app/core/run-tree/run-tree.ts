@@ -1,5 +1,5 @@
 import { TaskRow } from '../api/models';
-import { StateFilter, agentState, filterOf } from '../live/agent-state';
+import { StateFilter, agentState, filterOf, runsAfter } from '../live/agent-state';
 import { reduceEdges } from '../live/graph-layout';
 
 export type RowKind = 'agent' | 'branch' | 'more' | 'stretch';
@@ -61,10 +61,19 @@ interface Branch {
 const isBad = (t: TaskRow) => filterOf(t) === 'failed';
 const isLive = (t: TaskRow) => filterOf(t) === 'working';
 
+/** One drawing asks for the branches of the same list several times, and a new answer from the server is a new list. */
+const known = new WeakMap<readonly TaskRow[], Branch[]>();
+
 function branches(tasks: readonly TaskRow[]): Branch[] {
+  const found = known.get(tasks) ?? findBranches(tasks);
+  known.set(tasks, found);
+  return found;
+}
+
+function findBranches(tasks: readonly TaskRow[]): Branch[] {
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const parents = reduceEdges(
-    new Map(tasks.map((t) => [t.id, (t.after ?? t.dependsOn ?? []).filter((id) => id !== t.id && byId.has(id))])),
+    new Map(tasks.map((t) => [t.id, runsAfter(t).filter((id) => id !== t.id && byId.has(id))])),
   );
   const kids = new Map<string, TaskRow[]>();
   const roots: TaskRow[] = [];

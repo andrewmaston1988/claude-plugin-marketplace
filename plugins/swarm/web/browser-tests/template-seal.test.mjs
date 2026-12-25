@@ -14,11 +14,14 @@ import { pageFont } from "../src/app/core/template/page-font.ts";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const component = read("../src/app/ui/template-frame.component.html");
-const attribute = (name) => new RegExp(`<iframe[^>]* ${name}="([^"]*)"`).exec(component)?.[1] ?? "";
+const found = (what, pattern, text) => pattern.exec(text) ?? assert.fail(`no ${what} to test`);
+const attribute = (name) => found(name, new RegExp(`<iframe[^>]* ${name}="([^"]+)"`), component)[1];
+assert.match(component, /<iframe[^>]* \[src\]="url"/);
+assert.doesNotMatch(component, /srcdoc/i);
 const SEAL = {
   sandbox: attribute("sandbox"),
   referrerPolicy: attribute("referrerpolicy"),
-  dashboard: /<meta http-equiv="Content-Security-Policy"[^>]*>/.exec(read("../src/index.html"))?.[0] ?? "",
+  dashboard: found("dashboard policy", /<meta http-equiv="Content-Security-Policy"[^>]*>/, read("../src/index.html"))[0],
   how: "blob",
   page: framePage,
 };

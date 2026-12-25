@@ -18,7 +18,7 @@
           <span class="label">{{ p.label }}</span>
           <span class="total">{{ p.total }} run{{ p.total === 1 ? '' : 's' }}</span>
           <span class="last"><swarm-state-icon [tone]="p.status.tone" /><span>{{ lastText(p) }}</span></span>
-          <svg class="fold" viewBox="0 0 16 16" aria-hidden="true"><path [attr.d]="p.open ? 'M3 6l5 5 5-5' : 'M6 3l5 5-5 5'" /></svg>
+          <swarm-chevron [open]="p.open" />
         </button>
         @if (p.open) {
           <div class="runs">

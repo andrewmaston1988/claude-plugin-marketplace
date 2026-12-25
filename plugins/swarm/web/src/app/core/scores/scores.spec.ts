@@ -1,12 +1,23 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import saved from '../../testing/saved-scores.json';
 import { PerfResponse } from '../api/models';
-import { aspectName, groupModels, scoreScale, skillRows, trustOf } from './scores';
+import { FEW_COST_GRADES, FEW_GRADES, WENT_WRONG, aspectName, groupModels, scoreScale, skillRows, trustOf } from './scores';
 
 const perf = saved.perf as unknown as PerfResponse;
 const ranks = saved.ranks as Record<string, number | null>;
 
+const engine = (file: string) => readFileSync(`../rust/src/${file}.rs`, 'utf8');
+
 describe('scores', () => {
+  it("uses the engine's own limits and has a word for every way work goes wrong", () => {
+    expect(engine('scores/aggregate')).toContain(`const PROVISIONAL_N: u64 = ${FEW_GRADES};`);
+    expect(engine('cost_view')).toContain(`const FEW_COST_GRADES: u64 = ${FEW_COST_GRADES};`);
+    const list = (name: string) => [...new RegExp(`pub const ${name}: &\\[&str\\] = &\\[([^\\]]*)\\]`).exec(engine('aspects'))![1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    const fault = list('OUTCOMES').filter((o) => o !== 'completed' && !list('INFRA_OUTCOMES').includes(o));
+    expect(WENT_WRONG.map(([key]) => key)).toEqual(fault);
+  });
+
   it('numbers models as the server does, leaving out replaced and ungraded ones', () => {
     const groups = groupModels([...perf.overall!, { model: 'new', n: 0, combined: null as never }]);
     const placed = Object.values(groups).flat();

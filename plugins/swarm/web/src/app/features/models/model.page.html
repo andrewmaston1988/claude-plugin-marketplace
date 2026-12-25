@@ -5,6 +5,7 @@
     <p class="facts">
       @if (row.combined != null) { <span>Score <b>{{ fmtScore(row.combined) }}</b></span>&ngsp; }
       @if (row.place) { <span>Place <b>{{ row.place }}</b></span>&ngsp; }
+      <span [title]="gradesHint">Grades <b>{{ row.n }}</b></span>&ngsp;
       @if (cost()?.row?.multiplier != null) { <span>Cost <b>{{ cost()!.text }}</b><swarm-coin-stack [coins]="cost()!.row.coins" [provider]="cost()!.section.provider" /></span> }
     </p>
     @if (newer(); as next) { <p>Replaced by <a class="link" [routerLink]="next.link" [queryParams]="query()">{{ next.name }}</a>, so it has no place in the ranking.</p> }
@@ -48,7 +49,7 @@
           <div class="panel-head"><h2>Work that went wrong</h2><a routerLink="/perf/reliability" [queryParams]="query()">Compare all models</a></div>
           @if (trust(); as trust) {
             @if (trust.share !== null) {
-              <span class="bar" aria-hidden="true"><i [style.width.%]="trust.width"></i></span>
+              <swarm-meter [percent]="trust.percent" tone="bad" />
               <p>{{ trust.parts || 'Nothing went wrong' }}, of {{ trust.total }}</p>
             } @else { <p>No work to judge.</p> }
             @if (trust.infra) { <p class="quiet">Not its fault: {{ trust.infra }} lost to limits and faults.</p> }

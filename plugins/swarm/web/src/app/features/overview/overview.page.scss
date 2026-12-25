@@ -1,3 +1,5 @@
+@use 'mixins' as *;
+
 .columns, .column { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; }
 .value a:hover { text-decoration: underline; }
 .idle { margin-top: -6px; padding: 0 var(--gutter) 14px; }
@@ -20,7 +22,7 @@
 .value b { text-align: right; }
 .value p { grid-column: 2 / -1; font-size: 14px; }
 
-@media (min-width: 68.75em) {
+@include desktop {
   .columns { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 12px; padding-inline: var(--gutter); }
   .column { gap: 12px; }
   .panel, .column ::ng-deep .panel { margin-inline: 0; }

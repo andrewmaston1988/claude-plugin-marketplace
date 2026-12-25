@@ -69,7 +69,7 @@ li { display: flex; scroll-margin-block: 80px; }
 .line.folded { position: relative; }
 .folded:not(.track) { align-content: start; grid-template-rows: 20px auto; padding-top: 8px; }
 .folded:not(.track) .clock { align-self: start; }
-.fold { position: absolute; right: 8px; top: 50%; width: 16px; height: 16px; margin-top: -8px; fill: none; stroke: var(--muted); stroke-width: 2; }
+swarm-chevron { position: absolute; right: 8px; top: 50%; margin-top: -8px; }
 .track .name { font-size: 17px; font-weight: 700; }
 .track .about, .track .clock, .track .tokens { display: none; }
 .track .state:not(.bad) { color: var(--muted); }
@@ -89,6 +89,6 @@ li { display: flex; scroll-margin-block: 80px; }
   .folded:not(.track) { grid-template-rows: 20px auto auto; padding-top: 8px; }
   .folded :is(.state, .tokens) { padding-right: 30px; }
   .folded .clock { margin-top: 5px; }
-  .folded:not(.track) .fold { top: 28px; }
+  .folded:not(.track) swarm-chevron { top: 28px; }
   .track .clock { display: none; }
 }
