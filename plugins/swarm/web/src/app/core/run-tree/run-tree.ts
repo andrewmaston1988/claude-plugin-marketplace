@@ -1,5 +1,5 @@
 import { TaskRow } from '../api/models';
-import { StateFilter, filterOf } from '../live/agent-state';
+import { StateFilter, agentState, filterOf } from '../live/agent-state';
 import { reduceEdges } from '../live/graph-layout';
 
 export type RowKind = 'agent' | 'branch' | 'more' | 'stretch';
@@ -18,6 +18,8 @@ export interface TreeRow {
   fold: string | null;
   top: number;
   height: number;
+  /** How far down the row its name, and so its dot, sits. */
+  dot: number;
 }
 
 export interface RunTree {
@@ -177,19 +179,24 @@ export function buildRunTree(tasks: readonly TaskRow[], o: TreeOptions): RunTree
   const tracks = trackNames(all);
 
 
-  const rowH = o.compact ? 58 : 46;
+  const rowH = o.compact ? 42 : 46;
   const rows: TreeRow[] = [];
   let top = 0;
-  const push = (r: Omit<TreeRow, 'top' | 'height'>, height = rowH) => {
-    rows.push({ ...r, top, height });
+  const push = (r: Omit<TreeRow, 'top' | 'height' | 'dot'>, height = rowH, dot = height / 2) => {
+    rows.push({ ...r, top, height, dot });
     top += height;
   };
-  const agentRow = (chain: TaskRow[], level: 0 | 1, name = chainName(chain)) =>
-    push({ key: chain[0].id, kind: 'agent', level, name, tasks: chain, chains: [chain], open: false, fold: null });
+  const agentRow = (chain: TaskRow[], level: 0 | 1, name = chainName(chain)) => {
+    const row: Omit<TreeRow, 'top' | 'height' | 'dot'> = { key: chain[0].id, kind: 'agent', level, name, tasks: chain, chains: [chain], open: false, fold: null };
+    // What an agent is doing takes a line of its own under the name.
+    const extra = nowText(chain) !== '';
+    if (o.compact) push(row, extra ? 62 : rowH, 16);
+    else push(row, rowH, extra ? 13 : rowH / 2);
+  };
   const foldedRow = (key: string, kind: 'branch' | 'stretch', name: string, of: TaskRow[], chains: TaskRow[][]) => {
     // A stretch of dozens keeps its height: its lines share the space instead of growing the row.
     const strip = Math.min(chains.length, 24) * FILL.line + FILL.gap;
-    push({ key, kind, level: 0, name, tasks: of, chains, open: false, fold: key }, Math.max(rowH, 52, strip + (o.compact ? 62 : 14)));
+    push({ key, kind, level: 0, name, tasks: of, chains, open: false, fold: key }, Math.max(rowH, 52, strip + (o.compact ? 62 : 14)), 18);
   };
 
   const trackKey = (b: Branch) => `track:${b.root.id}`;
@@ -261,11 +268,14 @@ export function buildRunTree(tasks: readonly TaskRow[], o: TreeOptions): RunTree
   return { rows, height: top, rail: railPath(rows) };
 }
 
-/** Where a row's dot sits. A folded phone row has its name on top and its lines below, so the dot follows the name. */
-export function dotY(row: TreeRow): number {
-  const tall = row.kind !== 'agent' && row.kind !== 'more' && !row.open;
-  return row.top + (tall ? 18 : row.height / 2);
+/** What the row's working agent is doing, or why its failed one failed. */
+export function nowText(tasks: readonly TaskRow[]): string {
+  const lead = spokesman(tasks);
+  if (!lead) return '';
+  return lead.error || (agentState(lead).tone === 'run' && (lead.activity || lead.summary)) || '';
 }
+
+export const dotY = (row: TreeRow): number => row.top + row.dot;
 
 function railPath(rows: readonly TreeRow[]): string {
   const main = rows.filter((r) => r.level === 0);

@@ -11,10 +11,11 @@
     <span class="name">{{ label(row.name) }}</span>
     @for (logo of row.logos; track logo.provider) { <swarm-provider-chip [provider]="logo.provider" [model]="logo.models" [busy]="logo.busy" [iconOnly]="true" /> }
   </span>
-  <span class="about">
-    @if (row.counts && !row.open) { <span class="counts" [class.bad]="row.tone === 'bad'">{{ row.counts }}</span> }
-    @if (row.now) { <span class="now" [class.bad]="row.tone === 'bad'">{{ row.now }}</span> }
-  </span>
+  @if (row.now) {
+    <span class="about"><span class="now" [class.bad]="row.tone === 'bad'">{{ row.now }}</span></span>
+  } @else if (row.counts && !row.open) {
+    <span class="about"><span class="counts" [class.bad]="row.tone === 'bad'">{{ row.counts }}</span></span>
+  }
   <span class="clock" [style.height.px]="row.counts ? row.strip : null">
     @for (bar of row.bars; track bar.id) {
       <i class="tone-{{ bar.tone }}" [style.left.%]="bar.left" [style.width.%]="bar.width" [style.top.px]="bar.top"></i>
@@ -37,6 +38,7 @@
         } @else if (row.kind === 'agent') {
           <a
             class="line"
+            [class.plain]="!row.now"
             [class.picked]="row.picked"
             [class.busy]="row.tone === 'run' || row.tone === 'hold' || row.tone === 'bad'"
             [routerLink]="compact() ? runLink().concat('leaf', row.lead) : []"

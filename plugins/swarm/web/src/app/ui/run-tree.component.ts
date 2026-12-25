@@ -6,7 +6,7 @@ import { StateFilter, Tone, agentState, countText } from '../core/live/agent-sta
 import { fmtTok, shortDur, workTokens } from '../core/live/live-math';
 import { ProviderChipComponent } from './provider-chip.component';
 import { humanLabel, modelName } from '../core/names';
-import { RAIL_X, FILL, TreeRow, buildRunTree, dotY, spokesman } from '../core/run-tree/run-tree';
+import { RAIL_X, FILL, TreeRow, buildRunTree, dotY, nowText, spokesman } from '../core/run-tree/run-tree';
 
 interface Bar {
   id: string;
@@ -130,7 +130,7 @@ export class RunTreeComponent {
       counts: folded ? countText(row.tasks, 2) : '',
       logos: row.kind === 'more' ? [] : this.logos(row.tasks),
       tokens: spent ? fmtTok(spent) : '',
-      now: (!folded && lead && (lead.error || (state?.tone === 'run' && (lead.activity || lead.summary)))) || '',
+      now: folded ? '' : nowText(row.tasks),
       bars: (row.open ? [] : row.chains).flatMap((chain, line) => this.bars(chain, folded && row.kind !== 'more' ? line : null, row)),
       strip: Math.min(row.chains.length, 24) * FILL.line + FILL.gap,
       picked: row.kind === 'agent' && (!folded && row.tasks.some((t) => t.id === this.shown())),

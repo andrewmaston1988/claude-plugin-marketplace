@@ -16,15 +16,16 @@ describe('RunTreeComponent', () => {
     return { fixture, el: fixture.nativeElement as HTMLElement };
   };
 
-  it('puts every dot on its own row', () => {
+  it('puts every dot level with the name on its own row', () => {
     const { fixture, el } = draw([
       { id: 'walk', state: 'ok' },
-      { id: 'a', state: 'failed', after: ['walk'] },
+      { id: 'a', state: 'failed', error: 'No commit', after: ['walk'] },
       { id: 'b', state: 'ok', after: ['walk'] },
       { id: 'gate', state: 'ok', after: ['a', 'b'] },
-    ], { folds: new Map([['track:walk', true]]) });
+    ], { folds: new Map([['track:walk', true]]), compact: true });
     const heights = [...el.querySelectorAll('li')].map((li) => parseFloat(li.style.height));
-    const middles = heights.map((h, i) => heights.slice(0, i).reduce((x, y) => x + y, 0) + h / 2);
+    expect(heights).toEqual([40, 42, 62, 42, 42]);
+    const middles = heights.map((_, i) => heights.slice(0, i).reduce((x, y) => x + y, 0) + (i ? 16 : 20));
     expect([...el.querySelectorAll('circle')].map((c) => Number(c.getAttribute('cy')))).toEqual(middles);
     fixture.destroy();
   });
