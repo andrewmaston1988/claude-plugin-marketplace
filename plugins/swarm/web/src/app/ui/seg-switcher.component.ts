@@ -6,6 +6,9 @@ export interface SegOption {
   label: string;
   value: string;
   link?: string[];
+  queryParams?: Record<string, string> | null;
+  /** The link changes part of this page: keep the scroll position, and let Back leave the page. */
+  inPlace?: boolean;
   provider?: string | null;
 }
 

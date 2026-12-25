@@ -15,7 +15,7 @@ import { ProseComponent } from './prose.component';
 import { StateIconComponent } from './state-icon.component';
 import { ResultSectionComponent } from './result-section.component';
 import { ProviderChipComponent } from './provider-chip.component';
-import { ProviderLogoComponent } from './provider-logo.component';
+import { SegSwitcherComponent } from './seg-switcher.component';
 import { SkeletonComponent } from './skeleton.component';
 
 const LINKS_SHOWN = 6;
@@ -30,7 +30,7 @@ function resultParts(leaf: LeafDetail | null): JsonChunk[] {
 @Component({
   selector: 'swarm-agent-view',
   standalone: true,
-  imports: [SkeletonComponent, RouterLink, ProseComponent, ProviderChipComponent, ProviderLogoComponent, ResultSectionComponent, StateIconComponent],
+  imports: [SkeletonComponent, RouterLink, ProseComponent, ProviderChipComponent, ResultSectionComponent, SegSwitcherComponent, StateIconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './agent-view.component.html',
   styleUrl: './agent-view.component.scss',
@@ -101,8 +101,16 @@ export class AgentViewComponent {
     const line = this.line();
     if (line.length < 2) return [];
     const shared = chainName(line);
-    return line.map(({ id, provider }) => ({ id, provider, label: humanLabel(id.endsWith(`-${shared}`) ? id.slice(0, -shared.length - 1) : id) }));
+    return line.map(({ id, provider }) => ({
+      value: id,
+      provider,
+      label: humanLabel(id.endsWith(`-${shared}`) ? id.slice(0, -shared.length - 1) : id),
+      link: this.linkTo(id),
+      queryParams: this.panel() ? { agent: id } : null,
+      inPlace: true,
+    }));
   });
+  readonly step = computed(() => this.steps().findIndex((s) => s.value === this.agentId()));
   readonly tokens = computed(() => {
     const tokens = this.leaf()?.tokens ?? this.task()?.tokens;
     return workTokens(tokens) ? fmtTok(tokens) : '';

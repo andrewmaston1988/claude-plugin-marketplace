@@ -12,9 +12,7 @@ p.sub { margin-top: 6px; }
 
 .links, .wide { margin-top: 20px; min-width: 0; }
 .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 18px; }
-.tabs { display: flex; gap: 22px; margin: 12px 0 10px; box-shadow: inset 0 -2px var(--rule); overflow: auto hidden; }
-.tabs > * { flex: none; display: flex; align-items: center; gap: 8px; min-height: 44px; border-bottom: 3px solid transparent; color: var(--muted); font-size: 17px; white-space: nowrap; }
-.tabs .on { color: var(--ink); border-color: var(--ink); font-weight: 650; }
+nav { display: block; margin: 12px 0 10px; --seg-min: 84px; }
 .part { margin-top: 10px; }
 .part > summary { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; padding: 10px 28px 10px 0; cursor: pointer; border-bottom: 2px solid var(--rule); list-style: none; }
 .part > summary::after { content: ""; position: absolute; right: 6px; top: 17px; width: 8px; height: 8px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }

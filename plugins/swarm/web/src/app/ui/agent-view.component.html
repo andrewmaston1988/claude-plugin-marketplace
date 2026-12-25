@@ -5,18 +5,7 @@
   </div>
 
   @if (steps().length) {
-    <nav class="tabs" aria-label="Agents">
-      @for (step of steps(); track step.id) {
-        <a
-          [routerLink]="linkTo(step.id)"
-          [queryParams]="panel() ? { agent: step.id } : null"
-          scroll="manual"
-          replaceUrl
-          [class.on]="step.id === t.id"
-          [attr.aria-current]="step.id === t.id ? 'true' : null"
-        >@if (step.provider) { <swarm-provider-logo [provider]="step.provider" /> }{{ step.label }}</a>
-      }
-    </nav>
+    <nav aria-label="Agents"><swarm-seg-switcher [options]="steps()" [activeIndex]="step()" /></nav>
   }
 
   <p class="sub facts">

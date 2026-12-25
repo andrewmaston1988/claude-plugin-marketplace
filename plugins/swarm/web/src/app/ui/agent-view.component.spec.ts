@@ -44,7 +44,7 @@ describe('AgentViewComponent', () => {
     t.http.expectOne(URL).flush({ prompt: 'Look for faults', outputJson: { open_questions: [], concerns: [{ finding: 'Leaks', failure_scenario: 'On exit' }], answers: [{ raised: 'Is it freed?', verdict: 'not mine' }] } });
     await t.settle();
     expect(t.el.querySelector('h1')?.textContent).toBe('Find');
-    expect(t.el.querySelector('.tabs')).toBeNull();
+    expect(t.el.querySelector('nav')).toBeNull();
     expect(parts(t.el)).toEqual([['Details', false], ['Prompt', false], ['Concerns 1', false], ['Answers 1', false]]);
     expect(t.text()).toContain('Failure scenario');
     expect(t.text()).not.toMatch(/failure_scenario|open_questions|[{}[\]]/);
@@ -67,10 +67,10 @@ describe('AgentViewComponent', () => {
       await t.settle();
       t.http.expectOne((r) => r.url.endsWith(id)).flush({ prompt });
       await t.settle();
-      expect([...t.el.querySelectorAll('.tabs a')].map((a) => a.textContent?.trim())).toEqual(['Find', 'Verify']);
-      expect(t.el.querySelectorAll('.tabs a swarm-provider-logo')).toHaveLength(2);
+      expect([...t.el.querySelectorAll('nav a')].map((a) => a.textContent?.trim())).toEqual(['Find', 'Verify']);
+      expect(t.el.querySelectorAll('nav a swarm-provider-logo')).toHaveLength(2);
       expect(!!t.el.querySelector('.facts a.pchip.pulse')).toBe(id === 'verify-x');
-      expect(t.el.querySelector('.tabs .on')?.textContent?.trim()).toBe(id.startsWith('find') ? 'Find' : 'Verify');
+      expect(t.el.querySelector('nav .on')?.textContent?.trim()).toBe(id.startsWith('find') ? 'Find' : 'Verify');
       expect(t.el.querySelector('.facts')?.textContent).toContain(model);
       expect(t.el.querySelector('pre')?.textContent).toBe(prompt);
       expect(t.el.querySelector('.top .ring')).not.toBeNull();
