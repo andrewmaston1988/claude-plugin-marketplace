@@ -42,14 +42,34 @@ describe('AgentViewComponent', () => {
     t.http.expectOne(URL).flush({ prompt: 'Look for faults', outputJson: { open_questions: [], concerns: [{ finding: 'Leaks', failure_scenario: 'On exit' }], answers: [{ raised: 'Is it freed?', verdict: 'not mine' }] } });
     await t.settle();
     expect(t.el.querySelector('h1')?.textContent).toBe('Find');
+    expect(t.el.querySelector('.lines')?.textContent).toBe('Open questions none, Concerns 1, Answers 1');
+    expect(t.text()).not.toContain('Leaks');
+    press(t.el, 'Show the whole answer');
+    await t.settle();
     expect(t.text()).toContain('Leaks');
     expect(t.text()).toContain('Failure scenario');
-    expect([...t.el.querySelectorAll('details.part')].map((d) => [d.querySelector('summary')?.textContent?.trim(), (d as HTMLDetailsElement).open])).toEqual([['Concerns 1', false], ['Answers 1', false], ['Details', false]]);
+    expect([...t.el.querySelectorAll('details.part')].map((d) => [d.querySelector('summary')?.textContent?.trim(), (d as HTMLDetailsElement).open])).toEqual([['Details', false], ['Concerns 1', false], ['Answers 1', false]]);
     expect(t.text()).not.toMatch(/failure_scenario|open_questions|[{}[\]]/);
     expect(t.text()).not.toContain('Look for faults');
     press(t.el, 'Prompt');
     await t.settle();
     expect(t.text()).toContain('Look for faults');
+    t.fixture.destroy();
+  });
+
+  it('shows only the start of a long prompt until it is opened', async () => {
+    const t = open('ok');
+    await t.ready;
+    t.http.expectOne(URL).flush({ prompt: `# Your job\n\n${'Read every file. '.repeat(60)}THE END`, output: 'All good' });
+    await t.settle();
+    expect(t.text()).toContain('All good');
+    press(t.el, 'Prompt');
+    await t.settle();
+    expect(t.el.querySelector('.lines')?.textContent).toMatch(/^Your job Read every file/);
+    expect(t.text()).not.toContain('THE END');
+    press(t.el, 'Show the whole prompt');
+    await t.settle();
+    expect(t.text()).toContain('THE END');
     t.fixture.destroy();
   });
 

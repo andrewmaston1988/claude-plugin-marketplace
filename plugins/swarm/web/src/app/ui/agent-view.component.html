@@ -20,6 +20,27 @@
   }
   @if (t.coverage?.warning; as warning) { <p class="warning">{{ warning }}</p> }
 
+  <details class="part">
+    <summary><h3>Details</h3></summary>
+    <dl>
+      @for (f of facts(); track f.label) {
+        <div><dt>{{ f.label }}</dt><dd>{{ f.value }}</dd></div>
+      }
+    </dl>
+    @for (group of links(); track group.label) {
+      <div class="links">
+        <h3>{{ group.label }}</h3>
+        @for (id of group.shown; track id) {
+          <a [routerLink]="linkTo(id)" [queryParams]="panel() ? { agent: id } : null" [scroll]="panel() ? 'manual' : 'after-transition'">{{ id }}</a>
+        }
+        @if (group.more) { <button type="button" class="link" (click)="allLinks.set(true)">{{ group.more }} more</button> }
+      </div>
+    }
+    @if (structured()) {
+      <button type="button" class="link" [attr.aria-pressed]="raw()" (click)="showRaw()">{{ raw() ? 'Back to the readable answer' : 'Show the answer as raw data' }}</button>
+    }
+  </details>
+
   <nav class="tabs" aria-label="Show">
     @for (step of steps(); track step.id) {
       <a
@@ -35,7 +56,15 @@
     <button type="button" class="ask" [class.on]="tab() === 'prompt'" [attr.aria-pressed]="tab() === 'prompt'" (click)="show('prompt')">Prompt</button>
   </nav>
 
-  @if (tab() === 'prompt') {
+  @if (caption(); as text) {
+    <button type="button" class="peek" [attr.aria-expanded]="opened()" (click)="opened.set(!opened())">
+      @if (!opened()) { <span class="lines">{{ text }}</span> }
+      <u>{{ opened() ? 'Show less' : tab() === 'prompt' ? 'Show the whole prompt' : 'Show the whole answer' }}</u>
+    </button>
+  }
+
+  @if (caption() && !opened()) {
+  } @else if (tab() === 'prompt') {
     @if (leaf()?.authored) { <p class="sub">As written. The sent version appears when it finishes.</p> }
     @if (prompt()) {
       <pre class="out box">{{ prompt() }}</pre>
@@ -54,7 +83,7 @@
           }
           @for (s of v.groups; track s.label) {
             @if (s.count) {
-              <details class="part">
+              <details class="part" [open]="v.groups.length === 1">
                 <summary><h3>{{ s.label }} <span>{{ s.count }}</span></h3></summary>
                 <swarm-result-section [section]="s" />
               </details>
@@ -70,27 +99,6 @@
       }
     }
   }
-
-  <details class="part">
-    <summary><h3>Details</h3></summary>
-    <dl>
-      @for (f of facts(); track f.label) {
-        <div><dt>{{ f.label }}</dt><dd>{{ f.value }}</dd></div>
-      }
-    </dl>
-    @for (group of links(); track group.label) {
-      <div class="links">
-        <h3>{{ group.label }}</h3>
-        @for (id of group.shown; track id) {
-          <a [routerLink]="linkTo(id)" [queryParams]="panel() ? { agent: id } : null" [scroll]="panel() ? 'manual' : 'after-transition'">{{ id }}</a>
-        }
-        @if (group.more) { <button type="button" class="link" (click)="allLinks.set(true)">{{ group.more }} more</button> }
-      </div>
-    }
-    @if (structured()) {
-      <button type="button" class="link" [attr.aria-pressed]="raw()" (click)="show('result'); raw.set(!raw())">{{ raw() ? 'Back to the readable answer' : 'Show the answer as raw data' }}</button>
-    }
-  </details>
 } @else {
   <p class="sub">This run has no agent called {{ agentId() }}.</p>
 }

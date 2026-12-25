@@ -16,6 +16,10 @@ import { ResultSectionComponent } from './result-section.component';
 import { ProviderLogoComponent } from './provider-logo.component';
 
 const LINKS_SHOWN = 6;
+/** About two lines of a phone. Anything longer starts as a two-line preview. */
+const SHORT = 90;
+
+const oneLine = (text: string): string => text.replace(/[#*`]+/g, '').replace(/\s+/g, ' ').trim();
 
 function resultParts(leaf: LeafDetail | null): JsonChunk[] {
   if (!leaf) return [];
@@ -113,6 +117,17 @@ export class AgentViewComponent {
   readonly error = computed(() => this.leaf()?.error ?? this.task()?.error ?? null);
   readonly parts = computed(() => resultParts(this.leaf()));
   readonly answers = computed(() => this.parts().map((p) => (p.kind === 'json' ? { view: readResult(p.value), text: '' } : { view: null, text: p.text ?? '' })));
+  /** The start of the prompt or answer, or nothing when it is short enough to show whole. */
+  readonly caption = computed(() => {
+    if (this.tab() === 'prompt') return this.preview(this.prompt());
+    const said = this.answers().map(({ view, text }) => {
+      if (!view) return text;
+      const counts = view.groups.map((g) => `${g.label} ${g.count || 'none'}`).join(', ');
+      return [counts, ...view.facts.map((f) => `${f.label}: ${f.value}`), ...view.notes.map((n) => n.value)].filter(Boolean).join('. ');
+    });
+    return this.preview(said.join(' '), this.structured());
+  });
+  readonly opened = linkedSignal({ source: () => `${this.agentId()} ${this.tab()}`, computation: () => false });
   readonly structured = computed(() => this.parts().some((p) => p.kind === 'json'));
   readonly rawText = computed(() => {
     const l = this.leaf();
@@ -151,6 +166,17 @@ export class AgentViewComponent {
 
   show(tab: 'result' | 'prompt'): void {
     this.chosen.set(tab);
+  }
+
+  showRaw(): void {
+    this.show('result');
+    this.raw.update((raw) => !raw);
+    this.opened.set(true);
+  }
+
+  private preview(text: string, always = false): string {
+    const line = oneLine(text);
+    return always || line.length > SHORT ? line.slice(0, 400) : '';
   }
 
   linkTo(id: string): string[] {
