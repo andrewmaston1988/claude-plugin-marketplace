@@ -23,10 +23,7 @@
     @if (place().track) { <span>{{ place().track }}</span> }
     <span [class.working]="state()?.tone === 'run'" [class.bad]="state()?.tone === 'bad' || t.state === 'blocked'">{{ stateLine() }}</span>
     @if (t.model) {
-      <a [routerLink]="['/perf/model', t.model]">
-        @if (t.provider && !steps().length) { <swarm-provider-logo [provider]="t.provider" /> }
-        {{ model() }}
-      </a>
+      <swarm-provider-chip [provider]="t.provider" [model]="t.model" [link]="['/perf/model', t.model]" [busy]="state()?.tone === 'run'" />
     }
     @if (tokens()) { <span>{{ tokens() }} tokens</span> }
   </p>

@@ -7,13 +7,14 @@ import { LeafDetail, RunDetail } from '../core/api/models';
 import { SwarmApiService } from '../core/api/swarm-api.service';
 import { agentState } from '../core/live/agent-state';
 import { LIVE_STATES, fmtTok, shortDur, workTokens } from '../core/live/live-math';
-import { humanLabel, modelName } from '../core/names';
+import { humanLabel } from '../core/names';
 import { chainName, lineOf, placeOf } from '../core/run-tree/run-tree';
 import { readResult } from '../core/results/read-result';
 import { JsonChunk, splitJson } from '../core/results/split-json';
 import { ProseComponent } from './prose.component';
 import { StateIconComponent } from './state-icon.component';
 import { ResultSectionComponent } from './result-section.component';
+import { ProviderChipComponent } from './provider-chip.component';
 import { ProviderLogoComponent } from './provider-logo.component';
 
 const LINKS_SHOWN = 6;
@@ -28,7 +29,7 @@ function resultParts(leaf: LeafDetail | null): JsonChunk[] {
 @Component({
   selector: 'swarm-agent-view',
   standalone: true,
-  imports: [RouterLink, ProseComponent, ProviderLogoComponent, ResultSectionComponent, StateIconComponent],
+  imports: [RouterLink, ProseComponent, ProviderChipComponent, ProviderLogoComponent, ResultSectionComponent, StateIconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './agent-view.component.html',
   styleUrl: './agent-view.component.scss',
@@ -101,7 +102,6 @@ export class AgentViewComponent {
     const shared = chainName(line);
     return line.map(({ id, provider }) => ({ id, provider, label: humanLabel(id.endsWith(`-${shared}`) ? id.slice(0, -shared.length - 1) : id) }));
   });
-  readonly model = computed(() => modelName(this.task()?.model ?? ''));
   readonly tokens = computed(() => {
     const tokens = this.leaf()?.tokens ?? this.task()?.tokens;
     return workTokens(tokens) ? fmtTok(tokens) : '';

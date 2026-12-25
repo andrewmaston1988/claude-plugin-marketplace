@@ -58,19 +58,20 @@ describe('RunTreeComponent', () => {
       { id: 'b', state: 'failed', error: 'No commit' },
       { id: 'c', state: 'ok', provider: 'ollama', model: 'flash:cloud', activity: 'Read(x)' },
     ] as Partial<TaskRow>[]);
-    expect([...el.querySelectorAll('.about')].map((e) => e.textContent?.trim())).toEqual(['Grep("handler")', 'No commit', 'flash']);
+    expect([...el.querySelectorAll('.about')].map((e) => [e.querySelector('.pchip')?.textContent?.trim(), e.querySelector('.now')?.textContent])).toEqual([['flash', 'Grep("handler")'], [undefined, 'No commit'], ['flash', undefined]]);
     fixture.destroy();
   });
 
-  it('gives a shared row no provider icon, and a model only when its agents share one', () => {
+  it('shows a chip for each model on a row, beating while its agent works', () => {
     const { fixture, el } = draw([
       { id: 'solo', state: 'ok', provider: 'ollama', model: 'one' },
       { id: 'find-x', state: 'ok', provider: 'ollama', model: 'one' },
-      { id: 'verify-x', state: 'ok', provider: 'claude', model: 'two', after: ['find-x'] },
+      { id: 'verify-x', state: 'running', provider: 'claude', model: 'two', after: ['find-x'] },
       { id: 'find-y', state: 'ok', provider: 'ollama', model: 'one' },
       { id: 'verify-y', state: 'ok', provider: 'ollama', model: 'one', after: ['find-y'] },
     ]);
-    expect([...el.querySelectorAll('.about')].map((e) => [e.querySelectorAll('swarm-provider-logo').length, e.textContent?.trim()])).toEqual([[1, 'one'], [0, ''], [0, 'one']]);
+    const chips = (row: Element) => [...row.querySelectorAll('.pchip')].map((c) => [c.textContent?.trim(), c.classList.contains('pulse'), c.classList.contains('icon')]);
+    expect([...el.querySelectorAll('.about')].map(chips)).toEqual([[['one', false, false]], [['one', false, true], ['two', true, false]], [['one', false, false]]]);
     fixture.destroy();
   });
 

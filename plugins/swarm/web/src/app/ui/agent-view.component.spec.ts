@@ -69,7 +69,7 @@ describe('AgentViewComponent', () => {
       await t.settle();
       expect([...t.el.querySelectorAll('.tabs a')].map((a) => a.textContent?.trim())).toEqual(['Find', 'Verify']);
       expect(t.el.querySelectorAll('.tabs a swarm-provider-logo')).toHaveLength(2);
-      expect(t.el.querySelector('.facts swarm-provider-logo')).toBeNull();
+      expect(!!t.el.querySelector('.facts a.pchip.pulse')).toBe(id === 'verify-x');
       expect(t.el.querySelector('.tabs .on')?.textContent?.trim()).toBe(id.startsWith('find') ? 'Find' : 'Verify');
       expect(t.el.querySelector('.facts')?.textContent).toContain(model);
       expect(t.el.querySelector('pre')?.textContent).toBe(prompt);

@@ -12,7 +12,6 @@ p.sub { margin-top: 6px; }
 
 .links, .wide { margin-top: 20px; min-width: 0; }
 .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 18px; }
-.facts a { display: inline-flex; align-items: center; gap: 6px; color: inherit; }
 .tabs { display: flex; gap: 22px; margin: 12px 0 10px; box-shadow: inset 0 -2px var(--rule); overflow: auto hidden; }
 .tabs > * { flex: none; display: flex; align-items: center; gap: 8px; min-height: 44px; border-bottom: 3px solid transparent; color: var(--muted); font-size: 17px; white-space: nowrap; }
 .tabs .on { color: var(--ink); border-color: var(--ink); font-weight: 650; }

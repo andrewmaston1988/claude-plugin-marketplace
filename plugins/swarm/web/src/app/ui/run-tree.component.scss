@@ -38,7 +38,10 @@ li { display: flex; }
 .child .name, .child .about { padding-left: 30px; }
 .child .more { padding-left: 30px; }
 .busy .name { font-weight: 700; }
-.now, .model { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.about swarm-provider-chip { display: flex; min-width: 0; max-width: 100%; }
+.about swarm-provider-chip:not(:last-child) { flex-shrink: 0.4; }
+.about swarm-provider-chip:has(.pchip.icon) { flex-shrink: 0; }
+.now { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .now { color: var(--ink); }
 .counts { min-width: 0; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 .more { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 15px; }

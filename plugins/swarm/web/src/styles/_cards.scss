@@ -36,6 +36,12 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pc, var(--muted)) 40%, transparent);
 }
 .pchip:has(.pdisc) .pdisc { width: calc(1lh + 8px); height: calc(1lh + 8px); margin: 0; vertical-align: 0; filter: none; }
+.pchip:has(.pdisc) { min-width: 0; font-size: 13px; line-height: 14px; }
+.pchip > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pchip .pdisc { flex: none; }
+.pchip.icon:has(.pdisc) { padding: 0; }
+a.pchip { position: relative; }
+a.pchip::after { content: ''; position: absolute; inset: -11px 0; }
 .pchip.claude { --pc: var(--p-claude); }
 .pchip.codex { --pc: var(--p-codex); }
 .pchip.ollama { --pc: var(--p-ollama); }
@@ -48,7 +54,7 @@
 .pitem { display: inline-flex; border-radius: 50%; }
 .pitem + .pitem { margin-inline-end: -0.6em; }
 .pitem.dim .pdisc { filter: brightness(0.5) drop-shadow(0 1.5px 1.5px rgb(0 0 0 / 0.24)); }
-.pitem.pulse .pdisc { animation: discArrive 0.9s ease-in-out 1, discBeat 2.3s ease-in-out infinite; }
+:is(.pitem, .pchip).pulse .pdisc { animation: discArrive 0.9s ease-in-out 1, discBeat 2.3s ease-in-out infinite; }
 .pdisc { transform-box: fill-box; transform-origin: center; filter: drop-shadow(0 1.5px 1.5px rgb(0 0 0 / 0.24)); }
 .vchip.good, .vchip.ok { --pc: var(--ok); }
 .vchip.bad { --pc: var(--bad); }

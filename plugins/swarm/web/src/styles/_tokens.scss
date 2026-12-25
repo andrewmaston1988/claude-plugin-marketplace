@@ -89,6 +89,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pitem.pulse .pdisc { animation: none; }
+  :is(.pitem, .pchip).pulse .pdisc { animation: none; }
 }
 @media (min-width: 68.75em) { :root { --gutter: 16px; } }

@@ -14,6 +14,9 @@ export class ProviderChipComponent {
   readonly provider = input<string | null | undefined>(null);
   readonly model = input<string | null | undefined>(null);
   readonly link = input<string[] | null>(null);
+  /** Its agent is working now, so the disc beats. */
+  readonly busy = input(false);
+  readonly iconOnly = input(false);
 
   readonly providerClass = computed(() => PROVIDER_KEY(this.provider()));
   readonly displayLabel = computed(() => {
