@@ -260,7 +260,7 @@ pub(crate) fn handle_api_perf(
         "views".into(),
         json!({
             "coverage": perf_views::coverage(&report),
-            "reliability": perf_views::reliability(&live),
+            "reliability": perf_views::reliability(&live, domain),
             "leaders": perf_views::leaders(&report, 3, Some(&overall_cells), &cfg.cloud_suffix),
             "cost": cost,
         }),

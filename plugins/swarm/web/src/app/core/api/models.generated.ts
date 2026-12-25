@@ -33,7 +33,7 @@ export type UsageResponse = { usages: Array<UsageSnapshot>, errors: Record<strin
 
 export type PerfCell = { model: string, aspect?: string, n: number, weighted?: number, mean?: number, wrong?: number, wtds?: { [key in string]?: number }, pitch?: string, provisional?: boolean, supersededBy?: string, };
 
-export type ReliabilityRow = { model: string, total: number, infra?: number, byOutcome: Record<string, number>, };
+export type ReliabilityRow = { model: string, providers: Array<string>, total: number, infra?: number, byOutcome: Record<string, number>, };
 
 export type LeaderEntry = { model: string, weighted?: number, n: number, provisional?: boolean, };
 

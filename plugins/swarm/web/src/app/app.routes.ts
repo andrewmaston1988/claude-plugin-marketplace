@@ -4,6 +4,10 @@ import { runTitle } from './core/names';
 import { CostPage } from './features/cost/cost.page';
 import { DocViewPage } from './features/doc-view/doc-view.page';
 import { LeafDetailPage } from './features/leaf-detail/leaf-detail.page';
+import { RankingPage } from './features/models/ranking.page';
+import { SkillPage } from './features/models/skill.page';
+import { SkillsPage } from './features/models/skills.page';
+import { TrustPage } from './features/models/trust.page';
 import { OverviewPage } from './features/overview/overview.page';
 import { PerfPage } from './features/perf/perf.page';
 import { RunDetailPage } from './features/run-detail/run-detail.page';
@@ -37,11 +41,11 @@ export const routes: Routes = [
   { path: 'run/:project/:name/node/:id', redirectTo: 'run/:project/:name' },
   { path: 'run/:project/:name/digest', title: runName, component: DocViewPage, data: { ...at('runs', 'digest'), kind: 'digest' } },
   { path: 'run/:project/:name/report', title: runName, component: DocViewPage, data: { ...at('runs', 'report'), kind: 'report' } },
-  { path: 'perf', title: 'Models', component: PerfPage, data: { ...at('perf'), part: 'rank' } },
-  { path: 'perf/coverage', title: 'Models', component: PerfPage, data: { ...at('perf'), part: 'coverage' } },
-  { path: 'perf/reliability', title: 'Models', component: PerfPage, data: { ...at('perf'), part: 'reliability' } },
-  { path: 'perf/leaders', title: 'Models', component: PerfPage, data: { ...at('perf'), part: 'leaders' } },
-  { path: 'perf/aspect/:aspect', title: 'Models', component: PerfPage, data: at('perf') },
+  { path: 'perf', title: 'Models', component: RankingPage, data: at('perf') },
+  { path: 'perf/coverage', title: 'Models', component: SkillsPage, data: at('perf') },
+  { path: 'perf/reliability', title: 'Models', component: TrustPage, data: at('perf') },
+  { path: 'perf/leaders', redirectTo: 'perf/coverage' },
+  { path: 'perf/aspect/:aspect', title: 'Models', component: SkillPage, data: at('perf') },
   { path: 'perf/model/:model', title: 'Models', component: PerfPage, data: at('perf') },
   { path: 'perf/cost', redirectTo: 'cost', pathMatch: 'full' },
   { path: 'cost', title: 'Cost', component: CostPage, data: at('cost') },

@@ -1,8 +1,5 @@
 .columns, .column { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; }
-h2 { font-size: 16px; font-weight: 700; }
-.head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
-.head a { padding: 10px 0; margin-block: -10px; }
-.head a:hover, .value a:hover { text-decoration: underline; }
+.value a:hover { text-decoration: underline; }
 .idle { margin-top: -6px; padding: 0 var(--gutter) 14px; }
 .idle, .quiet, .reset, .value p { color: var(--muted); }
 .agents { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--rule); }

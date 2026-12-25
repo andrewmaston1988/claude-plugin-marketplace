@@ -57,10 +57,9 @@ pub fn rank_cells(cells: &[Value], cloud_suffix: &str, view: Option<&Value>) -> 
             let by = reading.superseded.get(&key);
             let next = reading.pending.get(&key);
             let pitch = pitch_of.get(&key);
-            if by.is_none() && next.is_none() && pitch.is_none() {
-                return cell.clone();
-            }
             let mut obj = cell.as_object().cloned().unwrap_or_default();
+            let n = cell.get("n").and_then(Value::as_u64).unwrap_or(0);
+            obj.insert("provisional".into(), json!(!is_ready(n)));
             if let Some(by) = by {
                 obj.insert("supersededBy".into(), json!(by));
             } else {
@@ -146,7 +145,7 @@ pub fn coverage(report: &Value) -> Value {
 }
 
 /// Port of `reliability` (`src/serve/perf-views.mjs:77-102`).
-pub fn reliability(live_rows: &[Value]) -> Vec<Value> {
+pub fn reliability(live_rows: &[Value], domain: Option<&str>) -> Vec<Value> {
     struct Entry {
         model: String,
         providers: BTreeSet<String>,
@@ -156,7 +155,8 @@ pub fn reliability(live_rows: &[Value]) -> Vec<Value> {
     }
 
     let mut by_model: HashMap<String, Entry> = HashMap::new();
-    for r in live_rows {
+    let of_kind = |r: &&Value| domain.is_none_or(|d| r.get("domain").and_then(Value::as_str) == Some(d));
+    for r in live_rows.iter().filter(of_kind) {
         let model = r.get("model").and_then(Value::as_str).unwrap_or("").to_string();
         let entry = by_model.entry(model.clone()).or_insert_with(|| Entry {
             model,
@@ -275,12 +275,37 @@ mod tests {
             json!({"model": "b", "provider": "claude", "outcome": "completed"}),
             json!({"model": "b", "provider": "claude", "outcome": "completed"}),
         ];
-        let rel = reliability(&rows);
+        let rel = reliability(&rows, None);
         assert_eq!(rel[0]["model"], "b");
         assert_eq!(rel[0]["total"], 2);
         assert_eq!(rel[1]["model"], "a");
         assert_eq!(rel[1]["total"], 1);
         assert_eq!(rel[1]["infra"], 1);
+    }
+
+    #[test]
+    fn counts_only_the_work_of_the_kind_asked_for() {
+        let rows = vec![
+            json!({"model": "a", "provider": "codex", "domain": "rust", "outcome": "failed"}),
+            json!({"model": "a", "provider": "codex", "domain": "web", "outcome": "completed"}),
+            json!({"model": "b", "provider": "codex", "domain": "web", "outcome": "completed"}),
+        ];
+        let rust = reliability(&rows, Some("rust"));
+        assert_eq!(rust.len(), 1);
+        assert_eq!(rust[0]["model"], "a");
+        assert_eq!(rust[0]["total"], 1);
+        assert_eq!(reliability(&rows, None).len(), 2);
+    }
+
+    #[test]
+    fn marks_a_ranking_row_with_few_grades() {
+        let cells = [
+            json!({"model": "many", "providers": ["codex"], "n": 5, "combined": 8.0}),
+            json!({"model": "few", "providers": ["codex"], "n": 4, "combined": 7.0}),
+        ];
+        let ranked = rank_cells(&cells, ":cloud", None);
+        assert_eq!(ranked[0]["provisional"], false);
+        assert_eq!(ranked[1]["provisional"], true);
     }
 
     #[test]

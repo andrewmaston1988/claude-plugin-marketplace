@@ -1,0 +1,39 @@
+import { Component, computed, input } from '@angular/core';
+import { humanLabel } from '../../core/names';
+import { aspectName, groupModels, scoreScale } from '../../core/scores/scores';
+import { modelLabel } from '../../core/live/live-math';
+import { NoticeComponent } from '../../ui/notice.component';
+import { modelScores, orEmpty } from './model-scores';
+import { ModelsHeadComponent } from './models-head.component';
+import { RankListComponent } from './rank-list.component';
+
+@Component({
+  selector: 'swarm-ranking-page',
+  imports: [ModelsHeadComponent, NoticeComponent, RankListComponent],
+  templateUrl: './ranking.page.html',
+})
+export class RankingPage {
+  readonly domain = input('', { transform: orEmpty });
+  readonly scores = modelScores(this.domain);
+
+  /** The server works value out over every kind of work, so with one kind chosen no model is marked. */
+  private readonly bestOn = computed(() => {
+    const best = new Map<string, string[]>();
+    if (this.domain()) return best;
+    for (const { provider, best: row } of this.scores.perf()?.views?.cost?.sections ?? []) {
+      if (row) best.set(row.model, [...(best.get(row.model) ?? []), humanLabel(provider)]);
+    }
+    return best;
+  });
+  readonly groups = computed(() => {
+    const rows = (this.scores.perf()?.overall ?? []).map((row) => {
+      const on = this.bestOn().get(row.model);
+      return { ...row, tags: on ? [`Best value on ${on.join(' and ')}`] : [] };
+    });
+    return groupModels(rows);
+  });
+  readonly scale = computed(() => scoreScale([...this.groups().ranked, ...this.groups().few, ...this.groups().replaced].map((row) => row.combined)));
+  readonly ungraded = computed(() => this.groups().ungraded.map((row) => modelLabel(row.model)).join(', '));
+  readonly skills = computed(() => (this.scores.perf()?.universals ?? []).map((id) => ({ id, name: aspectName(id) })));
+  readonly gradesHint = "Grades in the model's most-graded skill";
+}

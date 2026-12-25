@@ -1,0 +1,39 @@
+<swarm-models-head [part]="2" [scores]="scores" />
+@if (scores.perf()) {
+  @if (enough().length) {
+    <section class="panel">
+      <h2>Work that went wrong</h2>
+      <p class="ends"><span>0%</span><span>{{ end() }}%</span></p>
+      <ng-container [ngTemplateOutlet]="list" [ngTemplateOutletContext]="{ $implicit: shown(), bars: true }" />
+      @if (shown().length < enough().length) { <button type="button" class="btn-line more" (click)="all.set(true)">Show all {{ enough().length }}</button> }
+    </section>
+  } @else if (!fewJobs().length) {
+    <swarm-notice heading="No graded work of this kind yet" text="Choose another kind of work above." />
+  }
+  @if (fewJobs().length) {
+    <details class="panel fold">
+      <summary><h2>Fewer than {{ few }} pieces of work</h2>&ngsp;<span>{{ fewJobs().length }}</span></summary>
+      <p>One failure moves these by more than 5 points.</p>
+      <ng-container [ngTemplateOutlet]="list" [ngTemplateOutletContext]="{ $implicit: fewJobs(), bars: false }" />
+    </details>
+  }
+}
+
+<ng-template #list let-rows let-bars="bars">
+  <ul>
+    @for (row of rows; track row.model) {
+      <li>
+        <span class="name">
+          @for (provider of row.providers; track provider) { <swarm-provider-logo [provider]="provider" /> }
+          <a [routerLink]="row.link" [queryParams]="query()" [title]="row.model">{{ row.label }}</a>
+        </span>
+        @if (bars) { <span class="bar" aria-hidden="true"><i [style.width.%]="(row.share * 10000) / end()"></i></span> }
+        <b>{{ row.text }}</b>
+        <span class="how">
+          @if (row.share === null) { No work to judge } @else { {{ row.parts || 'Nothing went wrong' }}, of {{ row.total }} }
+          @if (row.infra) { <small>Not its fault: {{ row.infra }} lost to limits and faults</small> }
+        </span>
+      </li>
+    }
+  </ul>
+</ng-template>

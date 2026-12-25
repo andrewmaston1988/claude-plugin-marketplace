@@ -1,0 +1,28 @@
+<swarm-models-head [part]="1" [scores]="scores" />
+@if (scores.perf()) {
+  @if (!known()) {
+    <swarm-notice heading="There is no skill called that" text="It may have been renamed. All the skills are on one page."><a class="btn-line more" routerLink="/perf/coverage" [queryParams]="query()">All skills</a></swarm-notice>
+  } @else {
+    <section class="panel">
+      <div class="panel-head"><h2>{{ name() }}</h2><a routerLink="/perf/coverage" [queryParams]="query()">All skills</a></div>
+      @if (groups().ranked.length) {
+        <swarm-rank-list [rows]="groups().ranked" [scale]="scale()" [domain]="domain()" />
+      } @else {
+        <p>No model has enough grades for this skill yet.</p>
+      }
+    </section>
+    @if (groups().few.length) {
+      <details class="panel fold">
+        <summary><h2>Few grades</h2>&ngsp;<span>{{ groups().few.length }}</span></summary>
+        <p>Fewer than 5 grades, so the score can still move a lot.</p>
+        <swarm-rank-list [rows]="groups().few" [scale]="scale()" [domain]="domain()" />
+      </details>
+    }
+    @if (groups().replaced.length) {
+      <details class="panel fold">
+        <summary><h2>Replaced by a newer version</h2>&ngsp;<span>{{ groups().replaced.length }}</span></summary>
+        <swarm-rank-list [rows]="groups().replaced" [scale]="scale()" [domain]="domain()" />
+      </details>
+    }
+  }
+}

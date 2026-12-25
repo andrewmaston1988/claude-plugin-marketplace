@@ -4,7 +4,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { allowanceRows } from '../../core/allowance';
 import { LayoutService } from '../../core/layout/layout.service';
-import { baseModel, claimText, fmtScore, runEndMs, runRowKey } from '../../core/live/live-math';
+import { claimText, fmtScore, modelLabel, runEndMs, runRowKey } from '../../core/live/live-math';
 import { pollEvery } from '../../core/live/poll';
 import { AnalyticsState } from '../../state/analytics.state';
 import { EstateState } from '../../state/estate.state';
@@ -60,7 +60,7 @@ export class OverviewPage {
 
   readonly bestValue = computed(() =>
     (this.estate.grading() ? (this.analytics.cost()?.sections ?? []) : []).flatMap(({ provider, best }) =>
-      best ? [{ provider, link: ['/perf/model', best.model], model: baseModel(best.model), claim: claimText(best.claim), score: fmtScore(best.weighted), coins: best.coins }] : [],
+      best ? [{ provider, link: ['/perf/model', best.model], model: modelLabel(best.model), claim: claimText(best.claim), score: fmtScore(best.weighted), coins: best.coins }] : [],
     ),
   );
 

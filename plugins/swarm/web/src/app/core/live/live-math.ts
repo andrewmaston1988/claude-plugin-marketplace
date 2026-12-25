@@ -201,8 +201,11 @@ export const STATE_GLYPH: Record<string, string> = {
 export const baseModel = (m: string | null | undefined): string =>
   (m ?? '').replace(/(:|-)(\d+-)?cloud$/, '');
 
+/** A model's name where models stand side by side: two dated versions of one model keep their dates. */
+export const modelLabel = (model: string): string => model.replace(/[:-]cloud$/, '');
+
 /** The server's reason for "best value", with models named as they are everywhere else. */
-export const claimText = (claim: string): string => claim.replace(/[:-](\d+-)?cloud\b/g, '');
+export const claimText = (claim: string): string => claim.replace(/[:-]cloud\b/g, '');
 
 export const PROVIDER_KEY = (raw: string | null | undefined): string => {
   const s = (raw ?? '').toLowerCase();

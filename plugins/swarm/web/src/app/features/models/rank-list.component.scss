@@ -1,0 +1,29 @@
+table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+th { padding: 0 12px 8px 0; font-size: 14px; line-height: 1.25; font-weight: 500; text-align: left; vertical-align: bottom; color: var(--muted); }
+td { height: 46px; padding: 0 12px 0 0; border-top: 1px solid var(--rule); }
+tr, li { position: relative; }
+.place { width: 44px; padding-left: 8px; color: var(--muted); }
+td.line, th.line { width: 20%; padding-right: 20px; }
+.score { width: 62px; }
+.skill { width: 88px; }
+.grades { width: 74px; }
+.num { text-align: right; }
+.quiet { color: var(--muted); }
+.ends { display: flex; justify-content: space-between; }
+
+.name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.name a { min-width: 0; font-weight: 500; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.name a::after { content: ''; position: absolute; inset: 0; border-radius: 6px; }
+.name a:focus-visible { outline: none; }
+.name a:focus-visible::after { outline: 3px solid var(--run); outline-offset: -3px; }
+@media (hover: hover) { tbody tr:hover, li:hover { background: var(--surface-2); } }
+
+.sub { font-size: 14px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sub.best { font-weight: 600; color: var(--gold-ink); }
+td .sub { margin: -2px 0 6px 34px; }
+td .name { margin-top: 2px; }
+
+p.ends { padding: 0 0 6px 36px; font-size: 14px; color: var(--muted); }
+li { display: grid; grid-template-columns: 26px minmax(0, 1fr) 44px; align-items: center; gap: 6px 10px; padding: 11px 0; border-top: 1px solid var(--rule); }
+li .place { width: auto; padding: 0; }
+li swarm-score-dot, li .sub { grid-column: 2 / -1; }

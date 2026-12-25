@@ -1,0 +1,47 @@
+@if (layout.isDesktop()) {
+  <table>
+    <thead>
+      <tr>
+        <th class="place"><span class="vh">Place</span></th>
+        <th>Model</th>
+        <th class="line"><span class="ends"><span>{{ scale()[0] }}</span><span>{{ scale()[1] }}</span></span></th>
+        <th class="num score">Score</th>
+        @for (skill of skills(); track skill.id) { <th class="num skill">{{ skill.name }}</th> }
+        <th class="num grades" [title]="gradesHint()">Grades</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (row of items(); track row.model) {
+        <tr>
+          <td class="place">{{ row.place }}</td>
+          <td><ng-container [ngTemplateOutlet]="name" [ngTemplateOutletContext]="{ $implicit: row }" />@if (row.note) { <p class="sub" [class.best]="row.tags?.length" [title]="row.note">{{ row.note }}</p> }</td>
+          <td class="line"><swarm-score-dot [score]="row.combined" [scale]="scale()" /></td>
+          <td class="num"><b>{{ row.score }}</b></td>
+          @for (skill of skills(); track skill.id) { <td class="num">{{ fmtScore(row.wtds?.[skill.id]) }}</td> }
+          <td class="num quiet" [title]="gradesHint()">{{ row.n }}</td>
+        </tr>
+      }
+    </tbody>
+  </table>
+} @else {
+  <p class="ends"><span>{{ scale()[0] }}</span><span>Score</span><span>{{ scale()[1] }}</span></p>
+  <ul>
+    @for (row of items(); track row.model) {
+      <li>
+        <span class="place">{{ row.place }}</span>
+        <ng-container [ngTemplateOutlet]="name" [ngTemplateOutletContext]="{ $implicit: row }" />
+        <b class="num">{{ row.score }}</b>
+        <swarm-score-dot [score]="row.combined" [scale]="scale()" />
+        @if (row.note) { <p class="sub" [class.best]="row.tags?.length" [title]="row.note">{{ row.note }}</p> }
+      </li>
+    }
+  </ul>
+}
+@if (items().length < rows().length) { <button type="button" class="btn-line more" (click)="all.set(true)">Show all {{ rows().length }}</button> }
+
+<ng-template #name let-row>
+  <span class="name">
+    @for (provider of row.providers; track provider) { <swarm-provider-logo [provider]="provider" /> }
+    <a [routerLink]="row.link" [queryParams]="query()" [title]="row.model">{{ row.label }}</a>
+  </span>
+</ng-template>

@@ -37,7 +37,7 @@
       @if (!layout.isDesktop()) { <ng-container [ngTemplateOutlet]="allowanceLeft" /> }
       @if (ended().runs.length) {
         <section class="panel">
-          <div class="head"><h2>{{ ended().heading }}</h2><a routerLink="/runs">All runs</a></div>
+          <div class="panel-head"><h2>{{ ended().heading }}</h2><a routerLink="/runs">All runs</a></div>
           @for (run of ended().runs; track rowKey(run)) { <swarm-run-line [run]="run" [nowMs]="estate.nowMs()" [showProject]="true" /> }
         </section>
       }
@@ -57,7 +57,7 @@
 
 <ng-template #allowanceLeft>
   <section class="panel">
-    <div class="head"><h2>Allowance left this week</h2><a routerLink="/usage">All limits</a></div>
+    <div class="panel-head"><h2>Allowance left this week</h2><a routerLink="/usage">All limits</a></div>
     @for (row of allowance(); track row.provider) {
       <div class="limit">
         <swarm-provider-logo [provider]="row.provider" />
@@ -79,7 +79,7 @@
 <ng-template #best>
   @if (bestValue().length) {
     <section class="panel">
-      <div class="head"><h2>Best value</h2><a routerLink="/cost">All costs</a></div>
+      <div class="panel-head"><h2>Best value</h2><a routerLink="/cost">All costs</a></div>
       @for (row of bestValue(); track row.provider) {
         <div class="value">
           <swarm-provider-logo [provider]="row.provider" />

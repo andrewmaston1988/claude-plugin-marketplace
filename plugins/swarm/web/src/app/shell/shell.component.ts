@@ -82,11 +82,7 @@ export class ShellComponent implements OnInit {
       ];
     }
     if (parts[0] === 'perf' && parts.length >= 2) {
-      const here =
-        (parts[1] === 'model' || parts[1] === 'aspect') && parts[2]
-          ? safeDecode(parts[2])
-          : safeDecode(parts[1]);
-      return [{ label: 'Models', link: ['/perf'] }, { label: here }];
+      return [{ label: 'Models', link: ['/perf'] }, { label: safeDecode(parts[2] ?? '') }];
     }
     return [];
   });
@@ -96,14 +92,6 @@ export class ShellComponent implements OnInit {
     if (view.name === 'usage') {
       const n = this.analytics.usage()?.usages?.length ?? 0;
       return n > 0 ? `${n} provider${n === 1 ? '' : 's'} · allowance remaining` : 'allowance remaining';
-    }
-    if (view.name === 'perf') {
-      if (!this.estate.grading() || this.analytics.perf()?.grading === false) return 'grading off';
-      const perf = this.analytics.perf();
-      if (!perf) return '';
-      const leaves = perf.lines ?? (perf.overall ?? []).reduce((a, r) => a + r.n, 0);
-      const models = (perf.overall ?? []).filter((r) => !r.superseded && !r.supersededBy).length;
-      return `${leaves} graded leaves · ${models} model${models === 1 ? '' : 's'}`;
     }
     if (view.name === 'cost') return 'Relative cost within each provider';
     return '';
@@ -120,15 +108,7 @@ export class ShellComponent implements OnInit {
       if (sub === 'digest') return 'Digest';
       if (sub === 'report') return 'Report';
     }
-    if (parts[0] === 'perf') {
-      if ((parts[1] === 'model' || parts[1] === 'aspect') && parts[2]) {
-        return safeDecode(parts[2]);
-      }
-      if (parts[1] === 'coverage' || parts[1] === 'reliability' || parts[1] === 'leaders') {
-        return parts[1];
-      }
-      return 'Models';
-    }
+    if (parts[0] === 'perf') return parts[1] === 'model' ? safeDecode(parts[2]) : null;
     const view = this.estate.activeView();
     switch (view.name) {
       case 'usage': return 'Allowance';

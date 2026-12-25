@@ -1,0 +1,23 @@
+h2 { font-size: 16px; font-weight: 700; }
+.ends { display: flex; justify-content: space-between; margin-top: 8px; font-size: 14px; color: var(--muted); }
+li { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 12px; padding: 11px 0; border-top: 1px solid var(--rule); }
+@media (hover: hover) { li:hover { background: var(--surface-2); } }
+.name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.name a { min-width: 0; font-weight: 500; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.name a::after { content: ''; position: absolute; inset: 0; border-radius: 6px; }
+.name a:focus-visible { outline: none; }
+.name a:focus-visible::after { outline: 3px solid var(--run); outline-offset: -3px; }
+.bar { grid-row: 2; grid-column: 1 / -1; height: 8px; border-radius: 4px; overflow: hidden; background: var(--track); }
+.bar i { display: block; height: 100%; border-radius: 4px; background: var(--bad); }
+b { text-align: right; }
+.how { grid-column: 1 / -1; font-size: 14px; color: var(--muted); }
+small { display: block; font-size: 14px; }
+
+@media (min-width: 68.75em) {
+  .ends { width: 30%; margin: 8px 0 6px 28%; }
+  li { grid-template-columns: minmax(0, 28%) minmax(0, 30%) 70px minmax(0, 1fr); gap: 0; min-height: 46px; padding: 6px 0; }
+  .name { padding: 0 16px 0 8px; }
+  .bar, .how { grid-row: auto; grid-column: auto; }
+  b { padding-right: 20px; }
+  .fold li { grid-template-columns: minmax(0, 28%) 70px minmax(0, 1fr); }
+}

@@ -67,7 +67,7 @@ a.pchip::after { content: ''; position: absolute; inset: -11px 0; }
 .panel .seg { padding: 0; overflow: auto hidden; scrollbar-width: none; }
 .seg-rail { position: relative; display: grid; min-width: calc(var(--n) * var(--seg-min, 0px) + 8px); grid-auto-flow: column; grid-auto-columns: 1fr; height: 44px; padding: 3px; background: var(--surface-2); border: 1px solid var(--rule); border-radius: 22px; }
 .seg-ind { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / var(--n)); border-radius: 18px; background: var(--track); border: 1px solid var(--rail-line); transform: translateX(calc(var(--i) * 100%)); transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1); }
-.seg-label { position: relative; display: flex; align-items: center; justify-content: center; min-width: 0; padding: 0 6px; font-size: 13px; color: var(--muted); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.seg-label { position: relative; display: flex; align-items: center; justify-content: center; min-width: 0; margin-block: -3px; padding: 0 6px; font-size: 13px; color: var(--muted); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .seg-label .plogo { flex: none; }
 .seg-rail.seg-icons .seg-label:has(.plogo) .seg-text { display: none; }
 .seg-rail.seg-icons .seg-label:has(.plogo) .plogo { width: 1.75em; height: 1.75em; margin-right: 0; }

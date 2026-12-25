@@ -33,6 +33,7 @@ pub struct PerfCell {
 #[serde(rename_all = "camelCase")]
 pub struct ReliabilityRow {
     pub model: String,
+    pub providers: Vec<String>,
     #[ts(type = "number")]
     pub total: u64,
     #[ts(optional, type = "number")]
