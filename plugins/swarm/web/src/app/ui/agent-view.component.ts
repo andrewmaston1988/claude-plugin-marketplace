@@ -8,7 +8,7 @@ import { SwarmApiService } from '../core/api/swarm-api.service';
 import { agentState } from '../core/live/agent-state';
 import { LIVE_STATES, fmtTok, shortDur, workTokens } from '../core/live/live-math';
 import { humanLabel, modelName } from '../core/names';
-import { chainName, lineOf } from '../core/run-tree/run-tree';
+import { chainName, lineOf, placeOf } from '../core/run-tree/run-tree';
 import { readResult } from '../core/results/read-result';
 import { JsonChunk, splitJson } from '../core/results/split-json';
 import { ProseComponent } from './prose.component';
@@ -93,7 +93,8 @@ export class AgentViewComponent {
   });
 
   private readonly line = computed(() => lineOf(this.run().tasks, this.agentId()));
-  readonly title = computed(() => humanLabel(this.line().length > 1 ? chainName(this.line()) : this.agentId()));
+  readonly place = computed(() => placeOf(this.run().tasks, this.agentId()));
+  readonly title = computed(() => humanLabel(this.place().name));
   /** Find, then verify: one tab each, named by what sets them apart. */
   readonly steps = computed(() => {
     const line = this.line();

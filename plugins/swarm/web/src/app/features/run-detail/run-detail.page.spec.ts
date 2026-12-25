@@ -73,7 +73,7 @@ describe('RunDetailPage', () => {
     const tasks = [task('walk', 'ok'), task('find-1', 'running', ['walk']), task('find-2', 'pending', ['walk'])];
     const { fixture, page, text, load } = open({ tasks });
     expect(text()).toContain('Find 1');
-    page.detail.fold('walk', false);
+    page.detail.fold('track:walk', false);
     fixture.detectChanges();
     expect(text()).not.toContain('Find 1');
     load({ tasks: [...tasks] });

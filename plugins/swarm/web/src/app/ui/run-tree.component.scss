@@ -26,7 +26,7 @@ li { display: flex; }
 }
 .line:hover { background: var(--surface-2); }
 .line.picked { background: var(--picked); }
-.line:focus-visible, .fold:focus-visible { outline-offset: -3px; }
+.line:focus-visible { outline-offset: -3px; }
 
 .name { grid-area: name; padding: 0 10px 0 18px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .about { grid-area: about; display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 10px 0 18px; font-size: 14px; color: var(--muted); }
@@ -40,14 +40,18 @@ li { display: flex; }
 
 .clock { grid-area: clock; align-self: center; position: relative; min-width: 0; height: 12px; }
 .clock i { position: absolute; top: 0; height: 100%; min-width: 3px; border-radius: 4px; background: var(--tone); box-shadow: inset -2px 0 var(--surface); }
-.folded .clock i { height: 3px; border-radius: 1.5px; box-shadow: none; }
 
 .state { grid-area: state; padding-left: 10px; text-align: right; font-size: 15px; white-space: nowrap; }
 .tokens { grid-area: tokens; text-align: right; font-size: 14px; color: var(--muted); }
 .bad { color: var(--bad-ink); }
 
-.fold { flex: none; width: 44px; margin-left: -40px; display: flex; align-items: center; justify-content: center; }
-.fold svg { width: 16px; height: 16px; fill: none; stroke: var(--muted); stroke-width: 2; }
+
+.folded .clock i { height: 3px; border-radius: 1.5px; box-shadow: none; }
+.line.folded { position: relative; }
+.fold { position: absolute; right: 8px; top: 50%; width: 16px; height: 16px; margin-top: -8px; fill: none; stroke: var(--muted); stroke-width: 2; }
+.track .name { font-size: 17px; font-weight: 700; }
+.track .about, .track .clock, .track .tokens { display: none; }
+.track .state:not(.bad) { color: var(--muted); }
 
 :host(.compact) {
   .axis { padding: 0 0 0 18px; }
@@ -57,5 +61,6 @@ li { display: flex; }
   }
   .clock { margin: 1px 0 0 18px; height: 5px; }
   .clock i { box-shadow: none; border-radius: 2.5px; }
-  li:has(.fold) .state, li:has(.fold) .tokens { margin-right: 32px; }
+  .folded { padding-right: 30px; }
+  .track .clock { display: none; }
 }

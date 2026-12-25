@@ -113,7 +113,7 @@ export class RunTreeComponent {
   private view(row: TreeRow, upstream: ReadonlySet<string>): RowView {
     const lead = spokesman(row.tasks);
     const state = lead ? agentState(lead, this.nowMs(), this.quietWarnMs()) : null;
-    const folded = row.kind !== 'agent' && !row.open;
+    const folded = row.kind !== 'agent';
     const spent = row.tasks.reduce((sum, t) => sum + workTokens(t.tokens), 0);
     return {
       ...row,
@@ -126,10 +126,10 @@ export class RunTreeComponent {
       model: folded ? '' : modelName(lead?.model ?? ''),
       tokens: spent ? fmtTok(spent) : '',
       now: (lead && (lead.error || (state?.tone === 'run' && (lead.activity || lead.summary)))) || '',
-      bars: row.chains.flatMap((chain, line) => this.bars(chain, folded && row.kind !== 'more' ? line : null, row)),
+      bars: (row.open ? [] : row.chains).flatMap((chain, line) => this.bars(chain, folded && row.kind !== 'more' ? line : null, row)),
       strip: Math.min(row.chains.length, 24) * FILL.line + FILL.gap,
-      picked: !folded && row.tasks.some((t) => t.id === this.shown()),
-      upstream: row.tasks.some((t) => upstream.has(t.id)),
+      picked: row.kind === 'agent' && (!folded && row.tasks.some((t) => t.id === this.shown())),
+      upstream: row.kind === 'agent' && (row.tasks.some((t) => upstream.has(t.id))),
     };
   }
 

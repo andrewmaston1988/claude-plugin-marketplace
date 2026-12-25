@@ -9,7 +9,7 @@
 <ng-template #facts let-row>
   <span class="name">{{ label(row.name) }}</span>
   <span class="about">
-    @if (row.counts) { <span class="counts" [class.bad]="row.tone === 'bad'">{{ row.counts }}</span> }
+    @if (row.counts && !row.open) { <span class="counts" [class.bad]="row.tone === 'bad'">{{ row.counts }}</span> }
     @if (row.provider) { <swarm-provider-logo [provider]="row.provider" /> }
     @if (row.now) {
       <span class="now" [class.bad]="row.tone === 'bad'">{{ row.now }}</span>
@@ -23,7 +23,7 @@
     }
   </span>
   <span class="state" [class.bad]="row.tone === 'bad'">
-    @if (row.counts) { {{ row.tasks.length }} agents } @else { {{ row.word }} {{ row.time }} }
+    @if (row.kind !== 'agent') { {{ row.open ? row.counts : row.tasks.length + ' agents' }} } @else { {{ row.word }} {{ row.time }} }
   </span>
   <span class="tokens">{{ row.tokens }}</span>
 </ng-template>
@@ -36,7 +36,7 @@
           <button type="button" class="more" (click)="foldChange.emit({ id: row.key, open: true })">
             <u>{{ row.name }}</u> <span class="counts">{{ row.counts }}</span>
           </button>
-        } @else if (row.kind === 'agent' || (row.open && row.tasks.length)) {
+        } @else if (row.kind === 'agent') {
           <a
             class="line"
             [class.picked]="row.picked"
@@ -50,19 +50,9 @@
             @if (row.upstream) { <span class="vh">, ran before the agent shown</span> }
           </a>
         } @else {
-          <button type="button" class="line folded" [attr.aria-expanded]="row.open" (click)="foldChange.emit({ id: row.key, open: !row.open })">
+          <button type="button" class="line folded" [class.track]="row.open" [attr.aria-expanded]="row.open" (click)="foldChange.emit({ id: row.key, open: !row.open })">
             <ng-container [ngTemplateOutlet]="facts" [ngTemplateOutletContext]="{ $implicit: row }" />
-          </button>
-        }
-        @if (row.kind === 'branch') {
-          <button
-            type="button"
-            class="fold"
-            [attr.aria-expanded]="row.open"
-            [attr.aria-label]="(row.open ? 'Fold ' : 'Unfold ') + label(row.name)"
-            (click)="foldChange.emit({ id: row.key, open: !row.open })"
-          >
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path [attr.d]="row.open ? 'M3 6l5 5 5-5' : 'M6 3l5 5-5 5'" /></svg>
+            <svg class="fold" viewBox="0 0 16 16" aria-hidden="true"><path [attr.d]="row.open ? 'M3 6l5 5 5-5' : 'M6 3l5 5-5 5'" /></svg>
           </button>
         }
       </li>

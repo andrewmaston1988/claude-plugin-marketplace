@@ -59,9 +59,9 @@ describe('RunTreeComponent', () => {
     ], { compact: true });
     const folds: unknown[] = [];
     fixture.componentInstance.foldChange.subscribe((f) => folds.push(f));
-    const button = el.querySelector<HTMLButtonElement>('button.fold');
+    const button = el.querySelector<HTMLButtonElement>('button.track');
     button?.click();
-    expect(folds).toEqual([{ id: 'walk', open: false }]);
+    expect(folds).toEqual([{ id: 'track:walk', open: false }]);
     expect([...el.querySelectorAll('a')].map((a) => a.getAttribute('href')?.split('/').pop())).toEqual(['walk', 'a', 'b', 'solo']);
     fixture.destroy();
   });

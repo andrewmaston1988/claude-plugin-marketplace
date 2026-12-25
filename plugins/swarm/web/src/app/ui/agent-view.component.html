@@ -1,6 +1,7 @@
 @if (task(); as t) {
   @if (panel()) { <h2 class="title">{{ title() }}</h2> } @else { <h1 class="title">{{ title() }}</h1> }
   <p class="sub facts">
+    @if (place().track) { <span>{{ place().track }}</span> }
     <span [class.bad]="state()?.tone === 'bad' || t.state === 'blocked'">{{ stateLine() }}</span>
     @if (t.model) {
       <a [routerLink]="['/perf/model', t.model]">
@@ -56,7 +57,7 @@
           }
           @for (s of v.sections; track s.label) {
             @if (s.replies) {
-              <!-- Listed under Details. -->
+              <!-- Listed last, closed. -->
             } @else if (s.count) {
               <details class="part" [open]="$first">
                 <summary><h3>{{ s.label }} <span>{{ s.count }}</span></h3> <span class="sub">{{ s.tally }}</span></summary>
@@ -75,6 +76,15 @@
     }
   }
 
+  @if (tab() === 'result' && !raw()) {
+    @for (s of replies(); track $index) {
+      <details class="part">
+        <summary><h3>Answers to earlier questions <span>{{ s.count }}</span></h3></summary>
+        <p class="sub">{{ s.tally }}</p>
+        <swarm-result-section [section]="s" />
+      </details>
+    }
+  }
   <details class="part">
     <summary><h3>Details</h3></summary>
     <dl>
@@ -90,10 +100,6 @@
         }
         @if (group.more) { <button type="button" class="link" (click)="allLinks.set(true)">{{ group.more }} more</button> }
       </div>
-    }
-    @for (s of replies(); track $index) {
-      <h3 class="replies">Replies to earlier agents <span class="sub">{{ s.tally }}</span></h3>
-      <swarm-result-section [section]="s" />
     }
     @if (structured()) {
       <button type="button" class="link" [attr.aria-pressed]="raw()" (click)="show('result'); raw.set(!raw())">{{ raw() ? 'Back to the readable answer' : 'Show the answer as raw data' }}</button>
