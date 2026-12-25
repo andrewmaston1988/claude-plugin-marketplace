@@ -1,0 +1,34 @@
+@use 'mixins' as *;
+
+:host { display: block; min-width: 0; }
+.title { font-size: 22px; line-height: 1.2; font-weight: 700; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+h1.title { font-size: 26px; }
+h3 { font-size: 17px; font-weight: 650; }
+.sub { color: var(--muted); }
+p.sub { margin-top: 6px; }
+.bad { color: var(--bad-ink); font-weight: 600; }
+.working { color: var(--run); font-weight: 600; }
+.top { display: flex; align-items: center; gap: 10px; }
+.warning { margin-top: 14px; padding: 12px 14px; border-radius: 8px; background: var(--warn-bg); }
+
+
+.links, .wide { margin-top: 20px; min-width: 0; }
+.facts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 18px; }
+nav { display: block; margin: 12px 0 10px; --seg-min: 84px; }
+@include desktop { nav { display: flex; --seg-min: 96px; } nav swarm-seg-switcher { flex: 0 1 auto; min-width: 0; } }
+.part { margin-top: 10px; }
+.part > summary { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; padding: 10px 28px 10px 0; cursor: pointer; border-bottom: 2px solid var(--rule); list-style: none; }
+.part > summary::after { @include chevron('.part[open] > summary::after'); position: absolute; right: 8px; top: 18px; }
+.part > summary::-webkit-details-marker { display: none; }
+.part > summary h3 span { margin-left: 4px; color: var(--muted); font-weight: 500; }
+.none { padding: 12px 0; color: var(--muted); }
+.none b { font-size: 17px; font-weight: 650; }
+.answer { display: block; margin-top: 10px; }
+.box { margin-top: 8px; padding: 12px 14px; border-radius: 8px; background: var(--surface-2); overflow-wrap: anywhere; }
+.link { min-height: 40px; color: var(--ink); text-decoration: underline; }
+
+dl { display: flex; flex-wrap: wrap; gap: 12px 28px; margin-top: 14px; }
+dt { color: var(--muted); font-size: 15px; }
+dd { font-weight: 600; overflow-wrap: anywhere; }
+.links { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.links a { padding: 11px 0; color: var(--ink); text-decoration: underline; overflow-wrap: anywhere; }

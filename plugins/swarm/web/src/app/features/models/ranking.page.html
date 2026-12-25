@@ -1,0 +1,17 @@
+<swarm-models-head part="ranking" [scores]="scores" />
+@if (scores.perf()) {
+  @if (groups().ranked.length) {
+    <section class="panel">
+      <swarm-rank-list [rows]="groups().ranked" [scale]="scale()" [skills]="skills()" [domain]="domain()" [gradesHint]="gradesHint" />
+    </section>
+  } @else {
+    <swarm-no-grades heading="No model has enough grades yet" why="A model joins the ranking after {{ few }} grades." [domain]="domain()" />
+  }
+  <swarm-rank-groups [groups]="groups()" [scale]="scale()" [skills]="skills()" [domain]="domain()" [gradesHint]="gradesHint" />
+  @if (groups().ungraded.length) {
+    <details class="panel fold">
+      <summary><h2>Not graded</h2>&ngsp;<span>{{ groups().ungraded.length }}</span></summary>
+      <p>{{ ungraded() }}</p>
+    </details>
+  }
+}

@@ -1,108 +1,64 @@
-import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
-import { ActivatedRoute, Router } from '@angular/router';
-import { Subscription } from 'rxjs';
+import { Component, computed, inject, input } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { RouterLink } from '@angular/router';
 import { CostSection, CostSectionRow } from '../../core/api/models';
 import { LayoutService } from '../../core/layout/layout.service';
-import { fmtMult, fmtScore } from '../../core/live/live-math';
+import { claimText, fmtMult, fmtScore, modelLabel } from '../../core/format';
 import { pollEvery } from '../../core/live/poll';
+import { humanLabel } from '../../core/names';
+import { COST_GRADES_HINT, FEW_COST_GRADES, gradingOn } from '../../core/scores/scores';
 import { AnalyticsState } from '../../state/analytics.state';
 import { EstateState } from '../../state/estate.state';
 import { CoinStackComponent } from '../../ui/coin-stack.component';
+import { NoticeComponent } from '../../ui/notice.component';
 import { SegOption, SegSwitcherComponent } from '../../ui/seg-switcher.component';
-import { scorePct } from '../perf/perf-helpers';
+import { SkeletonComponent } from '../../ui/skeleton.component';
+import { ValueChartComponent } from '../../ui/value-chart.component';
 
-const COST_LO = Math.log10(0.5);
-const COST_HI = Math.log10(20);
+/** What a cost means beside its score. */
+function verdictOf(row: CostSectionRow, section: CostSection): string {
+  const beatenBy = row.dominatedBy?.slice(row.dominatedBy.indexOf('/') + 1);
+  const said = row.weighted == null ? 'not graded' : row.onFrontier || row.model === section.best?.model ? 'best at its price' : beatenBy ? `beaten by ${modelLabel(beatenBy)}` : '';
+  return [said, row.provisional ? `fewer than ${FEW_COST_GRADES} grades` : ''].filter(Boolean).join(', ');
+}
 
 @Component({
   selector: 'swarm-cost-page',
-  standalone: true,
-  imports: [SegSwitcherComponent, CoinStackComponent],
-  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [RouterLink, CoinStackComponent, NoticeComponent, SegSwitcherComponent, SkeletonComponent, ValueChartComponent],
   templateUrl: './cost.page.html',
+  styleUrl: './cost.page.scss',
 })
-export class CostPage implements OnInit, OnDestroy {
+export class CostPage {
   readonly analytics = inject(AnalyticsState);
-  readonly estate = inject(EstateState);
   readonly layout = inject(LayoutService);
-  private readonly route = inject(ActivatedRoute);
-  private readonly router = inject(Router);
-  private readonly subs = new Subscription();
+  private readonly estate = inject(EstateState);
+  readonly provider = input<string>();
+  readonly fewHint = COST_GRADES_HINT;
 
-  private readonly statsPoll$ = pollEvery(this.estate.statsPollMs);
-
-  readonly fmtMult = fmtMult;
-  readonly fmtScore = fmtScore;
-  readonly scorePct = scorePct;
-  readonly selectedProvider = signal<string>('');
-
-  readonly gradingEnabled = computed(() =>
-    this.estate.grading() && this.analytics.cost()?.grading !== false,
+  readonly graded = computed(() => gradingOn(this.estate.grading(), this.analytics.cost()));
+  private readonly sections = computed(() => this.analytics.cost()?.sections ?? []);
+  readonly index = computed(() => Math.max(0, this.sections().findIndex((s) => s.provider === this.provider())));
+  readonly providers = computed<SegOption[]>(() =>
+    this.sections().map(({ provider }) => ({ label: humanLabel(provider), value: provider, provider, link: ['/cost', provider], inPlace: true })),
   );
-
-  readonly sections = computed<CostSection[]>(() => this.analytics.cost()?.sections ?? []);
-
-  readonly providerOptions = computed<SegOption[]>(() =>
-    this.sections().map((s) => ({ label: s.provider, value: s.provider, provider: s.provider })),
-  );
-
-  readonly activeIndex = computed(() => {
-    const sel = this.selectedProvider();
-    const idx = this.sections().findIndex((s) => s.provider === sel);
-    return idx >= 0 ? idx : 0;
+  /** One provider at a time: a multiple of one provider's price says nothing about another's. */
+  readonly section = computed(() => {
+    const section = this.sections().at(this.index());
+    if (!section) return null;
+    const { best } = section;
+    return {
+      ...section,
+      name: humanLabel(section.provider),
+      best: this.graded() && best ? { ...best, name: modelLabel(best.model), link: ['/perf/model', best.model], why: claimText(best.claim) } : null,
+      priced: section.rows
+        .filter((row) => !row.unmeasured)
+        .map((row) => ({ ...row, name: modelLabel(row.model), link: ['/perf/model', row.model], cost: fmtMult(row.multiplier), score: fmtScore(row.weighted), verdict: this.graded() ? verdictOf(row, section) : '' })),
+      unpriced: section.rows.filter((row) => row.unmeasured).map((row) => ({ model: row.model, name: modelLabel(row.model), link: ['/perf/model', row.model] })),
+    };
   });
 
-  readonly visibleSections = computed(() => {
-    const list = this.sections();
-    if (this.layout.isDesktop() || list.length <= 1) return list;
-    return [list[this.activeIndex()]];
-  });
-
-  ngOnInit(): void {
+  constructor() {
     this.analytics.loadCost();
-    this.analytics.loadPerf();
-    this.subs.add(
-      this.route.paramMap.subscribe((params) => {
-        const prov = params.get('provider');
-        if (prov) this.selectedProvider.set(prov);
-      }),
-    );
-    this.subs.add(
-      this.statsPoll$.subscribe(() => {
-        this.analytics.loadCost(true);
-        this.analytics.loadPerf(undefined, undefined, true);
-      }),
-    );
-  }
-
-  ngOnDestroy(): void {
-    this.subs.unsubscribe();
-  }
-
-  selectProvider(provider: string): void {
-    this.selectedProvider.set(provider);
-    void this.router.navigate(['/cost', provider], { replaceUrl: true });
-  }
-
-  costBarPct(m: number): number {
-    return Math.max(2, Math.min(100, ((Math.log10(Math.max(0.1, m)) - COST_LO) / (COST_HI - COST_LO)) * 100));
-  }
-
-  isThinBar(row: CostSectionRow): boolean {
-    return row.provisional || (row.measuredRequests != null && row.measuredRequests < 5);
-  }
-
-  rowSub(row: CostSectionRow): string {
-    if (row.unmeasured) return 'unmeasured — no price or banked history';
-    const parts: string[] = [];
-    if (row.weighted != null) parts.push(`score ${fmtScore(row.weighted)} · n=${row.n}`);
-    else if (row.value != null) parts.push(`rate ${row.value} · ungraded`);
-    if (row.measuredRequests != null) parts.push(`${row.measuredRequests} reqs`);
-    if (row.evidence) parts.push(row.evidence);
-    return parts.join(' · ');
-  }
-
-  openModel(model: string): void {
-    void this.router.navigate(['/perf/model', model]);
+    pollEvery(this.estate.statsPollMs).pipe(takeUntilDestroyed()).subscribe(() => this.analytics.loadCost(true));
   }
 }

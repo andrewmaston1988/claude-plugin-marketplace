@@ -105,6 +105,9 @@ pub async fn run_engine_in_copy(
     code
 }
 
+/// Tells the engine here that the machine that sent the command has checked what only it can.
+pub const HOST_CHECKED_ENV: &str = "SWARM_HOST_CHECKED";
+
 pub const ALLOWED_EXEC_CMDS: &[&str] = &[
     "run",
     "status",
@@ -382,6 +385,7 @@ pub fn make_default_exec_handler(
                 RECORD_ENV,
                 "SWARM_LOGICAL_REPO",
                 "SWARM_SNAPSHOT_DIR",
+                HOST_CHECKED_ENV,
                 "PATH",
                 "LD_PRELOAD",
                 "LD_LIBRARY_PATH",
@@ -397,6 +401,7 @@ pub fn make_default_exec_handler(
                 }
             }
             env_pairs.push(("SWARM_HOME".to_string(), state.to_string_lossy().into_owned()));
+            env_pairs.push((HOST_CHECKED_ENV.to_string(), "1".to_string()));
             if cmd == "run" {
                 env_pairs.push((RECORD_ENV.to_string(), record_for(&used_repos).to_string()));
             }

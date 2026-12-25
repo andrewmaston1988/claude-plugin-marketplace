@@ -1,0 +1,26 @@
+[
+  {
+    "markdown": "1. one\n2. two\n3. three",
+    "html": "<ol><li>one</li><li>two</li><li>three</li></ol>"
+  },
+  {
+    "markdown": "1. one\n   - inside\n   - again\n2. two",
+    "html": "<ol><li>one<ul><li>inside</li><li>again</li></ul></li><li>two</li></ol>"
+  },
+  {
+    "markdown": "- one\n  1. first\n  2. second\n    - deep\n- two",
+    "html": "<ul><li>one<ol><li>first</li><li>second<ul><li>deep</li></ul></li></ol></li><li>two</li></ul>"
+  },
+  {
+    "markdown": "4. four\n5. five",
+    "html": "<ol start=\"4\"><li>four</li><li>five</li></ol>"
+  },
+  {
+    "markdown": "- one\n1. first",
+    "html": "<ul><li>one</li></ul><ol><li>first</li></ol>"
+  },
+  {
+    "markdown": "- one\n  goes on\n\n- two",
+    "html": "<ul><li>one goes on</li><li>two</li></ul>"
+  }
+]

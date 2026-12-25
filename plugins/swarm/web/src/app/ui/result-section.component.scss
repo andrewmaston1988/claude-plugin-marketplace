@@ -1,0 +1,11 @@
+:host { display: block; }
+ul { margin: 6px 0 0; padding-left: 16px; list-style: disc; }
+li + li { margin-top: 8px; }
+article { padding: 14px 0; border-bottom: 1px solid var(--rule); }
+article:last-of-type { border-bottom: 0; }
+.nested { padding-left: 12px; border-left: 2px solid var(--rule); }
+h5 { margin: 14px 0 4px; font-size: 15px; font-weight: 650; color: var(--muted); }
+dl { display: flex; flex-wrap: wrap; gap: 8px 24px; }
+dt { font-size: 14px; color: var(--muted); }
+dd { overflow-wrap: anywhere; }
+button { min-height: 44px; color: var(--ink); text-decoration: underline; }

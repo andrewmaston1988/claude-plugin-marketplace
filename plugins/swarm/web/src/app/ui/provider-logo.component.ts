@@ -1,6 +1,6 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
+import { Component, computed, inject, input } from '@angular/core';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
-import { PROVIDER_KEY } from '../core/live/live-math';
+import { PROVIDER_KEY } from '../core/format';
 
 const DISCS: Record<string, { disc: string; ring: string; mark?: string }> = {
   claude: { disc: '#D97757', ring: '#b75e42', mark: '#fff' },
@@ -18,15 +18,9 @@ const RAW_MARKS: Record<string, string> = {
   antigravity: `<defs><linearGradient id="ag_b" x1="28" y1="205" x2="225" y2="55" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#3186FF"/><stop offset="48%" stop-color="#3186FF"/><stop offset="100%" stop-color="#749BFF"/></linearGradient><radialGradient id="ag_g" cx="44" cy="112" r="105" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#00B95C"/><stop offset="55%" stop-color="#00B95C" stop-opacity=".85"/><stop offset="100%" stop-color="#00B95C" stop-opacity="0"/></radialGradient><radialGradient id="ag_y" cx="102" cy="48" r="82" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#FFE432"/><stop offset="55%" stop-color="#FBBC04" stop-opacity=".85"/><stop offset="100%" stop-color="#FBBC04" stop-opacity="0"/></radialGradient><radialGradient id="ag_r" cx="204" cy="72" r="96" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#FC413D"/><stop offset="55%" stop-color="#FC413D" stop-opacity=".85"/><stop offset="100%" stop-color="#FC413D" stop-opacity="0"/></radialGradient></defs><path d="M205.15 212C215.82 220 231.82 214.67 217.15 200C173.15 157.33 182.49 40 127.82 40C73.15 40 82.49 157.33 38.49 200C22.49 216 39.82 220 50.49 212C91.82 184 89.15 134.67 127.82 134.67C166.49 134.67 163.82 184 205.15 212Z" fill="url(#ag_b)"/><path d="M205.15 212C215.82 220 231.82 214.67 217.15 200C173.15 157.33 182.49 40 127.82 40C73.15 40 82.49 157.33 38.49 200C22.49 216 39.82 220 50.49 212C91.82 184 89.15 134.67 127.82 134.67C166.49 134.67 163.82 184 205.15 212Z" fill="url(#ag_g)"/><path d="M205.15 212C215.82 220 231.82 214.67 217.15 200C173.15 157.33 182.49 40 127.82 40C73.15 40 82.49 157.33 38.49 200C22.49 216 39.82 220 50.49 212C91.82 184 89.15 134.67 127.82 134.67C166.49 134.67 163.82 184 205.15 212Z" fill="url(#ag_y)"/><path d="M205.15 212C215.82 220 231.82 214.67 217.15 200C173.15 157.33 182.49 40 127.82 40C73.15 40 82.49 157.33 38.49 200C22.49 216 39.82 220 50.49 212C91.82 184 89.15 134.67 127.82 134.67C166.49 134.67 163.82 184 205.15 212Z" fill="url(#ag_r)"/>`,
 };
 
-export function hasProviderLogo(raw: string | null | undefined): boolean {
-  return Object.prototype.hasOwnProperty.call(RAW_MARKS, PROVIDER_KEY(raw));
-}
-
 let uidSeq = 0;
 
-function scopeSvgIds(svg: string): string {
-  if (!svg.includes('id="')) return svg;
-  const tag = `_${++uidSeq}`;
+function scopeSvgIds(svg: string, tag: string): string {
   return svg
     .replace(/\bid="([^"]+)"/g, (_, id: string) => `id="${id}${tag}"`)
     .replace(/url\(#([^)]+)\)/g, (_, id: string) => `url(#${id}${tag})`);
@@ -34,13 +28,13 @@ function scopeSvgIds(svg: string): string {
 
 @Component({
   selector: 'swarm-provider-logo',
-  standalone: true,
-  changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [':host { display: contents; }'],
   templateUrl: './provider-logo.component.html',
 })
 export class ProviderLogoComponent {
   private readonly sanitizer = inject(DomSanitizer);
+  /** Two logos in one page must not share the ids inside their drawings. */
+  private readonly tag = `_${++uidSeq}`;
 
   readonly provider = input<string | null | undefined>(null);
   readonly chip = input<boolean>(false);
@@ -49,7 +43,7 @@ export class ProviderLogoComponent {
     const key = PROVIDER_KEY(this.provider());
     const raw = RAW_MARKS[key];
     if (!raw) return '';
-    const scoped = scopeSvgIds(raw);
+    const scoped = scopeSvgIds(raw, this.tag);
     if (this.chip()) {
       const d = DISCS[key];
       if (!d) return '';

@@ -1,0 +1,22 @@
+@use 'mixins' as *;
+
+section > ul > li { display: grid; gap: 12px 28px; padding: 18px 0; border-top: 1px solid var(--rule); }
+section > ul > li:first-child { padding-top: 4px; border: 0; }
+.who p, small, .unread { font-size: 14px; color: var(--muted); }
+h2 { display: flex; align-items: center; gap: 6px; font-size: 16px; font-weight: 700; }
+.limit { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; align-content: start; }
+.limit swarm-meter, .limit small { grid-column: 1 / -1; }
+.limit .none { grid-column: auto; }
+b.warn { color: var(--warn-ink); }
+b.bad { color: var(--bad-ink); }
+.scoped { padding-left: 14px; font-size: 14px; }
+.scoped li { display: flex; flex-wrap: wrap; gap: 0 10px; padding: 4px 0; }
+.scoped span { flex: 1 1 120px; min-width: 0; overflow-wrap: anywhere; }
+
+@include desktop {
+  section > ul > li { grid-template-columns: 190px minmax(0, 1fr) minmax(0, 1fr); }
+  .unread, .scoped { grid-column: 2 / -1; }
+  .scoped { padding-left: 0; }
+  .scoped li { gap: 0 16px; }
+  .scoped span { flex: 0 1 auto; min-width: 180px; }
+}

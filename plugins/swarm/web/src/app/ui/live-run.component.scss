@@ -1,0 +1,16 @@
+@use 'mixins' as *;
+
+:host { display: block; }
+.top { display: flex; align-items: center; gap: 10px; }
+h2 { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.title { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-weight: inherit; color: var(--ink); }
+.title { @include covers(10px); }
+
+.head { position: relative; }
+@media (hover: hover) { .head:hover .title { text-decoration: underline; } }
+.logos { display: flex; flex: none; gap: 4px; }
+.time { flex: none; margin-left: auto; font-weight: 600; }
+swarm-state-bar { margin: 12px 0 8px; }
+.sub { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; color: var(--muted); font-size: 15px; }
+.project { overflow-wrap: anywhere; }
+@include phone { .panel { border-bottom: 8px solid var(--ground); padding-bottom: 16px; } }

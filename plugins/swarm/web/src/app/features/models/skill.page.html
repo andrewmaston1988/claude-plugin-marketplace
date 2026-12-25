@@ -1,0 +1,17 @@
+<swarm-models-head part="skills" [scores]="scores" />
+@let gradesHint = 'Grades in this skill';
+@if (scores.perf()) {
+  @if (!known()) {
+    <swarm-notice heading="There is no skill called that" text="It may have been renamed. All the skills are on one page."><a class="btn-line more" routerLink="/perf/coverage" [queryParams]="query()">All skills</a></swarm-notice>
+  } @else {
+    <section class="panel">
+      <div class="panel-head"><h2>{{ name() }}</h2><a routerLink="/perf/coverage" [queryParams]="query()">All skills</a></div>
+      @if (groups().ranked.length) {
+        <swarm-rank-list [rows]="groups().ranked" [scale]="scale()" [domain]="domain()" [gradesHint]="gradesHint" />
+      } @else {
+        <p>No model has enough grades for this skill yet.</p>
+      }
+    </section>
+    <swarm-rank-groups [groups]="groups()" [scale]="scale()" [domain]="domain()" [gradesHint]="gradesHint" />
+  }
+}

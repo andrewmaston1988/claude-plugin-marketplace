@@ -1,0 +1,10 @@
+@use 'mixins' as *;
+
+:host { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin: 12px 0; }
+swarm-seg-switcher { flex: 1 1 100%; min-width: 0; --seg-min: 72px; }
+.find { display: flex; align-items: center; gap: 8px; flex: 1 1 200px; max-width: 100%; height: 40px; padding: 0 10px; background: var(--surface-2); border-radius: 8px; }
+.find:focus-within { outline: 3px solid var(--run); outline-offset: 2px; }
+.find svg { flex: none; width: 16px; height: 16px; fill: none; stroke: var(--muted); stroke-width: 2; }
+.find input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: inherit; font: inherit; }
+.find input::placeholder { color: var(--muted); opacity: 1; }
+@include desktop { swarm-seg-switcher { flex: 0 1 auto; --seg-min: 96px; } .find { flex: 0 1 240px; } }

@@ -164,14 +164,29 @@ impl ModelHost {
             .map(str::to_string)
     }
 
-    fn doc_payload(dir: &Path, name: &str, kind: &str) -> Option<String> {
-        let html_path = dir.join(format!("{kind}.html"));
-        if let Ok(s) = fs::read_to_string(&html_path) {
-            return Some(s);
+    /// A stored result as the dashboard shows it: no log, and `output` filled in when it was left out as a copy of `outputJson`.
+    pub fn stored_result(dir: &Path, leaf_id: &str) -> Option<Value> {
+        if leaf_id.contains('/') || leaf_id.contains('\\') || leaf_id.contains("..") {
+            return None;
         }
-        let md_path = dir.join(format!("{kind}.md"));
-        let md = fs::read_to_string(&md_path).ok()?;
-        Some(render_markdown_to_html(&md, &format!("{name} · {kind}")))
+        let mut stored = fsx::read_json(&dir.join("results").join(format!("{leaf_id}.json")))?;
+        if let Some(obj) = stored.as_object_mut() {
+            obj.remove("log");
+            if !obj.contains_key("output")
+                && let Some(json) = obj.get("outputJson").cloned()
+            {
+                obj.insert("output".to_string(), json);
+            }
+        }
+        Some(stored)
+    }
+
+    /// Drawn from the markdown each time, so pages saved by an older version get today's look.
+    fn doc_payload(dir: &Path, name: &str, kind: &str) -> Option<String> {
+        match fs::read_to_string(dir.join(format!("{kind}.md"))) {
+            Ok(md) => Some(render_markdown_to_html(&md, &format!("{name} {kind}"))),
+            Err(_) => fs::read_to_string(dir.join(format!("{kind}.html"))).ok(),
+        }
     }
 
     pub fn cost_deps(&self, cloud_suffix: &str) -> CostDeps {
@@ -211,21 +226,14 @@ impl ModelHost {
                         None => json!({ "found": false }),
                     });
                 }
-                let Some(mut r) = fsx::read_json(&file) else {
+                let Some(mut r) = Self::stored_result(&dir, leaf_id) else {
                     return Ok(json!({ "found": false }));
                 };
-                if let Some(obj) = r.as_object_mut() {
-                    obj.remove("log");
-                    if !obj.contains_key("output")
-                        && let Some(oj) = obj.get("outputJson").cloned()
-                    {
-                        obj.insert("output".to_string(), oj);
-                    }
-                    if !obj.contains_key("prompt")
-                        && let Some(p) = Self::authored_prompt(&dir, leaf_id)
-                    {
-                        obj.insert("prompt".to_string(), Value::String(p));
-                    }
+                if let Some(obj) = r.as_object_mut()
+                    && !obj.contains_key("prompt")
+                    && let Some(p) = Self::authored_prompt(&dir, leaf_id)
+                {
+                    obj.insert("prompt".to_string(), Value::String(p));
                 }
                 Ok(json!({ "found": true, "result": r }))
             }

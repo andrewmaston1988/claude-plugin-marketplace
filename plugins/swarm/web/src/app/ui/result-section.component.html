@@ -1,0 +1,17 @@
+@if (section().lines.length) {
+  <ul>
+    @for (line of lines(); track $index) { <li><swarm-prose [text]="line" /></li> }
+  </ul>
+}
+@for (e of entries(); track $index) {
+  <article>
+    @if (e.facts.length) {
+      <dl>@for (f of e.facts; track f.label) { <div><dt>{{ f.label }}</dt><dd>{{ f.value }}</dd></div> }</dl>
+    }
+    @for (n of e.notes; track n.label) { <h5>{{ n.label }}</h5> <swarm-prose [text]="n.value" /> }
+    @for (g of e.groups; track g.label) { <h5>{{ g.label }}</h5> <swarm-result-section class="nested" [section]="g" /> }
+  </article>
+}
+@if (section().count > limit() && (section().lines.length > limit() || section().entries.length > limit())) {
+  <button type="button" (click)="limit.set(section().count)">Show all {{ section().count }}</button>
+}

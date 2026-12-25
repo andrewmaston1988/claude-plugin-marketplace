@@ -1,0 +1,56 @@
+@use 'mixins' as *;
+
+/* svh, not vh: a phone counts the space behind its address bar in vh, so a short page would scroll. */
+:host { display: block; min-height: 100svh; }
+
+header {
+  position: sticky; top: 0; z-index: 4;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: calc(6px + env(safe-area-inset-top)) 8px 6px 14px;
+  background: var(--head); color: #fff;
+}
+.brand { display: flex; align-items: center; gap: 10px; min-height: 44px; color: inherit; font-size: 21px; font-weight: 700; }
+.brand img { border-radius: 7px; }
+
+nav {
+  position: fixed; inset: auto 0 0; display: flex;
+  padding-bottom: env(safe-area-inset-bottom); background: var(--head);
+}
+nav a {
+  position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px;
+  padding: 9px 0 10px; color: #b4bbcc; font-size: 14px; font-weight: 500;
+}
+nav a.on { font-weight: 700; color: #fff; box-shadow: inset 0 3px #fff; }
+/* The header and menu stay dark in both themes, so they need the light blue. */
+a:focus-visible, button:focus-visible { outline-color: #4da3ff; }
+nav svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.live {
+  position: absolute; top: 4px; left: calc(50% + 8px); min-width: 20px; padding: 0 5px; border-radius: 10px;
+  background: #4da3ff; color: #0a0c11; font-size: 14px; font-weight: 700; line-height: 20px; text-align: center;
+}
+
+.end { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.lost { color: #ffc94a; font-size: 14px; }
+.theme { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px; border-radius: 8px; font-size: 15px; }
+.theme svg { width: 18px; height: 18px; }
+.theme circle { fill: none; stroke: currentColor; stroke-width: 2; }
+.theme path { fill: currentColor; }
+
+.toast {
+  position: fixed; z-index: 5; right: 14px; bottom: calc(84px + env(safe-area-inset-bottom)); max-width: calc(100vw - 28px);
+  padding: 12px 16px; border-radius: 8px; background: var(--button); color: var(--button-ink); font-weight: 600; text-align: left;
+}
+
+main { overflow-x: clip; padding: 0 0 calc(72px + env(safe-area-inset-bottom)); }
+
+@include desktop {
+  header { justify-content: flex-start; gap: 24px; padding: 8px var(--gutter); }
+  .end { margin-left: auto; }
+  nav { position: static; gap: 4px; padding: 0; }
+  nav a { flex: none; flex-direction: row; gap: 8px; padding: 10px 14px; border-radius: 8px; font-size: 16px; }
+  nav a.on { background: rgb(255 255 255 / 0.16); box-shadow: none; }
+  nav svg { width: 18px; height: 18px; }
+  .live { position: static; }
+  .toast { right: 24px; bottom: 24px; }
+  main { padding: 14px 0 30px; }
+}

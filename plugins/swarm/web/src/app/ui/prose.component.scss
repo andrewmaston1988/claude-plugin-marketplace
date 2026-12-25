@@ -1,0 +1,13 @@
+:host { display: block; max-width: 150ch; line-height: 1.5; overflow-wrap: anywhere; }
+h4 { margin-top: 20px; font-size: 18px; font-weight: 650; }
+h4:first-child { margin-top: 0; }
+p { margin-top: 8px; white-space: pre-line; }
+p:first-child { margin-top: 0; }
+ul { margin: 8px 0 0; padding-left: 16px; list-style: disc; }
+ol { margin: 8px 0 0; padding-left: 26px; }
+li + li { margin-top: 8px; }
+code { padding: 1px 5px; border-radius: 4px; background: var(--surface-2); font-family: var(--mono); font-size: 0.9em; }
+pre { margin-top: 8px; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); font-family: var(--mono); font-size: 14px; white-space: pre-wrap; }
+.scroll { margin-top: 10px; overflow-x: auto; }
+table { border-collapse: collapse; }
+th, td { padding: 6px 12px 6px 0; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: top; overflow-wrap: normal; }

@@ -52,9 +52,6 @@ fn after_attempt(prev: &TaskRunResult, next: TaskRunResult) -> TaskRunResult {
     combined.output_json = next.output_json;
     combined.error_code = next.error_code;
     combined.stop_reason = next.stop_reason;
-    combined.quota_hit = next.quota_hit;
-    combined.quota_resets_at = next.quota_resets_at;
-    combined.rate_limited = next.rate_limited;
     combined.branch = next.branch;
     combined.worktree = next.worktree;
     combined.commits = next.commits;

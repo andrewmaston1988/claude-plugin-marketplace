@@ -1,0 +1,27 @@
+@if (chart().points.length) {
+  <div class="frame" [style.height.px]="size().height">
+    <span class="ends y"><span>{{ chart().yEnds[1] }}</span><span>Score</span><span>{{ chart().yEnds[0] }}</span></span>
+    <div class="plot">
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polyline [attr.points]="chart().line" /></svg>
+      @for (label of chart().labels; track label.name) {
+        <span class="label" [class]="label.side" aria-hidden="true" [style.left.%]="label.left" [style.top.%]="label.top">{{ label.name }}</span>
+      }
+      @for (point of chart().points; track point.model) {
+        <button type="button" [class.best]="point.best" [class.picked]="point.picked" [class.thin]="point.provisional" [class.on]="point.model === named()?.model"
+          [style.left.%]="point.left" [style.top.%]="point.top"
+          [attr.aria-label]="point.name + ', score ' + fmtScore(point.row.weighted) + ', cost ' + fmtMult(point.row.multiplier)"
+          (click)="chosen.set(point.model)" (focus)="chosen.set(point.model)" (pointerenter)="chosen.set(point.model)"></button>
+      }
+    </div>
+  </div>
+  <p class="ends x"><span>{{ chart().xEnds[0] }}</span><span>Cost</span><span>{{ chart().xEnds[1] }}</span></p>
+  @if (named(); as point) {
+    <p class="named"><a [routerLink]="point.link" [title]="point.model">{{ point.name }}</a>&ngsp;<span>scores <b>{{ fmtScore(point.row.weighted) }}</b> at <b>{{ fmtMult(point.row.multiplier) }}</b> the cost</span></p>
+  }
+  <ul class="key">
+    @if (best()) { <li><i class="best"></i>Best value</li> }
+    <li><i class="line"></i>Nothing cheaper scores higher</li>
+    @if (thin()) { <li [title]="fewHint"><i class="thin"></i>Fewer than {{ few }} grades</li> }
+  </ul>
+}
+@if (chart().left) { <p class="left">{{ chart().left }} {{ chart().left === 1 ? 'model has' : 'models have' }} no cost or no score, so {{ chart().left === 1 ? 'it is' : 'they are' }} not on the chart.</p> }

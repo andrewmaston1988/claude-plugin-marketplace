@@ -1,0 +1,72 @@
+<div class="axis" aria-hidden="true">
+  <span class="scale">
+    @for (tick of ticks(); track tick.at) {
+      <span [style.left.%]="tick.at" [class.first]="tick.at === 0" [class.last]="tick.at === 100">{{ tick.text }}</span>
+    }
+  </span>
+</div>
+
+<ng-template #facts let-row>
+  <span class="head">
+    <span class="name">{{ label(row.name) }}</span>
+    @for (logo of row.logos; track logo.provider) { <swarm-provider-chip [provider]="logo.provider" [model]="logo.models" [busy]="logo.busy" [iconOnly]="true" /> }
+  </span>
+  @if (row.now) {
+    <span class="about"><span class="now" [class.bad]="row.tone === 'bad'">{{ row.now }}</span></span>
+  } @else if (row.counts && !row.open) {
+    <span class="about"><span class="counts" [class.bad]="row.tone === 'bad'">{{ row.counts }}</span></span>
+  }
+  <span class="clock" [style.height.px]="row.counts ? row.strip : null">
+    @for (bar of row.bars; track bar.id) {
+      <i class="tone-{{ bar.tone }}" [style.left.%]="bar.left" [style.width.%]="bar.width" [style.top.px]="bar.top"></i>
+    }
+  </span>
+  <span class="state" [class.bad]="row.tone === 'bad'">
+    @if (row.kind !== 'agent') { {{ row.open ? row.counts : row.tasks.length + ' agents' }} } @else { {{ row.word }} {{ row.time }} }
+  </span>
+  <span class="tokens">{{ row.tokens }}</span>
+</ng-template>
+
+<div class="tree">
+  <ul>
+    @for (row of rows(); track row.key) {
+      <li #line [style.height.px]="row.height" [class.child]="row.level === 1">
+        @if (row.kind === 'more') {
+          <button type="button" class="more" (click)="foldChange.emit({ id: row.key, open: true })">
+            <u>{{ row.name }}</u> <span class="counts">{{ row.counts }}</span>
+          </button>
+        } @else if (row.kind === 'agent') {
+          <a
+            class="line"
+            [class.plain]="!row.now"
+            [class.picked]="row.picked"
+            [class.busy]="row.tone === 'run' || row.tone === 'hold' || row.tone === 'bad'"
+            [routerLink]="row.link"
+            [queryParams]="row.query"
+            queryParamsHandling="merge"
+            [scroll]="linkScroll(!compact())"
+            [attr.aria-current]="row.picked ? 'true' : null"
+          >
+            <ng-container [ngTemplateOutlet]="facts" [ngTemplateOutletContext]="{ $implicit: row }" />
+            @if (row.upstream) { <span class="vh">, ran before the agent shown</span> }
+          </a>
+        } @else {
+          <button type="button" class="line folded" [class.track]="row.open" [attr.aria-expanded]="row.open" (click)="foldChange.emit({ id: row.key, open: !row.open })">
+            <ng-container [ngTemplateOutlet]="facts" [ngTemplateOutletContext]="{ $implicit: row }" />
+            <swarm-chevron [open]="row.open" />
+          </button>
+        }
+      </li>
+    }
+  </ul>
+
+  <svg class="rails" width="32" [attr.height]="tree().height" aria-hidden="true">
+    <path [attr.d]="tree().rail" />
+    @for (dot of dots(); track dot.key) {
+      @if (dot.upstream) { <circle class="ring-mark" [attr.cx]="dot.x" [attr.cy]="dot.y" [attr.r]="dot.r + 3" /> }
+      @if (dot.tone === 'run') { <circle class="back" [attr.cx]="dot.x" [attr.cy]="dot.y" [attr.r]="dot.r + 4" /> }
+      <circle class="tone-{{ dot.tone }}" [attr.cx]="dot.x" [attr.cy]="dot.y" [attr.r]="dot.r" />
+      @if (dot.tone === 'run') { <circle class="ring" pathLength="56" [attr.cx]="dot.x" [attr.cy]="dot.y" [attr.r]="dot.r + 3" /> }
+    }
+  </svg>
+</div>

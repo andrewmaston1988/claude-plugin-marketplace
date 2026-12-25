@@ -2,7 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { Subject } from 'rxjs';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SseMessage, SseService } from '../core/live/sse.service';
 import { EstateState } from './estate.state';
 
@@ -66,5 +66,40 @@ describe('EstateState', () => {
     expect(estate.openProjects().has('demo')).toBe(false);
     expect(estate.expandedGroups().has('demo')).toBe(false);
     estate.ngOnDestroy();
+  });
+
+  it("says a finished run's name in words, and leaves the title of a page opened during the message", () => {
+    vi.useFakeTimers();
+    TestBed.configureTestingModule({
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: SseService, useValue: { connect: () => {}, events$: events$.asObservable(), reconnected$: reconnected$.asObservable() } },
+      ],
+    });
+    try {
+      document.title = 'Runs';
+      const estate = TestBed.inject(EstateState);
+      const http = TestBed.inject(HttpTestingController);
+      estate.start();
+      const answer = (active: boolean) => http.match('/api/runs').forEach((r) => r.flush({ runs: [{ project: 'p', name: 'swarm-audit-remainder-build-1', active, byState: {} }] }));
+      const finish = () => {
+        answer(true);
+        events$.next({ event: 'runs', data: '{}' });
+        answer(false);
+      };
+      finish();
+      expect(estate.toast()).toBe('Run finished: Swarm audit remainder build');
+      expect(document.title).toBe('Finished: Swarm audit remainder build');
+      vi.advanceTimersByTime(4000);
+      expect(document.title).toBe('Runs');
+      events$.next({ event: 'runs', data: '{}' });
+      finish();
+      document.title = 'Cost';
+      vi.advanceTimersByTime(4000);
+      expect(document.title).toBe('Cost');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

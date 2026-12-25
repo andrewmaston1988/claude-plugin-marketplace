@@ -1,90 +1,39 @@
-@if (analytics.costLoading() && !analytics.cost()) {
-  <div class="skeleton">
-    <div class="sk hero"></div>
-    <div class="sk"></div>
-  </div>
-} @else if (analytics.costError()) {
-  <div class="note">Could not load cost data: <code>{{ analytics.costError() }}</code></div>
-} @else if (sections().length === 0) {
-  <div class="empty">no cost history yet — the derivation starts when a live usage fetch banks weekly segments.</div>
-} @else {
-  @if (!layout.isDesktop() && sections().length > 1) {
-    <swarm-seg-switcher
-      [options]="providerOptions()"
-      [activeIndex]="activeIndex()"
-      [iconsOnly]="sections().length >= 4"
-      (select)="selectProvider($event)"
-    />
-  }
-
-  <div class="costgrid">
-    @for (sec of visibleSections(); track sec.provider) {
-      <div class="costcol">
-        @if (sec.allUnmeasured) {
-          <div class="card cfact">
-            <div class="cl">
-              <span>{{ sec.provider }}</span>
-              <span>unmeasured</span>
-            </div>
-            <b>{{ sec.rows.length }} models</b>
-            <div class="sub">No price or banked weekly history for this provider yet.</div>
-          </div>
-        } @else if (gradingEnabled()) {
-          @if (sec.best; as best) {
-            <div class="card chero" (click)="openModel(best.model)">
-              <div class="cl">
-                <span>best value</span>
-                <span>{{ sec.provider }}</span>
-              </div>
-              <div class="fig">{{ best.model }}</div>
-              <div class="claim">{{ best.claim }}</div>
-              <div class="vbar">
-                <span class="k">score</span>
-                <div class="bar q"><span [style.width.%]="best.scorePctOfLead ?? scorePct(best.weighted)"></span></div>
-                <b>{{ fmtScore(best.weighted) }}</b>
-              </div>
-              @if (best.multiplier != null) {
-                <div class="vbar">
-                  <span class="k">cost</span>
-                  <div class="bar c"><span [style.width.%]="costBarPct(best.multiplier)"></span></div>
-                  <b>{{ fmtMult(best.multiplier) }}</b>
-                </div>
-              }
-            </div>
-          } @else {
-            <div class="card chero none">
-              <div class="cl">
-                <span>best value</span>
-                <span>{{ sec.provider }}</span>
-              </div>
-              <div class="claim">{{ sec.hasGraded ? 'no clear best yet' : 'not graded yet' }}</div>
-            </div>
-          }
-        }
-
-        @for (row of sec.rows; track row.model; let i = $index) {
-          <div class="card crow" [class.unm]="row.unmeasured" (click)="openModel(row.model)">
-            <div class="top">
-              <span class="who">
-                <span class="rk">{{ row.unmeasured ? '·' : i + 1 }}</span>
-                <span class="nm">{{ row.model }}</span>
-              </span>
-              <span class="val" [class.none]="row.multiplier == null">{{ fmtMult(row.multiplier) }}</span>
-            </div>
-            @if (!row.unmeasured && row.multiplier != null) {
-              <div class="cbar" [class.thin]="isThinBar(row)">
-                <span [style.width.%]="costBarPct(row.multiplier)"></span>
-              </div>
-            }
-            <div class="cfoot">
-              <div class="sub">{{ rowSub(row) }}</div>
-              @if (!row.unmeasured && row.coins != null) {
-                <swarm-coin-stack [coins]="row.coins" [provider]="sec.provider" />
-              }
-            </div>
-          </div>
-        }
-      </div>
+<h1 class="page-title">Cost</h1>
+@if (section(); as sec) {
+  @if (providers().length > 1) { <nav aria-label="Provider"><swarm-seg-switcher [options]="providers()" [activeIndex]="index()" [iconsOnly]="!layout.isDesktop() && providers().length > 3" /></nav> }
+  <section class="panel">
+    <h2>{{ sec.name }}</h2>
+    @if (sec.best; as best) {
+      <p class="claim">Best value is <a [routerLink]="best.link">{{ best.name }}</a>: {{ best.why }}.</p>
     }
-  </div>
+    @if (graded() && sec.hasGraded) { <swarm-value-chart [rows]="sec.rows" [best]="sec.best" [compact]="!layout.isDesktop()" /> }
+    @if (sec.priced.length) {
+      <ul [class.plain]="!graded()">
+        <li class="heads" aria-hidden="true"><span>Model</span><span class="price">Cost</span>@if (graded()) { <span class="num">Score</span> }</li>
+        @for (row of sec.priced; track row.model) {
+          <li>
+            <a [routerLink]="row.link" [title]="row.model">{{ row.name }}</a>
+            <span class="price"><swarm-coin-stack [coins]="row.coins" [provider]="sec.provider" /><b>{{ row.cost }}</b></span>
+            @if (graded()) { <span class="num"><span class="vh">Score </span>{{ row.score }}</span> }
+            @if (row.verdict) { <span class="verdict" [class.best]="row.model === sec.best?.model" [attr.title]="row.provisional ? fewHint : null">{{ row.verdict }}</span> }
+          </li>
+        }
+      </ul>
+      <p class="note-line">1× is the model the others are measured against. Costs compare models of one provider only, over every kind of work.</p>
+    } @else {
+      <p>No model here has a cost yet. Costs come from the provider's price list, or from a week of use.</p>
+    }
+  </section>
+  @if (sec.unpriced.length) {
+    <details class="panel fold">
+      <summary><h2>No cost measured</h2>&ngsp;<span>{{ sec.unpriced.length }}</span></summary>
+      <ul class="names">@for (row of sec.unpriced; track row.model) { <li><a [routerLink]="row.link" [title]="row.model">{{ row.name }}</a></li> }</ul>
+    </details>
+  }
+} @else if (analytics.costError()) {
+  <swarm-notice heading="Could not load the costs" [text]="analytics.costError()!" action="Try again" (act)="analytics.loadCost(true)" />
+} @else if (analytics.cost()) {
+  <swarm-notice heading="No costs yet" text="Costs come from a provider's price list, or from a week of its use. They appear here after the first allowance reading." />
+} @else {
+  <section class="panel"><swarm-skeleton label="Loading the costs" [count]="8" /></section>
 }

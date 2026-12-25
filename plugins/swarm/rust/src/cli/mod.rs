@@ -20,6 +20,7 @@ pub mod service;
 pub mod status;
 pub mod statusline;
 pub mod stop;
+pub mod template;
 pub mod usage;
 pub mod usage_cmd;
 pub mod usage_codex;
@@ -30,7 +31,11 @@ pub mod wait;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use crate::error::Error;
+use crate::manifest::read_manifest_json;
+use crate::registry::resolve_ref;
 use crate::ui;
+use crate::wsl::exec::HOST_CHECKED_ENV;
 
 enum Route {
     NativeList,
@@ -62,6 +67,7 @@ enum Route {
     NativeRefreshPrices,
     NativeMigrateHome,
     NativeRunsDir,
+    NativeTemplate,
 }
 
 fn route_for(cmd: &str) -> Option<Route> {
@@ -95,12 +101,33 @@ fn route_for(cmd: &str) -> Option<Route> {
         "refresh-prices" => Some(Route::NativeRefreshPrices),
         "migrate-home" => Some(Route::NativeMigrateHome),
         "runs-dir" => Some(Route::NativeRunsDir),
+        "template" => Some(Route::NativeTemplate),
         _ => None,
     }
 }
 
 pub(crate) fn has_mirror_mark(dir: &Path) -> bool {
     dir.join(".wsl-mirror.json").exists() || dir.join("wsl.json").exists()
+}
+
+/// Ubuntu has no templates of its own, so the name is checked here, before the run is handed over;
+/// the service there sets `HOST_CHECKED_ENV`.
+fn check_template(cmd: &str, argv: &[OsString], state_dir: &Path) -> Result<(), Error> {
+    if !matches!(cmd, "run" | "validate") || std::env::var_os(HOST_CHECKED_ENV).is_some() {
+        return Ok(());
+    }
+    let Some(manifest) = argv.get(1).and_then(|a| a.to_str()) else {
+        return Ok(());
+    };
+    let cwd = std::env::current_dir()?;
+    // An unreadable manifest is the command's own to report.
+    let Ok(found) = resolve_ref(manifest, &cwd, state_dir) else {
+        return Ok(());
+    };
+    match read_manifest_json(&found.path) {
+        Ok(raw) => crate::template::refuse_unknown(&raw, state_dir),
+        Err(_) => Ok(()),
+    }
 }
 
 pub fn run(argv: Vec<OsString>, plugin_root: PathBuf, state_dir: PathBuf) -> i32 {
@@ -112,6 +139,10 @@ pub fn run(argv: Vec<OsString>, plugin_root: PathBuf, state_dir: PathBuf) -> i32
         usage::print_usage();
         return 1;
     };
+    if let Err(e) = check_template(cmd, &argv, &state_dir) {
+        ui::err(&format!("swarm: {}", e.message));
+        return e.code;
+    }
     if let Some(code) = crate::wsl::forward::try_wsl_forward(cmd, &argv, &plugin_root, &state_dir) {
         return code;
     }
@@ -237,6 +268,10 @@ pub fn run(argv: Vec<OsString>, plugin_root: PathBuf, state_dir: PathBuf) -> i32
         Route::NativeRunsDir => {
             crate::trace_impl("rust", "runs-dir");
             runs_dir::run(&argv, &plugin_root, &state_dir)
+        }
+        Route::NativeTemplate => {
+            crate::trace_impl("rust", "template");
+            template::run(&argv, &state_dir)
         }
     };
     match result {

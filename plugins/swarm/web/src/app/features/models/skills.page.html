@@ -1,0 +1,47 @@
+<swarm-models-head part="skills" [scores]="scores" />
+@if (scores.perf()) {
+  @if (!models().length) {
+    <swarm-no-grades [heading]="domain() ? 'No grades for this kind of work yet' : 'No grades yet'" [domain]="domain()" />
+  } @else if (layout.isDesktop()) {
+    <section class="panel">
+      <table>
+        <thead>
+          <tr>
+            <th>Model</th>
+            @for (skill of skills(); track skill.id) { <th><a [routerLink]="skill.link" [queryParams]="query()">{{ skill.name }}</a></th> }
+          </tr>
+        </thead>
+        <tbody>
+          @for (row of shown(); track row.model) {
+            <tr>
+              <th scope="row">
+                <span class="name">
+                  @for (provider of row.providers; track provider) { <swarm-provider-logo [provider]="provider" /> }
+                  <a [routerLink]="row.link" [queryParams]="query()" [title]="row.model">{{ row.label }}</a>
+                </span>
+              </th>
+              @for (cell of row.cells; track cell.id) {
+                <td [title]="cell.title" [class.few]="cell.few" [class.best]="cell.best" [style.--tint]="cell.tint"><span>{{ cell.text }}@if (cell.best) {<span class="vh"> best</span>}</span></td>
+              }
+            </tr>
+          }
+        </tbody>
+      </table>
+      <p class="key">The best model for each skill is outlined. Dotted scores rest on fewer than {{ few }} grades.</p>
+      @if (shown().length < table().length) { <button type="button" class="btn-line more" (click)="all.set(true)">Show all {{ table().length }}</button> }
+    </section>
+  } @else {
+    @for (skill of skills(); track skill.id) {
+      <section class="panel skill">
+        <h2><a [routerLink]="skill.link" [queryParams]="query()">{{ skill.name }}</a></h2>
+        @for (row of skill.top; track row.model) {
+          <p>
+            @for (provider of row.providers; track provider) { <swarm-provider-logo [provider]="provider" /> }
+            <a [routerLink]="row.link" [queryParams]="query()" [title]="row.model">{{ row.label }}</a>
+            <b>{{ row.score }}</b>
+          </p>
+        } @empty { <p class="key">No model has enough grades yet.</p> }
+      </section>
+    }
+  }
+}

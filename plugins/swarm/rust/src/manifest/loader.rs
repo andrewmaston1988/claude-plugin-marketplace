@@ -10,7 +10,7 @@ use super::normalize::{NormalizeCtx, check_headroom, normalize_tasks, runner_can
 use super::relations::{detect_cycle, validate_task_relations, validate_worktree_groups};
 use super::role::{role_errors, role_warnings};
 use super::task_shape::validate_task_shapes;
-use super::top::{check_child_top_keys, check_host_match, manifest_cwd, manifest_host};
+use super::top::{check_child_top_keys, check_host_match, manifest_cwd, manifest_host, manifest_template};
 use super::{
     ValidationError, apply_args_to_raw_tasks, args_fingerprint, default_results_dir,
     read_manifest_json,
@@ -92,6 +92,7 @@ pub fn load_manifest(
     let cwd = manifest_cwd(&raw, dispatch_cwd, &mut errors);
     let host = manifest_host(&raw, &mut errors);
     check_host_match(host.as_deref(), &mut errors, opts.platform, opts.env);
+    let template = manifest_template(&raw, &mut errors);
 
     let mut used_args: HashSet<String> = HashSet::new();
     if let Some(tasks_arr) = raw.get_mut("tasks").and_then(Value::as_array_mut) {
@@ -404,6 +405,9 @@ pub fn load_manifest(
         if !errors.is_empty() {
             return Err(ValidationError { errors });
         }
+    }
+    if let Some(t) = template {
+        plan["template"] = t;
     }
     if !plan_off.is_empty() {
         plan["mcpOff"] = json!(plan_off);

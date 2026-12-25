@@ -1,108 +1,63 @@
-<div class="run-wrap">
-  @if (detail.loading() && !detail.run()) {
-    <div class="skeleton">
-      <div class="sk hero"></div>
-      <div class="sk"></div>
-    </div>
-  } @else if (detail.conflict()) {
-    <div class="conflict">
-      <div class="chead">Run exists in multiple roots</div>
-      <ul class="cdirs">
-        @for (d of conflictDirs(); track d) {
-          <li><code>{{ d }}</code></li>
-        }
-      </ul>
-      <div class="cremedy">{{ detail.conflict()!.remedy ?? detail.conflict()!.message ?? 'Remove or rename one directory to resolve.' }}</div>
-    </div>
-  } @else if (detail.error()) {
-    <div class="note">Could not load run: <code>{{ detail.error() }}</code></div>
-  } @else if (detail.run(); as run) {
-    @if (layout.isDesktop()) {
-      <div class="run-kpis">
-        <div
-          class="banner"
-          [class]="bannerTone()"
-          [class.tap]="!!primaryDocLink()"
-          (click)="openPrimaryDoc()"
-        >
-          <span class="ic" [class.bare]="!ended()">
-            @if (!ended()) {
-              <svg width="24" height="24" viewBox="0 0 24 24">
-                <circle cx="12" cy="12" r="5" fill="var(--accent)" />
-                <circle class="ring" cx="12" cy="12" r="9" />
-              </svg>
-            } @else {
-              {{ bannerGlyph() }}
-            }
-          </span>
-          <div class="txt">
-            <div class="lbl" style="font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--bn-sub)">status</div>
-            <div class="t">{{ bannerTitle() }}</div>
-            <div class="s">{{ run.groupLabel ?? run.project }} · {{ run.tasks.length }} leaves</div>
+@if (detail.conflict(); as conflict) {
+  <swarm-notice heading="This run is in more than one place" [text]="conflict.remedy ?? conflict.message ?? 'Remove or rename one of the folders.'" [page]="true">
+    <ul>
+      @for (dir of conflictDirs(); track dir) { <li><code>{{ dir }}</code></li> }
+    </ul>
+  </swarm-notice>
+} @else if (detail.run(); as run) {
+  <div class="split" [class.whole]="templateShown()">
+    <section class="panel">
+      <div class="head">
+        <div class="what">
+          <div class="top">
+            <swarm-state-icon [tone]="status().tone" />
+            <h1 [title]="run.name">{{ runTitle(run.name) }}</h1>
           </div>
-          @if (primaryDocLink()) { <span class="go" aria-hidden="true">›</span> }
+          <p><b class="tone-{{ status().tone }}">{{ status().word }}</b>{{ counts() ? ', ' + counts() : '' }}</p>
+          <p class="sub">{{ timing() }}{{ spend() ? ', ' + spend() : '' }}</p>
         </div>
-
-        <div class="stat-box">
-          <span class="lbl">elapsed</span>
-          <span class="big">{{ runElapsed() }}</span>
-        </div>
-
-        <div class="stat-box">
-          <span class="lbl">tokens</span>
-          <span class="big">{{ runTokens() }}</span>
-          <swarm-status-bar [byState]="runByState()" [total]="run.tasks.length" [showCounts]="false" />
+        <div class="docs">
+          @if (run.digestPath) { <a class="btn-line" [routerLink]="['/run', run.project, run.name, 'digest']">Digest</a> }
+          @if (run.reportPath || run.reportHtmlPath) { <a class="btn" [routerLink]="['/run', run.project, run.name, 'report']">Report</a> }
         </div>
       </div>
-    } @else {
-      <div
-        class="banner"
-        [class]="bannerTone()"
-        [class.tap]="!!primaryDocLink()"
-        (click)="openPrimaryDoc()"
-      >
-        <span class="ic" [class.bare]="!ended()">
-          @if (!ended()) {
-            <svg width="24" height="24" viewBox="0 0 24 24">
-              <circle cx="12" cy="12" r="5" fill="var(--accent)" />
-              <circle class="ring" cx="12" cy="12" r="9" />
-            </svg>
-          } @else {
-            {{ bannerGlyph() }}
-          }
-        </span>
-        <div class="txt">
-          <div class="t">{{ bannerTitle() }}</div>
-          <div class="s">{{ run.groupLabel ?? run.project }} · {{ runElapsed() }} · {{ run.tasks.length }} leaves</div>
-        </div>
-        @if (primaryDocLink()) { <span class="go" aria-hidden="true">›</span> }
-      </div>
 
-      <div class="totals">
-        <swarm-status-bar [byState]="runByState()" [total]="run.tasks.length" [showBar]="false" />
-        <span class="meta">{{ runTokens() }}</span>
-        <swarm-status-bar [byState]="runByState()" [total]="run.tasks.length" [showCounts]="false" />
-      </div>
+      @if (templateFailing()) { <p class="sub">Could not load this run's own page. Trying again.</p> }
+      @if (views().length) { <nav class="views" aria-label="What to show"><swarm-seg-switcher [options]="views()" [activeIndex]="templateShown() ? 1 : 0" /></nav> }
+
+      @if (!templateShown()) {
+        @if (hasTools()) { <swarm-tree-tools [tasks]="run.tasks" [(filter)]="filter" [(find)]="find" /> }
+
+        <swarm-run-tree
+          #tree
+          [tasks]="run.tasks"
+          [runLink]="['/run', run.project, run.name]"
+          [startMs]="run.startedMs"
+          [endMs]="endMs()"
+          [nowMs]="estate.nowMs()"
+          [quietWarnMs]="run.quietWarnMs"
+          [compact]="!layout.isDesktop()"
+          [picked]="picked()"
+          [shown]="shown()"
+          [folds]="detail.folds()"
+          [filter]="filter()"
+          [find]="find()"
+          (foldChange)="detail.fold($event.id, $event.open)"
+        />
+        @if (tree.tree().rows.length === 0) { <p class="sub">{{ run.tasks.length ? 'No agent matches.' : 'No agents yet.' }}</p> }
+      }
+    </section>
+
+    @if (templateShown() ? null : shown(); as id) {
+      <aside class="panel side" aria-label="Agent">
+        <swarm-agent-view [run]="run" [agentId]="id" [nowMs]="estate.nowMs()" [panel]="true" />
+        <a class="btn-line" [routerLink]="['/run', run.project, run.name, 'leaf', id]">Open on its own page</a>
+      </aside>
     }
-
-    @if (run.reportPath || run.reportHtmlPath || run.digestPath) {
-      <div class="actionbar">
-        @if (run.reportPath || run.reportHtmlPath) {
-          <a class="primary" [routerLink]="['/run', run.project, run.name, 'report']">Open report</a>
-        }
-        @if (run.digestPath) {
-          <a class="secondary" [routerLink]="['/run', run.project, run.name, 'digest']">Open digest</a>
-        }
-      </div>
-    }
-
-    <swarm-run-graph
-      [run]="run"
-      [closedWaves]="detail.closedWaves()"
-      [nowMs]="estate.nowMs()"
-      [focusId]="focusId()"
-      (waveToggle)="detail.toggleWave($event)"
-      (waveOpenRequest)="detail.openWave($event)"
-    />
-  }
-</div>
+  </div>
+  @if (templateShown()) { <swarm-template-frame [run]="run" [template]="template()!" (open)="openAgent($event)" /> }
+} @else if (detail.error()) {
+  <swarm-notice heading="Could not load this run" [text]="detail.error()!" [page]="true" />
+} @else {
+  <section class="panel"><h1 class="vh">{{ runTitle(name()) }}</h1><swarm-skeleton label="Loading the run" [count]="6" [title]="true" /></section>
+}

@@ -1,6 +1,7 @@
 import { Injectable, OnDestroy, signal } from '@angular/core';
 
-const DESKTOP_QUERY = '(min-width: 68.75em)';
+/** The width at which the styles change too (`$desktop`). */
+export const DESKTOP_QUERY = '(min-width: 68.75em)';
 
 @Injectable({ providedIn: 'root' })
 export class LayoutService implements OnDestroy {

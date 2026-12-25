@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::paths::resolve_from;
 
-const RUN_KEYS: &[&str] = &["resultsDir", "concurrency", "digest", "cwd", "host"];
+const RUN_KEYS: &[&str] = &["resultsDir", "concurrency", "digest", "cwd", "host", "template"];
 const TOP_KEYS: &[&str] = &[
     "tasks",
     "goal",
@@ -15,6 +15,7 @@ const TOP_KEYS: &[&str] = &[
     "digest",
     "cwd",
     "host",
+    "template",
 ];
 
 fn check_unknown_keys(raw: &Value, where_str: &str, errors: &mut Vec<String>) {
@@ -74,6 +75,48 @@ pub fn manifest_host(raw: &Value, errors: &mut Vec<String>) -> Option<String> {
             None
         }
     }
+}
+
+const TEMPLATE_EXAMPLE: &str = r#"e.g. "template": {"use": "review-board-3f9a1c", "reads": ["find-bugs", "check-bugs"]}"#;
+
+/// The page the dashboard shows this run's answers in. `run` checks that the page is saved before
+/// any hand-over to Ubuntu; every engine checks its shape and the ids it reads.
+pub fn manifest_template(raw: &Value, errors: &mut Vec<String>) -> Option<Value> {
+    let val = raw.get("template")?;
+    let before = errors.len();
+    let Some(obj) = val.as_object() else {
+        errors.push(format!("template must be an object with 'use' and 'reads' — {TEMPLATE_EXAMPLE}"));
+        return None;
+    };
+    for key in obj.keys().filter(|k| !matches!(k.as_str(), "use" | "reads")) {
+        errors.push(format!("template takes only 'use' and 'reads', not '{key}' — {TEMPLATE_EXAMPLE}"));
+    }
+    if !obj.get("use").and_then(Value::as_str).is_some_and(crate::template::is_name) {
+        errors.push(format!(
+            "template.use must be the full name `swarm template --author <file.html>` printed (got {}) — {TEMPLATE_EXAMPLE}",
+            obj.get("use").map(crate::json::to_string_js).unwrap_or_else(|| "nothing".to_string())
+        ));
+    }
+    let ids: Vec<&str> = raw
+        .get("tasks")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t.get("id").and_then(Value::as_str))
+        .collect();
+    match obj.get("reads").and_then(Value::as_array).filter(|r| !r.is_empty()) {
+        None => errors.push(format!("template.reads must list the ids of the tasks the page shows — {TEMPLATE_EXAMPLE}")),
+        Some(reads) => {
+            for read in reads.iter().filter(|r| !r.as_str().is_some_and(|id| ids.contains(&id))) {
+                errors.push(format!(
+                    "template.reads names {}, which is not a task in this manifest (tasks: {}) — {TEMPLATE_EXAMPLE}",
+                    crate::json::to_string_js(read),
+                    ids.join(", ")
+                ));
+            }
+        }
+    }
+    (errors.len() == before).then(|| val.clone())
 }
 
 pub use crate::host::host_id;
@@ -140,9 +183,46 @@ mod tests {
     #[test]
     fn check_child_top_keys_refuses_host_and_cwd() {
         let mut errs = Vec::new();
-        check_child_top_keys(&json!({"host": "wsl", "cwd": "/tmp", "tasks": []}), "child.json", &mut errs);
+        check_child_top_keys(&json!({"host": "wsl", "cwd": "/tmp", "template": {}, "tasks": []}), "child.json", &mut errs);
         assert!(errs.iter().any(|e| e.contains("host")), "got: {errs:?}");
         assert!(errs.iter().any(|e| e.contains("cwd")), "got: {errs:?}");
+        assert!(errs.iter().any(|e| e.contains("may not set template")), "got: {errs:?}");
+    }
+
+    #[test]
+    fn the_template_example_is_one_run_would_take_and_the_books_show_the_same() {
+        let example = TEMPLATE_EXAMPLE.strip_prefix("e.g. ").unwrap();
+        let raw: Value = serde_json::from_str(&format!("{{{example}, \"tasks\": [{{\"id\": \"find-bugs\"}}, {{\"id\": \"check-bugs\"}}]}}")).unwrap();
+        let mut errs = Vec::new();
+        assert!(manifest_template(&raw, &mut errs).is_some(), "{errs:?}");
+        for book in [include_str!("../../../skills/swarm/templates.md"), include_str!("../../../skills/swarm/manifest-fields.md")] {
+            assert!(book.contains(example), "{example}");
+        }
+    }
+
+    #[test]
+    fn a_template_is_refused_with_an_example_unless_it_names_a_page_and_real_tasks() {
+        let check = |template: Value| {
+            let mut errs = Vec::new();
+            let kept = manifest_template(&json!({ "template": template, "tasks": [{ "id": "find" }] }), &mut errs);
+            (kept, errs)
+        };
+        let good = json!({ "use": "review-3f9a1c", "reads": ["find"] });
+        assert_eq!(check(good.clone()), (Some(good), vec![]));
+        for (bad, says) in [
+            (json!("review-3f9a1c"), "must be an object"),
+            (json!({ "use": "review-3f9a1c" }), "template.reads must list"),
+            (json!({ "use": "review-3f9a1c", "reads": [] }), "template.reads must list"),
+            (json!({ "use": "review-3f9a1c", "reads": ["find"], "title": "x" }), "not 'title'"),
+            (json!({ "use": "review-3f9a1c", "reads": ["find", "verify"] }), "\"verify\""),
+            (json!({ "use": "review-3f9a1c", "reads": [7] }), "names 7"),
+            (json!({ "use": "review", "reads": ["find"] }), "full name"),
+            (json!({ "reads": ["find"] }), "got nothing"),
+        ] {
+            let (kept, errs) = check(bad.clone());
+            assert_eq!((kept, errs.len()), (None, 1), "{bad}: {errs:?}");
+            assert!(errs[0].contains(says) && errs[0].contains(TEMPLATE_EXAMPLE), "{errs:?}");
+        }
     }
 
     #[test]

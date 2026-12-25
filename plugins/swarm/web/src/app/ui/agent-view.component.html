@@ -1,0 +1,97 @@
+@if (task(); as t) {
+  <div class="top">
+    <swarm-state-icon [tone]="busy() ? 'run' : (state()?.tone ?? 'wait')" />
+    @if (panel()) { <h2 class="title" [title]="agentId()">{{ title() }}</h2> } @else { <h1 class="title" [title]="agentId()">{{ title() }}</h1> }
+  </div>
+
+  @if (steps().length) {
+    <nav aria-label="Agents"><swarm-seg-switcher [options]="steps()" [activeIndex]="step()" /></nav>
+  }
+
+  <p class="sub facts">
+    @if (track()) { <span>{{ track() }}</span> }
+    <span [class.working]="state()?.tone === 'run'" [class.bad]="state()?.tone === 'bad'">{{ stateLine() }}</span>
+    @if (modelOf(t); as model) {
+      <swarm-provider-chip [provider]="t.provider" [model]="model" [link]="['/perf/model', model]" [busy]="state()?.tone === 'run'" />
+    }
+    @if (tokens()) { <span>{{ tokens() }} tokens</span> }
+  </p>
+
+  @if (error(); as message) {
+    <section class="wide">
+      <h3>What went wrong</h3>
+      <pre class="out box">{{ message }}</pre>
+    </section>
+  }
+  @if (t.coverage?.warning; as warning) { <p class="warning">{{ warning }}</p> }
+
+  <!-- What is open stays open between the tabs, and closes again for another row of the tree. -->
+  @for (row of [rowId()]; track row) {
+  <details class="part">
+    <summary><h3>Details</h3></summary>
+    <dl>
+      @for (f of facts(); track f.label) {
+        <div><dt>{{ f.label }}</dt><dd>{{ f.value }}</dd></div>
+      }
+    </dl>
+    @for (group of links(); track group.label) {
+      <div class="links">
+        <h3>{{ group.label }}</h3>
+        @for (to of group.shown; track to.id) {
+          <a [routerLink]="to.link" [queryParams]="to.query" [scroll]="linkScroll(panel())">{{ to.id }}</a>
+        }
+        @if (group.more) { <button type="button" class="link" (click)="allLinks.set(true)">{{ group.more }} more</button> }
+      </div>
+    }
+    @if (structured()) {
+      <button type="button" class="link" [attr.aria-pressed]="raw()" (click)="raw.set(!raw())">{{ raw() ? 'Hide the raw answer' : 'Show the raw answer' }}</button>
+      @if (raw()) { <pre class="out box">{{ rawText() }}</pre> }
+    }
+  </details>
+
+  @if (prompt()) {
+    <details class="part">
+      <summary><h3>Prompt</h3></summary>
+      @if (leaf()?.authored) { <p class="sub">As written. The sent version appears when it finishes.</p> }
+      <pre class="out box">{{ prompt() }}</pre>
+    </details>
+  }
+
+  @for (a of answers(); track $index) {
+    @if (a.view; as v) {
+      @if (v.facts.length) {
+        <dl>@for (f of v.facts; track f.label) { <div><dt>{{ f.label }}</dt><dd>{{ f.value }}</dd></div> }</dl>
+      }
+      @for (n of v.notes; track n.label) {
+        <details class="part">
+          <summary><h3>{{ n.label }}</h3></summary>
+          <swarm-prose class="answer" [text]="n.value" />
+        </details>
+      }
+      @for (s of v.groups; track s.label) {
+        @if (s.count) {
+          <details class="part">
+            <summary><h3>{{ s.label }} <span>{{ s.count }}</span></h3></summary>
+            <swarm-result-section [section]="s" />
+          </details>
+        } @else {
+          <p class="none"><b>{{ s.label }}</b> none</p>
+        }
+      }
+    } @else {
+      <details class="part">
+        <summary><h3>Answer</h3></summary>
+        <swarm-prose class="answer" [text]="a.text" />
+      </details>
+    }
+  } @empty {
+    @if (loading()) {
+      <swarm-skeleton label="Loading the prompt and answer" shape="sections" [count]="2" />
+    } @else {
+      <p class="sub">{{ live() ? 'The answer appears when it finishes.' : (loadFailure() ?? 'It ended without an answer.') }}</p>
+    }
+  }
+  }
+} @else {
+  <p class="sub">This run has no agent called {{ agentId() }}.</p>
+}

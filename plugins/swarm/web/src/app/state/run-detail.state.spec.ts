@@ -2,8 +2,9 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { Subject } from 'rxjs';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SseMessage, SseService } from '../core/live/sse.service';
+import { EstateState } from './estate.state';
 import { RunDetailState } from './run-detail.state';
 
 describe('RunDetailState', () => {
@@ -52,5 +53,28 @@ describe('RunDetailState', () => {
     projB.flush({ project: 'proj-b', name: 'sweep-1', startedMs: 200, tasks: [] });
     expect(state.run()?.project).toBe('proj-b');
     state.stop();
+  });
+
+  it('follows the polling time the server gives after the run was opened', () => {
+    vi.useFakeTimers();
+    try {
+      TestBed.configureTestingModule({
+        providers: [provideHttpClient(), provideHttpClientTesting(), { provide: SseService, useValue: { connect: () => {}, events$, reconnected$ } }],
+      });
+      const state = TestBed.inject(RunDetailState);
+      const http = TestBed.inject(HttpTestingController);
+      state.watch('proj-a', 'sweep-1');
+      TestBed.tick();
+      http.expectOne('/api/runs/proj-a/sweep-1').flush({ project: 'proj-a', name: 'sweep-1', startedMs: 100, tasks: [{ id: 't1', state: 'running' }] });
+      TestBed.inject(EstateState).uiPollMs.set(60_000);
+      TestBed.tick();
+      vi.advanceTimersByTime(59_000);
+      http.expectNone('/api/runs/proj-a/sweep-1');
+      vi.advanceTimersByTime(1000);
+      http.expectOne('/api/runs/proj-a/sweep-1');
+      state.stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -1,6 +1,6 @@
 # Manifest field reference — schemas, child manifests, named runs, integrate.from
 
-Deep reference for six manifest features. Read when you are actually writing one of
+Deep reference for the manifest features below. Read when you are actually writing one of
 these fields; the decision of *whether* to use them lives in SKILL.md.
 
 ### Where a leaf runs — the write tools decide
@@ -251,6 +251,10 @@ A top-level key, `"windows"` or `"wsl"`. Absent, the config decides: WSL mode on
 
 `"windows"` runs the engine on Windows even with WSL mode on. Use it when any leaf needs Windows-only tools: MSBuild, PowerShell 5.1, a Windows-only MCP server. A distro session refuses it with `dispatch this manifest from a Windows session`. `"wsl"` on a machine with no `wsl.distro` is refused, naming the fix. A resume whose `host` contradicts where the run started is refused. `run` prints `host: <value> (manifest)` when the key is set. docs/platforms.md, "WSL service mode", covers the service.
 
+### A page for the run's answers — `template`
+
+`"template": {"use": "review-board-3f9a1c", "reads": ["find-bugs", "check-bugs"]}`, at the top level, shows an HTML page you wrote beside the run's agents on the dashboard. `use` is the name `swarm template --author <file.html>` printed; `reads` lists the task ids whose answers the page gets. `run` refuses a name that is not saved and an id that is not in the manifest. It changes no task, so adding or changing it never re-runs a finished leaf. How to write the page: [templates.md](templates.md), or `swarm template`.
+
 ### Child manifests — a reusable sub-pipeline as one node
 
 A task with `"manifest": "<path>"` runs that child manifest as one node — the child's tasks join the run under `<node>~<childId>` ids, and the node's output is a JSON object of the child's terminal tasks (`{"<taskId>": <output>, …}`). Combine with `forEach` for the core case: a tuned multi-stage pipeline executed once per item. One nesting level; the child's worst-case leaves multiply into `run`'s preview and estimate.
@@ -263,7 +267,7 @@ A task with `"manifest": "<path>"` runs that child manifest as one node — the 
   ] }
 ```
 
-`audit-one-repo.json` is a normal manifest (its prompts may use `{{item}}`/`{{index}}` when the node has `forEach`), except: no `resultsDir`/`concurrency`/`digest`/`cwd`/`host` (the parent owns the run), and no `manifest` tasks of its own (one level). The node itself is an agentless container — `model`/`prompt`/`returns`/etc. belong on the child's tasks; only `after`, `when`, `forEach`, `timeoutMs` go on the node.
+`audit-one-repo.json` is a normal manifest (its prompts may use `{{item}}`/`{{index}}` when the node has `forEach`), except: no `resultsDir`/`concurrency`/`digest`/`cwd`/`host`/`template` (the parent owns the run), and no `manifest` tasks of its own (one level). The node itself is an agentless container — `model`/`prompt`/`returns`/etc. belong on the child's tasks; only `after`, `when`, `forEach`, `timeoutMs` go on the node.
 
 ### Folding a `forEach` fan-out back — `integrate.from` naming the parent
 

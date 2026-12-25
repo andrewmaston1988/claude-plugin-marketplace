@@ -6,7 +6,9 @@ import {
   CostResponse,
   LeafDetail,
   PerfResponse,
+  RunAnswers,
   RunDetail,
+  RunTemplate,
   RunsResponse,
   UsageResponse,
 } from './models';
@@ -25,16 +27,28 @@ export class SwarmApiService {
     );
   }
 
+  getTemplate(project: string, name: string): Observable<RunTemplate> {
+    return this.http.get<RunTemplate>(
+      `/api/runs/${encodeURIComponent(project)}/${encodeURIComponent(name)}/template`,
+    );
+  }
+
+  getAnswers(project: string, name: string, ids: readonly string[]): Observable<RunAnswers> {
+    return this.http.get<RunAnswers>(
+      `/api/runs/${encodeURIComponent(project)}/${encodeURIComponent(name)}/answers`,
+      { params: new HttpParams().set('ids', ids.join(',')) },
+    );
+  }
+
   getLeaf(project: string, name: string, leafId: string): Observable<LeafDetail> {
     return this.http.get<LeafDetail>(
       `/api/runs/${encodeURIComponent(project)}/${encodeURIComponent(name)}/leaves/${encodeURIComponent(leafId)}`,
     );
   }
 
-  getPerf(domain?: string, model?: string): Observable<PerfResponse> {
+  getPerf(domain?: string): Observable<PerfResponse> {
     let params = new HttpParams();
     if (domain) params = params.set('domain', domain);
-    if (model) params = params.set('model', model);
     return this.http.get<PerfResponse>('/api/perf', { params });
   }
 

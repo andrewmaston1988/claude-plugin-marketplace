@@ -1,0 +1,49 @@
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="coin-edge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd94d" />
+      <stop offset=".28" stop-color="#f3b516" />
+      <stop offset=".65" stop-color="#bd6c05" />
+      <stop offset="1" stop-color="#7b3900" />
+    </linearGradient>
+    <radialGradient id="coin-face" cx="32%" cy="22%" r="85%">
+      <stop offset="0" stop-color="#fff5a8" />
+      <stop offset=".25" stop-color="#ffd94b" />
+      <stop offset=".68" stop-color="#efa716" />
+      <stop offset="1" stop-color="#c67606" />
+    </radialGradient>
+    <linearGradient id="coin-robot" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#a75b00" />
+      <stop offset="1" stop-color="#713400" />
+    </linearGradient>
+    <filter id="coin-shadow" x="-30%" y="-50%" width="160%" height="220%">
+      <feGaussianBlur stdDeviation="3" />
+    </filter>
+    <g id="coin">
+      <path d="M-55 0 C-55 13-31 24 0 24S55 13 55 0v13 C55 27 31 38 0 38S-55 27-55 13Z" style="fill:var(--coin-edge,url(#coin-edge));stroke:var(--coin-line,#713400)" stroke-width="2" />
+      <g style="stroke:var(--coin-line,#713400)" stroke-width="1.2" opacity=".45">
+        <line x1="-42" y1="15" x2="-42" y2="27" />
+        <line x1="-28" y1="20" x2="-28" y2="33" />
+        <line x1="-14" y1="23" x2="-14" y2="36" />
+        <line x1="0" y1="24" x2="0" y2="37" />
+        <line x1="14" y1="23" x2="14" y2="36" />
+        <line x1="28" y1="20" x2="28" y2="33" />
+        <line x1="42" y1="15" x2="42" y2="27" />
+      </g>
+      <ellipse rx="55" ry="24" style="fill:var(--coin-top,#ffc62e);stroke:var(--coin-line,#713400)" stroke-width="2" />
+      <ellipse rx="49" ry="20" style="fill:var(--coin-face,url(#coin-face));stroke:var(--coin-line,#d18708)" stroke-width="2" />
+      <path d="M-38 -7 A44 17 0 0 1 18 -15" fill="none" stroke="#fff8c4" stroke-width="2.2" stroke-linecap="round" opacity=".55" />
+      <ellipse rx="44" ry="16.5" fill="none" style="stroke:var(--coin-line,#ffe76b)" stroke-width="1.5" opacity=".8" />
+      <g style="fill:var(--coin-robot,url(#coin-robot));stroke:var(--coin-line,#6f3500)" stroke-width=".7">
+        <rect x="-20" y="-9" width="40" height="18" rx="6" />
+        <rect x="-25" y="-5" width="6" height="10" rx="2" />
+        <rect x="19" y="-5" width="6" height="10" rx="2" />
+        <path d="M0-9V-15" />
+        <ellipse cy="-16" rx="4" ry="2.7" />
+      </g>
+      <rect x="-14" y="-5.5" width="28" height="11" rx="3" style="fill:var(--coin-screen,#ffd84b);stroke:var(--coin-line,#a55b00)" stroke-width="1" />
+      <circle cx="-7" cy="0" r="2.6" style="fill:var(--coin-eye,#8a4500)" />
+      <circle cx="7" cy="0" r="2.6" style="fill:var(--coin-eye,#8a4500)" />
+    </g>
+  </defs>
+</svg>

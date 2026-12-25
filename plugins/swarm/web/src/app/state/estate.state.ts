@@ -3,7 +3,10 @@ import { BehaviorSubject, Subject, Subscription, catchError, distinctUntilChange
 import { RunSummary, RunsResponse } from '../core/api/models';
 import { SwarmApiService } from '../core/api/swarm-api.service';
 import { PollView, finishedSince, projectOrder, shouldPoll } from '../core/live/live-math';
+import { MIN_LIVE_POLL_MS, pollEvery } from '../core/live/poll';
 import { SseService } from '../core/live/sse.service';
+import { loadError } from '../core/load-error';
+import { runTitle } from '../core/names';
 
 export interface ProjectGroup {
   key: string;
@@ -20,12 +23,10 @@ export class EstateState implements OnDestroy {
 
   private readonly refreshTrigger$ = new Subject<void>();
   private readonly clockMs$ = new BehaviorSubject<number>(1000);
-  private readonly uiPollMs$ = new BehaviorSubject<number>(5000);
   private readonly subs = new Subscription();
   private seenActive = new Map<string, boolean>();
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private titleTimer: ReturnType<typeof setTimeout> | null = null;
-  private flashTimer: ReturnType<typeof setTimeout> | null = null;
   private savedTitle = '';
 
   readonly runs = signal<RunSummary[]>([]);
@@ -36,11 +37,11 @@ export class EstateState implements OnDestroy {
   readonly nowMs = signal<number>(Date.now());
   readonly lastListAt = signal<number>(0);
   readonly uiPollMs = signal<number>(5000);
+  readonly activeView = signal<PollView>({ name: 'runs', run: null });
+  private readonly poll$ = pollEvery(this.uiPollMs, MIN_LIVE_POLL_MS).pipe(filter(() => shouldPoll(this.activeView(), null)));
   readonly usagePollMs = signal<number>(60_000);
   readonly statsPollMs = signal<number>(300_000);
   readonly toast = signal<string | null>(null);
-  readonly headerFlash = signal<boolean>(false);
-  readonly activeView = signal<PollView>({ name: 'runs', run: null });
   readonly expandedGroups = signal<ReadonlySet<string>>(new Set());
   readonly openProjects = signal<ReadonlySet<string>>(new Set());
 
@@ -98,19 +99,14 @@ export class EstateState implements OnDestroy {
     const sseRuns$ = this.sse.events$.pipe(
       filter((m) => m.event === 'runs' || m.event === 'run'),
     );
-    const poll$ = this.uiPollMs$.pipe(
-      distinctUntilChanged(),
-      switchMap((ms) => interval(ms)),
-      filter(() => shouldPoll(this.activeView(), null)),
-    );
 
     this.subs.add(
-      merge(this.refreshTrigger$, sseRuns$, this.sse.reconnected$, poll$)
+      merge(this.refreshTrigger$, sseRuns$, this.sse.reconnected$, this.poll$)
         .pipe(
           exhaustMap(() =>
             this.api.getRuns(this.expandedGroups()).pipe(
               catchError((err: unknown) => {
-                this.error.set(err instanceof Error ? err.message : 'failed to load runs');
+                this.error.set(loadError(err));
                 this.loading.set(false);
                 return of(null);
               }),
@@ -168,10 +164,7 @@ export class EstateState implements OnDestroy {
     this.grading.set(resp.grading !== false);
     this.lastListAt.set(Date.now());
     if (resp.clockMs && resp.clockMs >= 250) this.clockMs$.next(resp.clockMs);
-    if (resp.uiPollMs && resp.uiPollMs >= 1000) {
-      this.uiPollMs.set(resp.uiPollMs);
-      this.uiPollMs$.next(resp.uiPollMs);
-    }
+    if (resp.uiPollMs && resp.uiPollMs >= MIN_LIVE_POLL_MS) this.uiPollMs.set(resp.uiPollMs);
     if (resp.usagePollMs && resp.usagePollMs >= 5000) this.usagePollMs.set(resp.usagePollMs);
     if (resp.statsPollMs && resp.statsPollMs >= 5000) this.statsPollMs.set(resp.statsPollMs);
     this.error.set(null);
@@ -182,7 +175,7 @@ export class EstateState implements OnDestroy {
   }
 
   private celebrate(finished: string[]): void {
-    this.showToast(`Run finished: ${finished.join(', ')}`);
+    this.showToast(`Run finished: ${finished.map(runTitle).join(', ')}`);
     try {
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
         navigator.vibrate(40);
@@ -192,21 +185,13 @@ export class EstateState implements OnDestroy {
     }
     if (typeof document !== 'undefined') {
       if (!this.titleTimer) this.savedTitle = document.title;
-      document.title = `✓ ${finished[0]}`;
+      const title = `Finished: ${runTitle(finished[0])}`;
+      document.title = title;
       if (this.titleTimer) clearTimeout(this.titleTimer);
       this.titleTimer = setTimeout(() => {
-        document.title = this.savedTitle || 'swarm';
+        if (document.title === title) document.title = this.savedTitle || 'swarm';
         this.titleTimer = null;
       }, 4000);
-    }
-    const v = this.activeView().name;
-    if (v === 'runs' || v === 'overview') {
-      this.headerFlash.set(true);
-      if (this.flashTimer) clearTimeout(this.flashTimer);
-      this.flashTimer = setTimeout(() => {
-        this.headerFlash.set(false);
-        this.flashTimer = null;
-      }, 800);
     }
   }
 
@@ -223,6 +208,5 @@ export class EstateState implements OnDestroy {
     this.subs.unsubscribe();
     if (this.toastTimer) clearTimeout(this.toastTimer);
     if (this.titleTimer) clearTimeout(this.titleTimer);
-    if (this.flashTimer) clearTimeout(this.flashTimer);
   }
 }

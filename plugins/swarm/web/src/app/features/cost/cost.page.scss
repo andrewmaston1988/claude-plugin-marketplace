@@ -1,0 +1,32 @@
+@use 'mixins' as *;
+
+nav { display: block; margin-bottom: 14px; }
+h2 { font-size: 16px; font-weight: 700; }
+.claim { max-width: 72ch; margin: 2px 0 16px; }
+.claim a { font-weight: 700; }
+.claim a:hover { text-decoration: underline; }
+swarm-value-chart { max-width: 960px; margin-bottom: 18px; }
+
+li { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 124px 52px; align-items: center; gap: 2px 12px; padding: 11px 0; border-top: 1px solid var(--rule); }
+.plain li { grid-template-columns: minmax(0, 1fr) 124px; }
+@media (hover: hover) { li:not(.heads):hover { background: var(--surface-2); } }
+li > a { min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+li > a { @include covers; }
+.heads { padding: 0 0 6px; border: 0; font-size: 14px; color: var(--muted); }
+.price { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.price b { min-width: 48px; text-align: right; }
+.num { text-align: right; }
+.verdict { grid-column: 1 / -1; font-size: 14px; color: var(--muted); }
+.verdict.best { font-weight: 600; color: var(--gold-ink); }
+.note-line { margin-top: 12px; font-size: 14px; color: var(--muted); }
+.names li { display: block; }
+
+@include desktop {
+  nav { max-width: 720px; }
+  li { grid-template-columns: minmax(0, 34%) 150px 70px minmax(0, 1fr); min-height: 46px; padding: 4px 0; }
+  .plain li { grid-template-columns: minmax(0, 34%) 150px; }
+  li:not(.heads) > a, .heads span:first-child { padding-left: 8px; }
+  .verdict { grid-column: auto; padding-left: 20px; }
+  .names { columns: 3; }
+  .names li { min-height: 0; padding: 9px 0; break-inside: avoid; }
+}

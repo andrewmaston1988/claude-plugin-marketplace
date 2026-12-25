@@ -1,163 +1,94 @@
-<ng-template #expandedRun let-r>
-  @if (detail.conflict()) {
-    <div class="conflict">
-      <div class="chead">Run exists in multiple roots</div>
-      <ul class="cdirs">
-        @for (d of detail.conflict()!.conflict ?? []; track d) {
-          <li><code>{{ d }}</code></li>
-        }
-      </ul>
-      <div class="cremedy">{{ detail.conflict()!.remedy }}</div>
-    </div>
-  } @else if (detail.loading() && !detail.run()) {
-    <div class="empty">Loading…</div>
-  } @else if (detail.run(); as run) {
-    <div class="phead">
-      <span>{{ run.tasks.length }} leaves</span>
-      <a [routerLink]="['/run', r.project, r.name]">open run →</a>
-    </div>
-    <ul>
-      @for (t of run.tasks; track t.id) {
-        <li class="row leaf tap" (click)="openLeaf(r, t)">
-          <div class="body">
-            <div class="txt">
-              <div class="head">
-                <span class="name">{{ t.id }}</span>
-                <span [class]="'c-' + toneOf(t.state)">{{ glyphOf(t.state) }} {{ t.state }}</span>
-              </div>
-              <div class="meta">
-                <swarm-provider-chip [provider]="t.provider" [model]="t.model" />
-                @if (t.activity || t.error) { <span> · {{ t.error || t.activity }}</span> }
-              </div>
-            </div>
-            <div class="right">
-              @if (taskTokens(t); as tk) { <span>{{ tk }}</span> }
-            </div>
-          </div>
-        </li>
-      }
-    </ul>
-  }
-</ng-template>
+<h1 class="page-title">Overview</h1>
+@if (estate.runs().length && !estate.liveCount()) { <p class="idle">Nothing is running now.</p> }
 
-<div class="overview-grid" [class.shut]="!flyoutOpen()">
-  @if (panelHasData()) {
-    <div class="ovbar">
-      <button
-        type="button"
-        class="ovtoggle"
-        [class.on]="flyoutOpen()"
-        [attr.aria-expanded]="flyoutOpen()"
-        (click)="toggleFlyout()"
-      >
-        usage and cost
-      </button>
-    </div>
-  }
-
-  <div class="ovfeed">
-    @if (estate.loading()) {
-      <div class="skeleton">
-        <div class="sk label"></div>
-        <div class="sk"></div>
-      </div>
-    } @else if (estate.liveRuns().length === 0 && recentDone().length === 0) {
-      <div class="empty">No runs yet</div>
+<div class="columns">
+  <div class="column">
+    @if (estate.runs().length === 0 && (estate.error() || !estate.loading())) {
+      <swarm-no-runs />
+    } @else if (estate.loading()) {
+      <section class="panel"><swarm-skeleton label="Loading the runs" [count]="5" /></section>
     } @else {
-      @if (estate.liveRuns().length > 0) {
-        <div class="section">
-          <span>live</span>
-          <span class="line"></span>
-          <small>{{ estate.liveRuns().length }}</small>
-        </div>
-        <div class="livegrid">
-          @for (r of estate.liveRuns(); track rowKey(r)) {
-            <div class="ov-item">
-              <swarm-run-row
-                [run]="r"
-                [nowMs]="estate.nowMs()"
-                [card]="true"
-                [showProject]="true"
-                (select)="toggleInlineRun($event)"
-              />
-              @if (expandedKey() === rowKey(r)) {
-                <div class="ovrun">
-                  <ng-container *ngTemplateOutlet="expandedRun; context: { $implicit: r }" />
-                </div>
+      @for (run of estate.liveRuns(); track rowKey(run)) {
+        <swarm-live-run [run]="run" [nowMs]="estate.nowMs()" [open]="openKey() === rowKey(run)" (fold)="toggle(rowKey(run))">
+          @if (openKey() === rowKey(run)) {
+            <div class="agents">
+              @if (detail.run(); as opened) {
+                <swarm-run-tree
+                  [tasks]="opened.tasks"
+                  [runLink]="['/run', opened.project, opened.name]"
+                  [startMs]="opened.startedMs"
+                  [endMs]="null"
+                  [nowMs]="estate.nowMs()"
+                  [quietWarnMs]="opened.quietWarnMs"
+                  [compact]="!layout.isDesktop()"
+                  [folds]="detail.folds()"
+                  (foldChange)="detail.fold($event.id, $event.open)"
+                />
+              } @else if (detail.conflict() || detail.error()) {
+                <p class="quiet">{{ detail.error() ?? 'This run is in more than one place. Open it to see where.' }}</p>
+              } @else {
+                <swarm-skeleton label="Loading the agents" [count]="3" />
               }
+              <a class="btn-line" [routerLink]="['/run', run.project, run.name]">Open run</a>
             </div>
           }
-        </div>
+        </swarm-live-run>
       }
-
-      @if (recentDone().length > 0) {
-        <div class="section">
-          <span>finished</span>
-          <span class="line"></span>
-          <small>latest {{ recentDone().length }}</small>
-        </div>
-        <ul>
-          @for (r of recentDone(); track rowKey(r)) {
-            <swarm-run-row
-              [run]="r"
-              [nowMs]="estate.nowMs()"
-              [card]="false"
-              [hideRailPath]="true"
-              [showProject]="true"
-              (select)="toggleInlineRun($event)"
-            />
-            @if (expandedKey() === rowKey(r)) {
-              <li class="ovrun">
-                <ng-container *ngTemplateOutlet="expandedRun; context: { $implicit: r }" />
-              </li>
-            }
-          }
-        </ul>
+      @if (!layout.isDesktop()) { <ng-container [ngTemplateOutlet]="allowanceLeft" /> }
+      @if (ended().runs.length) {
+        <section class="panel">
+          <div class="panel-head"><h2>{{ ended().heading }}</h2><a routerLink="/runs">All runs</a></div>
+          @for (run of ended().runs; track rowKey(run)) { <swarm-run-line [run]="run" [nowMs]="estate.nowMs()" [showProject]="true" /> }
+        </section>
       }
     }
+    @if (!layout.isDesktop()) {
+      @if (estate.runs().length === 0) { <ng-container [ngTemplateOutlet]="allowanceLeft" /> }
+      <ng-container [ngTemplateOutlet]="best" />
+    }
   </div>
-
-  @if (flyoutOpen() && panelHasData()) {
-    <aside class="ovpanel">
-      @if (usageRows().length > 0) {
-        <div class="phead">
-          <span>usage</span>
-          <a routerLink="/usage">view all →</a>
-        </div>
-        @for (u of usageRows(); track u.provider) {
-          <div class="upc ov-u">
-            <div class="top">
-              <span class="nm">
-                <swarm-provider-logo [provider]="u.provider" />
-                {{ u.provider }}
-              </span>
-              <span class="val" [class.ok]="u.left != null && u.left > 40" [class.bad]="u.left != null && u.left <= 15" [class.warn]="u.left != null && u.left > 15 && u.left <= 40">
-                {{ u.left != null ? u.left + '%' : '—' }}
-              </span>
-            </div>
-            @if (u.left != null) {
-              <div class="ubar">
-                <span [style.width.%]="u.left" [class.bad]="u.left <= 15" [class.warn]="u.left > 15 && u.left <= 40"></span>
-              </div>
-            }
-          </div>
-        }
-      }
-
-      @if (estate.grading() && bestValueRows().length > 0) {
-        <div class="phead">
-          <span>best value</span>
-          <a routerLink="/cost">cost →</a>
-        </div>
-        @for (b of bestValueRows(); track b.provider) {
-          <div class="ov-chero tap" (click)="openModel(b.model)">
-            <swarm-provider-logo [provider]="b.provider" />
-            <span class="nm">{{ b.model }}</span>
-            <span class="sc">{{ b.score }}</span>
-            <span class="ml">{{ b.mult }}</span>
-          </div>
-        }
-      }
-    </aside>
+  @if (layout.isDesktop()) {
+    <div class="column">
+      <ng-container [ngTemplateOutlet]="allowanceLeft" />
+      <ng-container [ngTemplateOutlet]="best" />
+    </div>
   }
 </div>
+
+<ng-template #allowanceLeft>
+  <section class="panel">
+    <div class="panel-head"><h2>Allowance left this week</h2><a routerLink="/usage">All allowances</a></div>
+    @for (row of allowance(); track row.provider) {
+      <div class="limit">
+        <swarm-provider-logo [provider]="row.provider" />
+        <span class="provider">{{ row.provider }}</span>
+        @if (row.week; as week) {
+          <span class="reset">{{ week.reset }}</span>
+          <b [class]="week.tone">{{ week.left }}%</b>
+          <swarm-meter [percent]="week.left" [tone]="week.tone" />
+        } @else {
+          <span class="reset">{{ row.note || 'no weekly limit' }}</span>
+        }
+      </div>
+    } @empty {
+      @if (analytics.usageError(); as error) { <p class="quiet">{{ error }}</p> } @else if (analytics.usage()) { <p class="quiet">No provider has answered yet.</p> } @else { <swarm-skeleton label="Reading the allowances" [count]="4" /> }
+    }
+  </section>
+</ng-template>
+
+<ng-template #best>
+  @if (bestValue().length) {
+    <section class="panel">
+      <div class="panel-head"><h2>Best value</h2><a routerLink="/cost">All costs</a></div>
+      @for (row of bestValue(); track row.provider) {
+        <div class="value">
+          <swarm-provider-logo [provider]="row.provider" />
+          <a [routerLink]="row.link" [title]="row.model">{{ row.model }}</a>
+          <swarm-coin-stack [coins]="row.coins" [provider]="row.provider" />
+          <b>{{ row.score }} <small>of 10</small></b>
+          <p>{{ row.claim }}</p>
+        </div>
+      }
+    </section>
+  }
+</ng-template>

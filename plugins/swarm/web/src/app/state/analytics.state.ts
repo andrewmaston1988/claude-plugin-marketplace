@@ -2,6 +2,7 @@ import { Injectable, inject, signal } from '@angular/core';
 import { Subscription, catchError, map, merge, of } from 'rxjs';
 import { CostResponse, PerfResponse, UsageEntry, UsageResponse } from '../core/api/models';
 import { SwarmApiService } from '../core/api/swarm-api.service';
+import { loadError } from '../core/load-error';
 
 const CACHE_PREFIX = 'swarm.cache:';
 const TTL_MS = 60_000;
@@ -105,9 +106,12 @@ export class AnalyticsState {
   readonly perf = signal<PerfResponse | null>(null);
   readonly perfLoading = signal<boolean>(false);
   readonly perfError = signal<string | null>(null);
+  /** The kind of work `perf` is for; empty for all of it. */
+  readonly perfDomain = signal('');
+  /** The kind of work last asked for. */
+  readonly perfWantedDomain = signal('');
   private perfFetchedAt = 0;
-  private perfKey = '';
-  private perfInFlightKey: string | null = null;
+  private perfInFlight: string | null = null;
 
   readonly cost = signal<CostResponse | null>(null);
   readonly costLoading = signal<boolean>(false);
@@ -135,7 +139,6 @@ export class AnalyticsState {
     if (cachedPerf) {
       this.perf.set(cachedPerf.data);
       this.perfFetchedAt = cachedPerf.at;
-      this.perfKey = '';
     }
     const cachedCost = readStorage<CostResponse>('/api/cost');
     if (cachedCost) {
@@ -149,34 +152,31 @@ export class AnalyticsState {
     }
   }
 
-  loadPerf(domain?: string, model?: string, force = false): void {
-    const key = `${domain ?? ''}|${model ?? ''}`;
-    const now = Date.now();
-    if (!force && this.perf() && this.perfKey === key && now - this.perfFetchedAt < TTL_MS) {
-      return;
-    }
-    if (this.perfInFlightKey === key) return;
-    this.perfInFlightKey = key;
+  loadPerf(domain = '', force = false): void {
+    if (domain !== this.perfWantedDomain()) this.perfError.set(null);
+    this.perfWantedDomain.set(domain);
+    if (!force && this.perf() && this.perfDomain() === domain && Date.now() - this.perfFetchedAt < TTL_MS) return;
+    if (this.perfInFlight === domain) return;
+    this.perfInFlight = domain;
     if (!this.perf()) this.perfLoading.set(true);
     this.api
-      .getPerf(domain, model)
+      .getPerf(domain)
       .pipe(
         catchError((err: unknown) => {
-          this.perfError.set(err instanceof Error ? err.message : 'failed to load performance');
-          this.perfLoading.set(false);
-          if (this.perfInFlightKey === key) this.perfInFlightKey = null;
+          if (this.perfWantedDomain() === domain) this.perfError.set(loadError(err));
           return of(null);
         }),
       )
       .subscribe((data) => {
-        if (this.perfInFlightKey === key) this.perfInFlightKey = null;
+        if (this.perfInFlight === domain) this.perfInFlight = null;
+        if (this.perfWantedDomain() !== domain) return;
+        this.perfLoading.set(false);
         if (!data) return;
         this.perf.set(data);
-        this.perfKey = key;
+        this.perfDomain.set(domain);
         this.perfFetchedAt = Date.now();
-        if (!domain && !model) writeStorage('/api/perf', data);
+        if (!domain) writeStorage('/api/perf', data);
         this.perfError.set(null);
-        this.perfLoading.set(false);
       });
   }
 
@@ -190,7 +190,7 @@ export class AnalyticsState {
       .getCost()
       .pipe(
         catchError((err: unknown) => {
-          this.costError.set(err instanceof Error ? err.message : 'failed to load cost');
+          this.costError.set(loadError(err));
           this.costLoading.set(false);
           this.costInFlight = false;
           return of(null);
@@ -220,7 +220,7 @@ export class AnalyticsState {
       .getUsage({ cached: true })
       .pipe(
         catchError((err: unknown) => {
-          this.usageError.set(err instanceof Error ? err.message : 'failed to load usage');
+          this.usageError.set(loadError(err));
           this.usageLoading.set(false);
           this.usageInFlight = false;
           this.refreshingProviders.set(new Set());

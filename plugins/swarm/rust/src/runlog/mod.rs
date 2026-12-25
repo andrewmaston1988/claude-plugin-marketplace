@@ -235,8 +235,9 @@ pub struct ListedRun {
     pub mtime_ms: i64,
     pub started_ms: Option<i64>,
     pub active: bool,
-    pub aborted: bool,
-    pub stopped: bool,
+    /// When the engine was last seen alive, for a run whose engine is gone.
+    pub aborted_ms: Option<i64>,
+    pub stopped_ms: Option<i64>,
 }
 
 /// Port of `listRuns(home, { now, heartbeatMs })` (`src/runlog.mjs:342-375`).
@@ -265,8 +266,7 @@ pub fn list_runs(home: &Path, now: i64, heartbeat_ms: i64) -> Vec<ListedRun> {
                 };
                 let liveness = run_liveness_at(&dir, now, heartbeat_ms);
                 let finished = liveness.is_ended();
-                let aborted = liveness.aborted_ms.is_some();
-                let active = !finished && !aborted;
+                let active = !finished && liveness.aborted_ms.is_none();
                 let started_ms = if active {
                     Some(last_run_start_timing(&log_path).unwrap_or(mtime_ms))
                 } else {
@@ -279,8 +279,8 @@ pub fn list_runs(home: &Path, now: i64, heartbeat_ms: i64) -> Vec<ListedRun> {
                     mtime_ms,
                     started_ms,
                     active,
-                    aborted,
-                    stopped: liveness.stopped_ms.is_some(),
+                    aborted_ms: liveness.aborted_ms,
+                    stopped_ms: liveness.stopped_ms,
                 });
             }
         }

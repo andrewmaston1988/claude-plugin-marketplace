@@ -121,8 +121,8 @@ pub fn build_snapshot_with_cache(
                 mtime_ms: v.get("mtimeMs").and_then(Value::as_i64).unwrap_or(0),
                 started_ms: v.get("startedMs").and_then(Value::as_i64),
                 active: v.get("active").and_then(Value::as_bool).unwrap_or(false),
-                aborted: v.get("aborted").and_then(Value::as_bool).unwrap_or(false),
-                stopped: v.get("stopped").and_then(Value::as_bool).unwrap_or(false),
+                aborted_ms: v.get("abortedMs").and_then(Value::as_i64),
+                stopped_ms: v.get("stoppedMs").and_then(Value::as_i64),
             })
             .collect(),
         None => runlog::list_runs(home, now, heartbeat_ms),
@@ -145,8 +145,10 @@ pub fn build_snapshot_with_cache(
         let row = if let Some(mut cached_row) = hit_row {
             if let Some(obj) = cached_row.as_object_mut() {
                 obj.insert("active".into(), json!(r.active));
-                obj.insert("aborted".into(), json!(r.aborted));
-                obj.insert("stopped".into(), json!(r.stopped));
+                obj.insert("aborted".into(), json!(r.aborted_ms.is_some()));
+                obj.insert("abortedMs".into(), json!(r.aborted_ms));
+                obj.insert("stopped".into(), json!(r.stopped_ms.is_some()));
+                obj.insert("stoppedMs".into(), json!(r.stopped_ms));
                 obj.insert("mtimeMs".into(), json!(r.mtime_ms));
                 obj.insert("group".into(), json!(group));
                 obj.insert("groupLabel".into(), json!(group_label));
@@ -214,8 +216,10 @@ fn project_row_from_json(
     obj.insert("name".into(), json!(r.name));
     obj.insert("rootLabel".into(), json!(root_label_of(&r.dir)));
     obj.insert("active".into(), json!(r.active));
-    obj.insert("aborted".into(), json!(r.aborted));
-    obj.insert("stopped".into(), json!(r.stopped));
+    obj.insert("aborted".into(), json!(r.aborted_ms.is_some()));
+    obj.insert("abortedMs".into(), json!(r.aborted_ms));
+    obj.insert("stopped".into(), json!(r.stopped_ms.is_some()));
+    obj.insert("stoppedMs".into(), json!(r.stopped_ms));
     obj.insert("mtimeMs".into(), json!(r.mtime_ms));
     obj.insert("group".into(), json!(group));
     obj.insert("groupLabel".into(), json!(group_label));
@@ -228,13 +232,18 @@ fn project_row_from_json(
     obj.insert("providers".into(), json!(providers));
     obj.insert("providerTokens".into(), Value::Object(provider_tokens));
     obj.insert("providersRunning".into(), json!(providers_running));
-    obj.insert("hasDigest".into(), json!(run.is_some_and(|x| x.get("digestPath").is_some_and(|v| !v.is_null()) || x.get("reportPath").is_some_and(|v| !v.is_null()))));
+    obj.insert("hasDigest".into(), json!(has_any(run, &["digestPath"])));
+    obj.insert("hasReport".into(), json!(has_any(run, &["reportPath", "reportHtmlPath"])));
     if has_cost {
         if let Ok(cv) = serde_json::to_value(&cost) {
             obj.insert("cost".into(), cv);
         }
     }
     Value::Object(obj)
+}
+
+fn has_any(run: Option<&Value>, paths: &[&str]) -> bool {
+    run.is_some_and(|run| paths.iter().any(|key| run.get(key).is_some_and(|path| !path.is_null())))
 }
 
 /// Port of `filterRuns(rows, { finishedPerProject, expanded })` (`src/serve/estate.mjs:85-97`).
@@ -302,5 +311,62 @@ mod tests {
         assert_eq!(picked.len(), 4);
         assert_eq!(totals.get("g1"), Some(&json!(2)));
         assert_eq!(totals.get("g2"), Some(&json!(2)));
+    }
+
+    const NOW: i64 = 1_797_508_800_000; // 2026-12-17T12:00:00Z
+
+    fn run_dir(home: &Path, name: &str) -> PathBuf {
+        let dir = home.join("output").join("proj").join(name);
+        fs::create_dir_all(&dir).unwrap();
+        let start = json!({"ts": "2026-12-17T11:00:00.000Z", "event": "run-start", "tasks": [{"id": "a", "model": "m"}]});
+        fs::write(dir.join("run.log"), format!("{start}\n")).unwrap();
+        dir
+    }
+
+    fn scan(home: &Path, cache: &mut EstateCache, now: i64) -> Value {
+        build_snapshot(home, cache, now, 15_000, 60_000, &CostDeps::default()).0.remove(0)
+    }
+
+    #[test]
+    fn says_which_document_a_run_has() {
+        let home = crate::temp_dir::swarm_temp_dir("estate-docs-").unwrap();
+        for (name, file, digest, report) in
+            [("a-1", None, false, false), ("b-1", Some("digest.md"), true, false), ("c-1", Some("report.md"), false, true), ("d-1", Some("report.html"), false, true)]
+        {
+            let dir = run_dir(&home, name);
+            if let Some(file) = file {
+                fs::write(dir.join(file), "x").unwrap();
+            }
+            let row = scan(&home, &mut EstateCache::new(), NOW + 5_000);
+            assert_eq!((&row["hasDigest"], &row["hasReport"]), (&json!(digest), &json!(report)), "{name}");
+            fs::remove_dir_all(dir).unwrap();
+        }
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn sends_when_a_run_was_stopped() {
+        let home = crate::temp_dir::swarm_temp_dir("estate-stop-").unwrap();
+        let dir = run_dir(&home, "r-1");
+        fs::write(dir.join("summary.json"), json!({"finished": "2026-12-17T12:00:00.000Z", "stopped": true}).to_string()).unwrap();
+        let row = scan(&home, &mut EstateCache::new(), NOW + 5_000);
+        assert_eq!((&row["stoppedMs"], &row["abortedMs"], &row["stopped"], &row["aborted"]), (&json!(NOW), &Value::Null, &json!(true), &json!(false)));
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn sends_the_end_of_a_run_that_died_after_it_was_last_read() {
+        let home = crate::temp_dir::swarm_temp_dir("estate-died-").unwrap();
+        let dir = run_dir(&home, "r-1");
+        fs::write(dir.join("heartbeat"), "1").unwrap();
+        let beat = fsx::mtime_ms(&dir.join("heartbeat")).unwrap();
+        let mut cache = EstateCache::new();
+        let alive = scan(&home, &mut cache, beat + 1_000);
+        assert_eq!((&alive["active"], &alive["abortedMs"]), (&json!(true), &Value::Null));
+        // Nothing is written: only the heartbeat has grown old.
+        let died = scan(&home, &mut cache, beat + 600_000);
+        assert_eq!(died["aborted"], json!(true));
+        assert!(died["abortedMs"].as_i64().is_some_and(|ms| (ms - beat).abs() < 5_000), "{died}");
+        let _ = fs::remove_dir_all(&home);
     }
 }
