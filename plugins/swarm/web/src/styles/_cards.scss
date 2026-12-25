@@ -39,7 +39,7 @@
 .pchip:has(.pdisc) { min-width: 0; gap: 4px; font-size: 13px; line-height: 14px; }
 .pchip > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pchip .pdisc { flex: none; }
-.pchip.icon:has(.pdisc) { padding: 0; }
+.pchip.icon:has(.pdisc) { padding: 0; line-height: 10px; }
 a.pchip { position: relative; }
 a.pchip::after { content: ''; position: absolute; inset: -11px 0; }
 .pchip.claude { --pc: var(--p-claude); }

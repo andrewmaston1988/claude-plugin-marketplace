@@ -5,7 +5,7 @@ import { TaskRow } from '../core/api/models';
 import { StateFilter, Tone, agentState, countText } from '../core/live/agent-state';
 import { fmtTok, shortDur, workTokens } from '../core/live/live-math';
 import { ProviderChipComponent } from './provider-chip.component';
-import { humanLabel } from '../core/names';
+import { humanLabel, modelName } from '../core/names';
 import { RAIL_X, FILL, TreeRow, buildRunTree, dotY, spokesman } from '../core/run-tree/run-tree';
 
 interface Bar {
@@ -25,12 +25,10 @@ interface Dot {
   upstream: boolean;
 }
 
-interface Chip {
-  key: string;
+interface Logo {
   provider: string;
-  model: string;
+  models: string;
   busy: boolean;
-  iconOnly: boolean;
 }
 
 interface RowView extends TreeRow {
@@ -39,7 +37,7 @@ interface RowView extends TreeRow {
   word: string;
   time: string;
   counts: string;
-  chips: Chip[];
+  logos: Logo[];
   tokens: string;
   /** What a working agent is doing, or why a failed one failed. A group is not an agent, so it has none. */
   now: string;
@@ -130,7 +128,7 @@ export class RunTreeComponent {
       word: state?.word ?? '',
       time: state && lead ? this.timeOf(row.tasks, lead, state.tone, state.quietFor) : '',
       counts: folded ? countText(row.tasks, 2) : '',
-      chips: folded ? [] : this.chips(row.tasks),
+      logos: row.kind === 'more' ? [] : this.logos(row.tasks),
       tokens: spent ? fmtTok(spent) : '',
       now: (!folded && lead && (lead.error || (state?.tone === 'run' && (lead.activity || lead.summary)))) || '',
       bars: (row.open ? [] : row.chains).flatMap((chain, line) => this.bars(chain, folded && row.kind !== 'more' ? line : null, row)),
@@ -140,17 +138,16 @@ export class RunTreeComponent {
     };
   }
 
-  /** One for each different model on the row. The one at work beats; the others then shrink to make room for what it is doing. */
-  private chips(tasks: readonly TaskRow[]): Chip[] {
-    const chips = new Map<string, Chip>();
-    for (const t of tasks) {
-      if (!t.model) continue;
-      const key = `${t.provider ?? ''} ${t.model}`;
-      const busy = agentState(t).tone === 'run' || !!chips.get(key)?.busy;
-      chips.set(key, { key, provider: t.provider ?? '', model: t.model, busy, iconOnly: false });
-    }
-    const all = [...chips.values()];
-    return all.some((c) => c.busy) ? all.map((c) => ({ ...c, iconOnly: !c.busy })) : all;
+  /** One for each provider on the row, beating while any of its agents works. The model names are for a screen reader. */
+  private logos(tasks: readonly TaskRow[]): Logo[] {
+    return [...new Set(tasks.filter((t) => t.model).map((t) => t.provider ?? ''))].filter(Boolean).map((provider) => {
+      const own = tasks.filter((t) => t.provider === provider);
+      return {
+        provider,
+        models: [...new Set(own.map((t) => modelName(t.model ?? '')))].join(', '),
+        busy: own.some((t) => agentState(t).tone === 'run'),
+      };
+    });
   }
 
   private timeOf(tasks: readonly TaskRow[], lead: TaskRow, tone: Tone, quietFor: number | undefined): string {

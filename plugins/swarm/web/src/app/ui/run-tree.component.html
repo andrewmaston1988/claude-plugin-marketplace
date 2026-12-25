@@ -7,10 +7,12 @@
 </div>
 
 <ng-template #facts let-row>
-  <span class="name">{{ label(row.name) }}</span>
+  <span class="head">
+    <span class="name">{{ label(row.name) }}</span>
+    @for (logo of row.logos; track logo.provider) { <swarm-provider-chip [provider]="logo.provider" [model]="logo.models" [busy]="logo.busy" [iconOnly]="true" /> }
+  </span>
   <span class="about">
     @if (row.counts && !row.open) { <span class="counts" [class.bad]="row.tone === 'bad'">{{ row.counts }}</span> }
-    @for (chip of row.chips; track chip.key) { <swarm-provider-chip [provider]="chip.provider" [model]="chip.model" [busy]="chip.busy" [iconOnly]="chip.iconOnly" /> }
     @if (row.now) { <span class="now" [class.bad]="row.tone === 'bad'">{{ row.now }}</span> }
   </span>
   <span class="clock" [style.height.px]="row.counts ? row.strip : null">

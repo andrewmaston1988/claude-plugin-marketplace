@@ -68,11 +68,11 @@ describe('RunTreeComponent', () => {
       { id: 'b', state: 'failed', error: 'No commit' },
       { id: 'c', state: 'ok', provider: 'ollama', model: 'flash:cloud', activity: 'Read(x)' },
     ] as Partial<TaskRow>[]);
-    expect([...el.querySelectorAll('.about')].map((e) => [e.querySelector('.pchip')?.textContent?.trim(), e.querySelector('.now')?.textContent])).toEqual([['flash', 'Grep("handler")'], [undefined, 'No commit'], ['flash', undefined]]);
+    expect([...el.querySelectorAll('.line')].map((e) => [e.querySelector('.pchip')?.textContent?.trim(), e.querySelector('.now')?.textContent])).toEqual([['flash', 'Grep("handler")'], [undefined, 'No commit'], ['flash', undefined]]);
     fixture.destroy();
   });
 
-  it('shows a chip for each model on a row, beating while its agent works', () => {
+  it('shows a logo for each provider on a row, beating while its agent works', () => {
     const { fixture, el } = draw([
       { id: 'solo', state: 'ok', provider: 'ollama', model: 'one' },
       { id: 'find-x', state: 'ok', provider: 'ollama', model: 'one' },
@@ -80,8 +80,8 @@ describe('RunTreeComponent', () => {
       { id: 'find-y', state: 'ok', provider: 'ollama', model: 'one' },
       { id: 'verify-y', state: 'ok', provider: 'ollama', model: 'one', after: ['find-y'] },
     ]);
-    const chips = (row: Element) => [...row.querySelectorAll('.pchip')].map((c) => [c.textContent?.trim(), c.classList.contains('pulse'), c.classList.contains('icon')]);
-    expect([...el.querySelectorAll('.about')].map(chips)).toEqual([[['one', false, false]], [['one', false, true], ['two', true, false]], [['one', false, false]]]);
+    const chips = (row: Element) => [...row.querySelectorAll('.pchip')].map((c) => [c.textContent?.trim(), c.classList.contains('pulse')]);
+    expect([...el.querySelectorAll('.line')].map(chips)).toEqual([[['one', false]], [['one', false], ['two', true]], [['one', false]]]);
     fixture.destroy();
   });
 

@@ -1,4 +1,4 @@
-:host { --name: clamp(220px, 46%, 360px); --state: 128px; --fold: 34px; display: block; font-size: 16px; }
+:host { --name: clamp(220px, 34%, 340px); --state: 128px; --fold: 34px; display: block; font-size: 16px; }
 
 .axis { display: grid; grid-template-columns: var(--name) minmax(0, 1fr) var(--state); margin-bottom: 8px; padding-right: var(--fold); font-size: 14px; line-height: 20px; color: var(--muted); }
 .axis .scale { grid-column: 2; position: relative; height: 26px; border-bottom: 1px solid var(--rule); }
@@ -35,14 +35,13 @@ li { display: flex; }
 .line.picked { background: var(--picked); }
 .line:focus-visible { outline-offset: -3px; }
 
-.name { grid-area: name; padding: 0 10px 0 18px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.head { grid-area: name; display: flex; align-items: center; gap: 4px; min-width: 0; padding: 0 10px 0 18px; }
+.head swarm-provider-chip { flex: none; display: flex; }
+.name { min-width: 0; margin-right: 4px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .about { grid-area: about; display: flex; align-items: center; gap: 5px; min-width: 0; padding: 0 10px 0 18px; font-size: 14px; color: var(--muted); }
-.child .name, .child .about { padding-left: 30px; }
+.child .head, .child .about { padding-left: 30px; }
 .child .more { padding-left: 30px; }
 .busy .name { font-weight: 700; }
-.about swarm-provider-chip { display: flex; min-width: 0; max-width: 100%; }
-.about swarm-provider-chip:not(:last-child) { flex-shrink: 0.4; }
-.about swarm-provider-chip:has(.pchip.icon) { flex-shrink: 0; }
 .now { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .now { color: var(--ink); }
 .counts { min-width: 0; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
