@@ -83,6 +83,7 @@ describe('ShellComponent with the real routes', () => {
     const app = await open(from);
     expect(app.seen()).toEqual({ url, page, menu, navigations: 1 });
     expect(app.view()).toEqual({ name: screen, run: from.startsWith('/run/') ? 'b' : null });
+    expect(app.fixture.nativeElement.querySelectorAll('h1').length).toBeLessThanOrEqual(1);
     app.fixture.destroy();
   });
 

@@ -1,0 +1,32 @@
+.live { display: grid; grid-template-columns: minmax(0, 1fr); }
+
+.idle { margin-bottom: 14px; color: var(--muted); }
+h2 { font-size: 16px; font-weight: 700; margin-bottom: 8px; }
+.project {
+  display: grid; grid-template: "label total fold" auto "last last fold" auto / minmax(0, 1fr) auto 16px; align-items: center; gap: 0 12px;
+  width: 100%; min-height: 60px; padding: 8px 0; border-top: 1px solid var(--rule); text-align: left;
+}
+@media (hover: hover) { .project:hover { background: var(--surface-2); } }
+.project:focus-visible { outline-offset: -3px; }
+.label { grid-area: label; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.total { grid-area: total; color: var(--muted); }
+.last { grid-area: last; display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 15px; color: var(--muted); }
+.last > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.last swarm-state-icon { width: 16px; height: 16px; }
+.fold { grid-area: fold; width: 16px; height: 16px; fill: none; stroke: var(--muted); stroke-width: 2; }
+.runs { padding-bottom: 14px; }
+.runs .btn-line { margin-top: 12px; }
+
+table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+th { height: 34px; padding: 0 20px 0 0; font-size: 14px; font-weight: 500; text-align: left; color: var(--muted); }
+th:nth-child(1) { width: 34%; padding-left: 8px; }
+th:nth-child(3) { width: 27%; }
+th:nth-child(4) { width: 90px; }
+th:nth-child(5) { width: 100px; padding-right: 8px; }
+.num { text-align: right; }
+
+@media (min-width: 68.75em) {
+  .live { gap: 12px; margin-bottom: 12px; }
+  .live:empty { display: none; }
+  .project { grid-template: "label total last fold" auto / minmax(0, 34%) 100px minmax(0, 1fr) 16px; min-height: 48px; padding: 0 8px; }
+}

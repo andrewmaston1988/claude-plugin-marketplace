@@ -129,6 +129,24 @@ type RunEnd = Pick<RunDetail, 'finishedMs' | 'abortedMs' | 'stoppedMs'> | null |
 /** Null while the run is live. */
 export const runEndMs = (run: RunEnd): number | null => run?.finishedMs || run?.stoppedMs || run?.abortedMs || null;
 
+/** The run that ended last. The time its files were written decides only among runs whose end is not known. */
+export const lastEnded = (runs: readonly RunSummary[]): RunSummary | null =>
+  runs.reduce<RunSummary | null>((last, r) => {
+    if (!last) return r;
+    const [a, b] = [runEndMs(r) ?? 0, runEndMs(last) ?? 0];
+    return a > b || (a === b && r.mtimeMs > last.mtimeMs) ? r : last;
+  }, null);
+
+/** "13:05" today, "Thu 19:06" in the last week, "12 Dec, 19:06" before. */
+export const whenText = (ms: number, now: number): string => {
+  const [at, today] = [new Date(ms), new Date(now)];
+  const time = at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  if (at.toDateString() === today.toDateString()) return time;
+  return now - ms < 6 * 86_400_000
+    ? `${at.toLocaleDateString('en-GB', { weekday: 'short' })} ${time}`
+    : `${at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, ${time}`;
+};
+
 export const runEnded = (run: RunEnd): boolean => runEndMs(run) !== null;
 
 export const reconnectDelay = (attempt: number): number =>

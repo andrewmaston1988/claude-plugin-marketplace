@@ -1,86 +1,43 @@
-@if (estate.loading()) {
-  <div class="skeleton">
-    <div class="sk label"></div>
-    <div class="sk"></div>
-    <div class="sk"></div>
-    <div class="sk"></div>
-  </div>
-} @else if (estate.error()) {
-  <div class="note">Could not load runs: <code>{{ estate.error() }}</code></div>
+@if (estate.runs().length === 0 && estate.error(); as error) {
+  <swarm-notice heading="Could not load the runs" [text]="error" action="Try again" [page]="true" (act)="estate.refresh()" />
+} @else if (estate.loading()) {
+  <h1 class="page-title">Runs</h1>
+  <section class="panel"><swarm-skeleton label="Loading the runs" [count]="6" /></section>
 } @else if (estate.runs().length === 0) {
-  <div class="empty">No runs yet</div>
+  <swarm-notice heading="No runs yet" text="Start one with `swarm run <manifest>`. It shows here within a few seconds." [page]="true" />
 } @else {
-  @for (group of estate.projectGroups(); track group.key) {
-    @if (group.live.length > 0) {
-      <div class="section">
-        <span>{{ group.label }}</span>
-        <span class="line"></span>
-        <small>{{ group.live.length }} running</small>
-      </div>
-      <div class="livegrid">
-        @for (r of group.live; track rowKey(r)) {
-          <swarm-run-row
-            [run]="r"
-            [nowMs]="estate.nowMs()"
-            [card]="true"
-            [showProject]="false"
-            (select)="openRun($event)"
-          />
+  <h1 class="page-title">Runs</h1>
+  <div class="live">
+    @for (run of estate.liveRuns(); track rowKey(run)) { <swarm-live-run [run]="run" [nowMs]="estate.nowMs()" /> }
+  </div>
+
+  @if (projects().length) {
+    <section class="panel">
+      @if (!estate.liveCount()) { <p class="idle">Nothing is running now.</p> }
+      <h2>Finished</h2>
+      @for (p of projects(); track p.key) {
+        <button type="button" class="project" [attr.aria-expanded]="p.open" (click)="estate.toggleProject(p.key)">
+          <span class="label">{{ p.label }}</span>
+          <span class="total">{{ p.total }} run{{ p.total === 1 ? '' : 's' }}</span>
+          <span class="last"><swarm-state-icon [tone]="p.status.tone" /><span>{{ lastText(p) }}</span></span>
+          <svg class="fold" viewBox="0 0 16 16" aria-hidden="true"><path [attr.d]="p.open ? 'M3 6l5 5 5-5' : 'M6 3l5 5-5 5'" /></svg>
+        </button>
+        @if (p.open) {
+          <div class="runs">
+            @if (layout.isDesktop()) {
+              <table>
+                <thead><tr><th>Run</th><th>Agents</th><th>Ended</th><th class="num">Took</th><th class="num">Tokens</th></tr></thead>
+                <tbody>
+                  @for (run of p.runs; track rowKey(run)) { <tr swarm-run-line [run]="run" [nowMs]="estate.nowMs()" [table]="true"></tr> }
+                </tbody>
+              </table>
+            } @else {
+              @for (run of p.runs; track rowKey(run)) { <swarm-run-line [run]="run" [nowMs]="estate.nowMs()" /> }
+            }
+            @if (p.more) { <button type="button" class="btn-line" (click)="estate.expandGroup(p.key)">Show all {{ p.total }}</button> }
+          </div>
         }
-      </div>
-    }
-  }
-
-  @for (group of estate.projectGroups(); track group.key) {
-    @if (group.finished.length > 0) {
-      <div
-        class="section dim tap"
-        (click)="estate.toggleProject(group.key)"
-      >
-        <span>{{ group.label }}</span>
-        <span class="line"></span>
-        <small>{{ group.finished.length }}{{ group.totalFinished > group.finished.length ? ' of ' + group.totalFinished : '' }} finished</small>
-        <svg class="chev" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          @if (isOpen(group.key)) {
-            <path d="M3.5 6L8 10.5L12.5 6" />
-          } @else {
-            <path d="M6 3.5L10.5 8L6 12.5" />
-          }
-        </svg>
-      </div>
-
-      @if (isOpen(group.key)) {
-        <ul [class.rtable]="layout.isDesktop()">
-          @if (layout.isDesktop()) {
-            <li class="rhead" aria-hidden="true">
-              <span></span>
-              <span>run</span>
-              <span>state</span>
-              <span>finished</span>
-              <span>tokens</span>
-              <span>leaves</span>
-              <span></span>
-            </li>
-          }
-          @for (r of group.finished; track rowKey(r)) {
-            <swarm-run-row
-              [run]="r"
-              [nowMs]="estate.nowMs()"
-              [card]="false"
-              [tableRow]="layout.isDesktop()"
-              (select)="openRun($event)"
-            />
-          }
-          @if (canShowAll(group.key, group.totalFinished, group.finished.length)) {
-            <li class="row more tap" (click)="estate.expandGroup(group.key)">
-              <span class="rail" aria-hidden="true"></span>
-              <div class="body">
-                <span class="name" style="color: var(--accent); font-size: 13px">Show all {{ group.totalFinished }} finished runs ›</span>
-              </div>
-            </li>
-          }
-        </ul>
       }
-    }
+    </section>
   }
 }

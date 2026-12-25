@@ -93,6 +93,8 @@ circle:has(+ .ring) { animation: pulse 1.6s ease-in-out infinite; }
 }
 
 .panel { background: var(--surface); padding: 18px var(--gutter) 12px; min-width: 0; }
+.page-title { margin: 0 var(--gutter); padding: 18px 0 12px; font-size: 23px; line-height: 1.25; font-weight: 700; }
+@media (min-width: 68.75em) { .page-title { font-size: 28px; } }
 .btn, .btn-line { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 16px; border-radius: 8px; font-weight: 600; }
 .btn { background: var(--button); color: var(--button-ink); }
 .btn-line { border: 2px solid var(--rule); color: var(--ink); }

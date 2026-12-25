@@ -1,5 +1,5 @@
-import { RunDetail, TaskRow } from '../api/models';
-import { quietSecs, runEnded } from './live-math';
+import { RunDetail, RunSummary, TaskRow } from '../api/models';
+import { abortCounts, quietSecs, runEnded } from './live-math';
 
 /** How long without a sign of life counts as quiet, when the run does not say. */
 const QUIET_WARN_MS = 60_000;
@@ -82,15 +82,33 @@ export interface RunStatus {
   word: string;
 }
 
+/** Blocked, or left waiting for a limit when the run ended, is work that was not done. */
+const undone = (task: StateInput): boolean => ['failed', 'blocked', 'working'].includes(filterOf(task));
+
+function statusOf(run: { stopped: boolean; cutOff: boolean; ended: boolean; anyUndone: boolean }): RunStatus {
+  if (run.stopped) return { state: 'stopped', tone: 'bad', word: 'Stopped by hand' };
+  if (run.cutOff) return { state: 'cut off', tone: 'bad', word: 'Cut off: swarm stopped running' };
+  if (!run.ended) return { state: 'running', tone: 'run', word: 'Running' };
+  return run.anyUndone ? { state: 'failed', tone: 'bad', word: 'Finished with failures' } : { state: 'finished', tone: 'done', word: 'Finished' };
+}
+
 /** The run's one state, for the run screen and for templates. */
-export function runStatus(run: Pick<RunDetail, 'tasks' | 'finishedMs' | 'stoppedMs' | 'abortedMs'>): RunStatus {
-  if (run.stoppedMs) return { state: 'stopped', tone: 'bad', word: 'Stopped by hand' };
-  if (run.abortedMs) return { state: 'cut off', tone: 'bad', word: 'Cut off: swarm stopped running' };
-  if (!runEnded(run)) return { state: 'running', tone: 'run', word: 'Running' };
-  // Blocked, or left waiting for a limit, is work that was not done.
-  return run.tasks.some((t) => ['failed', 'blocked', 'working'].includes(filterOf(t)))
-    ? { state: 'failed', tone: 'bad', word: 'Finished with failures' }
-    : { state: 'finished', tone: 'done', word: 'Finished' };
+export const runStatus = (run: Pick<RunDetail, 'tasks' | 'finishedMs' | 'stoppedMs' | 'abortedMs'>): RunStatus =>
+  statusOf({ stopped: !!run.stoppedMs, cutOff: !!run.abortedMs, ended: runEnded(run), anyUndone: run.tasks.some(undone) });
+
+/** The same for a run in a list, which has totals and no agents. */
+export const summaryStatus = (run: Pick<RunSummary, 'active' | 'stopped' | 'aborted' | 'byState'>): RunStatus =>
+  statusOf({
+    stopped: !!run.stopped,
+    cutOff: !!run.aborted,
+    ended: !run.active,
+    anyUndone: Object.entries(run.byState).some(([state, n]) => n > 0 && undone({ state })),
+  });
+
+export interface StateCount {
+  word: string;
+  tone: Tone;
+  n: number;
 }
 
 const COUNT_WORDS: Record<string, string> = {
@@ -98,19 +116,24 @@ const COUNT_WORDS: Record<string, string> = {
   'Out of quota': 'out of quota',
 };
 
-const COUNT_ORDER = ['Failed', 'Timed out', 'Stopped', 'Cut off', 'Blocked', 'Working', 'Retrying', 'Rate limit', 'Out of quota', 'Waiting', 'Done', 'Kept', 'Not needed'];
+const COUNT_ORDER = ['Failed', 'Timed out', 'Stopped', 'Cut off', 'Blocked', 'Working', 'Retrying', 'Rate limit', 'Out of quota', 'Waiting', 'Done', 'Skipped', 'Kept', 'Not needed'];
 
-/** "2 failed, 1 blocked, 10 done". Trouble first. */
-export function countText(tasks: readonly StateInput[], limit = Infinity): string {
-  const counts = new Map<string, number>();
-  for (const t of tasks) {
-    const { word } = agentState(t);
-    counts.set(word, (counts.get(word) ?? 0) + 1);
-  }
+/** One entry for each word, trouble first. */
+function counted(states: readonly (AgentState & { n: number })[]): StateCount[] {
+  const counts = new Map<string, StateCount>();
+  for (const { word, tone, n } of states) counts.set(word, { word, tone, n: n + (counts.get(word)?.n ?? 0) });
   const rank = (w: string) => (COUNT_ORDER.indexOf(w) + COUNT_ORDER.length + 1) % (COUNT_ORDER.length + 1);
-  return [...counts]
-    .sort(([a], [b]) => rank(a) - rank(b))
-    .slice(0, limit)
-    .map(([word, n]) => `${n} ${COUNT_WORDS[word] ?? word.toLowerCase()}`)
-    .join(', ');
+  return [...counts.values()].sort((a, b) => rank(a.word) - rank(b.word)).map((c) => ({ ...c, word: COUNT_WORDS[c.word] ?? c.word.toLowerCase() }));
+}
+
+/** "2 failed, 1 blocked, 10 done". */
+export const countText = (tasks: readonly StateInput[], limit = Infinity): string => countWords(counted(tasks.map((t) => ({ ...agentState(t), n: 1 }))), limit);
+
+export const countWords = (counts: readonly StateCount[], limit = Infinity): string =>
+  counts.slice(0, limit).map((c) => `${c.n} ${c.word}`).join(', ');
+
+/** The totals of a run in a list. Only its agents could say whether skipped work was kept or not needed. */
+export function stateCounts(byState: Record<string, number>, cutShort: boolean): StateCount[] {
+  const states = Object.entries(cutShort ? abortCounts(byState) : byState).filter(([, n]) => n > 0);
+  return counted(states.map(([state, n]) => ({ ...(state === 'skipped' ? { word: 'Skipped', tone: 'kept' as const } : agentState({ state })), n })));
 }
