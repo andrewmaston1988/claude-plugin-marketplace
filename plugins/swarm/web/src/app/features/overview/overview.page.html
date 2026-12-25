@@ -10,7 +10,7 @@
       <div class="cremedy">{{ detail.conflict()!.remedy }}</div>
     </div>
   } @else if (detail.loading() && !detail.run()) {
-    <div class="empty">Loading…</div>
+    <swarm-skeleton label="Loading the run" [count]="3" />
   } @else if (detail.run(); as run) {
     <div class="phead">
       <span>{{ run.tasks.length }} leaves</span>

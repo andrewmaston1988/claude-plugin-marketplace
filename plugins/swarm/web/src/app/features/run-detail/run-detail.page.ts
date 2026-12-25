@@ -11,6 +11,7 @@ import { RunDetailState } from '../../state/run-detail.state';
 import { AgentViewComponent } from '../../ui/agent-view.component';
 import { RunTreeComponent } from '../../ui/run-tree.component';
 import { TreeToolsComponent } from '../../ui/tree-tools.component';
+import { SkeletonComponent } from '../../ui/skeleton.component';
 
 /** Below this a filter would cost more room than it saves. */
 const TOOLS_FROM = 9;
@@ -18,7 +19,7 @@ const TOOLS_FROM = 9;
 @Component({
   selector: 'swarm-run-detail-page',
   standalone: true,
-  imports: [StateIconComponent, RouterLink, AgentViewComponent, RunTreeComponent, TreeToolsComponent],
+  imports: [SkeletonComponent, StateIconComponent, RouterLink, AgentViewComponent, RunTreeComponent, TreeToolsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './run-detail.page.html',
   styleUrl: './run-detail.page.scss',

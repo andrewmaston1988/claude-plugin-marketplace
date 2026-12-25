@@ -58,5 +58,5 @@
     <p class="sub">{{ detail.error() }}</p>
   </section>
 } @else {
-  <p class="sub" role="status">Loading the run</p>
+  <section class="panel"><swarm-skeleton label="Loading the run" [count]="6" [title]="true" /></section>
 }

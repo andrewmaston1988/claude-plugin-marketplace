@@ -96,7 +96,11 @@
       </details>
     }
   } @empty {
-    <p class="sub">{{ live() ? 'The answer appears when it finishes.' : loading() ? 'Loading' : (loadError() ?? 'Nothing came back.') }}</p>
+    @if (loading()) {
+      <swarm-skeleton label="Loading the prompt and answer" shape="sections" [count]="2" />
+    } @else {
+      <p class="sub">{{ live() ? 'The answer appears when it finishes.' : (loadError() ?? 'Nothing came back.') }}</p>
+    }
   }
   }
 } @else {

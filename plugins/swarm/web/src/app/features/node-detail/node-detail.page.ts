@@ -6,11 +6,12 @@ import { nodeSubgraph } from '../../core/live/graph-layout';
 import { EstateState } from '../../state/estate.state';
 import { RunDetailState } from '../../state/run-detail.state';
 import { RunTreeComponent } from '../../ui/run-tree.component';
+import { SkeletonComponent } from '../../ui/skeleton.component';
 
 @Component({
   selector: 'swarm-node-detail-page',
   standalone: true,
-  imports: [RouterLink, RunTreeComponent],
+  imports: [SkeletonComponent, RouterLink, RunTreeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './node-detail.page.html',
 })

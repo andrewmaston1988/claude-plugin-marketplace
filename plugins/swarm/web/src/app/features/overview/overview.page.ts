@@ -19,6 +19,7 @@ import { RunDetailState } from '../../state/run-detail.state';
 import { ProviderChipComponent } from '../../ui/provider-chip.component';
 import { ProviderLogoComponent } from '../../ui/provider-logo.component';
 import { RunRowComponent } from '../../ui/run-row.component';
+import { SkeletonComponent } from '../../ui/skeleton.component';
 
 const HUB_FINISHED = 5;
 const FLYOUT_KEY = 'swarm.ovFlyout';
@@ -35,7 +36,7 @@ function readFlyoutPref(): boolean {
 @Component({
   selector: 'swarm-overview-page',
   standalone: true,
-  imports: [NgTemplateOutlet, RouterLink, RunRowComponent, ProviderLogoComponent, ProviderChipComponent],
+  imports: [SkeletonComponent, NgTemplateOutlet, RouterLink, RunRowComponent, ProviderLogoComponent, ProviderChipComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './overview.page.html',
 })

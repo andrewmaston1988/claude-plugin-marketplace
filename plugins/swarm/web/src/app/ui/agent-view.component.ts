@@ -16,6 +16,7 @@ import { StateIconComponent } from './state-icon.component';
 import { ResultSectionComponent } from './result-section.component';
 import { ProviderChipComponent } from './provider-chip.component';
 import { ProviderLogoComponent } from './provider-logo.component';
+import { SkeletonComponent } from './skeleton.component';
 
 const LINKS_SHOWN = 6;
 function resultParts(leaf: LeafDetail | null): JsonChunk[] {
@@ -29,7 +30,7 @@ function resultParts(leaf: LeafDetail | null): JsonChunk[] {
 @Component({
   selector: 'swarm-agent-view',
   standalone: true,
-  imports: [RouterLink, ProseComponent, ProviderChipComponent, ProviderLogoComponent, ResultSectionComponent, StateIconComponent],
+  imports: [SkeletonComponent, RouterLink, ProseComponent, ProviderChipComponent, ProviderLogoComponent, ResultSectionComponent, StateIconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './agent-view.component.html',
   styleUrl: './agent-view.component.scss',

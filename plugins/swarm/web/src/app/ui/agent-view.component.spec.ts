@@ -78,6 +78,17 @@ describe('AgentViewComponent', () => {
     t.fixture.destroy();
   });
 
+  it('holds the place of the prompt and answer while they load', async () => {
+    const t = open('ok');
+    await t.ready;
+    expect(t.el.querySelector('swarm-skeleton[role=status]')?.textContent).toContain('Loading the prompt and answer');
+    expect(t.text()).not.toContain('Nothing came back');
+    t.http.expectOne(URL).flush({ prompt: 'Look', output: 'All good' });
+    await t.settle();
+    expect(t.el.querySelector('swarm-skeleton')).toBeNull();
+    t.fixture.destroy();
+  });
+
   it('says when the prompt is only the written one, and fetches the sent one when the agent finishes', async () => {
     const t = open('running');
     await t.ready;
