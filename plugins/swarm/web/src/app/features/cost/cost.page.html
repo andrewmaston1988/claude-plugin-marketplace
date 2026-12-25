@@ -15,7 +15,7 @@
             <a [routerLink]="row.link" [title]="row.model">{{ row.name }}</a>
             <span class="price"><swarm-coin-stack [coins]="row.coins" [provider]="sec.provider" /><b>{{ row.cost }}</b></span>
             @if (graded()) { <span class="num"><span class="vh">Score </span>{{ row.score }}</span> }
-            @if (row.verdict) { <span class="verdict" [class.best]="row.model === sec.best?.model">{{ row.verdict }}</span> }
+            @if (row.verdict) { <span class="verdict" [class.best]="row.model === sec.best?.model" [attr.title]="row.provisional ? fewHint : null">{{ row.verdict }}</span> }
           </li>
         }
       </ul>

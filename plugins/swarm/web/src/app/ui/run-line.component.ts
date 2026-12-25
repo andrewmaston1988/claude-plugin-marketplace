@@ -24,7 +24,11 @@ export class RunLineComponent {
 
   readonly title = computed(() => runTitle(this.run().name));
   readonly link = computed(() => ['/run', this.run().project, this.run().name]);
-  readonly digest = computed(() => [...this.link(), 'digest']);
+  /** The first thing to read, where there is one. */
+  readonly doc = computed(() => {
+    if (this.run().hasDigest) return { label: 'Digest', link: [...this.link(), 'digest'] };
+    return this.run().hasReport ? { label: 'Report', link: [...this.link(), 'report'] } : null;
+  });
   /** Runs made before swarm changed its folder; two of one name can only be told apart by this. */
   readonly folder = computed(() => (this.run().rootLabel && this.run().rootLabel !== 'output' ? `in the ${this.run().rootLabel} folder` : ''));
   readonly status = computed(() => summaryStatus(this.run()));

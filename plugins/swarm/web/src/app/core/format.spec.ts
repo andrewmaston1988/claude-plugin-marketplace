@@ -14,11 +14,14 @@ describe('format', () => {
     expect([2.34, 12.4, null].map(fmtMult)).toEqual(['2.3×', '12×', '–']);
     expect([8.5, null].map(fmtScore)).toEqual(['8.50', '–']);
     expect(agoText(1000, 31_000)).toBe('30s ago');
+    expect([999_499, 999_500].map(fmtTok)).toEqual(['999k', '1.0M']);
+    expect([3569, 3570, 84_599, 84_600].map((s) => agoText(0, s * 1000))).toEqual(['59 min ago', '1 h ago', '23 h ago', '1 d ago']);
   });
 
-  it('names a day only when it is not today, and a date only when it is over a week ago', () => {
+  it('names a day only when it is not today, and a date only from six days ago', () => {
     const at = (day: number) => new Date(2026, 11, day, 19, 6).getTime();
     expect([25, 24, 12].map((day) => whenText(at(day), at(25)))).toEqual(['19:06', 'Thu 19:06', '12 Dec, 19:06']);
+    expect([-1, 0].map((late) => whenText(at(19) - late, at(25)))).toEqual(['Sat 19:06', '19 Dec, 19:06']);
   });
 
   it('knows a provider by any of its names', () => {

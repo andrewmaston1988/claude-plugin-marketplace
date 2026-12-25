@@ -5,6 +5,12 @@ import { SegOption, SegSwitcherComponent } from '../../ui/seg-switcher.component
 import { ModelScores, domainsOf } from './model-scores';
 import { ScoresWaitComponent } from './scores-wait.component';
 
+const PARTS = [
+  { value: 'ranking', label: 'Ranking', link: ['/perf'] },
+  { value: 'skills', label: 'Skills', link: ['/perf/coverage'] },
+  { value: 'trust', label: 'Trust', link: ['/perf/reliability'] },
+] as const;
+
 /** The top of every Models screen, and what stands in for the scores while there are none. */
 @Component({
   selector: 'swarm-models-head',
@@ -28,20 +34,16 @@ import { ScoresWaitComponent } from './scores-wait.component';
 })
 export class ModelsHeadComponent {
   private readonly router = inject(Router);
-  readonly part = input.required<'ranking' | 'skills' | 'trust'>();
+  readonly part = input.required<(typeof PARTS)[number]['value']>();
   readonly scores = input.required<ModelScores>();
 
   readonly domains = computed(() => domainsOf(this.scores()));
   readonly tabs = computed<SegOption[]>(() => {
     const domain = this.scores().domain();
     const queryParams = domain ? { domain } : null;
-    return [
-      { label: 'Ranking', value: 'ranking', link: ['/perf'], queryParams },
-      { label: 'Skills', value: 'skills', link: ['/perf/coverage'], queryParams },
-      { label: 'Trust', value: 'trust', link: ['/perf/reliability'], queryParams },
-    ];
+    return PARTS.map((part) => ({ ...part, link: [...part.link], queryParams }));
   });
-  readonly active = computed(() => this.tabs().findIndex((tab) => tab.value === this.part()));
+  readonly active = computed(() => PARTS.findIndex((part) => part.value === this.part()));
 
   choose(domain: string): void {
     void this.router.navigate([], { queryParams: { domain: domain || null } });

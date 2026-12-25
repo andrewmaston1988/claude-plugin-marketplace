@@ -22,6 +22,7 @@ export const FEW_COST_GRADES = 20;
 /** How many models a list shows before "Show all". */
 export const FIRST_MODELS = 15;
 export const GRADES_HINT = "Grades in the model's most-graded skill";
+export const COST_GRADES_HINT = `${GRADES_HINT}, counted for this provider alone`;
 
 /** Grading can be off in the settings, or for the answer on screen, which may be older. */
 export const gradingOn = (setting: boolean, answer: { grading?: boolean } | null | undefined): boolean => setting && answer?.grading !== false;

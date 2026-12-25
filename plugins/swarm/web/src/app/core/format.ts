@@ -22,7 +22,7 @@ export const shortDur = (ms: number): string => {
 export const fmtTok = (n: number | TokenCounts | null | undefined): string => {
   const v = workTokens(n);
   if (!v) return '–';
-  if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
+  if (v >= 999_500) return `${(v / 1e6).toFixed(1)}M`;
   if (v >= 1e3) return `${Math.round(v / 1e3)}k`;
   return String(v);
 };
@@ -36,12 +36,13 @@ export const fmtMult = (m: number | null | undefined): string =>
 export const agoText = (ms: number, now: number): string => {
   const s = Math.round((now - ms) / 1000);
   if (s < 60) return `${s}s ago`;
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  const [min, h] = [Math.round(s / 60), Math.round(s / 3600)];
+  if (min < 60) return `${min} min ago`;
+  if (h < 24) return `${h} h ago`;
   return `${Math.round(s / 86400)} d ago`;
 };
 
-/** "13:05" today, "Thu 19:06" in the last week, "12 Dec, 19:06" before. */
+/** "13:05" today, "Thu 19:06" in the last six days, "12 Dec, 19:06" before: a week ago the day would have the name of today. */
 export const whenText = (ms: number, now: number): string => {
   const [at, today] = [new Date(ms), new Date(now)];
   const time = at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });

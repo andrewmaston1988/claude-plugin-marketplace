@@ -80,9 +80,10 @@ describe('RunsPage', () => {
     expect(rows().map((r) => r[0].includes('in the runs folder'))).toEqual([false, true]);
   });
 
-  it('offers a digest only when there is one', () => {
-    show([run({ name: 'with-1', hasDigest: true }), run({ name: 'without-1' })], true);
-    expect(all('.digest').map((a) => a.getAttribute('href'))).toEqual(['/run/demo/with-1/digest']);
+  it.each([true, false])('links to the digest, or to the report of a run without one (table: %s)', (table) => {
+    desktop.set(table);
+    show([run({ name: 'both-1', hasDigest: true, hasReport: true }), run({ name: 'report-1', hasReport: true }), run({ name: 'without-1' })], true);
+    expect(all('.doc').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([['Digest', '/run/demo/both-1/digest'], ['Report', '/run/demo/report-1/report']]);
   });
 
   it('gives the end time of a stopped and of a cut-off run', () => {

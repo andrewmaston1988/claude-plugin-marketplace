@@ -84,12 +84,6 @@ describe('Digest and Report', () => {
     expect((await open('digest', { digestPath: 'd' })).switches()).toEqual([]);
   });
 
-  it('opens the report when there is no digest', async () => {
-    const page = await open('digest', { reportHtmlPath: 'r' });
-    expect(page.url()).toBe('/run/a/b/report');
-    expect(page.frame()!.getAttribute('src')).toContain('/report');
-  });
-
   it('goes back to its run', async () => {
     const page = await open('digest', { digestPath: 'd' });
     expect(page.el.querySelector('[swarmBack]')!.getAttribute('href')).toBe('/run/a/b');

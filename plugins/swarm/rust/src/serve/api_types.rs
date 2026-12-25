@@ -81,6 +81,8 @@ pub struct RunSummary {
     #[ts(optional)]
     pub has_digest: Option<bool>,
     #[ts(optional)]
+    pub has_report: Option<bool>,
+    #[ts(optional)]
     pub root_label: Option<String>,
 }
 

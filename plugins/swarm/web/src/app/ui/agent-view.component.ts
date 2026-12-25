@@ -64,7 +64,7 @@ export class AgentViewComponent {
     computation: (now, before) => now.value ?? (before?.source.id === now.id ? before.value : null),
   });
   readonly loading = computed(() => this.detail.isLoading() && !this.leaf());
-  readonly loadError = computed(() => this.detail.error()?.message ?? null);
+  readonly loadFailure = computed(() => this.detail.error()?.message ?? null);
 
   readonly raw = linkedSignal({ source: this.agentId, computation: () => false });
   readonly allLinks = signal(false);

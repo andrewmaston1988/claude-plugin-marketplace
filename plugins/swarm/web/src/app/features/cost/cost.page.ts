@@ -6,7 +6,7 @@ import { LayoutService } from '../../core/layout/layout.service';
 import { claimText, fmtMult, fmtScore, modelLabel } from '../../core/format';
 import { pollEvery } from '../../core/live/poll';
 import { humanLabel } from '../../core/names';
-import { FEW_COST_GRADES, gradingOn } from '../../core/scores/scores';
+import { COST_GRADES_HINT, FEW_COST_GRADES, gradingOn } from '../../core/scores/scores';
 import { AnalyticsState } from '../../state/analytics.state';
 import { EstateState } from '../../state/estate.state';
 import { CoinStackComponent } from '../../ui/coin-stack.component';
@@ -33,6 +33,7 @@ export class CostPage {
   readonly layout = inject(LayoutService);
   private readonly estate = inject(EstateState);
   readonly provider = input<string>();
+  readonly fewHint = COST_GRADES_HINT;
 
   readonly graded = computed(() => gradingOn(this.estate.grading(), this.analytics.cost()));
   private readonly sections = computed(() => this.analytics.cost()?.sections ?? []);

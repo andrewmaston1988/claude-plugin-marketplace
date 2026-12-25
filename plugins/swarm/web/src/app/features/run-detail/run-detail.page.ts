@@ -93,10 +93,18 @@ export class RunDetailPage implements OnDestroy {
     params: () => ({ project: this.project(), name: this.name() }),
     stream: ({ params }) =>
       this.api.getTemplate(params.project, params.name).pipe(
-        retry({ delay: (err: unknown, tries) => (err instanceof HttpErrorResponse && err.status === 404 ? throwError(() => err) : timer(reconnectDelay(tries - 1))) }),
+        retry({
+          delay: (err: unknown, tries) => {
+            const none = err instanceof HttpErrorResponse && err.status === 404;
+            this.templateFailing.set(!none);
+            return none ? throwError(() => err) : timer(reconnectDelay(tries - 1));
+          },
+        }),
         catchError(() => of(null)),
       ),
   });
+  /** Until the page or a 404 arrives, or another run is opened. */
+  readonly templateFailing = linkedSignal({ source: () => ({ run: `${this.project()}/${this.name()}`, status: this.templateLoad.status() }), computation: () => false });
   readonly template = computed(() => (this.templateLoad.hasValue() ? this.templateLoad.value() : null));
   readonly templateShown = computed(() => this.view() === 'template' && !!this.template());
   readonly views = computed<SegOption[]>(() => {

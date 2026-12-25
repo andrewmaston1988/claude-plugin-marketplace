@@ -34,7 +34,8 @@ export class RankListComponent {
   readonly domain = input('');
   /** Skills with a column of their own on a wide screen. */
   readonly skills = input<readonly { id: string; name: string }[]>([]);
-  readonly gradesHint = input('');
+  /** What the number of grades counts, which differs by page. */
+  readonly gradesHint = input.required<string>();
 
   readonly all = signal(false);
   readonly query = computed(() => (this.domain() ? { domain: this.domain() } : null));

@@ -5,7 +5,7 @@ export type TokenCounts = { input?: number, output?: number, cacheRead?: number,
 
 export type CoverageSummary = { status: string, required: number, read: number, missed: Array<string>, retried?: boolean, warning?: string, shortWarning?: string, };
 
-export type RunSummary = { project: string, name: string, group?: string, groupLabel?: string, active: boolean, aborted?: boolean, stopped?: boolean, startedMs: number, mtimeMs: number, finishedMs?: number | null, abortedMs?: number | null, stoppedMs?: number | null, durationMs?: number | null, byState: Record<string, number>, leaves?: number, total?: number, waves?: number, tokens?: number | TokenCounts | null, costText?: string, providers?: Array<string>, providerTokens?: Record<string, number>, providersRunning?: Array<string>, quiet?: boolean, quietMaxSecs?: number | null, hasDigest?: boolean, rootLabel?: string, };
+export type RunSummary = { project: string, name: string, group?: string, groupLabel?: string, active: boolean, aborted?: boolean, stopped?: boolean, startedMs: number, mtimeMs: number, finishedMs?: number | null, abortedMs?: number | null, stoppedMs?: number | null, durationMs?: number | null, byState: Record<string, number>, leaves?: number, total?: number, waves?: number, tokens?: number | TokenCounts | null, costText?: string, providers?: Array<string>, providerTokens?: Record<string, number>, providersRunning?: Array<string>, quiet?: boolean, quietMaxSecs?: number | null, hasDigest?: boolean, hasReport?: boolean, rootLabel?: string, };
 
 export type RunsResponse = { runs: Array<RunSummary>, finishedTotals: Record<string, number>, clockMs: number, uiPollMs: number, usagePollMs: number, statsPollMs: number, grading: boolean, };
 

@@ -1,6 +1,6 @@
 import { Component, DestroyRef, ElementRef, computed, effect, inject, input, linkedSignal, untracked, viewChild } from '@angular/core';
 import { DomSanitizer } from '@angular/platform-browser';
-import { Router, RouterLink } from '@angular/router';
+import { RouterLink } from '@angular/router';
 import { TokenService } from '../../core/auth/token.service';
 import { ThemeService } from '../../core/layout/theme.service';
 import { runStatus } from '../../core/live/agent-state';
@@ -33,7 +33,6 @@ export class DocViewPage {
   private readonly theme = inject(ThemeService);
   private readonly tokens = inject(TokenService);
   private readonly sanitizer = inject(DomSanitizer);
-  private readonly router = inject(Router);
 
   private readonly frame = viewChild<ElementRef<HTMLIFrameElement>>('frame');
   /** In the next frame: a new height can bring the scroll bar, which changes the width again within this one. */
@@ -67,12 +66,6 @@ export class DocViewPage {
       const project = this.project();
       const name = this.name();
       untracked(() => this.detail.watch(project, name));
-    });
-    // The run list knows only that there is something to read, and links to the digest.
-    effect(() => {
-      if (this.kind() === 'digest' && this.kinds().length === 1 && !this.has()) {
-        void this.router.navigate(['/run', this.project(), this.name(), 'report'], { replaceUrl: true });
-      }
     });
     effect(() => {
       const theme = this.theme.theme();

@@ -44,6 +44,10 @@ describe('Cost', () => {
     expect(text(el().querySelector('.claim')!)).toBe("Best value is sonnet: 90% of opus's score at 20% of its cost.");
     expect(verdicts()).toEqual([['sonnet', 'best at its price'], ['haiku', 'beaten by sonnet, fewer than 20 grades'], ['new', 'not graded']]);
     expect(text(el().querySelector('details')!)).toBe('No cost measured 1secret');
+    const counted = "Grades in the model's most-graded skill, counted for this provider alone";
+    expect([...el().querySelectorAll('.verdict')].map((v) => v.getAttribute('title'))).toEqual([null, counted, null]);
+    expect(el().querySelector('.key [title]')!.textContent).toBe('Fewer than 20 grades');
+    expect(el().querySelector('.key [title]')!.getAttribute('title')).toBe(counted);
   });
 
   it('opens the provider in the address, one at a time, and the first for an unknown name', async () => {

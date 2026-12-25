@@ -142,6 +142,7 @@ describe('RunDetailPage', () => {
     TestBed.inject(HttpTestingController).expectOne('/api/runs/demo/run-1/template').flush('none', { status: 404, statusText: 'Not Found' });
     await fixture.whenStable();
     expect(fixture.nativeElement.querySelector('.views, swarm-template-frame')).toBeNull();
+    expect(fixture.nativeElement.textContent).not.toContain('Trying again');
     expect(fixture.nativeElement.querySelector('swarm-run-tree')).not.toBeNull();
     fixture.destroy();
   });
@@ -152,13 +153,16 @@ describe('RunDetailPage', () => {
     const http = TestBed.inject(HttpTestingController);
     for (let i = 0; i < 5; i++) {
       http.expectOne('/api/runs/demo/run-1/template').flush('down', { status: 500, statusText: 'Down' });
+      fixture.detectChanges();
       expect(text()).toContain('Finished, 1 agent');
+      expect(text()).toContain("Could not load this run's own page. Trying again.");
       await vi.advanceTimersByTimeAsync(30_000);
     }
     http.expectOne('/api/runs/demo/run-1/template').flush({ title: 'Review', html: '<title>Review</title>', reads: ['a'] });
     await vi.advanceTimersByTimeAsync(10);
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.views').textContent).toContain('Review');
+    expect(text()).not.toContain('Trying again');
     fixture.destroy();
   });
 

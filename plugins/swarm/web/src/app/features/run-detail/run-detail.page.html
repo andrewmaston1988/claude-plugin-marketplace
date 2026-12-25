@@ -22,6 +22,7 @@
         </div>
       </div>
 
+      @if (templateFailing()) { <p class="sub">Could not load this run's own page. Trying again.</p> }
       @if (views().length) { <nav class="views" aria-label="What to show"><swarm-seg-switcher [options]="views()" [activeIndex]="templateShown() ? 1 : 0" /></nav> }
 
       @if (!templateShown()) {

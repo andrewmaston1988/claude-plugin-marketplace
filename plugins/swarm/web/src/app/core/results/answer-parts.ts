@@ -3,14 +3,26 @@ import { JsonChunk, splitJson } from './split-json';
 
 type Stored = Pick<LeafDetail, 'output' | 'outputJson' | 'text'>;
 
+type Fields = Record<string, unknown>;
+const fieldsOf = (value: unknown): Fields | null => (value && typeof value === 'object' ? (value as Fields) : null);
+
+/** Whether the server's copy came from this block. It leaves out empty fields and marks each citation it checked. */
+function cameFrom(stored: unknown, written: unknown): boolean {
+  const [a, b] = [fieldsOf(stored), fieldsOf(written)];
+  if (!a || !b) return stored === written;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((key) => key === 'citation' || (key in a ? key in b && cameFrom(a[key], b[key]) : b[key] === null));
+}
+
 /** The one rule for which stored field holds an agent's answer. */
 export function resultParts(leaf: Stored | null): JsonChunk[] {
   if (!leaf) return [];
   if (leaf.outputJson && typeof leaf.outputJson === 'object') {
     // The block alone would lose what the agent wrote around it.
-    const block = JSON.stringify(leaf.outputJson);
+    const block: JsonChunk = { kind: 'json', value: leaf.outputJson };
     const written = typeof leaf.output === 'string' ? splitJson(leaf.output) : [];
-    return written.some((p) => p.kind === 'json' && JSON.stringify(p.value) === block) ? written : [{ kind: 'json', value: leaf.outputJson }];
+    const at = written.findIndex((p) => p.kind === 'json' && cameFrom(block.value, p.value));
+    return at < 0 ? [block] : written.map((part, i) => (i === at ? block : part));
   }
   if (leaf.output && typeof leaf.output === 'object') return [{ kind: 'json', value: leaf.output }];
   const text = leaf.output != null ? String(leaf.output) : (leaf.text ?? '');

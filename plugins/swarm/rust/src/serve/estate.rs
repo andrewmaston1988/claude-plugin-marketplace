@@ -232,7 +232,8 @@ fn project_row_from_json(
     obj.insert("providers".into(), json!(providers));
     obj.insert("providerTokens".into(), Value::Object(provider_tokens));
     obj.insert("providersRunning".into(), json!(providers_running));
-    obj.insert("hasDigest".into(), json!(run.is_some_and(has_document)));
+    obj.insert("hasDigest".into(), json!(has_any(run, &["digestPath"])));
+    obj.insert("hasReport".into(), json!(has_any(run, &["reportPath", "reportHtmlPath"])));
     if has_cost {
         if let Ok(cv) = serde_json::to_value(&cost) {
             obj.insert("cost".into(), cv);
@@ -241,9 +242,8 @@ fn project_row_from_json(
     Value::Object(obj)
 }
 
-/// The same three the document page offers.
-fn has_document(run: &Value) -> bool {
-    ["digestPath", "reportPath", "reportHtmlPath"].iter().any(|key| run.get(key).is_some_and(|path| !path.is_null()))
+fn has_any(run: Option<&Value>, paths: &[&str]) -> bool {
+    run.is_some_and(|run| paths.iter().any(|key| run.get(key).is_some_and(|path| !path.is_null())))
 }
 
 /// Port of `filterRuns(rows, { finishedPerProject, expanded })` (`src/serve/estate.mjs:85-97`).
@@ -328,11 +328,20 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_report_page_alone_counts_as_a_document() {
-        for key in ["digestPath", "reportPath", "reportHtmlPath"] {
-            assert!(has_document(&json!({ "digestPath": null, key: "a" })), "{key}");
+    fn says_which_document_a_run_has() {
+        let home = crate::temp_dir::swarm_temp_dir("estate-docs-").unwrap();
+        for (name, file, digest, report) in
+            [("a-1", None, false, false), ("b-1", Some("digest.md"), true, false), ("c-1", Some("report.md"), false, true), ("d-1", Some("report.html"), false, true)]
+        {
+            let dir = run_dir(&home, name);
+            if let Some(file) = file {
+                fs::write(dir.join(file), "x").unwrap();
+            }
+            let row = scan(&home, &mut EstateCache::new(), NOW + 5_000);
+            assert_eq!((&row["hasDigest"], &row["hasReport"]), (&json!(digest), &json!(report)), "{name}");
+            fs::remove_dir_all(dir).unwrap();
         }
-        assert!(!has_document(&json!({ "digestPath": null, "reportPath": null })));
+        let _ = fs::remove_dir_all(&home);
     }
 
     #[test]

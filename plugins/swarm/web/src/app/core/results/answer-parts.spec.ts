@@ -29,6 +29,15 @@ describe('answerOf', () => {
     }
   });
 
+  it('keeps the words when the server left out empty fields or marked a citation, and shows what it stored', () => {
+    const written = '{"note":null,"found":[{"line":3,"file":"a.ts","why":null}]}';
+    const outputJson = { found: [{ file: 'a.ts', line: 3, citation: 'verified' }] };
+    expect(resultParts({ output: fence(written), outputJson }).map((p) => p.value ?? p.text)).toEqual(['Checked them all.', outputJson, 'Done.']);
+    for (const other of [{ found: [] }, { found: [{ file: 'a.ts', line: 4 }] }, { found: [{ file: 'a.ts', line: 3, extra: 1 }] }, { found: [{ file: 'a.ts' }] }]) {
+      expect(resultParts({ output: fence(written), outputJson: other })).toHaveLength(1);
+    }
+  });
+
   it('trusts the block stored apart when the text does not hold it', () => {
     for (const output of [undefined, 'Merged two branches.', fence('{"b":2}')]) {
       expect(resultParts({ output, outputJson: { a: 1 } })).toEqual([{ kind: 'json', value: { a: 1 } }]);

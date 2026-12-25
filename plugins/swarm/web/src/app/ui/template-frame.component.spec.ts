@@ -152,5 +152,7 @@ describe('the framed page', () => {
     const book = readFileSync('../skills/swarm/templates.md', 'utf8');
     const table = book.slice(book.indexOf('## Colours and font'), book.indexOf('## Three pieces'));
     expect([...table.matchAll(/`(--[a-z0-9-]+)`/g)].map((m) => m[1]).sort()).toEqual([...PAGE_VARIABLES].sort());
+    const tokens = readFileSync('src/styles/_tokens.scss', 'utf8');
+    expect(PAGE_VARIABLES.filter((name) => !tokens.includes(`${name}:`))).toEqual([]);
   });
 });

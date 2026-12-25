@@ -1,11 +1,11 @@
 @use 'mixins' as *;
 
-/* The name's link covers the row; the digest link sits above it. */
+/* The name's link covers the row; the link to its document sits above it. */
 :host { position: relative; color: var(--ink); }
 .run { min-width: 0; color: inherit; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .run { @include covers; }
-.digest { position: relative; z-index: 1; flex: none; padding: 10px 0; }
-.digest:hover { text-decoration: underline; }
+.doc { position: relative; z-index: 1; flex: none; padding: 10px 0; }
+.doc:hover { text-decoration: underline; }
 swarm-state-icon { width: 18px; height: 18px; }
 .bad { color: var(--bad-ink); }
 small { flex: none; font-size: 14px; color: var(--muted); }
@@ -15,7 +15,7 @@ small { flex: none; font-size: 14px; color: var(--muted); }
 :host(:not(tr)) { display: flex; gap: 10px; padding: 9px 0; border-top: 1px solid var(--rule); }
 .text { flex: 1; min-width: 0; }
 .text p { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
-.text .digest { margin-block: -10px; }
+.text .doc { margin-block: -10px; }
 .sub { font-size: 14px; color: var(--muted); }
 .sub span:first-child { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sub .end { flex: 0 1 auto; min-width: 72px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }

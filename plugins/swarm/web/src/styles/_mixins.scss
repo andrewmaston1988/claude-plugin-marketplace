@@ -6,7 +6,7 @@ $desktop: 68.75em;
 @mixin desktop { @media (min-width: $desktop) { @content; } }
 @mixin phone { @media (max-width: $desktop - 0.01em) { @content; } }
 
-/* A link whose press area is its whole row or panel, the nearest positioned box around it. */
+/* A link whose press area is its whole row or panel, the nearest positioned box around it. Another link or button in that box needs `position: relative; z-index: 1`, or this one takes its clicks. */
 @mixin covers($radius: 6px) {
   &::after { content: ''; position: absolute; inset: 0; border-radius: $radius; }
   &:focus-visible { outline: none; }

@@ -122,6 +122,7 @@ describe('Models screens', () => {
     await open('/perf/aspect/depth');
     expect(names('section')).toEqual(['fresh', 'top']);
     expect(textOf(all('details')[0])).toContain('old');
+    expect(new Set(all('.grades').map((th) => th.title))).toEqual(new Set(['Grades in this skill']));
     await harness.navigateByUrl('/perf/aspect/luck');
     harness.detectChanges();
     expect(text()).toContain('There is no skill called that');

@@ -1,6 +1,5 @@
 :host { display: block; }
 .frame { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
-.y, .x { display: flex; justify-content: space-between; font-size: 14px; color: var(--muted); }
 .y { flex-direction: column; align-items: flex-end; }
 .x { margin: 4px 0 0 46px; }
 .plot { position: relative; min-width: 0; border: solid var(--rule); border-width: 0 0 1px 1px; }
