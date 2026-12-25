@@ -4,7 +4,7 @@ li + li { margin-top: 8px; }
 article { padding: 14px 0; border-bottom: 1px solid var(--rule); }
 article:last-of-type { border-bottom: 0; }
 .nested { padding-left: 12px; border-left: 2px solid var(--rule); }
-h5 { margin-top: 14px; font-size: 15px; font-weight: 650; color: var(--muted); }
+h5 { margin: 14px 0 4px; font-size: 15px; font-weight: 650; color: var(--muted); }
 dl { display: flex; flex-wrap: wrap; gap: 8px 24px; }
 dt { font-size: 14px; color: var(--muted); }
 dd { overflow-wrap: anywhere; }

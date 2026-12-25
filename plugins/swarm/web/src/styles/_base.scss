@@ -14,7 +14,7 @@ html, body {
 body { overflow-x: clip; }
 
 a { color: var(--accent); text-decoration: none; }
-h1, h2, h3, p, dl, dd, ol { margin: 0; padding: 0; }
+h1, h2, h3, h4, h5, p, dl, dd, ol { margin: 0; padding: 0; }
 :is(a, button, input, select, summary):focus-visible { outline: 3px solid var(--warn); outline-offset: 2px; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 ul { list-style: none; margin: 0; padding: 0; }
