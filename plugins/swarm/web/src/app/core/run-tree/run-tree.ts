@@ -277,7 +277,10 @@ export function buildRunTree(tasks: readonly TaskRow[], o: TreeOptions): RunTree
 export function nowText(tasks: readonly TaskRow[]): string {
   const lead = spokesman(tasks);
   if (!lead) return '';
-  return lead.error || (agentState(lead).tone === 'run' && (lead.activity || lead.summary)) || '';
+  if (lead.error) return lead.error;
+  if (agentState(lead).tone !== 'run') return '';
+  // The tool an agent hands its answer in with; the engine may add an argument after the name.
+  return /^StructuredOutput\b/.test(lead.activity ?? '') ? 'Writing its answer' : lead.activity || lead.summary || '';
 }
 
 export const dotY = (row: TreeRow): number => row.top + row.dot;

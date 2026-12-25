@@ -5,6 +5,7 @@ import { RunDetail } from '../core/api/models';
 import { SwarmApiService } from '../core/api/swarm-api.service';
 import { LIVE_STATES, abortCounts, runEnded } from '../core/live/live-math';
 import { SseService } from '../core/live/sse.service';
+import { loadError } from '../core/load-error';
 import { EstateState } from './estate.state';
 
 export interface RunConflict {
@@ -67,7 +68,7 @@ export class RunDetailState implements OnDestroy {
           if (err instanceof HttpErrorResponse && err.status === 409) {
             this.conflict.set((err.error as RunConflict) ?? { message: 'Run exists in multiple roots' });
           } else {
-            this.error.set(err instanceof Error ? err.message : 'failed to load run');
+            this.error.set(loadError(err));
           }
           this.loading.set(false);
           return of(null);

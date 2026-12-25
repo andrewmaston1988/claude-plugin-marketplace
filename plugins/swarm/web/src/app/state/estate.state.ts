@@ -4,6 +4,8 @@ import { RunSummary, RunsResponse } from '../core/api/models';
 import { SwarmApiService } from '../core/api/swarm-api.service';
 import { PollView, finishedSince, projectOrder, shouldPoll } from '../core/live/live-math';
 import { SseService } from '../core/live/sse.service';
+import { loadError } from '../core/load-error';
+import { runTitle } from '../core/names';
 
 export interface ProjectGroup {
   key: string;
@@ -108,7 +110,7 @@ export class EstateState implements OnDestroy {
           exhaustMap(() =>
             this.api.getRuns(this.expandedGroups()).pipe(
               catchError((err: unknown) => {
-                this.error.set(err instanceof Error ? err.message : 'failed to load runs');
+                this.error.set(loadError(err));
                 this.loading.set(false);
                 return of(null);
               }),
@@ -180,7 +182,7 @@ export class EstateState implements OnDestroy {
   }
 
   private celebrate(finished: string[]): void {
-    this.showToast(`Run finished: ${finished.join(', ')}`);
+    this.showToast(`Run finished: ${finished.map(runTitle).join(', ')}`);
     try {
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
         navigator.vibrate(40);
@@ -190,10 +192,11 @@ export class EstateState implements OnDestroy {
     }
     if (typeof document !== 'undefined') {
       if (!this.titleTimer) this.savedTitle = document.title;
-      document.title = `✓ ${finished[0]}`;
+      const title = `Finished: ${runTitle(finished[0])}`;
+      document.title = title;
       if (this.titleTimer) clearTimeout(this.titleTimer);
       this.titleTimer = setTimeout(() => {
-        document.title = this.savedTitle || 'swarm';
+        if (document.title === title) document.title = this.savedTitle || 'swarm';
         this.titleTimer = null;
       }, 4000);
     }

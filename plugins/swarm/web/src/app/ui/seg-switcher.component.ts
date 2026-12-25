@@ -25,5 +25,5 @@ export class SegSwitcherComponent {
   readonly options = input.required<readonly SegOption[]>();
   readonly activeIndex = input<number>(0);
   readonly iconsOnly = input<boolean>(false);
-  readonly select = output<string>();
+  readonly choose = output<string>();
 }

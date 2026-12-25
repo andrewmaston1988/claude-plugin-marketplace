@@ -1,8 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
-import { of } from 'rxjs';
+import { Router, provideRouter } from '@angular/router';
 import { signal } from '@angular/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LayoutService } from '../../core/layout/layout.service';
@@ -21,13 +20,11 @@ describe('RunDetailPage', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         { provide: LayoutService, useValue: { isDesktop: signal(desktop) } },
-        {
-          provide: ActivatedRoute,
-          useValue: { paramMap: of(convertToParamMap({ project: 'demo', name: 'run-1' })), queryParamMap: of(convertToParamMap(query)) },
-        },
       ],
     });
     const fixture = TestBed.createComponent(RunDetailPage);
+    const address = { project: 'demo', name: 'run-1', ...query };
+    for (const [key, value] of Object.entries(address)) fixture.componentRef.setInput(key, value);
     fixture.detectChanges();
     const load = (more: object = {}) => {
       fixture.componentInstance.detail.run.set({ project: 'demo', name: 'run-1', startedMs: 1000, tasks: [], ...run, ...more } as never);

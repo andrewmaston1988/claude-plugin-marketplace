@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, OnInit, computed, effect, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
 import { NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
 import { filter } from 'rxjs';
 import { TokenService } from '../core/auth/token.service';
@@ -8,6 +8,7 @@ import { SseService } from '../core/live/sse.service';
 import { AnalyticsState } from '../state/analytics.state';
 import { EstateState } from '../state/estate.state';
 import { ThemeService } from '../core/layout/theme.service';
+import { ScreenData } from '../app.routes';
 import { ArtDefsComponent } from './art-defs.component';
 
 function safeDecode(s: string): string {
@@ -22,8 +23,6 @@ interface Crumb {
   label: string;
   link?: string[];
 }
-
-type NavTab = 'overview' | 'runs' | 'usage' | 'perf' | 'cost';
 
 @Component({
   selector: 'swarm-shell',
@@ -45,7 +44,7 @@ export class ShellComponent implements OnInit {
   private readonly currentUrl = signal<string>('');
 
   readonly brandImgUrl = this.tokens.withToken('/swarm-textured.png');
-  readonly tabs: { id: NavTab; label: string; link: string; icon: string }[] = [
+  readonly tabs: { id: ScreenData['tab']; label: string; link: string; icon: string }[] = [
     { id: 'overview', label: 'Overview', link: '/overview', icon: 'M3 11l9-7 9 7v9h-6v-6H9v6H3z' },
     { id: 'runs', label: 'Runs', link: '/runs', icon: 'M4 5h10M4 12h16M8 19h12' },
     { id: 'perf', label: 'Models', link: '/perf', icon: 'M5 20V10M12 20V4M19 20v-7' },
@@ -53,26 +52,9 @@ export class ShellComponent implements OnInit {
     { id: 'usage', label: 'Allowance', link: '/usage', icon: 'M4 17a8 8 0 1116 0M12 17l4-6' },
   ];
 
-  constructor() {
-    effect(() => {
-      const desktop = this.layout.isDesktop();
-      const path = this.currentUrl().split('?')[0];
-      if (!desktop && path === '/overview') {
-        void this.router.navigateByUrl('/', { replaceUrl: true });
-      } else if (desktop && path === '/') {
-        void this.router.navigateByUrl('/overview', { replaceUrl: true });
-      }
-    });
-  }
-
-  readonly activeTab = computed<NavTab>(() => {
-    const clean = this.currentUrl().split('?')[0] || '/';
-    if (clean.startsWith('/overview')) return 'overview';
-    if (clean.startsWith('/usage')) return 'usage';
-    if (clean.startsWith('/perf')) return 'perf';
-    if (clean.startsWith('/cost')) return 'cost';
-    return 'runs';
-  });
+  /** Which screen is open, as its route says. Null until the first navigation ends. */
+  private readonly screen = signal<ScreenData | null>(null);
+  readonly activeTab = computed(() => this.screen()?.tab ?? null);
 
   readonly lastSeenText = computed(() => {
     const at = this.estate.lastListAt();
@@ -165,31 +147,20 @@ export class ShellComponent implements OnInit {
 
   ngOnInit(): void {
     this.estate.start();
-    if (this.router.navigated) this.syncActiveView(this.router.url);
+    if (this.router.navigated) this.syncScreen();
     this.router.events
-      .pipe(filter((e): e is NavigationEnd => e instanceof NavigationEnd))
-      .subscribe((e) => this.syncActiveView(e.urlAfterRedirects));
+      .pipe(filter((e) => e instanceof NavigationEnd))
+      .subscribe(() => this.syncScreen());
   }
 
-  private syncActiveView(url: string): void {
-    this.currentUrl.set(url);
-    const clean = url.split('?')[0] || '/';
-    if (clean.startsWith('/overview')) {
-      this.estate.setActiveView({ name: 'overview', run: null });
-    } else if (clean.startsWith('/run/')) {
-      const parts = clean.split('/').filter(Boolean);
-      const runName = parts[2] ? safeDecode(parts[2]) : null;
-      const sub = parts[3];
-      const name = sub === 'leaf' || sub === 'digest' || sub === 'report' ? sub : 'run';
-      this.estate.setActiveView({ name, run: runName });
-    } else if (clean.startsWith('/usage')) {
-      this.estate.setActiveView({ name: 'usage', run: null });
-    } else if (clean.startsWith('/perf')) {
-      this.estate.setActiveView({ name: 'perf', run: null });
-    } else if (clean.startsWith('/cost')) {
-      this.estate.setActiveView({ name: 'cost', run: null });
-    } else {
-      this.estate.setActiveView({ name: 'runs', run: null });
-    }
+  /** The event only says when; what is open is in the router's state. */
+  private syncScreen(): void {
+    this.currentUrl.set(this.router.url);
+    let route = this.router.routerState.snapshot.root;
+    while (route.firstChild) route = route.firstChild;
+    const { tab, screen } = route.data as Partial<ScreenData>;
+    if (!tab || !screen) return;
+    this.screen.set({ tab, screen });
+    this.estate.setActiveView({ name: screen, run: route.paramMap.get('name') });
   }
 }

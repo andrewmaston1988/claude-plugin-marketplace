@@ -1,7 +1,7 @@
 <swarm-seg-switcher
   [options]="windowOptions"
   [activeIndex]="window() === 'week' ? 0 : 1"
-  (select)="setWindow($event)"
+  (choose)="setWindow($event)"
 />
 
 @if (analytics.usageLoading() && !analytics.usage()) {

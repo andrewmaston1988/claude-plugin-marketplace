@@ -1,7 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AnalyticsState } from './analytics.state';
 
 describe('AnalyticsState', () => {
@@ -12,6 +12,63 @@ describe('AnalyticsState', () => {
   afterEach(() => {
     localStorage.clear();
     TestBed.resetTestingModule();
+  });
+
+  const perf = () => {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    const http = TestBed.inject(HttpTestingController);
+    return { state: TestBed.inject(AnalyticsState), ask: (domain: string) => http.expectOne((r) => r.url === '/api/perf' && r.params.get('domain') === domain), http };
+  };
+
+  it('keeps the later kind of work when the earlier answer comes last', () => {
+    const { state, ask, http } = perf();
+    state.loadPerf('x');
+    const x = ask('x');
+    state.loadPerf('y');
+    ask('y').flush({ lines: 2 });
+    x.flush({ lines: 1 });
+    expect([state.perf()?.lines, state.perfDomain()]).toEqual([2, 'y']);
+
+    state.loadPerf('x');
+    ask('x').flush({ lines: 1 });
+    state.loadPerf('y');
+    const y = ask('y');
+    state.loadPerf('x');
+    http.expectNone((r) => r.url === '/api/perf');
+    y.flush({ lines: 2 });
+    expect([state.perf()?.lines, state.perfDomain()]).toEqual([1, 'x']);
+  });
+
+  it('asks again after a minute, also when the last answer came from the cache', () => {
+    vi.useFakeTimers();
+    try {
+      const { state, ask } = perf();
+      state.loadPerf('x');
+      ask('x').flush({ lines: 1 });
+      state.loadPerf('x');
+      vi.advanceTimersByTime(61_000);
+      state.loadPerf('x');
+      ask('x').flush({ lines: 3 });
+      expect(state.perf()?.lines).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows the error of the kind of work asked for, and not a late one for another', () => {
+    const { state, ask } = perf();
+    state.loadPerf('x');
+    const x = ask('x');
+    state.loadPerf('y');
+    ask('y').flush({ lines: 2 });
+    x.flush('no', { status: 500, statusText: 'no' });
+    expect(state.perfError()).toBeNull();
+    state.loadPerf('z');
+    expect(state.perfWantedDomain()).toBe('z');
+    ask('z').flush('no', { status: 500, statusText: 'no' });
+    expect(state.perfError()).toBe('The dashboard had a problem (500).');
+    state.loadPerf('y');
+    expect(state.perfError()).toBeNull();
   });
 
   it('paints cached usage first, fans out per-provider live refreshes, and clears each spinner independently', () => {

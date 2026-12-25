@@ -1,11 +1,9 @@
 @if (detail.conflict(); as conflict) {
-  <section class="panel">
-    <h1>This run is in more than one place</h1>
+  <swarm-notice heading="This run is in more than one place" [text]="conflict.remedy ?? conflict.message ?? 'Remove or rename one of the folders.'" [page]="true">
     <ul>
       @for (dir of conflictDirs(); track dir) { <li><code>{{ dir }}</code></li> }
     </ul>
-    <p>{{ conflict.remedy ?? conflict.message ?? 'Remove or rename one of the folders.' }}</p>
-  </section>
+  </swarm-notice>
 } @else if (detail.run(); as run) {
   <div class="split" [class.whole]="templateShown()">
     <section class="panel">
@@ -58,10 +56,7 @@
   </div>
   @if (templateShown()) { <swarm-template-frame [run]="run" [template]="template()!" (open)="openAgent($event)" /> }
 } @else if (detail.error()) {
-  <section class="panel">
-    <h1>Could not load this run</h1>
-    <p class="sub">{{ detail.error() }}</p>
-  </section>
+  <swarm-notice heading="Could not load this run" [text]="detail.error()!" [page]="true" />
 } @else {
   <section class="panel"><swarm-skeleton label="Loading the run" [count]="6" [title]="true" /></section>
 }

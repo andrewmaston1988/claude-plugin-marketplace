@@ -161,7 +161,7 @@ export class PerfPage implements OnInit, OnDestroy {
   ngOnInit(): void {
     this.subs.add(
       this.route.data.subscribe((d) => {
-        this.tab.set((d['tab'] as 'rank' | 'coverage' | 'reliability' | 'leaders') ?? 'rank');
+        this.tab.set((d['part'] as 'rank' | 'coverage' | 'reliability' | 'leaders') ?? 'rank');
       }),
     );
     this.subs.add(

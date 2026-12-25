@@ -33,7 +33,8 @@ interface Logo {
 }
 
 interface RowView extends TreeRow {
-  lead: string;
+  link: string[];
+  query: { agent: string } | null;
   tone: Tone;
   word: string;
   time: string;
@@ -139,7 +140,8 @@ export class RunTreeComponent {
     const spent = row.tasks.reduce((sum, t) => sum + workTokens(t.tokens), 0);
     return {
       ...row,
-      lead: lead?.id ?? '',
+      link: this.compact() ? [...this.runLink(), 'leaf', lead?.id ?? ''] : [],
+      query: this.compact() ? null : { agent: lead?.id ?? '' },
       tone: state?.tone ?? 'kept',
       word: state?.word ?? '',
       time: state && lead ? this.timeOf(row.tasks, lead, state.tone, state.quietFor) : '',

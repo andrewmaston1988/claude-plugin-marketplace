@@ -11,7 +11,6 @@
       <a
         [routerLink]="tab.link"
         [class.on]="activeTab() === tab.id"
-        [class.wide]="tab.id === 'overview'"
         [attr.aria-current]="activeTab() === tab.id ? 'page' : null"
       >
         <svg viewBox="0 0 24 24" aria-hidden="true"><path [attr.d]="tab.icon" /></svg>

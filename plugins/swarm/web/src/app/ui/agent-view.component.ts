@@ -151,10 +151,10 @@ export class AgentViewComponent {
       { label: 'Feeds', ids: feeds },
     ]
       .filter((g) => g.ids.length > 0)
-      .map((g) => ({ ...g, shown: this.allLinks() ? g.ids : g.ids.slice(0, LINKS_SHOWN), more: this.allLinks() ? 0 : Math.max(0, g.ids.length - LINKS_SHOWN) }));
+      .map((g) => ({ ...g, shown: (this.allLinks() ? g.ids : g.ids.slice(0, LINKS_SHOWN)).map((to) => ({ id: to, link: this.linkTo(to), query: this.panel() ? { agent: to } : null })), more: this.allLinks() ? 0 : Math.max(0, g.ids.length - LINKS_SHOWN) }));
   });
 
-  linkTo(id: string): string[] {
+  private linkTo(id: string): string[] {
     return this.panel() ? [] : ['/run', this.run().project, this.run().name, 'leaf', id];
   }
 }

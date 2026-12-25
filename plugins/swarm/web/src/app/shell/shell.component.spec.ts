@@ -1,49 +1,110 @@
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { Component, signal } from '@angular/core';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { Router, provideRouter } from '@angular/router';
+import { NavigationStart, Router, provideRouter, withComponentInputBinding } from '@angular/router';
 import { EMPTY } from 'rxjs';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { routes } from '../app.routes';
 import { LayoutService } from '../core/layout/layout.service';
 import { SseService } from '../core/live/sse.service';
+import { EstateState } from '../state/estate.state';
 import { ShellComponent } from './shell.component';
 
-@Component({ template: 'here' })
-class HereComponent {}
-
-describe('ShellComponent', () => {
+describe('ShellComponent with the real routes', () => {
   afterEach(() => TestBed.resetTestingModule());
 
-  const open = async (url: string) => {
+  const open = async (url: string, desktop = true) => {
     TestBed.configureTestingModule({
       imports: [ShellComponent],
       providers: [
-        provideRouter([{ path: '**', component: HereComponent }]),
+        provideRouter(routes, withComponentInputBinding()),
         provideHttpClient(),
         provideHttpClientTesting(),
-        { provide: LayoutService, useValue: { isDesktop: signal(true) } },
+        { provide: LayoutService, useValue: { isDesktop: signal(desktop) } },
         { provide: SseService, useValue: { state: signal('live'), connect: () => {}, events$: EMPTY, reconnected$: EMPTY } },
       ],
     });
     const router = TestBed.inject(Router);
-    // As in a browser: the address is already being opened when the frame first draws.
-    const opening = router.navigateByUrl(url);
+    let navigations = 0;
+    router.events.subscribe((e) => (navigations += e instanceof NavigationStart ? 1 : 0));
     const fixture = TestBed.createComponent(ShellComponent);
     fixture.detectChanges();
-    TestBed.tick();
-    await opening;
-    TestBed.tick();
-    await new Promise((r) => setTimeout(r));
-    fixture.destroy();
-    return router.url;
+    const go = async (to: string) => {
+      await router.navigateByUrl(to);
+      fixture.detectChanges();
+      await new Promise((r) => setTimeout(r));
+      fixture.detectChanges();
+    };
+    // As in a browser: the address is already being opened when the frame first draws.
+    await go(url);
+    const el: HTMLElement = fixture.nativeElement;
+    return {
+      go,
+      fixture,
+      http: TestBed.inject(HttpTestingController),
+      view: () => TestBed.inject(EstateState).activeView(),
+      seen: () => ({
+        url: router.url,
+        page: el.querySelector('router-outlet')?.nextElementSibling?.localName,
+        menu: el.querySelector('nav a[aria-current="page"] span')?.textContent,
+        navigations,
+      }),
+    };
   };
 
-  it('keeps a direct link to a run on desktop', async () => {
-    expect(await open('/run/demo/one')).toBe('/run/demo/one');
+  it.each([true, false])('opens the overview from the empty address in one navigation (desktop: %s)', async (desktop) => {
+    const app = await open('/', desktop);
+    expect(app.seen()).toEqual({ url: '/overview', page: 'swarm-overview-page', menu: 'Overview', navigations: 1 });
+    expect(app.view()).toEqual({ name: 'overview', run: null });
+    app.fixture.destroy();
   });
 
-  it('sends the desktop home page to the overview', async () => {
-    expect(await open('/')).toBe('/overview');
+  it.each([
+    ['/overview', '/overview', 'swarm-overview-page', 'Overview', 'overview'],
+    ['/runs', '/runs', 'swarm-runs-page', 'Runs', 'runs'],
+    ['/run/a/b', '/run/a/b', 'swarm-run-detail-page', 'Runs', 'run'],
+    ['/run/a/b/leaf/c', '/run/a/b/leaf/c', 'swarm-leaf-detail-page', 'Runs', 'leaf'],
+    ['/run/a/b/node/c', '/run/a/b', 'swarm-run-detail-page', 'Runs', 'run'],
+    ['/run/a/b/digest', '/run/a/b/digest', 'swarm-doc-view-page', 'Runs', 'digest'],
+    ['/run/a/b/report', '/run/a/b/report', 'swarm-doc-view-page', 'Runs', 'report'],
+    ['/perf', '/perf', 'swarm-perf-page', 'Models', 'perf'],
+    ['/perf/coverage', '/perf/coverage', 'swarm-perf-page', 'Models', 'perf'],
+    ['/perf/reliability', '/perf/reliability', 'swarm-perf-page', 'Models', 'perf'],
+    ['/perf/leaders', '/perf/leaders', 'swarm-perf-page', 'Models', 'perf'],
+    ['/perf/aspect/depth', '/perf/aspect/depth', 'swarm-perf-page', 'Models', 'perf'],
+    ['/perf/model/x', '/perf/model/x', 'swarm-perf-page', 'Models', 'perf'],
+    ['/perf/cost', '/cost', 'swarm-cost-page', 'Cost', 'cost'],
+    ['/cost/ollama', '/cost/ollama', 'swarm-cost-page', 'Cost', 'cost'],
+    ['/usage/week', '/usage/week', 'swarm-usage-page', 'Allowance', 'usage'],
+    ['/usage/session', '/usage/session', 'swarm-usage-page', 'Allowance', 'usage'],
+    ['/nothing', '/overview', 'swarm-overview-page', 'Overview', 'overview'],
+  ])('opens %s', async (from, url, page, menu, screen) => {
+    const app = await open(from);
+    expect(app.seen()).toEqual({ url, page, menu, navigations: 1 });
+    expect(app.view()).toEqual({ name: screen, run: from.startsWith('/run/') ? 'b' : null });
+    app.fixture.destroy();
+  });
+
+  it('follows the address from one run to another', async () => {
+    const app = await open('/run/a/b');
+    app.http.expectOne('/api/runs/a/b');
+    await app.go('/run/a/c');
+    app.http.expectOne('/api/runs/a/c');
+    app.fixture.destroy();
+  });
+
+  it("keeps the title slider's view apart from the route's screen", async () => {
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:test', revokeObjectURL: () => undefined }));
+    const app = await open('/run/a/b');
+    await app.go('/run/a/b?view=template');
+    expect(app.seen().menu).toBe('Runs');
+    app.http.expectOne('/api/runs/a/b').flush({ project: 'a', name: 'b', startedMs: 1, tasks: [] });
+    app.http.expectOne((q) => q.url.startsWith('/api/runs/a/b/template')).flush({ title: 'Board', html: '<p>x</p>', reads: [] });
+    await app.go('/run/a/b?view=template');
+    expect(app.fixture.nativeElement.querySelector('swarm-template-frame')).not.toBeNull();
+    await app.go('/run/a/b');
+    expect(app.fixture.nativeElement.querySelector('swarm-template-frame')).toBeNull();
+    app.fixture.destroy();
   });
 });

@@ -1,8 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
-import { of } from 'rxjs';
+import { provideRouter } from '@angular/router';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LeafDetailPage } from './leaf-detail.page';
 
@@ -16,10 +15,10 @@ describe('LeafDetailPage', () => {
         provideRouter([]),
         provideHttpClient(),
         provideHttpClientTesting(),
-        { provide: ActivatedRoute, useValue: { paramMap: of(convertToParamMap({ project: 'demo', name: 'run-1', id: 'leaf-1' })), queryParamMap: of(convertToParamMap({ view: 'template' })) } },
       ],
     });
     const fixture = TestBed.createComponent(LeafDetailPage);
+    for (const [key, value] of Object.entries({ project: 'demo', name: 'run-1', id: 'leaf-1', view: 'template' })) fixture.componentRef.setInput(key, value);
     fixture.detectChanges();
     const http = TestBed.inject(HttpTestingController);
     http.expectOne('/api/runs/demo/run-1').flush({

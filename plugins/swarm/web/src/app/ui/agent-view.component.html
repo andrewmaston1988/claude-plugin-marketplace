@@ -37,8 +37,8 @@
     @for (group of links(); track group.label) {
       <div class="links">
         <h3>{{ group.label }}</h3>
-        @for (id of group.shown; track id) {
-          <a [routerLink]="linkTo(id)" [queryParams]="panel() ? { agent: id } : null" [scroll]="linkScroll(panel())">{{ id }}</a>
+        @for (to of group.shown; track to.id) {
+          <a [routerLink]="to.link" [queryParams]="to.query" [scroll]="linkScroll(panel())">{{ to.id }}</a>
         }
         @if (group.more) { <button type="button" class="link" (click)="allLinks.set(true)">{{ group.more }} more</button> }
       </div>

@@ -1,9 +1,10 @@
 <section class="panel">
-  <a class="back" [routerLink]="['/run', project(), runName()]" [queryParams]="backParams()"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5" /></svg><span class="vh">Back to </span><span class="run">{{ runTitle(runName()) }}</span></a>
+  <a class="back" [routerLink]="['/run', project(), name()]" [queryParams]="backParams()"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5" /></svg><span class="vh">Back to </span><span class="run">{{ runTitle(name()) }}</span></a>
   @if (detail.run(); as run) {
-    <swarm-agent-view [run]="run" [agentId]="agentId()" [nowMs]="estate.nowMs()" />
+    <swarm-agent-view [run]="run" [agentId]="id()" [nowMs]="estate.nowMs()" />
   } @else if (detail.error()) {
-    <p>Could not load this run. {{ detail.error() }}</p>
+    <h1>Could not load this run</h1>
+    <p class="sub">{{ detail.error() }}</p>
   } @else {
     <swarm-skeleton label="Loading the agent" shape="sections" [title]="true" />
   }

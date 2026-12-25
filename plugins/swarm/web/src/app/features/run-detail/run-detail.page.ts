@@ -1,6 +1,6 @@
-import { ChangeDetectionStrategy, Component, OnDestroy, computed, effect, inject, linkedSignal, signal } from '@angular/core';
-import { rxResource, toSignal } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { ChangeDetectionStrategy, Component, OnDestroy, computed, effect, inject, input, linkedSignal, signal, untracked } from '@angular/core';
+import { rxResource } from '@angular/core/rxjs-interop';
+import { Router, RouterLink } from '@angular/router';
 import { catchError, of, retry, throwError, timer } from 'rxjs';
 import { HttpErrorResponse } from '@angular/common/http';
 import { TaskRow } from '../../core/api/models';
@@ -12,6 +12,7 @@ import { runTitle } from '../../core/names';
 import { StateIconComponent } from '../../ui/state-icon.component';
 import { EstateState } from '../../state/estate.state';
 import { RunDetailState } from '../../state/run-detail.state';
+import { NoticeComponent } from '../../ui/notice.component';
 import { AgentViewComponent } from '../../ui/agent-view.component';
 import { RunTreeComponent } from '../../ui/run-tree.component';
 import { TreeToolsComponent } from '../../ui/tree-tools.component';
@@ -25,27 +26,30 @@ const TOOLS_FROM = 9;
 @Component({
   selector: 'swarm-run-detail-page',
   standalone: true,
-  imports: [SkeletonComponent, StateIconComponent, RouterLink, AgentViewComponent, RunTreeComponent, TreeToolsComponent, SegSwitcherComponent, TemplateFrameComponent],
+  imports: [NoticeComponent, SkeletonComponent, StateIconComponent, RouterLink, AgentViewComponent, RunTreeComponent, TreeToolsComponent, SegSwitcherComponent, TemplateFrameComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './run-detail.page.html',
   styleUrl: './run-detail.page.scss',
 })
 export class RunDetailPage implements OnDestroy {
+  /** From the address. `focus` is what older links use for `agent`. */
+  readonly project = input.required<string>();
+  readonly name = input.required<string>();
+  readonly agent = input<string>();
+  readonly focus = input<string>();
+  readonly view = input<string>();
+
   readonly runTitle = runTitle;
   readonly detail = inject(RunDetailState);
   readonly estate = inject(EstateState);
   readonly layout = inject(LayoutService);
-  private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly api = inject(SwarmApiService);
-  private readonly params = toSignal(this.route.paramMap);
-  private readonly query = toSignal(this.route.queryParamMap);
 
   readonly filter = signal<StateFilter>('all');
   readonly find = signal('');
 
-  /** `focus` is what older links use. */
-  readonly picked = computed(() => this.query()?.get('agent') ?? this.query()?.get('focus') ?? null);
+  readonly picked = computed(() => this.agent() ?? this.focus() ?? null);
   readonly conflictDirs = computed(() => this.detail.conflict()?.conflict ?? this.detail.conflict()?.dirs ?? []);
   readonly hasTools = computed(() => (this.detail.run()?.tasks.length ?? 0) >= TOOLS_FROM);
   readonly endMs = computed(() => runEndMs(this.detail.run()));
@@ -86,11 +90,7 @@ export class RunDetailPage implements OnDestroy {
 
   /** A run without its own page answers 404. Nothing here may stop the agents being shown. */
   private readonly templateLoad = rxResource({
-    params: () => {
-      const project = this.params()?.get('project');
-      const name = this.params()?.get('name');
-      return project && name ? { project, name } : undefined;
-    },
+    params: () => ({ project: this.project(), name: this.name() }),
     stream: ({ params }) =>
       this.api.getTemplate(params.project, params.name).pipe(
         retry({ count: 2, delay: (err: unknown) => (err instanceof HttpErrorResponse && err.status === 404 ? throwError(() => err) : timer(1000)) }),
@@ -98,7 +98,7 @@ export class RunDetailPage implements OnDestroy {
       ),
   });
   readonly template = computed(() => (this.templateLoad.hasValue() ? this.templateLoad.value() : null));
-  readonly templateShown = computed(() => this.query()?.get('view') === 'template' && !!this.template());
+  readonly templateShown = computed(() => this.view() === 'template' && !!this.template());
   readonly views = computed<SegOption[]>(() => {
     const run = this.detail.run();
     const template = this.template();
@@ -113,9 +113,9 @@ export class RunDetailPage implements OnDestroy {
 
   constructor() {
     effect(() => {
-      const project = this.params()?.get('project');
-      const name = this.params()?.get('name');
-      if (project && name) this.detail.watch(project, name);
+      const project = this.project();
+      const name = this.name();
+      untracked(() => this.detail.watch(project, name));
     });
   }
 

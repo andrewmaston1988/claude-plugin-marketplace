@@ -8,7 +8,7 @@
           <span class="seg-text">{{ opt.label }}</span>
         </a>
       } @else {
-        <button type="button" class="seg-label" [class.on]="i === activeIndex()" [attr.aria-pressed]="i === activeIndex()" [attr.title]="opt.label" [attr.aria-label]="iconsOnly() ? opt.label : null" (click)="select.emit(opt.value)">
+        <button type="button" class="seg-label" [class.on]="i === activeIndex()" [attr.aria-pressed]="i === activeIndex()" [attr.title]="opt.label" [attr.aria-label]="iconsOnly() ? opt.label : null" (click)="choose.emit(opt.value)">
           @if (opt.provider) { <swarm-provider-logo [provider]="opt.provider" [attr.role]="iconsOnly() ? 'img' : null" [attr.aria-label]="iconsOnly() ? opt.label : null" /> }
           <span class="seg-text">{{ opt.label }}</span>
         </button>
