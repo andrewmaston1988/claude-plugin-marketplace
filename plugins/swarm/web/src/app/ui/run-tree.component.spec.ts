@@ -29,6 +29,18 @@ describe('RunTreeComponent', () => {
     fixture.destroy();
   });
 
+  it('puts a moving ring on a working agent only', () => {
+    const { fixture, el } = draw([
+      { id: 'a', state: 'running' },
+      { id: 'b', state: 'ok' },
+      { id: 'c', state: 'retrying' },
+      { id: 'd', state: 'pending' },
+    ]);
+    const working = el.querySelector('circle.tone-run');
+    expect([...el.querySelectorAll('circle.ring')].map((c) => c.getAttribute('cy'))).toEqual([working?.getAttribute('cy')]);
+    fixture.destroy();
+  });
+
   it('draws no bar for an agent kept from an earlier attempt', () => {
     const { fixture, el } = draw([
       { id: 'none', state: 'ok', durationMs: 5000 },

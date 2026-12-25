@@ -12,10 +12,12 @@ li { display: flex; }
 .rails path { fill: none; stroke: var(--rail-line); stroke-width: 2; }
 .rails circle { stroke: var(--tone); fill: var(--tone); stroke-width: 2.5; }
 .rails .tone-wait, .rails .tone-hold { fill: var(--surface); }
+.rails .ring { fill: none; stroke: var(--accent); stroke-width: 2; }
 .rails .ring-mark { fill: none; stroke: var(--ink); stroke-width: 2; }
 
 .tone-done { --tone: var(--ok); }
-.tone-run, .tone-hold { --tone: var(--warn); }
+.tone-run { --tone: var(--accent); }
+.tone-hold { --tone: var(--warn); }
 .tone-wait, .tone-kept { --tone: var(--rail-line); }
 .tone-bad { --tone: var(--bad); }
 
@@ -40,6 +42,14 @@ li { display: flex; }
 
 .clock { grid-area: clock; align-self: center; position: relative; min-width: 0; height: 12px; }
 .clock i { position: absolute; top: 0; height: 100%; min-width: 3px; border-radius: 4px; background: var(--tone); box-shadow: inset -2px 0 var(--surface); }
+.clock .tone-run { overflow: hidden; }
+.clock .tone-run::after {
+  content: ''; position: absolute; inset: 0;
+  background: linear-gradient(90deg, transparent 25%, color-mix(in srgb, white 65%, transparent) 50%, transparent 75%);
+  animation: sweep 1.8s ease-in-out infinite;
+}
+@keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { .clock .tone-run::after { display: none; } }
 
 .state { grid-area: state; padding-left: 10px; text-align: right; font-size: 15px; white-space: nowrap; }
 .tokens { grid-area: tokens; text-align: right; font-size: 14px; color: var(--muted); }
