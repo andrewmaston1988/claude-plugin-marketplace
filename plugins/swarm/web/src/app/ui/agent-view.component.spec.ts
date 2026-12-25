@@ -44,8 +44,7 @@ describe('AgentViewComponent', () => {
     expect(t.el.querySelector('h1')?.textContent).toBe('Find');
     expect(t.text()).toContain('Leaks');
     expect(t.text()).toContain('Failure scenario');
-    const holding = [...t.el.querySelectorAll('details.part')].filter((d) => d.textContent?.includes('Is it freed?'));
-    expect(holding.map((d) => [d.querySelector('summary')?.textContent?.trim(), (d as HTMLDetailsElement).open])).toEqual([['Answers to earlier questions 1', false]]);
+    expect([...t.el.querySelectorAll('details.part')].map((d) => [d.querySelector('summary')?.textContent?.trim(), (d as HTMLDetailsElement).open])).toEqual([['Concerns 1', false], ['Answers 1', false], ['Details', false]]);
     expect(t.text()).not.toMatch(/failure_scenario|open_questions|[{}[\]]/);
     expect(t.text()).not.toContain('Look for faults');
     press(t.el, 'Prompt');

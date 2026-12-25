@@ -1,52 +1,37 @@
 import { describe, expect, it } from 'vitest';
 import { humanLabel } from '../names';
-import { readResult, splitLead } from './read-result';
+import { readResult } from './read-result';
 
 describe('readResult', () => {
-  it('reads a finding: label, what is wrong, where, and the rest under plain names', () => {
-    const { sections } = readResult({
-      open_questions: ['Is it live?'],
-      concerns: [{ label: 'BLOCKER', finding: 'Counts twice', file: 'a.rs', line: 3, quote: 'x + x', failure_scenario: 'A'.repeat(80), principle: '18', citation: 'verified' }],
-    });
-    expect(sections.map((s) => [s.label, s.count, s.tally])).toEqual([['Concerns', 1, '1 blocker'], ['Open questions', 1, '']]);
-    expect(sections[0].entries[0]).toEqual({
-      title: 'Counts twice', badges: [{ text: 'Blocker', tone: 'bad' }], where: 'a.rs:3', quote: 'x + x',
-      facts: [{ label: 'Principle', value: '18' }], notes: [{ label: 'Failure scenario', value: 'A'.repeat(80) }], groups: [],
-    });
-    expect(sections[1].lines).toEqual(['Is it live?']);
+  const long = 'word '.repeat(20).trim();
+
+  it('keeps every field under its own name, short values apart from long ones', () => {
+    const { groups } = readResult({ parts: [{ colour: 'Red', what_happened: long, size: 3, fits: true }] });
+    expect(groups).toEqual([{
+      label: 'Parts', count: 1, lines: [],
+      entries: [{ facts: [{ label: 'Colour', value: 'Red' }, { label: 'Size', value: '3' }, { label: 'Fits', value: 'Yes' }], notes: [{ label: 'What happened', value: long }], groups: [] }],
+    }]);
   });
 
-  it('reads a verdict whose finding is only a number', () => {
-    const [verdicts] = readResult({ verdicts: [{ finding: 2, claim: 'It leaks', verdict: 'NOT-REAL', file: 'b.rs', line: 9 }] }).sections;
-    expect(verdicts.entries[0]).toMatchObject({ title: 'It leaks', where: 'b.rs:9', facts: [{ label: 'Finding', value: '2' }] });
-    expect(verdicts.tally).toBe('1 not real');
+  it('keeps the order it was written in and treats no field name as special', () => {
+    const item = { zebra: 'a', verdict: 'b', finding: 'c', label: 'BLOCKER' };
+    const { groups } = readResult({ zoo: [item], findings: [item], concerns: [] });
+    expect(groups.map((g) => [g.label, g.count])).toEqual([['Zoo', 1], ['Findings', 1], ['Concerns', 0]]);
+    expect(groups[1].entries).toEqual([{ facts: [{ label: 'Zebra', value: 'a' }, { label: 'Verdict', value: 'b' }, { label: 'Finding', value: 'c' }, { label: 'Label', value: 'BLOCKER' }], notes: [], groups: [] }]);
   });
 
-  it('drops empty fields and says when a section is empty', () => {
-    const { sections } = readResult({ pride: [], items: [{ item: 'Token', ends: '', readers: [], born: { file: null } }] });
-    expect(sections.map((s) => [s.label, s.count])).toEqual([['Items', 1], ['Pride', 0]]);
-    expect(sections[0].entries[0]).toMatchObject({ title: 'Token', facts: [], notes: [], groups: [] });
-  });
-
-  it('tells replies to another agent from findings', () => {
-    const { sections } = readResult({ concerns: [{ finding: 'Leaks', label: 'BLOCKER' }], answers: [{ raised: 'Is it freed?', verdict: 'not mine' }], open_questions: [] });
-    expect(sections.map((s) => [s.label, s.replies])).toEqual([['Concerns', false], ['Answers', true], ['Open questions', false]]);
+  it('drops empty fields inside an entry', () => {
+    const [items] = readResult({ items: [{ item: 'Token', ends: '', readers: [], born: { file: null } }] }).groups;
+    expect(items.entries).toEqual([{ facts: [{ label: 'Item', value: 'Token' }], notes: [], groups: [] }]);
   });
 
   it('nests what an entry holds', () => {
-    const [items] = readResult([{ name: 'cache', writers: [{ file: 'w.rs', line: 1 }], kinds: ['a', 'b'] }]).sections;
-    expect(items.entries[0].groups.map((g) => [g.label, g.entries.map((e) => e.title), g.lines])).toEqual([['Writers', ['w.rs:1'], []], ['Kinds', [], ['a', 'b']]]);
+    const [items] = readResult([{ name: 'cache', writers: [{ file: 'w.rs' }], kinds: ['a', 'b'] }]).groups;
+    expect(items.entries[0].groups.map((g) => [g.label, g.entries.length, g.lines])).toEqual([['Writers', 1, []], ['Kinds', 0, ['a', 'b']]]);
   });
 
-  it('keeps the top-level values of a flat answer', () => {
-    expect(readResult({ ok: true, path: 'x.png', note: 'Saved' })).toMatchObject({ where: 'x.png', facts: [{ label: 'Ok', value: 'Yes' }, { label: 'Note', value: 'Saved' }], sections: [] });
-  });
-
-  it('ends a headline on a whole thought and keeps the rest', () => {
-    const text = 'forget_retry clears the copy but never retracts the queued bar, so after the player leaves the offer is still there and can be pressed';
-    expect(splitLead(text)).toEqual({ lead: 'forget_retry clears the copy but never retracts the queued bar', rest: 'So after the player leaves the offer is still there and can be pressed' });
-    const oneThought = 'word '.repeat(60).trim();
-    expect(splitLead(oneThought)).toEqual({ lead: oneThought, rest: '' });
+  it('reads a flat answer', () => {
+    expect(readResult({ ok: true, path: 'x.png' })).toEqual({ facts: [{ label: 'Ok', value: 'Yes' }, { label: 'Path', value: 'x.png' }], notes: [], groups: [] });
   });
 
   it('turns field names into words', () => {

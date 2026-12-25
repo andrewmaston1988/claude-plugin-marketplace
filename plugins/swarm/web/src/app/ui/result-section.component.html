@@ -4,28 +4,13 @@
   </ul>
 }
 @for (e of section().entries.slice(0, limit()); track $index) {
-  <details [open]="section().entries.length === 1">
-    @let text = lead(e.title);
-    <summary>
-      @if (e.badges.length || (e.where && e.where !== e.title)) {
-        <span class="tag">
-          @for (b of e.badges; track $index) { <span class="badge {{ b.tone }}">{{ b.text }}</span> }
-          @if (e.where !== e.title) { <span class="where">{{ fileName(e.where) }}</span> }
-        </span>
-      }
-      <swarm-prose class="title" [text]="text.lead" />
-    </summary>
-    <div class="more">
-      @if (text.rest) { <swarm-prose [text]="text.rest" /> }
-      @if (e.where && e.where !== e.title) { <p class="path">{{ e.where }}</p> }
-      @if (e.quote) { <pre>{{ e.quote }}</pre> }
-      @for (n of e.notes; track n.label) { <h5>{{ n.label }}</h5> <swarm-prose [text]="n.value" /> }
-      @if (e.facts.length) {
-        <dl>@for (f of e.facts; track f.label) { <div><dt>{{ f.label }}</dt><dd>{{ f.value }}</dd></div> }</dl>
-      }
-      @for (g of e.groups; track g.label) { <h5>{{ g.label }}</h5> <swarm-result-section [section]="g" /> }
-    </div>
-  </details>
+  <article>
+    @if (e.facts.length) {
+      <dl>@for (f of e.facts; track f.label) { <div><dt>{{ f.label }}</dt><dd>{{ f.value }}</dd></div> }</dl>
+    }
+    @for (n of e.notes; track n.label) { <h5>{{ n.label }}</h5> <swarm-prose [text]="n.value" /> }
+    @for (g of e.groups; track g.label) { <h5>{{ g.label }}</h5> <swarm-result-section class="nested" [section]="g" /> }
+  </article>
 }
 @if (section().count > limit() && (section().lines.length > limit() || section().entries.length > limit())) {
   <button type="button" (click)="limit.set(section().count)">Show all {{ section().count }}</button>

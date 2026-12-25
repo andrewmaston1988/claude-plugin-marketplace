@@ -37,6 +37,12 @@ describe('buildRunTree', () => {
     expect(names([t('seed'), t('part-1', ['seed']), t('part-2', ['seed'])])).toEqual(['Track 1', 'seed', 'part-1', 'part-2']);
   });
 
+  it('gives an agent its own name when its line shares none', () => {
+    const run = [t('seed-loop'), t('build-tree', ['seed-loop']), t('build-spend', ['build-tree'])];
+    expect(placeOf(run, 'build-spend')).toEqual({ name: 'build-spend', track: '' });
+    expect(names(run)).toEqual(['seed-loop +2']);
+  });
+
   it('names an agent the way the tree does', () => {
     const run = review(2, ['correctness', 'performance']);
     expect(placeOf(run, 'verify-correctness-1')).toEqual({ name: 'correctness', track: 'Track 2' });

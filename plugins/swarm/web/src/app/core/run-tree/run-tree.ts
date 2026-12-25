@@ -103,17 +103,22 @@ function branches(tasks: readonly TaskRow[]): Branch[] {
   return out;
 }
 
-/** "correctness-1" for find-correctness-1 then verify-correctness-1; otherwise the first name and how many follow. */
+/** "roof" for draw-roof then paint-roof; otherwise the first name and how many follow. */
 export function chainName(chain: readonly TaskRow[]): string {
+  return sharedName(chain) || `${chain[0].id} +${chain.length - 1}`;
+}
+
+/** What the names in a line have in common, or nothing. */
+function sharedName(chain: readonly TaskRow[]): string {
   if (chain.length === 1) return chain[0].id;
   const parts = chain.map((t) => t.id.split('-'));
   let same = 0;
   while (parts.every((p) => p.length > same + 1 && p[p.length - 1 - same] === parts[0][parts[0].length - 1 - same])) same++;
   const shared = parts[0].slice(parts[0].length - same).join('-');
-  return same && /[a-z]/i.test(shared) ? shared : `${chain[0].id} +${chain.length - 1}`;
+  return same && /[a-z]/i.test(shared) ? shared : '';
 }
 
-/** The straight line an agent is part of: a find and its verify, for example. */
+/** The straight line an agent is part of. */
 export function lineOf(tasks: readonly TaskRow[], id: string): TaskRow[] {
   const lines = branches(tasks).flatMap((b) => (b.straight ? b.chains : [[b.root], ...b.chains]));
   return lines.find((line) => line.some((t) => t.id === id)) ?? [];
@@ -143,7 +148,7 @@ function trackNames(all: readonly Branch[]): Map<Branch, string> {
   return names;
 }
 
-/** Inside a track the track says which one it is, so "correctness-1" is just "correctness", unless two would then match. */
+/** Inside a track the track says which one it is, so "roof-1" is just "roof", unless two would then match. */
 function namesInTrack(b: Branch): Map<string, string> {
   const full = linesOf(b).map((c) => [c[0].id, chainName(c)] as const);
   const short = full.map(([, name]) => name.replace(/-\d+$/, ''));
@@ -157,7 +162,9 @@ export function placeOf(tasks: readonly TaskRow[], id: string): { name: string; 
   const b = all.find((x) => members(x).some((t) => t.id === id));
   const line = b && linesOf(b).find((c) => c.some((t) => t.id === id));
   if (!b || !line) return { name: id, track: '' };
-  return b.straight ? { name: chainName(line), track: '' } : { name: namesInTrack(b).get(line[0].id) ?? id, track: trackNames(all).get(b) ?? '' };
+  // Agents in a line that share no name each keep their own.
+  const own = sharedName(line) ? null : id;
+  return b.straight ? { name: own ?? chainName(line), track: '' } : { name: own ?? namesInTrack(b).get(line[0].id) ?? id, track: trackNames(all).get(b) ?? '' };
 }
 
 const members = (b: Branch): TaskRow[] => (b.straight ? b.chains[0] : [b.root, ...b.chains.flat()]);

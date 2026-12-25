@@ -48,19 +48,14 @@
     } @else {
       @for (a of answers(); track $index) {
         @if (a.view; as v) {
-          @if (v.badges.length || v.where) {
-            <p class="sub">@for (b of v.badges; track $index) { <strong>{{ b.text }}</strong> } {{ v.where }}</p>
-          }
           @for (n of v.notes; track n.label) { <h3>{{ n.label }}</h3> <swarm-prose [text]="n.value" /> }
           @if (v.facts.length) {
             <dl>@for (f of v.facts; track f.label) { <div><dt>{{ f.label }}</dt><dd>{{ f.value }}</dd></div> }</dl>
           }
-          @for (s of v.sections; track s.label) {
-            @if (s.replies) {
-              <!-- Listed last, closed. -->
-            } @else if (s.count) {
-              <details class="part" [open]="$first">
-                <summary><h3>{{ s.label }} <span>{{ s.count }}</span></h3> <span class="sub">{{ s.tally }}</span></summary>
+          @for (s of v.groups; track s.label) {
+            @if (s.count) {
+              <details class="part" [open]="v.groups.length === 1">
+                <summary><h3>{{ s.label }} <span>{{ s.count }}</span></h3></summary>
                 <swarm-result-section [section]="s" />
               </details>
             } @else {
@@ -76,15 +71,6 @@
     }
   }
 
-  @if (tab() === 'result' && !raw()) {
-    @for (s of replies(); track $index) {
-      <details class="part">
-        <summary><h3>Answers to earlier questions <span>{{ s.count }}</span></h3></summary>
-        <p class="sub">{{ s.tally }}</p>
-        <swarm-result-section [section]="s" />
-      </details>
-    }
-  }
   <details class="part">
     <summary><h3>Details</h3></summary>
     <dl>

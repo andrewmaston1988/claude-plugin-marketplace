@@ -14,7 +14,7 @@ p.sub { margin-top: 6px; }
 .tabs { display: flex; gap: 22px; margin: 16px 0 6px; border-bottom: 2px solid var(--rule); overflow-x: auto; }
 .tabs > * { flex: none; display: flex; align-items: center; min-height: 44px; margin-bottom: -2px; border-bottom: 3px solid transparent; color: var(--muted); font-size: 17px; white-space: nowrap; }
 .tabs .on { color: var(--ink); border-color: var(--ink); font-weight: 650; }
-.tabs .ask { margin-left: auto; }
+.tabs .ask { position: sticky; right: 0; margin-left: auto; padding-left: 14px; background: var(--surface); }
 .part { margin-top: 10px; }
 .part > summary { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; padding: 10px 28px 10px 0; cursor: pointer; border-bottom: 2px solid var(--rule); list-style: none; }
 .part > summary::after { content: ""; position: absolute; right: 6px; top: 17px; width: 8px; height: 8px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }

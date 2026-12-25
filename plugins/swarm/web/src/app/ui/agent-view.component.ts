@@ -95,7 +95,7 @@ export class AgentViewComponent {
   private readonly line = computed(() => lineOf(this.run().tasks, this.agentId()));
   readonly place = computed(() => placeOf(this.run().tasks, this.agentId()));
   readonly title = computed(() => humanLabel(this.place().name));
-  /** Find, then verify: one tab each, named by what sets them apart. */
+  /** Agents that ran one after another: one tab each, named by what sets them apart. */
   readonly steps = computed(() => {
     const line = this.line();
     if (line.length < 2) return [];
@@ -113,7 +113,6 @@ export class AgentViewComponent {
   readonly error = computed(() => this.leaf()?.error ?? this.task()?.error ?? null);
   readonly parts = computed(() => resultParts(this.leaf()));
   readonly answers = computed(() => this.parts().map((p) => (p.kind === 'json' ? { view: readResult(p.value), text: '' } : { view: null, text: p.text ?? '' })));
-  readonly replies = computed(() => this.answers().flatMap((a) => a.view?.sections.filter((s) => s.replies) ?? []));
   readonly structured = computed(() => this.parts().some((p) => p.kind === 'json'));
   readonly rawText = computed(() => {
     const l = this.leaf();
