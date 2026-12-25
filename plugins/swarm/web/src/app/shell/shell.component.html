@@ -26,7 +26,7 @@
     @if (sse.state() === 'offline') {
       <span class="lost" role="status">Connection lost{{ lastSeenText() ? ', ' + lastSeenText() : '' }}</span>
     }
-    <button type="button" class="theme" (click)="theme.toggle()">
+    <button type="button" class="theme" [attr.aria-label]="theme.theme() === 'dark' ? 'Switch to light' : 'Switch to dark'" (click)="theme.toggle()">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 3a9 9 0 010 18z" /></svg>
       {{ theme.theme() === 'dark' ? 'Light' : 'Dark' }}
     </button>

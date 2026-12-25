@@ -30,7 +30,7 @@
         @if (bars) { <swarm-meter [percent]="(row.share * 10000) / end()" tone="bad" /> }
         <b>{{ row.text }}</b>
         <span class="how">
-          @if (row.share === null) { No work to judge } @else { {{ row.parts || 'Nothing went wrong' }}, of {{ row.total }} }
+          @if (row.share === null) { No work to judge } @else { {{ row.said }} }
           @if (row.infra) { <small>Not its fault: {{ row.infra }} lost to limits and faults</small> }
         </span>
       </li>

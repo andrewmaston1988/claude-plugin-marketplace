@@ -5,11 +5,12 @@ import { modelLabel } from '../../core/format';
 import { modelScores, orEmpty } from './model-scores';
 import { ModelsHeadComponent } from './models-head.component';
 import { NoGradesComponent } from './no-grades.component';
+import { RankGroupsComponent } from './rank-groups.component';
 import { RankListComponent } from './rank-list.component';
 
 @Component({
   selector: 'swarm-ranking-page',
-  imports: [ModelsHeadComponent, NoGradesComponent, RankListComponent],
+  imports: [ModelsHeadComponent, NoGradesComponent, RankGroupsComponent, RankListComponent],
   templateUrl: './ranking.page.html',
 })
 export class RankingPage {

@@ -1,5 +1,5 @@
 import { NgTemplateOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, ElementRef, afterRenderEffect, computed, input, output, viewChildren } from '@angular/core';
+import { Component, ElementRef, afterRenderEffect, computed, input, output, viewChildren } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { TaskRow } from '../core/api/models';
 import { linkScroll } from '../core/layout/link-scroll';
@@ -56,9 +56,7 @@ const tickText = (ms: number): string => (ms === 0 ? 'Start' : shortDur(ms));
 
 @Component({
   selector: 'swarm-run-tree',
-  standalone: true,
   imports: [NgTemplateOutlet, RouterLink, ChevronComponent, ProviderChipComponent],
-  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './run-tree.component.html',
   styleUrl: './run-tree.component.scss',
   host: { '[class.compact]': 'compact()' },
@@ -117,7 +115,7 @@ export class RunTreeComponent {
     const out: { at: number; text: string }[] = [];
     for (let ms = 0; ms <= span; ms += step) {
       const at = (ms / span) * 100;
-      if (at <= (this.compact() ? 80 : 92)) out.push({ at, text: tickText(ms) });
+      if (at <= 80) out.push({ at, text: tickText(ms) });
     }
     return [...out, { at: 100, text: shortDur(span) }];
   });
@@ -180,11 +178,14 @@ export class RunTreeComponent {
     return shortDur(Math.max(...ran.map((t) => (t.startedMs ?? 0) + (t.durationMs ?? 0))) - from);
   }
 
-  /** No bar for an agent with no start, or one that ran before this attempt began. */
+  /** No bar for an agent with no start, or one that ran before this attempt began. In a folded row, a line with nothing started yet is held in grey. */
   private bars(chain: readonly TaskRow[], line: number | null, row: TreeRow): Bar[] {
     const start = this.startMs();
     const span = this.clockEnd() - start;
     const top = line === null ? 0 : line === 0 ? 0 : FILL.gap + ((line - 1) * linesHeight(row.chains.length)) / row.chains.length;
+    if (line !== null && this.endMs() === null && chain.every((t) => agentState(t).tone === 'wait')) {
+      return [{ id: chain[0].id, left: 0, width: 100, top, tone: 'wait' }];
+    }
     return chain.flatMap((t) => {
       const { tone } = agentState(t);
       const running = t.state === 'running';

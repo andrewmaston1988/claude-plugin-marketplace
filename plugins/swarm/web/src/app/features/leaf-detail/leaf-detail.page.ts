@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, OnDestroy, computed, effect, inject, input, untracked } from '@angular/core';
+import { Component, OnDestroy, computed, effect, inject, input, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { runTitle } from '../../core/names';
 import { EstateState } from '../../state/estate.state';
@@ -9,9 +9,7 @@ import { SkeletonComponent } from '../../ui/skeleton.component';
 
 @Component({
   selector: 'swarm-leaf-detail-page',
-  standalone: true,
   imports: [BackLinkComponent, SkeletonComponent, RouterLink, AgentViewComponent],
-  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './leaf-detail.page.html',
   styleUrl: './leaf-detail.page.scss',
 })

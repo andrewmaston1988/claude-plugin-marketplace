@@ -1,13 +1,11 @@
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import { Component, computed, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { PROVIDER_KEY, baseModel } from '../core/format';
 import { ProviderLogoComponent } from './provider-logo.component';
 
 @Component({
   selector: 'swarm-provider-chip',
-  standalone: true,
   imports: [RouterLink, ProviderLogoComponent],
-  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './provider-chip.component.html',
 })
 export class ProviderChipComponent {

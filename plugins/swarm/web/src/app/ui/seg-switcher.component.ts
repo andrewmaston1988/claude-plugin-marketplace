@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
+import { Component, input, output } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { linkScroll } from '../core/layout/link-scroll';
 import { ProviderLogoComponent } from './provider-logo.component';
@@ -15,9 +15,7 @@ export interface SegOption {
 
 @Component({
   selector: 'swarm-seg-switcher',
-  standalone: true,
   imports: [RouterLink, ProviderLogoComponent],
-  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './seg-switcher.component.html',
   styleUrl: './seg-switcher.component.scss',
 })

@@ -24,7 +24,7 @@
           <div class="runs">
             @if (layout.isDesktop()) {
               <table>
-                <thead><tr><th>Run</th><th>Agents</th><th>Ended</th><th class="num">Took</th><th class="num">Tokens</th></tr></thead>
+                <thead><tr><th>Run</th><th>Agents</th><th>Result</th><th class="num">Took</th><th class="num">Tokens</th></tr></thead>
                 <tbody>
                   @for (run of p.runs; track rowKey(run)) { <tr swarm-run-line [run]="run" [nowMs]="estate.nowMs()" [table]="true"></tr> }
                 </tbody>

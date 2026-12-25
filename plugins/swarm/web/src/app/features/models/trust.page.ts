@@ -27,9 +27,9 @@ export class TrustPage {
   private readonly rows = computed(() =>
     (this.scores.perf()?.views?.reliability ?? [])
       .map((row) => {
-        const { share, parts, infra } = trustOf(row);
+        const { share, said, infra } = trustOf(row);
         const text = share === null ? '' : percent(share);
-        return { model: row.model, label: modelLabel(row.model), link: ['/perf/model', row.model], providers: row.providers, total: row.total, share, text, parts, infra };
+        return { model: row.model, label: modelLabel(row.model), link: ['/perf/model', row.model], providers: row.providers, total: row.total, share, text, said, infra };
       })
       .sort((a, b) => (b.share ?? -1) - (a.share ?? -1) || b.total - a.total),
   );

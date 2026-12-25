@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, signal } from '@angular/core';
+import { Component, computed, inject, input, linkedSignal, signal } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { catchError, of, throwError } from 'rxjs';
@@ -25,9 +25,7 @@ const LINKS_SHOWN = 6;
 
 @Component({
   selector: 'swarm-agent-view',
-  standalone: true,
   imports: [SkeletonComponent, RouterLink, ProseComponent, ProviderChipComponent, ResultSectionComponent, SegSwitcherComponent, StateIconComponent],
-  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './agent-view.component.html',
   styleUrl: './agent-view.component.scss',
 })

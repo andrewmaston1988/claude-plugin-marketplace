@@ -66,6 +66,7 @@ li { display: flex; scroll-margin-block: 80px; }
 
 
 .folded .clock i { height: 3px; border-radius: 1.5px; box-shadow: none; }
+.folded .clock .tone-wait { opacity: 0.45; }
 .line.folded { position: relative; }
 .folded:not(.track) { align-content: start; grid-template-rows: 20px auto; padding-top: 8px; }
 .folded:not(.track) .clock { align-self: start; }

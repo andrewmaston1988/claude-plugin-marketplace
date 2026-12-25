@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
+import { Component, computed, inject, input } from '@angular/core';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { PROVIDER_KEY } from '../core/format';
 
@@ -20,9 +20,7 @@ const RAW_MARKS: Record<string, string> = {
 
 let uidSeq = 0;
 
-function scopeSvgIds(svg: string): string {
-  if (!svg.includes('id="')) return svg;
-  const tag = `_${++uidSeq}`;
+function scopeSvgIds(svg: string, tag: string): string {
   return svg
     .replace(/\bid="([^"]+)"/g, (_, id: string) => `id="${id}${tag}"`)
     .replace(/url\(#([^)]+)\)/g, (_, id: string) => `url(#${id}${tag})`);
@@ -30,13 +28,13 @@ function scopeSvgIds(svg: string): string {
 
 @Component({
   selector: 'swarm-provider-logo',
-  standalone: true,
-  changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [':host { display: contents; }'],
   templateUrl: './provider-logo.component.html',
 })
 export class ProviderLogoComponent {
   private readonly sanitizer = inject(DomSanitizer);
+  /** Two logos in one page must not share the ids inside their drawings. */
+  private readonly tag = `_${++uidSeq}`;
 
   readonly provider = input<string | null | undefined>(null);
   readonly chip = input<boolean>(false);
@@ -45,7 +43,7 @@ export class ProviderLogoComponent {
     const key = PROVIDER_KEY(this.provider());
     const raw = RAW_MARKS[key];
     if (!raw) return '';
-    const scoped = scopeSvgIds(raw);
+    const scoped = scopeSvgIds(raw, this.tag);
     if (this.chip()) {
       const d = DISCS[key];
       if (!d) return '';

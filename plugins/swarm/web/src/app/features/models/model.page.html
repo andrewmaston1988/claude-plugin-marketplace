@@ -50,7 +50,7 @@
           @if (trust(); as trust) {
             @if (trust.share !== null) {
               <swarm-meter [percent]="trust.percent" tone="bad" />
-              <p>{{ trust.parts || 'Nothing went wrong' }}, of {{ trust.total }}</p>
+              <p>{{ trust.said }}</p>
             } @else { <p>No work to judge.</p> }
             @if (trust.infra) { <p class="quiet">Not its fault: {{ trust.infra }} lost to limits and faults.</p> }
           } @else { <p class="quiet">No work to judge.</p> }

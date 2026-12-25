@@ -1,9 +1,10 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { Injectable, OnDestroy, inject, signal } from '@angular/core';
-import { Subscription, catchError, exhaustMap, filter, interval, merge, of } from 'rxjs';
+import { Subscription, catchError, exhaustMap, filter, merge, of } from 'rxjs';
 import { RunDetail } from '../core/api/models';
 import { SwarmApiService } from '../core/api/swarm-api.service';
 import { LIVE_STATES, abortCounts, runEnded } from '../core/live/live-math';
+import { MIN_LIVE_POLL_MS, pollEvery } from '../core/live/poll';
 import { SseService } from '../core/live/sse.service';
 import { loadError } from '../core/load-error';
 import { EstateState } from './estate.state';
@@ -36,6 +37,7 @@ export class RunDetailState implements OnDestroy {
   private readonly sse = inject(SseService);
   private readonly estate = inject(EstateState);
 
+  private readonly poll$ = pollEvery(this.estate.uiPollMs, MIN_LIVE_POLL_MS);
   private activeSub: Subscription | null = null;
   private activeKey: string | null = null;
 
@@ -81,7 +83,7 @@ export class RunDetailState implements OnDestroy {
     const liveTicks$ = merge(
       sseTicks$,
       this.sse.reconnected$,
-      interval(Math.max(1000, this.estate.uiPollMs())),
+      this.poll$,
     ).pipe(filter(() => !runEnded(this.run())));
 
     this.activeSub = merge(of(null), liveTicks$)

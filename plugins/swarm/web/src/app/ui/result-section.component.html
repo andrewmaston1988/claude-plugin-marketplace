@@ -1,9 +1,9 @@
 @if (section().lines.length) {
   <ul>
-    @for (line of section().lines.slice(0, limit()); track $index) { <li><swarm-prose [text]="line" /></li> }
+    @for (line of lines(); track $index) { <li><swarm-prose [text]="line" /></li> }
   </ul>
 }
-@for (e of section().entries.slice(0, limit()); track $index) {
+@for (e of entries(); track $index) {
   <article>
     @if (e.facts.length) {
       <dl>@for (f of e.facts; track f.label) { <div><dt>{{ f.label }}</dt><dd>{{ f.value }}</dd></div> }</dl>

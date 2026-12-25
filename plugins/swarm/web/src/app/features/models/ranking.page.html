@@ -7,19 +7,7 @@
   } @else {
     <swarm-no-grades heading="No model has enough grades yet" why="A model joins the ranking after {{ few }} grades." [domain]="domain()" />
   }
-  @if (groups().few.length) {
-    <details class="panel fold">
-      <summary><h2>Few grades</h2>&ngsp;<span>{{ groups().few.length }}</span></summary>
-      <p>Fewer than {{ few }} grades, so the score can still move a lot.</p>
-      <swarm-rank-list [rows]="groups().few" [scale]="scale()" [skills]="skills()" [domain]="domain()" [gradesHint]="gradesHint" />
-    </details>
-  }
-  @if (groups().replaced.length) {
-    <details class="panel fold">
-      <summary><h2>Replaced by a newer version</h2>&ngsp;<span>{{ groups().replaced.length }}</span></summary>
-      <swarm-rank-list [rows]="groups().replaced" [scale]="scale()" [skills]="skills()" [domain]="domain()" [gradesHint]="gradesHint" />
-    </details>
-  }
+  <swarm-rank-groups [groups]="groups()" [scale]="scale()" [skills]="skills()" [domain]="domain()" [gradesHint]="gradesHint" />
   @if (groups().ungraded.length) {
     <details class="panel fold">
       <summary><h2>Not graded</h2>&ngsp;<span>{{ groups().ungraded.length }}</span></summary>

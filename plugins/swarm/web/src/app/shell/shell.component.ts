@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
 import { filter } from 'rxjs';
 import { TokenService } from '../core/auth/token.service';
@@ -11,9 +12,7 @@ import { ArtDefsComponent } from './art-defs.component';
 
 @Component({
   selector: 'swarm-shell',
-  standalone: true,
   imports: [RouterOutlet, RouterLink, ArtDefsComponent],
-  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './shell.component.html',
   styleUrl: './shell.component.scss',
 })
@@ -23,6 +22,7 @@ export class ShellComponent implements OnInit {
   readonly theme = inject(ThemeService);
   private readonly tokens = inject(TokenService);
   private readonly router = inject(Router);
+  private readonly destroyRef = inject(DestroyRef);
 
   readonly brandImgUrl = this.tokens.withToken('/swarm-textured.png');
   readonly tabs: { id: ScreenData['tab']; label: string; link: string; icon: string }[] = [
@@ -46,7 +46,7 @@ export class ShellComponent implements OnInit {
     this.estate.start();
     if (this.router.navigated) this.syncScreen();
     this.router.events
-      .pipe(filter((e) => e instanceof NavigationEnd))
+      .pipe(filter((e) => e instanceof NavigationEnd), takeUntilDestroyed(this.destroyRef))
       .subscribe(() => this.syncScreen());
   }
 

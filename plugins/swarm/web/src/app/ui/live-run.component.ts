@@ -20,9 +20,9 @@ import { StateIconComponent } from './state-icon.component';
           <swarm-state-icon [tone]="status().tone" />
           <h2>
             @if (open() === undefined) {
-              <a class="whole" [routerLink]="['/run', run().project, run().name]" [title]="run().name">{{ title() }}</a>
+              <a class="title" [routerLink]="['/run', run().project, run().name]" [title]="run().name">{{ title() }}</a>
             } @else {
-              <button type="button" class="whole" [title]="run().name" [attr.aria-expanded]="open()" (click)="fold.emit()">{{ title() }}</button>
+              <button type="button" class="title" [title]="run().name" [attr.aria-expanded]="open()" (click)="fold.emit()">{{ title() }}</button>
             }
           </h2>
           <span class="logos">

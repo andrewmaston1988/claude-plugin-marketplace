@@ -130,7 +130,7 @@ describe('Models screens', () => {
 
   it('puts the least trusted first and says what is not their fault', async () => {
     await open('/perf/reliability');
-    expect(all('section li').map(textOf)).toEqual(['fresh25% 10 wrong, of 40 Not its fault: 3 lost to limits and faults', 'top0% Nothing went wrong, of 60']);
+    expect(all('section li').map(textOf)).toEqual(['fresh25% 10 wrong, of 40 Not its fault: 3 lost to limits and faults', 'top0% None of 60 went wrong']);
     expect(all('swarm-meter i').map((bar) => bar.style.width)).toEqual(['83.3333%', '0%']);
     expect(textOf(all('details')[0])).toContain('No work to judge');
   });
@@ -188,7 +188,7 @@ describe('Models screens', () => {
     expect(textOf(all('h1')[0])).toBe('top');
     expect(textOf(all('.facts')[0])).toBe('Score 9.00 Place 1 Grades 60 Cost 3×');
     expect(all('.columns section:first-child li').slice(0, 2).map(textOf)).toEqual(['Depth8.5060 grades', 'Reading code7.50 the best12 grades']);
-    expect(text()).toContain('Nothing went wrong, of 60');
+    expect(text()).toContain('None of 60 went wrong');
   });
 
   it('switches the provider of a model that several run', async () => {

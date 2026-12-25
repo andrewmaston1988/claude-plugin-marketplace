@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, input, model } from '@angular/core';
+import { Component, computed, input, model } from '@angular/core';
 import { TaskRow } from '../core/api/models';
 import { StateFilter, filterOf } from '../core/live/agent-state';
 import { SegSwitcherComponent } from './seg-switcher.component';
@@ -14,9 +14,7 @@ const LABELS: Record<StateFilter, string> = {
 
 @Component({
   selector: 'swarm-tree-tools',
-  standalone: true,
   imports: [SegSwitcherComponent],
-  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './tree-tools.component.html',
   styleUrl: './tree-tools.component.scss',
 })

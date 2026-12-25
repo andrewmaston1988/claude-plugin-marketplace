@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import { Component, computed, input } from '@angular/core';
 import { PROVIDER_KEY } from '../core/format';
 
 const COIN_JITTER: readonly [number, number][] = [
@@ -13,8 +13,6 @@ const stackTop = (n: number): number => 108 - 21 * (n - 1) - 26;
 
 @Component({
   selector: 'swarm-coin-stack',
-  standalone: true,
-  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './coin-stack.component.html',
   styles: `
     .cbadge { font-size: 11px; flex: none; }

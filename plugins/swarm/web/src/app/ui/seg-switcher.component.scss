@@ -8,3 +8,4 @@
 .seg-rail.seg-icons .seg-label:has(swarm-provider-logo) .seg-text { display: none; }
 .seg-rail.seg-icons .seg-label ::ng-deep .plogo { width: 1.75em; height: 1.75em; margin-right: 0; }
 .seg-label.on { color: var(--ink); }
+@media (hover: hover) { .seg-label:hover { color: var(--ink); } }

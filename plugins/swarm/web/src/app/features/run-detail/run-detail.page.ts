@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, OnDestroy, computed, effect, inject, input, linkedSignal, signal, untracked } from '@angular/core';
+import { Component, OnDestroy, computed, effect, inject, input, linkedSignal, signal, untracked } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { Router, RouterLink } from '@angular/router';
 import { catchError, of, retry, throwError, timer } from 'rxjs';
@@ -26,9 +26,7 @@ const TOOLS_FROM = 9;
 
 @Component({
   selector: 'swarm-run-detail-page',
-  standalone: true,
   imports: [NoticeComponent, SkeletonComponent, StateIconComponent, RouterLink, AgentViewComponent, RunTreeComponent, TreeToolsComponent, SegSwitcherComponent, TemplateFrameComponent],
-  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './run-detail.page.html',
   styleUrl: './run-detail.page.scss',
 })

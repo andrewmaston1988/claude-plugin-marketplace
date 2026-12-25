@@ -5,7 +5,7 @@ export function loadError(err: unknown): string {
   if (!(err instanceof HttpErrorResponse)) return 'The dashboard had a problem.';
   switch (err.status) {
     case 0:
-      return 'The dashboard is not answering. Run `swarm serve status` on the PC.';
+      return 'The dashboard is not answering. Run swarm serve status on the PC.';
     case 401:
     case 403:
       return 'This link is missing its access code. Open the dashboard from its full link.';

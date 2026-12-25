@@ -17,9 +17,10 @@
 .warn { color: var(--warn-ink); }
 .bad { color: var(--bad-ink); }
 
-.value { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto 40px; align-items: center; gap: 0 8px; padding: 9px 0; border-top: 1px solid var(--rule); }
+.value { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto auto; align-items: center; gap: 0 8px; padding: 9px 0; border-top: 1px solid var(--rule); }
 .value a { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 10px 0; margin: -10px 0; }
 .value b { text-align: right; }
+.value small { font-size: 14px; font-weight: 400; color: var(--muted); }
 .value p { grid-column: 2 / -1; font-size: 14px; }
 
 @include desktop {

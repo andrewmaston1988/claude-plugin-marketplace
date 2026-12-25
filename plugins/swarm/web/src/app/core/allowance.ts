@@ -58,7 +58,7 @@ export function formatReset(iso: string | null | undefined, nowMs = Date.now()):
   const pad = (n: number) => String(n).padStart(2, '0');
   const diffDays = (ms - nowMs) / 86_400_000;
   if (diffDays >= 6) {
-    return `resets ${d.getDate()}/${d.getMonth() + 1}`;
+    return `resets ${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`;
   }
   return `resets ${DAYS[d.getDay()]} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }

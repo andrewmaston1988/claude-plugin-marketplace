@@ -15,7 +15,11 @@ const run = (b: object = { state: 'running' }) => ({
 });
 
 describe('TemplateFrameComponent', () => {
-  beforeEach(stubBlobAddress);
+  beforeEach(() => {
+    // Test files can share one document, and another may have left it light.
+    delete document.documentElement.dataset['theme'];
+    stubBlobAddress();
+  });
   afterEach(() => {
     TestBed.resetTestingModule();
     vi.unstubAllGlobals();

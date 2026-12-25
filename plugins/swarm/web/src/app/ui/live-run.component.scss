@@ -3,11 +3,11 @@
 :host { display: block; }
 .top { display: flex; align-items: center; gap: 10px; }
 h2 { flex: 0 1 auto; min-width: 0; font-size: 18px; line-height: 1.3; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.whole { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-weight: inherit; color: var(--ink); }
-.whole { @include covers(10px); }
+.title { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-weight: inherit; color: var(--ink); }
+.title { @include covers(10px); }
 
 .head { position: relative; }
-@media (hover: hover) { .head:hover .whole { text-decoration: underline; } }
+@media (hover: hover) { .head:hover .title { text-decoration: underline; } }
 .logos { display: flex; flex: none; gap: 4px; }
 .time { flex: none; margin-left: auto; font-weight: 600; }
 swarm-state-bar { margin: 12px 0 8px; }

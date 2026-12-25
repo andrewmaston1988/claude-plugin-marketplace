@@ -4,12 +4,13 @@ import { FEW_GRADES, aspectName, groupModels, scoreScale } from '../../core/scor
 import { NoticeComponent } from '../../ui/notice.component';
 import { modelScores, orEmpty } from './model-scores';
 import { ModelsHeadComponent } from './models-head.component';
+import { RankGroupsComponent } from './rank-groups.component';
 import { RankListComponent } from './rank-list.component';
 
 /** The ranking for one skill. */
 @Component({
   selector: 'swarm-skill-page',
-  imports: [RouterLink, ModelsHeadComponent, NoticeComponent, RankListComponent],
+  imports: [RouterLink, ModelsHeadComponent, NoticeComponent, RankGroupsComponent, RankListComponent],
   templateUrl: './skill.page.html',
 })
 export class SkillPage {

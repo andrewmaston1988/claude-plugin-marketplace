@@ -17,6 +17,8 @@ describe('Digest and Report', () => {
   const onlyMine = (e: Event) => e.isTrusted && e.target instanceof HTMLIFrameElement && e.stopImmediatePropagation();
   afterEach(() => document.removeEventListener('load', onlyMine, true));
   beforeEach(() => {
+    // Test files can share one document, and another may have left it light.
+    delete document.documentElement.dataset['theme'];
     document.addEventListener('load', onlyMine, true);
     watched.length = 0;
     vi.stubGlobal('ResizeObserver', class {

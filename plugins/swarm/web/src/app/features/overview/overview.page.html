@@ -57,7 +57,7 @@
 
 <ng-template #allowanceLeft>
   <section class="panel">
-    <div class="panel-head"><h2>Allowance left this week</h2><a routerLink="/usage">All limits</a></div>
+    <div class="panel-head"><h2>Allowance left this week</h2><a routerLink="/usage">All allowances</a></div>
     @for (row of allowance(); track row.provider) {
       <div class="limit">
         <swarm-provider-logo [provider]="row.provider" />
@@ -71,7 +71,7 @@
         }
       </div>
     } @empty {
-      @if (analytics.usageError(); as error) { <p class="quiet">{{ error }}</p> } @else { <swarm-skeleton label="Reading the allowances" [count]="4" /> }
+      @if (analytics.usageError(); as error) { <p class="quiet">{{ error }}</p> } @else if (analytics.usage()) { <p class="quiet">No provider has answered yet.</p> } @else { <swarm-skeleton label="Reading the allowances" [count]="4" /> }
     }
   </section>
 </ng-template>
@@ -85,7 +85,7 @@
           <swarm-provider-logo [provider]="row.provider" />
           <a [routerLink]="row.link" [title]="row.model">{{ row.model }}</a>
           <swarm-coin-stack [coins]="row.coins" [provider]="row.provider" />
-          <b title="Score out of 10">{{ row.score }}</b>
+          <b>{{ row.score }} <small>of 10</small></b>
           <p>{{ row.claim }}</p>
         </div>
       }

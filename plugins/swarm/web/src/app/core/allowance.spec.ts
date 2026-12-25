@@ -23,7 +23,7 @@ describe('allowance', () => {
 
   it('formats reset as D/M when >= 6 days away and weekday otherwise', () => {
     const now = Date.parse('2026-12-19T12:00:00Z');
-    expect(formatReset('2026-12-27T12:00:00Z', now)).toMatch(/^resets \d+\/\d+$/);
+    expect(formatReset('2026-12-27T12:00:00Z', now)).toBe('resets 27 Dec');
     expect(formatReset('2026-12-21T14:30:00Z', now)).toMatch(/^resets [A-Z][a-z]{2} \d{2}:\d{2}$/);
   });
 

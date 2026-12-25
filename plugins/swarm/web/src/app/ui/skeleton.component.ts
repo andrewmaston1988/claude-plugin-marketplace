@@ -1,10 +1,8 @@
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import { Component, computed, input } from '@angular/core';
 
 /** Grey shapes where the content will be. `title` is a page's heading, `rows` a list, `sections` closed headings. */
 @Component({
   selector: 'swarm-skeleton',
-  standalone: true,
-  changeDetection: ChangeDetectionStrategy.OnPush,
   host: { role: 'status' },
   template: `
     <span class="vh">{{ label() }}</span>

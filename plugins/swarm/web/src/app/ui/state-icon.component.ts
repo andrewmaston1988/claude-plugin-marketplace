@@ -1,11 +1,9 @@
-import { ChangeDetectionStrategy, Component, input } from '@angular/core';
+import { Component, input } from '@angular/core';
 import { Tone } from '../core/live/agent-state';
 
 /** The state beside a page title: a tick, a cross, a moving ring, or a plain dot. The words next to it say the same. */
 @Component({
   selector: 'swarm-state-icon',
-  standalone: true,
-  changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '[class]': "'tone-' + tone()" },
   template: `
     <svg viewBox="0 0 24 24" aria-hidden="true">

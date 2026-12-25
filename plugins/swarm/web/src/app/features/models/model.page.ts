@@ -75,8 +75,8 @@ export class ModelPage {
   readonly trust = computed(() => {
     const row = this.scores.perf()?.views?.reliability?.find((r) => r.model === this.model());
     if (!row) return null;
-    const { share, parts, infra } = trustOf(row);
-    return { total: row.total, parts, infra, percent: (share ?? 0) * 100, share };
+    const { share, said, infra } = trustOf(row);
+    return { said, infra, percent: (share ?? 0) * 100, share };
   });
   readonly known = computed(() => !!this.row() || !!this.costs().length || !!this.trust());
 

@@ -110,6 +110,15 @@ describe('OverviewPage', () => {
     expect(all('.limit').map(textOf)).toEqual(['codex5%', 'claude80%']);
   });
 
+  it('says so when no provider has answered, instead of loading for ever', () => {
+    show([]);
+    expect(all('swarm-skeleton').length).toBe(1);
+    analytics.usage.set({ usages: [] });
+    page.detectChanges();
+    expect(all('swarm-skeleton').length).toBe(0);
+    expect(text()).toContain('No provider has answered yet');
+  });
+
   it('leaves out best value when grading is off', () => {
     analytics.cost.set({ sections: [{ provider: 'ollama', best: { model: 'glm:cloud', weighted: 8, multiplier: 1, coins: 2, scorePctOfLead: 95, claim: "95% of max:cloud's score" }, rows: [] }] } as never);
     show([]);

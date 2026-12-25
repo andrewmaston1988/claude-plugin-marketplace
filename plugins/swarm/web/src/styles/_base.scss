@@ -14,6 +14,7 @@ html, body {
 }
 
 body { overflow-x: clip; }
+::selection { background: color-mix(in srgb, var(--run) 35%, transparent); }
 
 a { color: var(--accent); text-decoration: none; }
 h1, h2, h3, h4, h5, p, dl, dd, ol { margin: 0; padding: 0; }
@@ -35,7 +36,13 @@ circle:has(+ .ring) { animation: pulse 1.6s ease-in-out infinite; }
 @include desktop { .page-title { font-size: 28px; } }
 .btn, .btn-line { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 16px; border-radius: 8px; font-weight: 600; }
 .btn { background: var(--button); color: var(--button-ink); }
-.btn-line { border: 2px solid var(--rule); color: var(--ink); }
+.btn-line { border: 2px solid var(--rail-line); color: var(--ink); }
+@media (hover: hover) {
+  .btn:hover { background: color-mix(in srgb, var(--button) 88%, var(--surface)); }
+  .btn-line:hover { background: var(--surface-2); }
+}
+.btn:active { background: color-mix(in srgb, var(--button) 76%, var(--surface)); }
+.btn-line:active { background: var(--track); }
 /* A list that starts closed, with how many are in it. */
 .fold > summary { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: -8px 0; cursor: pointer; list-style: none; }
 .fold > summary::-webkit-details-marker { display: none; }

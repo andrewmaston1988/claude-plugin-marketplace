@@ -53,6 +53,35 @@ describe('RunTreeComponent', () => {
     fixture.destroy();
   });
 
+  it('holds a grey line in a folded track for each row still waiting, until it starts or the run ends', () => {
+    const tasks: Partial<TaskRow>[] = [
+      { id: 'walk', state: 'ok', startedMs: 10_000, durationMs: 2000 },
+      { id: 'find-a', state: 'running', startedMs: 12_000, after: ['walk'] },
+      { id: 'verify-a', state: 'pending', after: ['find-a'] },
+      { id: 'find-b', state: 'pending', after: ['walk'] },
+      { id: 'verify-b', state: 'pending', after: ['find-b'] },
+      { id: 'find-c', state: 'pending', after: ['walk'] },
+    ];
+    const { fixture, el } = draw(tasks, { endMs: null });
+    const grey = () => [...el.querySelectorAll<HTMLElement>('.folded .clock .tone-wait')].map((b) => [b.style.left, b.style.width]);
+    expect(grey()).toEqual([['0%', '100%'], ['0%', '100%']]);
+    const tops = [...el.querySelectorAll<HTMLElement>('.folded .clock i')].map((b) => b.style.top);
+    expect(new Set(tops).size).toBe(4);
+    fixture.componentRef.setInput('tasks', tasks.map((t) => (t.id === 'find-b' ? { ...t, state: 'running', startedMs: 13_000 } : t)));
+    fixture.detectChanges();
+    expect(grey().length).toBe(1);
+    fixture.componentRef.setInput('endMs', 20_000);
+    fixture.detectChanges();
+    expect(grey()).toEqual([]);
+    fixture.destroy();
+  });
+
+  it('leaves room before the last time on the scale, on a wide screen too', () => {
+    const { fixture, el } = draw([{ id: 'a', state: 'ok', startedMs: 1000, durationMs: 2_640_000 }], { startMs: 1000, endMs: 2_641_000 });
+    expect([...el.querySelectorAll('.scale span')].map((e) => e.textContent?.trim())).toEqual(['Start', '10m', '20m', '30m', '44m']);
+    fixture.destroy();
+  });
+
   it('marks the time since the run started, ending on the length of the run', () => {
     const { fixture, el } = draw([{ id: 'a', state: 'ok', startedMs: 1000, durationMs: 895_000 }]);
     fixture.componentRef.setInput('compact', true);

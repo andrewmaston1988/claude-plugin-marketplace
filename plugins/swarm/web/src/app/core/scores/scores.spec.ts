@@ -56,10 +56,10 @@ describe('scores', () => {
 
   it('adds up what went wrong without counting limits and faults', () => {
     const byOutcome = { completed: 15, wrong: 2, timeout: 3, quota: 7, harness: 1 };
-    expect(trustOf({ model: 'm', providers: [], total: 20, infra: 8, byOutcome })).toEqual({ share: 0.25, parts: '2 wrong, 3 timed out', infra: 8 });
+    expect(trustOf({ model: 'm', providers: [], total: 20, infra: 8, byOutcome })).toEqual({ share: 0.25, said: '2 wrong, 3 timed out, of 20', infra: 8 });
   });
 
   it('has no share for a model that only met limits', () => {
-    expect(trustOf({ model: 'm', providers: [], total: 0, infra: 4, byOutcome: { quota: 4 } })).toEqual({ share: null, parts: '', infra: 4 });
+    expect(trustOf({ model: 'm', providers: [], total: 0, infra: 4, byOutcome: { quota: 4 } })).toEqual({ share: null, said: '', infra: 4 });
   });
 });

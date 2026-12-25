@@ -94,8 +94,8 @@ export const WENT_WRONG = [
 export interface Trust {
   /** Part of the work that went wrong, 0 to 1. Null when none of it can be judged. */
   share: number | null;
-  /** "12 wrong, 3 timed out" */
-  parts: string;
+  /** "12 wrong, 3 timed out, of 40". Empty when none of it can be judged. */
+  said: string;
   /** Work lost to limits and faults, which says nothing about the model. */
   infra: number;
 }
@@ -103,5 +103,6 @@ export interface Trust {
 export function trustOf(row: ReliabilityRow): Trust {
   const counts = WENT_WRONG.map(([key, word]) => ({ n: row.byOutcome[key] ?? 0, word })).filter((c) => c.n > 0);
   const wrong = counts.reduce((sum, c) => sum + c.n, 0);
-  return { share: row.total ? wrong / row.total : null, parts: counts.map((c) => `${c.n} ${c.word}`).join(', '), infra: row.infra ?? 0 };
+  const said = wrong ? [...counts.map((c) => `${c.n} ${c.word}`), `of ${row.total}`].join(', ') : row.total ? `None of ${row.total} went wrong` : '';
+  return { share: row.total ? wrong / row.total : null, said, infra: row.infra ?? 0 };
 }
