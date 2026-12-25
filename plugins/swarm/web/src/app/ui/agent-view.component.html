@@ -1,8 +1,13 @@
 @if (task(); as t) {
-  @if (panel()) { <h2 class="title">{{ title() }}</h2> } @else { <h1 class="title">{{ title() }}</h1> }
+  <div class="top">
+    @if (state()?.tone === 'run') {
+      <svg class="busy" viewBox="0 0 24 24" aria-hidden="true"><circle class="dot" cx="12" cy="12" r="5" /><circle class="ring" pathLength="56" cx="12" cy="12" r="10" /></svg>
+    }
+    @if (panel()) { <h2 class="title">{{ title() }}</h2> } @else { <h1 class="title">{{ title() }}</h1> }
+  </div>
   <p class="sub facts">
     @if (place().track) { <span>{{ place().track }}</span> }
-    <span [class.bad]="state()?.tone === 'bad' || t.state === 'blocked'">{{ stateLine() }}</span>
+    <span [class.working]="state()?.tone === 'run'" [class.bad]="state()?.tone === 'bad' || t.state === 'blocked'">{{ stateLine() }}</span>
     @if (t.model) {
       <a [routerLink]="['/perf/model', t.model]">
         @if (t.provider) { <swarm-provider-logo [provider]="t.provider" /> }

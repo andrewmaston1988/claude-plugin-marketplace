@@ -79,6 +79,7 @@ describe('AgentViewComponent', () => {
     t.http.expectOne(URL).flush({ prompt: 'Read {{result}}', authored: true });
     await t.settle();
     expect(t.text()).toContain('As written. The sent version appears when it finishes.');
+    expect(t.el.querySelector('.top .ring')).not.toBeNull();
 
     await t.run('running');
     t.http.expectNone(URL);
@@ -90,6 +91,7 @@ describe('AgentViewComponent', () => {
     press(t.el, 'Prompt');
     await t.settle();
     expect(t.text()).toContain('Read the findings');
+    expect(t.el.querySelector('.top .ring')).toBeNull();
     expect(t.text()).not.toContain('As written');
     t.fixture.destroy();
   });
