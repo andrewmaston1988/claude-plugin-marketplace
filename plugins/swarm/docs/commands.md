@@ -10,6 +10,8 @@ swarm models [--all]       # discover launchable rows from enabled providers —
 swarm list                # saved manifests (<cwd>/.swarm/manifests + ~/.swarm/manifests)
 swarm run <plan.json | name> [--args '<json>'] [--resolved]  # preview: lint + seats; prints confirm line; dispatches nothing. Foreground, never piped [wsl]
 swarm run <plan.json | name> [--args '<json>'] --confirm <token> [--force | --redo <id,...>]  # dispatch the latest preview's token (run_in_background) [wsl]
+swarm template             # how to write a page the dashboard shows a run's answers in
+swarm template --author <file.html>  # check the page, save it under ~/.swarm/templates and print the name for a manifest's `template.use`
 swarm status <resultsDir> [--watch [--interval <secs>]]  # progress view; --mine lists this session's kept runs
 swarm status --mine       # list this session's finished runs still holding kept worktrees
 swarm wait <resultsDir> [--timeout <secs>]  # wait for settlement (exit 0 clean, 1 leaf not ok, 2 engine died, 3 timed out); forwarded to the service for a WSL run [wsl]
@@ -49,5 +51,5 @@ Where each command is explained:
 | `status`, `wait`, `stop`, `prune`, `migrate-home`, `compact`, `ask`, `report`, `quota`, `usage`, `ollama-usage`, `cursor-usage` | [results and recovery](results-and-recovery.md) |
 | `mcp`, `plugins`, `config init` | [setup and config](setup-and-config.md) |
 | `grade`, `perf`, `scores`, `cost`, `refresh-prices` | [grading and cost](grading-and-cost.md) |
-| `serve`, `statusline` | [dashboard and notifications](dashboard-and-notifications.md) |
+| `serve`, `statusline`, `template` | [dashboard and notifications](dashboard-and-notifications.md); `template` also in [the instruction book](../skills/swarm/templates.md) |
 | `install` | [README](../README.md#install) |

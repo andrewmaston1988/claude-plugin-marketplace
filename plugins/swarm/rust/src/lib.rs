@@ -161,6 +161,8 @@ pub mod task_key;
 #[allow(dead_code)]
 pub mod temp_dir;
 #[allow(dead_code)]
+pub mod template;
+#[allow(dead_code)]
 pub mod text;
 #[allow(dead_code)]
 pub mod tokens;

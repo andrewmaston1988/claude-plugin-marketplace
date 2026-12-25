@@ -13,6 +13,7 @@ use crate::serve::estate::{self, EstateCache, filter_runs};
 use crate::serve::grouping::project_grouping;
 use crate::serve::model::ModelHost;
 use crate::serve::routes_perf::{PerfCache, handle_api_cost, handle_api_perf};
+use crate::serve::routes_template;
 use crate::serve::serve_now_ms;
 
 #[derive(Debug, Clone)]
@@ -50,7 +51,7 @@ pub fn decode_segments(pathname: &str) -> Option<Vec<String>> {
     Some(out)
 }
 
-fn not_found() -> Response {
+pub fn not_found() -> Response {
     Response::json(404, &json!({ "error": "not found" }))
 }
 
@@ -139,7 +140,7 @@ pub fn handle_request(
                 Err(_) => Response::json(500, &json!({ "error": "internal" })),
             }
         }
-        _ => handle_run_route(p, cfg, model),
+        _ => handle_run_route(req, cfg, model),
     }
 }
 
@@ -251,7 +252,8 @@ fn handle_api_runs(
     )
 }
 
-fn handle_run_route(p: &str, cfg: &RouteConfig, model: &ModelHost) -> Response {
+fn handle_run_route(req: &Request, cfg: &RouteConfig, model: &ModelHost) -> Response {
+    let p = req.pathname.as_str();
     if !p.starts_with("/api/runs/") || p.ends_with('/') {
         return not_found();
     }
@@ -301,6 +303,11 @@ fn handle_run_route(p: &str, cfg: &RouteConfig, model: &ModelHost) -> Response {
             map.insert("costText".into(), json!(cost_text));
         }
         return Response::json(200, &obj);
+    }
+    match seg.get(2).map(String::as_str) {
+        Some("template") if seg.len() == 3 => return routes_template::template(Path::new(&dir), cfg),
+        Some("answers") if seg.len() == 3 => return routes_template::answers(Path::new(&dir), req, cfg),
+        _ => {}
     }
     if seg.len() == 3 && (seg[2] == "report" || seg[2] == "digest") {
         let method = if seg[2] == "report" {

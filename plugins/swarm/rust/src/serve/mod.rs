@@ -10,6 +10,7 @@ pub mod model;
 pub mod perf_views;
 pub mod routes;
 pub mod routes_perf;
+pub mod routes_template;
 pub mod server;
 pub mod tls;
 pub mod tray;

@@ -1,0 +1,45 @@
+<!doctype html>
+<title>Answers</title>
+<style>
+  main { display: grid; gap: 10px; }
+  article { background: var(--surface); border-radius: 8px; padding: 12px 14px; }
+  header { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+  h2 { font-size: 15px; margin: 0; overflow-wrap: anywhere; }
+  .word { color: var(--muted); }
+  .working .word { color: var(--run); }
+  .failed .word { color: var(--bad-ink); }
+  button { margin-left: auto; font: inherit; color: var(--accent); background: none; border: 0; padding: 4px 0; cursor: pointer; }
+  pre { margin: 8px 0 0; font: 13px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+<main id="agents"></main>
+<script>
+  // Makes an element with text in it. Text is never read as HTML.
+  function el(tag, text, className = '') {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    node.className = className;
+    return node;
+  }
+
+  // An answer is null until the agent finishes, then an object, a list or text.
+  function answerText(agent) {
+    if (agent.error) return agent.error;
+    if (agent.answer === null) return 'No answer yet';
+    return typeof agent.answer === 'string' ? agent.answer : JSON.stringify(agent.answer, null, 2);
+  }
+
+  function card(agent) {
+    const box = el('article', '', agent.state);
+    const head = el('header', '');
+    const open = el('button', 'Open agent');
+    open.onclick = () => swarm.open(agent.id);
+    head.append(el('h2', agent.id), el('span', agent.word, 'word'), open);
+    box.append(head, el('pre', answerText(agent)));
+    return box;
+  }
+
+  // Called when the run arrives and after every change. Draw everything from `run` each time.
+  swarm.onUpdate((run) => {
+    document.getElementById('agents').replaceChildren(...run.agents.map(card));
+  });
+</script>

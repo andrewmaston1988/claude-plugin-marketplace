@@ -19,6 +19,12 @@ export type LeafCitations = { checked?: number, drifted?: number, refuted?: numb
 
 export type LeafDetail = { id: string, authored?: boolean, prompt?: string, output?: unknown, outputJson?: unknown, text?: string, error?: string, costText?: string, tokens?: TokenCounts, turns?: number, numTurns?: number, citations?: LeafCitations | string[], files?: Array<string>, superseded?: boolean, };
 
+export type RunTemplate = { title: string, html: string, reads: Array<string>, };
+
+export type LeafAnswer = { ok: boolean, output: unknown, error?: string, errorCode?: string, };
+
+export type RunAnswers = { answers: Record<string, LeafAnswer>, };
+
 export type UsageLimit = { kind: string, percent: number, resetsAt: string | null, scope: string | null, window: string | null, };
 
 export type UsageSnapshot = { provider: string, state: string, provenance: string, reason: string | null, retryAfter: number | null, fetchedAt: number | null, lastSeen: number | null, cookiePath: string | null, refresh: string | null, limits: Array<UsageLimit>, };

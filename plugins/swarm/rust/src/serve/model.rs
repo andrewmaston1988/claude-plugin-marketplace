@@ -164,6 +164,23 @@ impl ModelHost {
             .map(str::to_string)
     }
 
+    /// A stored result as the dashboard shows it: no log, and `output` filled in when it was left out as a copy of `outputJson`.
+    pub fn stored_result(dir: &Path, leaf_id: &str) -> Option<Value> {
+        if leaf_id.contains('/') || leaf_id.contains('\\') || leaf_id.contains("..") {
+            return None;
+        }
+        let mut stored = fsx::read_json(&dir.join("results").join(format!("{leaf_id}.json")))?;
+        if let Some(obj) = stored.as_object_mut() {
+            obj.remove("log");
+            if !obj.contains_key("output")
+                && let Some(json) = obj.get("outputJson").cloned()
+            {
+                obj.insert("output".to_string(), json);
+            }
+        }
+        Some(stored)
+    }
+
     fn doc_payload(dir: &Path, name: &str, kind: &str) -> Option<String> {
         let html_path = dir.join(format!("{kind}.html"));
         if let Ok(s) = fs::read_to_string(&html_path) {
@@ -211,21 +228,14 @@ impl ModelHost {
                         None => json!({ "found": false }),
                     });
                 }
-                let Some(mut r) = fsx::read_json(&file) else {
+                let Some(mut r) = Self::stored_result(&dir, leaf_id) else {
                     return Ok(json!({ "found": false }));
                 };
-                if let Some(obj) = r.as_object_mut() {
-                    obj.remove("log");
-                    if !obj.contains_key("output")
-                        && let Some(oj) = obj.get("outputJson").cloned()
-                    {
-                        obj.insert("output".to_string(), oj);
-                    }
-                    if !obj.contains_key("prompt")
-                        && let Some(p) = Self::authored_prompt(&dir, leaf_id)
-                    {
-                        obj.insert("prompt".to_string(), Value::String(p));
-                    }
+                if let Some(obj) = r.as_object_mut()
+                    && !obj.contains_key("prompt")
+                    && let Some(p) = Self::authored_prompt(&dir, leaf_id)
+                {
+                    obj.insert("prompt".to_string(), Value::String(p));
                 }
                 Ok(json!({ "found": true, "result": r }))
             }

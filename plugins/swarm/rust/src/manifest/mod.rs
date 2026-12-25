@@ -380,6 +380,9 @@ pub fn effective_plan_doc(plan: &Value) -> Value {
     if let Some(digest) = plan.get("digest").filter(|v| !v.is_null()) {
         doc.insert("digest".to_string(), digest.clone());
     }
+    if let Some(template) = plan.get("template") {
+        doc.insert("template".to_string(), template.clone());
+    }
     Value::Object(doc)
 }
 

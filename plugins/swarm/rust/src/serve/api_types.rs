@@ -248,6 +248,35 @@ pub struct LeafDetail {
     pub superseded: Option<bool>,
 }
 
+/// The page a run brings, and the tasks it reads.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct RunTemplate {
+    pub title: String,
+    pub html: String,
+    pub reads: Vec<String>,
+}
+
+/// What one agent left behind: its answer as stored, text or JSON, or why there is none.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LeafAnswer {
+    pub ok: bool,
+    #[ts(type = "unknown")]
+    pub output: Value,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct RunAnswers {
+    #[ts(type = "Record<string, LeafAnswer>")]
+    pub answers: HashMap<String, LeafAnswer>,
+}
+
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageResponse {
@@ -270,6 +299,9 @@ pub fn render_ts_bindings() -> String {
         RunDetail::decl(),
         LeafCitations::decl(),
         LeafDetail::decl(),
+        RunTemplate::decl(),
+        LeafAnswer::decl(),
+        RunAnswers::decl(),
         UsageLimit::decl(),
         UsageSnapshot::decl(),
         UsageResponse::decl(),

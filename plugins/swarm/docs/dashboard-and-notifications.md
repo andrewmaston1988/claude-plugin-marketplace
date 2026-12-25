@@ -31,6 +31,22 @@ the dashboard off. When `dashboard.token` is set, `/`, `/index.html`, `/manifest
 bundle assets (`.js`, `.css`, `.woff2`) and public brand/logo images (`.svg`, `.png`, `.ico`)
 are served without the token because they contain no run or user data.
 
+### A run's own page
+
+A manifest can name an HTML page, a template, that shows its agents' answers in a layout made for
+them. The run's screen then has a slider between **Agents** and that page, which updates while the
+run is live. `swarm template` prints how to write one; `swarm template --author <file.html>` saves
+it in `~/.swarm/templates/`.
+
+The page runs in a sealed frame. It gets the answers of the tasks the manifest names and nothing
+else: no access token, no other run, no storage, no network requests. One way out stays open, because
+browsers do not let a frame block it: a page written to do harm can send out the answers it was
+given over WebRTC. Only save templates from someone you trust.
+
+A saved page never changes, so an old run keeps the page it was started with. Deleting one from the
+folder returns its runs to the plain layout, and a manifest that names it is refused, a resume
+included, until the same file is saved again; it gets the same name back.
+
 ### Rotating the access token
 
 The token is the `dashboard.token` setting in `~/.swarm/config.json`. Change it and restart
