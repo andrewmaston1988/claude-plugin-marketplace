@@ -1,0 +1,31 @@
+.columns, .column { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; }
+h2 { font-size: 16px; font-weight: 700; }
+.head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.head a { padding: 10px 0; margin-block: -10px; }
+.head a:hover, .value a:hover { text-decoration: underline; }
+.idle { margin-top: -6px; padding: 0 var(--gutter) 14px; }
+.idle, .quiet, .reset, .value p { color: var(--muted); }
+.agents { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--rule); }
+.agents .btn-line { margin-top: 14px; }
+.panel + .panel { border-top: 8px solid var(--ground); }
+
+.limit { display: grid; grid-template-columns: 26px auto minmax(0, 1fr) 44px; align-items: center; gap: 4px 8px; padding: 9px 0; border-top: 1px solid var(--rule); }
+.provider { font-weight: 500; text-transform: capitalize; }
+.reset { font-size: 14px; text-align: right; }
+.limit > .reset:last-child { grid-column: 3 / -1; }
+.limit b { text-align: right; }
+.limit swarm-meter { grid-column: 2 / -1; }
+.warn { color: var(--warn-ink); }
+.bad { color: var(--bad-ink); }
+
+.value { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto 40px; align-items: center; gap: 0 8px; padding: 9px 0; border-top: 1px solid var(--rule); }
+.value a { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 10px 0; margin: -10px 0; }
+.value b { text-align: right; }
+.value p { grid-column: 2 / -1; font-size: 14px; }
+
+@media (min-width: 68.75em) {
+  .columns { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 12px; padding-inline: var(--gutter); }
+  .column { gap: 12px; }
+  .panel, .column ::ng-deep .panel { margin-inline: 0; }
+  .panel + .panel { border-top: 0; }
+}

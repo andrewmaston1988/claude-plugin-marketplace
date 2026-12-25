@@ -18,7 +18,7 @@
       <a class="run" [routerLink]="link()" [title]="run().name">{{ title() }}</a>
       @if (run().hasDigest) { <a class="digest" [routerLink]="digest()">Digest</a> }
     </p>
-    <p class="sub"><span [class.bad]="status().tone === 'bad'" [title]="ended()">{{ ended() }}</span>&ngsp;<span class="end">{{ agents() }}</span></p>
+    <p class="sub"><span [class.bad]="status().tone === 'bad'" [title]="ended()">{{ ended() }}</span>&ngsp;<span class="end" [title]="side()">{{ side() }}</span></p>
     @if (folder()) { <p class="sub">{{ folder() }}</p> }
   </div>
 }

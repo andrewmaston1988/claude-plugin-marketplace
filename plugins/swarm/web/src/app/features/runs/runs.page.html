@@ -1,10 +1,8 @@
-@if (estate.runs().length === 0 && estate.error(); as error) {
-  <swarm-notice heading="Could not load the runs" [text]="error" action="Try again" [page]="true" (act)="estate.refresh()" />
+@if (estate.runs().length === 0 && (estate.error() || !estate.loading())) {
+  <swarm-no-runs [page]="true" />
 } @else if (estate.loading()) {
   <h1 class="page-title">Runs</h1>
   <section class="panel"><swarm-skeleton label="Loading the runs" [count]="6" /></section>
-} @else if (estate.runs().length === 0) {
-  <swarm-notice heading="No runs yet" text="Start one with `swarm run <manifest>`. It shows here within a few seconds." [page]="true" />
 } @else {
   <h1 class="page-title">Runs</h1>
   <div class="live">

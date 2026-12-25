@@ -93,7 +93,6 @@ export class ShellComponent implements OnInit {
 
   readonly headerSub = computed(() => {
     const view = this.estate.activeView();
-    if (view.name === 'overview') return '\u00A0';
     if (view.name === 'usage') {
       const n = this.analytics.usage()?.usages?.length ?? 0;
       return n > 0 ? `${n} provider${n === 1 ? '' : 's'} · allowance remaining` : 'allowance remaining';
@@ -112,7 +111,7 @@ export class ShellComponent implements OnInit {
 
   /** Null on the screens that carry their own heading. */
   readonly heading = computed(() => {
-    if (this.screen()?.screen === 'runs') return null;
+    if (['overview', 'runs'].includes(this.screen()?.screen ?? '')) return null;
     const url = this.currentUrl().split('?')[0];
     const parts = url.split('/').filter(Boolean);
     if (parts[0] === 'run' && parts.length >= 3 && parts[3] !== 'digest' && parts[3] !== 'report') return null;
@@ -132,7 +131,6 @@ export class ShellComponent implements OnInit {
     }
     const view = this.estate.activeView();
     switch (view.name) {
-      case 'overview': return 'Overview';
       case 'usage': return 'Allowance';
       case 'cost': return 'Cost';
       default: return 'swarm';

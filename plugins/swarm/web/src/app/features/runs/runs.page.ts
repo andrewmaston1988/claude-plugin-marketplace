@@ -3,15 +3,15 @@ import { LayoutService } from '../../core/layout/layout.service';
 import { summaryStatus } from '../../core/live/agent-state';
 import { lastEnded, runEndMs, runRowKey, showAllRow, whenText } from '../../core/live/live-math';
 import { EstateState } from '../../state/estate.state';
-import { NoticeComponent } from '../../ui/notice.component';
+import { NoRunsComponent } from '../../ui/no-runs.component';
 import { RunLineComponent } from '../../ui/run-line.component';
 import { SkeletonComponent } from '../../ui/skeleton.component';
 import { StateIconComponent } from '../../ui/state-icon.component';
-import { LiveRunComponent } from './live-run.component';
+import { LiveRunComponent } from '../../ui/live-run.component';
 
 @Component({
   selector: 'swarm-runs-page',
-  imports: [LiveRunComponent, NoticeComponent, RunLineComponent, SkeletonComponent, StateIconComponent],
+  imports: [LiveRunComponent, NoRunsComponent, RunLineComponent, SkeletonComponent, StateIconComponent],
   templateUrl: './runs.page.html',
   styleUrl: './runs.page.scss',
 })

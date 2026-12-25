@@ -1,12 +1,14 @@
 :host { display: block; }
 .top { display: flex; align-items: center; gap: 10px; }
 h2 { flex: 0 1 auto; min-width: 0; font-size: 18px; line-height: 1.3; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-h2 a { color: var(--ink); }
-h2 a::after { content: ''; position: absolute; inset: 0; border-radius: 10px; }
-h2 a:focus-visible { outline: none; }
-h2 a:focus-visible::after { outline: 3px solid var(--run); outline-offset: -3px; }
-.panel { position: relative; }
-@media (hover: hover) { .panel:hover h2 a { text-decoration: underline; } }
+.whole { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-weight: inherit; color: var(--ink); }
+.whole::after { content: ''; position: absolute; inset: 0; border-radius: 10px; }
+.whole:focus-visible { outline: none; }
+.whole:focus-visible::after { outline: 3px solid var(--run); outline-offset: -3px; }
+
+.head { position: relative; }
+.fold { flex: none; width: 16px; height: 16px; fill: none; stroke: var(--muted); stroke-width: 2; }
+@media (hover: hover) { .head:hover .whole { text-decoration: underline; } }
 .logos { display: flex; flex: none; gap: 4px; }
 .time { flex: none; margin-left: auto; font-weight: 600; }
 swarm-state-bar { margin: 12px 0 8px; }

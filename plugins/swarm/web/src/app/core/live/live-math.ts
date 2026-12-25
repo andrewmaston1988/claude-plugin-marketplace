@@ -201,6 +201,9 @@ export const STATE_GLYPH: Record<string, string> = {
 export const baseModel = (m: string | null | undefined): string =>
   (m ?? '').replace(/(:|-)(\d+-)?cloud$/, '');
 
+/** The server's reason for "best value", with models named as they are everywhere else. */
+export const claimText = (claim: string): string => claim.replace(/[:-](\d+-)?cloud\b/g, '');
+
 export const PROVIDER_KEY = (raw: string | null | undefined): string => {
   const s = (raw ?? '').toLowerCase();
   if (s.includes('claude') || s.includes('anthropic')) return 'claude';

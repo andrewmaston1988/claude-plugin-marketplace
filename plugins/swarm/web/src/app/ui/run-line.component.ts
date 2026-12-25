@@ -18,6 +18,8 @@ export class RunLineComponent {
   readonly run = input.required<RunSummary>();
   readonly nowMs = input.required<number>();
   readonly table = input(false);
+  /** Name the project, where runs of several are listed together. */
+  readonly showProject = input(false);
 
   readonly title = computed(() => runTitle(this.run().name));
   readonly link = computed(() => ['/run', this.run().project, this.run().name]);
@@ -27,7 +29,8 @@ export class RunLineComponent {
   readonly status = computed(() => summaryStatus(this.run()));
   readonly counts = computed(() => stateCounts(this.run().byState, !!(this.run().stopped || this.run().aborted)));
   readonly words = computed(() => countWords(this.counts()));
-  readonly agents = computed(() => {
+  readonly side = computed(() => {
+    if (this.showProject()) return this.run().groupLabel ?? this.run().project;
     const n = this.run().leaves ?? this.run().total ?? 0;
     return `${n} agent${n === 1 ? '' : 's'}`;
   });

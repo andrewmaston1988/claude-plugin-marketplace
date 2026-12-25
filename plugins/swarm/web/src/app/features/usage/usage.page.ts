@@ -1,7 +1,8 @@
 import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { Subscription } from 'rxjs';
-import { UsageEntry, UsageLimit } from '../../core/api/models';
+import { LOW, WARN, exhaustedLimitForTab, formatReset, pickLimit } from '../../core/allowance';
+import { UsageEntry } from '../../core/api/models';
 import { PROVIDER_KEY } from '../../core/live/live-math';
 import { pollEvery } from '../../core/live/poll';
 import { AnalyticsState } from '../../state/analytics.state';
@@ -13,10 +14,6 @@ const WINDOW_OPTIONS: readonly SegOption[] = [
   { label: 'Week', value: 'week' },
   { label: 'Session', value: 'session' },
 ];
-const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
-const LOW = 20;
-const WARN = 40;
-const SPAN: Record<string, number> = { m: 1, h: 60, d: 1440 };
 
 interface ProviderUsageCard {
   provider: string;
@@ -28,63 +25,6 @@ interface ProviderUsageCard {
   note: string | null;
   unreadReason: string | null;
   refreshing: boolean;
-}
-
-export function spanMins(w: string | null | undefined): number | null {
-  const m = /^(\d+)([mhd])$/.exec(w ?? '');
-  return m ? Number(m[1]) * SPAN[m[2]] : null;
-}
-
-export function spanOf(l: UsageLimit): number | null {
-  const k = l.kind ?? '';
-  if (k === 'session') return 0;
-  if (k === 'weekly' || k.startsWith('weekly_')) return 1440;
-  return spanMins(l.window);
-}
-
-function accountLimits(limits: readonly UsageLimit[]): UsageLimit[] {
-  const unscoped = limits.filter((l) => !l.scope);
-  return unscoped.length ? unscoped : [...limits];
-}
-
-export function pickLimit(u: UsageEntry, week: boolean): UsageLimit | null {
-  const limits = accountLimits(u.limits ?? []);
-  if (!limits.length) return null;
-  const fits = (l: UsageLimit): boolean => {
-    const k = l.kind ?? '';
-    if (k === 'session') return !week;
-    if (k === 'weekly' || k.startsWith('weekly_')) return week;
-    const span = spanMins(l.window);
-    return span != null && (span >= 1440) === week;
-  };
-  const worst = (ls: UsageLimit[]): UsageLimit | null =>
-    [...ls].sort((a, b) => b.percent - a.percent)[0] ?? null;
-  const onlyLong = limits.every((l) => (spanOf(l) ?? 0) >= 1440);
-  return worst(limits.filter(fits)) ?? (!week && onlyLong ? worst(limits) : null);
-}
-
-export function exhaustedLimitForTab(u: UsageEntry, week: boolean): UsageLimit | null {
-  if (u.state !== 'exhausted') return null;
-  const tabSpan = week ? 1440 : 0;
-  const limits = accountLimits(u.limits ?? []);
-  const spent = limits.filter((l) => l.percent >= 100);
-  const candidates = spent.length ? spent : limits;
-  const reaching = candidates.filter((l) => (spanOf(l) ?? 0) >= tabSpan);
-  if (!reaching.length) return null;
-  return reaching[reaching.length - 1];
-}
-
-export function formatReset(iso: string | null | undefined, nowMs = Date.now()): string | null {
-  if (!iso) return null;
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return null;
-  const d = new Date(ms);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const diffDays = (ms - nowMs) / 86_400_000;
-  if (diffDays >= 6) {
-    return `resets ${d.getDate()}/${d.getMonth() + 1}`;
-  }
-  return `resets ${DAYS[d.getDay()]} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 function staleLabelFor(u: UsageEntry): string | null {

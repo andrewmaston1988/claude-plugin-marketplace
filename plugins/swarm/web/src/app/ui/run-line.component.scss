@@ -17,8 +17,8 @@ small { flex: none; font-size: 14px; color: var(--muted); }
 .text p { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
 .text .digest { margin-block: -10px; }
 .sub { font-size: 14px; color: var(--muted); }
-.sub span:first-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sub .end { flex: none; }
+.sub span:first-child { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sub .end { flex: 0 1 auto; min-width: 72px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
 
 td { height: 46px; padding: 0 20px 0 0; border-top: 1px solid var(--rule); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 td:last-child { padding-right: 8px; }

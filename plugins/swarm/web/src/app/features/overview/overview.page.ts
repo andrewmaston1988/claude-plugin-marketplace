@@ -1,149 +1,86 @@
 import { NgTemplateOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
-import { Subscription } from 'rxjs';
-import { RunSummary, TaskRow } from '../../core/api/models';
+import { Component, DestroyRef, computed, effect, inject, linkedSignal, untracked } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { RouterLink } from '@angular/router';
+import { allowanceRows } from '../../core/allowance';
+import { LayoutService } from '../../core/layout/layout.service';
+import { baseModel, claimText, fmtScore, runEndMs, runRowKey } from '../../core/live/live-math';
 import { pollEvery } from '../../core/live/poll';
-import {
-  STATE_GLYPH,
-  fmtMult,
-  fmtScore,
-  fmtTok,
-  runRowKey,
-  workTokens,
-} from '../../core/live/live-math';
-import { stateTone } from '../../core/live/agent-state';
 import { AnalyticsState } from '../../state/analytics.state';
 import { EstateState } from '../../state/estate.state';
 import { RunDetailState } from '../../state/run-detail.state';
-import { ProviderChipComponent } from '../../ui/provider-chip.component';
+import { CoinStackComponent } from '../../ui/coin-stack.component';
+import { LiveRunComponent } from '../../ui/live-run.component';
+import { MeterComponent } from '../../ui/meter.component';
+import { NoRunsComponent } from '../../ui/no-runs.component';
 import { ProviderLogoComponent } from '../../ui/provider-logo.component';
-import { RunRowComponent } from '../../ui/run-row.component';
+import { RunLineComponent } from '../../ui/run-line.component';
+import { RunTreeComponent } from '../../ui/run-tree.component';
 import { SkeletonComponent } from '../../ui/skeleton.component';
 
-const HUB_FINISHED = 5;
-const FLYOUT_KEY = 'swarm.ovFlyout';
-
-function readFlyoutPref(): boolean {
-  if (typeof localStorage === 'undefined') return false;
-  try {
-    return localStorage.getItem(FLYOUT_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
+const ENDED_WIDE = 8;
+const ENDED_PHONE = 4;
 
 @Component({
   selector: 'swarm-overview-page',
-  standalone: true,
-  imports: [SkeletonComponent, NgTemplateOutlet, RouterLink, RunRowComponent, ProviderLogoComponent, ProviderChipComponent],
-  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [NgTemplateOutlet, RouterLink, CoinStackComponent, LiveRunComponent, MeterComponent, NoRunsComponent, ProviderLogoComponent, RunLineComponent, RunTreeComponent, SkeletonComponent],
   templateUrl: './overview.page.html',
+  styleUrl: './overview.page.scss',
 })
-export class OverviewPage implements OnInit, OnDestroy {
+export class OverviewPage {
   readonly estate = inject(EstateState);
   readonly analytics = inject(AnalyticsState);
   readonly detail = inject(RunDetailState);
-  private readonly router = inject(Router);
-  private readonly subs = new Subscription();
+  readonly layout = inject(LayoutService);
+  readonly rowKey = runRowKey;
 
-  private readonly usagePoll$ = pollEvery(this.estate.usagePollMs);
-  private readonly statsPoll$ = pollEvery(this.estate.statsPollMs);
-
-  readonly flyoutOpen = signal<boolean>(readFlyoutPref());
-  readonly expandedKey = signal<string | null>(null);
-  readonly recentDone = computed(() => this.estate.recentFinished().slice(0, HUB_FINISHED));
-
-  readonly usageRows = computed(() => {
-    const usages = this.analytics.usage()?.usages ?? [];
-    return usages.map((u) => {
-      const lim = (u.limits ?? []).find((l) => l.kind !== 'weekly_scoped' && (l.kind === 'weekly_all' || l.kind === 'weekly' || l.kind === 'week'))
-        ?? (u.limits ?? []).find((l) => l.kind !== 'weekly_scoped');
-      const left = u.state === 'exhausted' && (!lim || lim.percent >= 100)
-        ? 0
-        : lim ? Math.max(0, Math.min(100, Math.round(100 - lim.percent))) : null;
-      return { provider: u.provider, left };
-    });
+  /** The live run whose agents show: the newest, or the one opened by hand while it lives. Closed by hand, it stays closed until nothing runs. */
+  readonly openKey = linkedSignal<string[], string | null>({
+    source: () => this.estate.liveRuns().map(runRowKey),
+    computation: (live, before) => {
+      const closed = before?.value === null && before.source.length > 0;
+      if (closed) return null;
+      return before?.value && live.includes(before.value) ? before.value : (live[0] ?? null);
+    },
   });
 
-  readonly bestValueRows = computed(() =>
-    (this.analytics.cost()?.sections ?? [])
-      .filter((s) => s.best)
-      .map((s) => ({
-        provider: s.provider,
-        model: s.best!.model,
-        score: fmtScore(s.best!.weighted),
-        mult: fmtMult(s.best!.multiplier),
-      })),
+  private readonly midnight = computed(() => new Date(this.estate.nowMs()).setHours(0, 0, 0, 0));
+  readonly ended = computed(() => {
+    const runs = [...this.estate.recentFinished()].sort((a, b) => (runEndMs(b) ?? 0) - (runEndMs(a) ?? 0));
+    const today = runs.filter((r) => (runEndMs(r) ?? 0) >= this.midnight());
+    return {
+      heading: today.length ? 'Ended today' : 'Latest runs',
+      runs: (today.length ? today : runs).slice(0, this.layout.isDesktop() ? ENDED_WIDE : ENDED_PHONE),
+    };
+  });
+
+  /** Rounded, so the clock that ticks each second does not rebuild the rows. */
+  private readonly minute = computed(() => Math.floor(this.estate.nowMs() / 60_000) * 60_000);
+  readonly allowance = computed(() => allowanceRows(this.analytics.usage(), this.minute()));
+
+  readonly bestValue = computed(() =>
+    (this.estate.grading() ? (this.analytics.cost()?.sections ?? []) : []).flatMap(({ provider, best }) =>
+      best ? [{ provider, link: ['/perf/model', best.model], model: baseModel(best.model), claim: claimText(best.claim), score: fmtScore(best.weighted), coins: best.coins }] : [],
+    ),
   );
 
-  readonly panelHasData = computed(() =>
-    this.usageRows().length > 0 || (this.estate.grading() && this.bestValueRows().length > 0),
-  );
-
-  ngOnInit(): void {
+  constructor() {
     this.analytics.loadUsage();
     this.analytics.loadCost();
-    this.analytics.loadPerf();
-    this.subs.add(this.usagePoll$.subscribe(() => this.analytics.loadUsage(true)));
-    this.subs.add(
-      this.statsPoll$.subscribe(() => {
-        this.analytics.loadCost(true);
-        this.analytics.loadPerf(undefined, undefined, true);
-      }),
-    );
+    pollEvery(this.estate.usagePollMs).pipe(takeUntilDestroyed()).subscribe(() => this.analytics.loadUsage(true));
+    pollEvery(this.estate.statsPollMs).pipe(takeUntilDestroyed()).subscribe(() => this.analytics.loadCost(true));
+    effect(() => {
+      const key = this.openKey();
+      untracked(() => {
+        const run = this.estate.liveRuns().find((r) => runRowKey(r) === key);
+        if (run) this.detail.watch(run.project, run.name);
+        else this.detail.stop();
+      });
+    });
+    inject(DestroyRef).onDestroy(() => this.detail.stop());
   }
 
-  ngOnDestroy(): void {
-    this.subs.unsubscribe();
-    if (this.expandedKey()) this.detail.stop();
-  }
-
-  rowKey(r: RunSummary): string {
-    return runRowKey(r);
-  }
-
-  toggleFlyout(): void {
-    const next = !this.flyoutOpen();
-    this.flyoutOpen.set(next);
-    if (typeof localStorage !== 'undefined') {
-      try {
-        localStorage.setItem(FLYOUT_KEY, next ? '1' : '0');
-      } catch {
-        // ignore storage errors
-      }
-    }
-  }
-
-  toggleInlineRun(r: RunSummary): void {
-    const k = runRowKey(r);
-    if (this.expandedKey() === k) {
-      this.expandedKey.set(null);
-      this.detail.stop();
-    } else {
-      this.expandedKey.set(k);
-      this.detail.watch(r.project, r.name);
-    }
-  }
-
-  openLeaf(r: RunSummary, t: TaskRow): void {
-    void this.router.navigate(['/run', r.project, r.name, 'leaf', t.id]);
-  }
-
-  openModel(model: string): void {
-    void this.router.navigate(['/perf/model', model]);
-  }
-
-  toneOf(state: string): string {
-    return stateTone(state);
-  }
-
-  glyphOf(state: string): string {
-    return STATE_GLYPH[state] ?? '?';
-  }
-
-  taskTokens(t: TaskRow): string | null {
-    const n = workTokens(t.tokens);
-    return n > 0 ? fmtTok(n) : null;
+  toggle(key: string): void {
+    this.openKey.update((open) => (open === key ? null : key));
   }
 }
