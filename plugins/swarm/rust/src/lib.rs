@@ -159,6 +159,8 @@ pub mod supersession;
 #[allow(dead_code)]
 pub mod task_key;
 #[allow(dead_code)]
+pub mod task_state;
+#[allow(dead_code)]
 pub mod temp_dir;
 #[allow(dead_code)]
 pub mod template;

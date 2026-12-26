@@ -18,6 +18,7 @@ use crate::scheduler::closing::log_task_state;
 use crate::scheduler::contract::merge_reask;
 use crate::scheduler::run_task::{TaskRunResult, run_task};
 use crate::scheduler::session::carry_session;
+use crate::task_state::TaskState;
 
 /// The longest a tripled wait may grow to: a leaf holds its seat while it waits.
 const MAX_TRIPLED_WAIT_MS: u64 = 15 * 60 * 1000;
@@ -36,7 +37,7 @@ fn rate_limit_wait_ms(backoff_ms: u64, attempt: usize) -> u64 {
 
 /// Show the wait in `status`: without these rows a leaf backing off reads as a quiet one.
 fn log_retry(results_dir: &Path, id: &str, attempt: usize, max: usize, delay_ms: u64) {
-    log_task_state(results_dir, id, "retrying", None);
+    log_task_state(results_dir, id, &TaskState::Retrying, None);
     let note = format!("retry {attempt}/{max} in {}s", delay_ms / 1000);
     let row = json!({ "ts": clock::ms_to_iso(clock::now_ms()), "id": id, "event": "activity", "activity": note });
     let _ = append_run_log(results_dir, &row);
@@ -165,7 +166,7 @@ pub async fn run_with_retries(
             {
                 break;
             }
-            log_task_state(results_dir, task_id, "running", None);
+            log_task_state(results_dir, task_id, &TaskState::Running, None);
             let next = run_task(
                 effective_task,
                 &prompt,

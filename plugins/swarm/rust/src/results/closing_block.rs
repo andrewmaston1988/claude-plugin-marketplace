@@ -6,7 +6,7 @@ use crate::text::format_tokens;
 use crate::usage::render::format_reset_time;
 
 pub fn is_failed_state(st: &str) -> bool {
-    matches!(st, "failed" | "blocked" | "quota" | "rate-limited") || st.starts_with("failed:")
+    crate::task_state::TaskState::parse(st).is_failed()
 }
 
 fn tokens_line(summary: &Value) -> Option<String> {
@@ -102,7 +102,7 @@ fn failed_tasks_line(tasks: &[Value]) -> Option<String> {
         .iter()
         .filter(|t| {
             let state = t.get("state").and_then(Value::as_str).unwrap_or("");
-            !matches!(state, "ok" | "skipped")
+            !crate::task_state::TaskState::parse(state).is_settled_ok()
                 && t.get("id").and_then(Value::as_str) != Some(DIGEST_ID)
         })
         .collect();

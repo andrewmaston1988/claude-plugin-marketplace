@@ -13,6 +13,7 @@ use swarm::runlog::{read_run, result_outdated};
 use swarm::scheduler::session::choose_resume;
 use swarm::scheduler::stale::mark_one;
 use swarm::task_key::task_key;
+use swarm::task_state::TaskState;
 
 /// Seed and mark, as `run_plan` does once the run is sure to start.
 fn seed_initial_states(
@@ -20,7 +21,7 @@ fn seed_initial_states(
     dir: &Path,
     force: bool,
     redo: &[String],
-) -> Result<(HashMap<String, Value>, HashMap<String, String>), String> {
+) -> Result<(HashMap<String, Value>, HashMap<String, TaskState>), String> {
     let seed = swarm::scheduler::closing::seed_initial_states(tasks, dir, force, redo);
     seed.mark(tasks, dir)?;
     Ok((seed.results, seed.states))
@@ -129,13 +130,16 @@ fn a_settled_leaf_drops_its_live_note_and_an_unlaunched_one_hides_its_old_result
         assert!(run.tasks.iter().find(|t| t.id == "two").unwrap().activity.is_some());
     });
     let (ok, failed) = (json!({ "ok": true }), json!({ "ok": false }));
-    for state in ["blocked", "failed:stopped"] {
-        assert!(result_outdated(Some(state), Some(&ok)));
-        assert!(!result_outdated(Some(state), Some(&failed)), "its own failure is worth reading");
+    for state in [TaskState::Blocked, TaskState::FailedStopped] {
+        assert!(result_outdated(Some(&state), Some(&ok)));
+        assert!(!result_outdated(Some(&state), Some(&failed)), "its own failure is worth reading");
     }
-    assert!(!result_outdated(Some("ok"), Some(&ok)));
-    for state in ["skipped", "blocked"] {
-        assert!(result_outdated(Some(state), Some(&json!({ "ok": state == "skipped", "stale": true }))));
+    assert!(!result_outdated(Some(&TaskState::Ok), Some(&ok)));
+    for state in [TaskState::Skipped, TaskState::Blocked] {
+        assert!(result_outdated(
+            Some(&state),
+            Some(&json!({ "ok": state == TaskState::Skipped, "stale": true }))
+        ));
     }
 }
 
@@ -185,9 +189,9 @@ fn a_finished_leaf_below_a_still_skipped_step_is_reused() {
         let (results, states) =
             seed_initial_states(&[list, extra, last.clone()], dir, false, &[]).unwrap();
 
-        assert_eq!(states["extra"], "skipped");
+        assert_eq!(states["extra"], TaskState::Skipped);
         assert_eq!(results["extra"]["output"], "", "a skipped step reads as nothing");
-        assert_eq!(states["last"], "ok", "a finished leaf below a skipped step is reused");
+        assert_eq!(states["last"], TaskState::Ok, "a finished leaf below a skipped step is reused");
         assert!(read_result(dir, "last").unwrap().get("stale").is_none());
         assert_eq!(choose_resume(dir, &last).session_id, None, "nothing below it changed");
     });
@@ -209,7 +213,7 @@ fn a_when_that_turns_true_reruns_what_is_below_it() {
         let tasks = [list, extra, last.clone(), done.clone()];
 
         let (_, states) = seed_initial_states(&tasks, dir, false, &[]).unwrap();
-        assert_eq!(states["extra"], "skipped");
+        assert_eq!(states["extra"], TaskState::Skipped);
         assert_eq!(choose_resume(dir, &last).session_id.as_deref(), Some("died"));
 
         // Its input is still reused, but the value it reads has changed since the last run.
@@ -217,8 +221,8 @@ fn a_when_that_turns_true_reruns_what_is_below_it() {
         write_result(dir, "list", &list_row).unwrap();
         let (_, states) = seed_initial_states(&tasks, dir, false, &[]).unwrap();
 
-        assert_eq!(states["extra"], "pending", "the step now runs");
-        assert_eq!(states["last"], "pending");
+        assert_eq!(states["extra"], TaskState::Pending, "the step now runs");
+        assert_eq!(states["last"], TaskState::Pending);
         assert_eq!(
             choose_resume(dir, &last).session_id.as_deref(),
             Some("died"),
