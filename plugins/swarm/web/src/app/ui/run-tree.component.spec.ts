@@ -53,10 +53,11 @@ describe('RunTreeComponent', () => {
     expect(bars.map((b) => [b.style.left, b.style.width])).toEqual([['50%', '50%']]);
     const dots = [...el.querySelectorAll('circle')].map((c) => c.getAttribute('class'));
     expect(dots).toEqual(['tone-done', 'tone-skip', 'tone-done', 'tone-done']);
+    expect(el.querySelector('.line .state')?.textContent?.trim()).toBe('Done 5s');
     fixture.destroy();
   });
 
-  it('holds a grey line in a folded track for each row still waiting, until it starts or the run ends', () => {
+  it('places waiting lines in a folded track as a short grey sliver at the right edge until they start or the run ends', () => {
     const tasks: Partial<TaskRow>[] = [
       { id: 'walk', state: 'ok', startedMs: 10_000, durationMs: 2000 },
       { id: 'find-a', state: 'running', startedMs: 12_000, after: ['walk'] },
@@ -67,7 +68,7 @@ describe('RunTreeComponent', () => {
     ];
     const { fixture, el } = draw(tasks, { endMs: null });
     const grey = () => [...el.querySelectorAll<HTMLElement>('.folded .clock .tone-wait')].map((b) => [b.style.left, b.style.width]);
-    expect(grey()).toEqual([['0%', '100%'], ['0%', '100%']]);
+    expect(grey()).toEqual([['95%', '5%'], ['95%', '5%']]);
     const tops = [...el.querySelectorAll<HTMLElement>('.folded .clock i')].map((b) => b.style.top);
     expect(new Set(tops).size).toBe(4);
     fixture.componentRef.setInput('tasks', tasks.map((t) => (t.id === 'find-b' ? { ...t, state: 'running', startedMs: 13_000 } : t)));

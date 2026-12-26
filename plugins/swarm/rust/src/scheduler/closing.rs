@@ -216,7 +216,7 @@ pub fn seed_initial_states(
 /// Emit seeded `"ok"` (reused) and `"skipped"` (`when: false`) events into `run.log`
 /// after a resumed `run-start` so `runlog` replay and the dashboard preserve prior state
 /// instead of showing them as `pending`.
-pub fn emit_skipped_run_log(
+pub fn emit_seeded_run_log(
     tasks: &[Value],
     states: &HashMap<String, String>,
     results: &HashMap<String, Value>,
@@ -233,7 +233,9 @@ pub fn emit_skipped_run_log(
         ev.insert("ts".to_string(), json!(clock::ms_to_iso(clock::now_ms())));
         ev.insert("id".to_string(), json!(id));
         ev.insert("state".to_string(), json!(st));
-        if let Some(prior) = results.get(id) {
+        if st == "ok"
+            && let Some(prior) = results.get(id)
+        {
             if let Some(d) = prior.get("durationMs").and_then(Value::as_i64) {
                 ev.insert("durationMs".to_string(), json!(d));
             }

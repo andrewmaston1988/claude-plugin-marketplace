@@ -118,7 +118,7 @@ pub async fn run_plan(
         .max(1) as usize;
     let limits = admit::MemoryLimits::from_cfg(cfg);
 
-    closing::emit_skipped_run_log(&tasks, &states, &results, results_dir);
+    closing::emit_seeded_run_log(&tasks, &states, &results, results_dir);
     reset_sessions(results_dir, &tasks, opts.force, opts.redo)?;
     // A leaf named by `--redo`, or below one, is redone cold: it replaces its result.
     let redo_seeds: HashSet<String> = opts.redo.iter().cloned().collect();

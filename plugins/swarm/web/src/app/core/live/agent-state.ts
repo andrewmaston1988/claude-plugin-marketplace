@@ -28,7 +28,7 @@ const FIXED: Record<string, AgentState> = {
 
 export type StateInput = Pick<TaskRow, 'state' | 'durationMs' | 'lastEventMs' | 'quiet'>;
 
-/** The engine writes `skipped` both for work reused from an earlier attempt, which has a duration, and for a false condition, which has none. */
+/** Current runs write `ok` for reused work; `skipped` with a `durationMs` is a compatibility fallback for legacy `run.log` files, while a false `when` guard has none. */
 export const ranNothing = (task: StateInput): boolean => task.state === 'skipped' && !task.durationMs;
 
 export function agentState(task: StateInput, now = 0, quietWarnMs?: number | null): AgentState {

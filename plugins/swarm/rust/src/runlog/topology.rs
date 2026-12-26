@@ -39,8 +39,13 @@ impl ReadRun {
         let mut by_state = serde_json::Map::new();
         for t in &self.tasks {
             if !(t.kind == "container" && t.expanded) {
-                let cur = by_state.get(&t.state).and_then(Value::as_u64).unwrap_or(0);
-                by_state.insert(t.state.clone(), Value::from(cur + 1));
+                let state = if t.state == "skipped" && t.duration_ms.is_some_and(|d| d > 0) {
+                    "ok"
+                } else {
+                    t.state.as_str()
+                };
+                let cur = by_state.get(state).and_then(Value::as_u64).unwrap_or(0);
+                by_state.insert(state.to_string(), Value::from(cur + 1));
             }
         }
         by_state

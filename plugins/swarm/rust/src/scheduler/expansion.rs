@@ -10,7 +10,7 @@ use crate::contracts::identity_of;
 use crate::inline_steps::InlineKind;
 use crate::results::log::append_run_log;
 use crate::results::store::write_result;
-use crate::scheduler::closing::{emit_skipped_run_log, log_task_state, reusable_result};
+use crate::scheduler::closing::{emit_seeded_run_log, log_task_state, reusable_result};
 use crate::scheduler::run_task::TaskRunResult;
 use crate::scheduler::stale::{mark_replaced, replaced_by, unsettled_guards};
 use crate::scheduler::for_each::{expand_child_plan, expand_for_each};
@@ -84,7 +84,7 @@ fn reuse_children(
         states.insert(id.clone(), "ok".to_string());
         results.insert(id, prior);
     }
-    emit_skipped_run_log(children, states, results, results_dir);
+    emit_seeded_run_log(children, states, results, results_dir);
     Ok(())
 }
 
