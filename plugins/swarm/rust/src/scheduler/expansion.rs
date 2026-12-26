@@ -89,6 +89,20 @@ fn reuse_children(
     Ok(())
 }
 
+/// Expanded tasks produced by one scheduler tick: morphed parents replace their existing slots,
+/// while new children are appended without ever clobbering an existing task.
+#[derive(Default)]
+pub struct ExpansionBatch {
+    pub morphed_parents: Vec<Value>,
+    pub children: Vec<Value>,
+}
+
+impl ExpansionBatch {
+    pub fn is_empty(&self) -> bool {
+        self.morphed_parents.is_empty() && self.children.is_empty()
+    }
+}
+
 /// Expand a `forEach` or `childPlan` task and morph the parent into a waiting aggregate while
 /// preserving its original definition key (`_originalKey`). `Err(msg)` is a claim or write
 /// failure, never a bad expansion: that fails only the task.
@@ -100,7 +114,7 @@ pub fn apply_expansion(
     results_dir: &Path,
     results: &mut HashMap<String, Value>,
     states: &mut HashMap<String, TaskState>,
-    newly_expanded: &mut Vec<Value>,
+    newly_expanded: &mut ExpansionBatch,
     truncations: &mut Vec<Value>,
 ) -> Result<(), String> {
     let orig_key = t
@@ -123,6 +137,20 @@ pub fn apply_expansion(
         }),
         _ => return Ok(()),
     };
+    let outcome = outcome.and_then(|(child_ids, sink_map, children, total)| {
+        let colliding: Vec<&str> = children
+            .iter()
+            .filter_map(|c| c.get("id").and_then(Value::as_str))
+            .filter(|cid| states.contains_key(*cid))
+            .collect();
+        if !colliding.is_empty() {
+            return Err(format!(
+                "expanded child id(s) collide with existing task(s): {}",
+                colliding.join(", ")
+            ));
+        }
+        Ok((child_ids, sink_map, children, total))
+    });
     match outcome {
         Ok((child_ids, sink_map, children, total)) => {
             if total > children.len() {
@@ -140,8 +168,8 @@ pub fn apply_expansion(
             if let Some(sm) = sink_map {
                 morphed.insert("_sinkMap".to_string(), Value::Object(sm));
             }
-            newly_expanded.push(Value::Object(morphed));
-            newly_expanded.extend(children);
+            newly_expanded.morphed_parents.push(Value::Object(morphed));
+            newly_expanded.children.extend(children);
         }
         Err(e) => {
             let tag = if kind == InlineKind::ForEach { "forEach" } else { "manifest" };

@@ -199,7 +199,13 @@ fn project_row_from_json(
         let p_key = p_opt.unwrap_or("unknown").to_string();
         let cur = provider_tokens.get(&p_key).and_then(Value::as_u64).unwrap_or(0);
         provider_tokens.insert(p_key.clone(), Value::from(cur + wt));
-        if task.get("state").and_then(Value::as_str) == Some("running") && running_seen.insert(p_key.clone()) {
+        if task
+            .get("state")
+            .and_then(Value::as_str)
+            .map(crate::task_state::TaskState::parse)
+            == Some(crate::task_state::TaskState::Running)
+            && running_seen.insert(p_key.clone())
+        {
             providers_running.push(p_key);
         }
         if let Some(p) = p_opt {

@@ -188,7 +188,7 @@ pub async fn run_plan(
         let mut progressed = true;
         while progressed && claim_lost_err.is_none() {
             progressed = false;
-            let mut newly_expanded: Vec<Value> = Vec::new();
+            let mut newly_expanded = expansion::ExpansionBatch::default();
             for t in &tasks {
                 let Some(id) = t.get("id").and_then(Value::as_str) else {
                     continue;
@@ -314,17 +314,20 @@ pub async fn run_plan(
                 break;
             }
             let expanded = !newly_expanded.is_empty();
-            for c in newly_expanded {
-                if let Some(cid) = c.get("id").and_then(Value::as_str).map(str::to_string) {
+            for morphed in newly_expanded.morphed_parents {
+                if let Some(pid) = morphed.get("id").and_then(Value::as_str).map(str::to_string) {
                     if let Some(slot) = tasks
                         .iter_mut()
-                        .find(|existing| existing.get("id").and_then(Value::as_str) == Some(cid.as_str()))
+                        .find(|existing| existing.get("id").and_then(Value::as_str) == Some(pid.as_str()))
                     {
-                        *slot = c;
-                        states.insert(cid, TaskState::Pending);
+                        *slot = morphed;
+                        states.insert(pid, TaskState::Pending);
                         progressed = true;
-                        continue;
                     }
+                }
+            }
+            for c in newly_expanded.children {
+                if let Some(cid) = c.get("id").and_then(Value::as_str).map(str::to_string) {
                     states.entry(cid).or_insert(TaskState::Pending);
                 }
                 tasks.push(c);

@@ -77,18 +77,18 @@ impl TaskState {
         matches!(self, Self::Ok | Self::Skipped)
     }
 
-    /// Failed, blocked, rate-limited, quota-exhausted, or any `failed:*` variant.
-    pub fn is_failed(&self) -> bool {
+    /// Hard failure or blocked state (takes precedence over transient quota/rate-limit in rollups).
+    pub fn is_hard_failed(&self) -> bool {
         match self {
-            Self::Failed
-            | Self::FailedTimeout
-            | Self::FailedStopped
-            | Self::Blocked
-            | Self::Quota
-            | Self::RateLimited => true,
-            Self::Other(s) => s.starts_with("failed:"),
+            Self::Failed | Self::FailedTimeout | Self::FailedStopped | Self::Blocked => true,
+            Self::Other(s) => s.starts_with("failed") || s.starts_with("blocked"),
             _ => false,
         }
+    }
+
+    /// Failed, blocked, rate-limited, quota-exhausted, or any `failed*`/`blocked*` variant.
+    pub fn is_failed(&self) -> bool {
+        self.is_hard_failed() || matches!(self, Self::Quota | Self::RateLimited)
     }
 
     pub fn is_terminal(&self) -> bool {
@@ -186,6 +186,11 @@ mod tests {
                 "{raw}"
             );
             assert_eq!(st.is_settled_ok(), matches!(*raw, "ok" | "skipped"), "{raw}");
+            assert_eq!(
+                st.is_hard_failed(),
+                matches!(*raw, "failed" | "failed:timeout" | "failed:stopped" | "blocked"),
+                "{raw}"
+            );
             assert_eq!(
                 st.is_failed(),
                 matches!(

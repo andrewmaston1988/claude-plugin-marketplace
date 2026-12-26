@@ -138,13 +138,7 @@ pub fn live_runs(home: &Path, now: i64, session: &SessionInfo) -> Vec<LiveRun> {
                     leaf_tokens.insert(t.id.clone(), work_tokens(t.tokens));
                     if t.state.is_settled_ok() {
                         ok += 1;
-                    } else if matches!(
-                        t.state,
-                        crate::task_state::TaskState::Failed
-                            | crate::task_state::TaskState::FailedTimeout
-                            | crate::task_state::TaskState::FailedStopped
-                            | crate::task_state::TaskState::Blocked
-                    ) {
+                    } else if t.state.is_failed() {
                         failed += 1;
                     }
                     if is_running {

@@ -151,12 +151,7 @@ pub fn rollup_state(states: &[&TaskState]) -> TaskState {
     if states.iter().any(|s| s.is_running()) {
         return TaskState::Running;
     }
-    if let Some(&bad) = states.iter().find(|s| {
-        matches!(
-            s,
-            TaskState::Failed | TaskState::FailedTimeout | TaskState::FailedStopped | TaskState::Blocked
-        ) || matches!(s, TaskState::Other(raw) if raw.starts_with("failed") || raw.starts_with("blocked"))
-    }) {
+    if let Some(&bad) = states.iter().find(|s| s.is_hard_failed()) {
         return bad.clone();
     }
     if let Some(&warn) = states

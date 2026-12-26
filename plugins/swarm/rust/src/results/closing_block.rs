@@ -102,7 +102,7 @@ fn failed_tasks_line(tasks: &[Value]) -> Option<String> {
         .iter()
         .filter(|t| {
             let state = t.get("state").and_then(Value::as_str).unwrap_or("");
-            !matches!(state, "ok" | "skipped")
+            !crate::task_state::TaskState::parse(state).is_settled_ok()
                 && t.get("id").and_then(Value::as_str) != Some(DIGEST_ID)
         })
         .collect();
