@@ -375,10 +375,17 @@ pub fn read_run_log(content: &str, now: i64) -> RunLogSnapshot {
     let tasks = roster
         .into_iter()
         .map(|item| {
-            let st = state
+            let duration_ms = durations.get(&item.id).copied();
+            let raw_st = state
                 .get(&item.id)
                 .cloned()
                 .unwrap_or_else(|| "pending".to_string());
+            // Legacy run.log files logged reused results as `skipped` with a positive durationMs.
+            let st = if raw_st == "skipped" && duration_ms.is_some_and(|d| d > 0) {
+                "ok".to_string()
+            } else {
+                raw_st
+            };
             let last = last_event.get(&item.id).copied();
             let quiet_ms = if st == "running" {
                 last.map(|l| now - l)
@@ -393,7 +400,7 @@ pub fn read_run_log(content: &str, now: i64) -> RunLogSnapshot {
                 provider_inferred: item.provider_inferred,
                 runner_inferred: item.runner_inferred,
                 state: st,
-                duration_ms: durations.get(&item.id).copied(),
+                duration_ms,
                 started_ms: running_since.get(&item.id).copied(),
                 tokens: tokens.get(&item.id).copied(),
                 num_turns: turns.get(&item.id).copied(),

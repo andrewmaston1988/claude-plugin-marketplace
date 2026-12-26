@@ -69,6 +69,7 @@ describe('RunTreeComponent', () => {
     const { fixture, el } = draw(tasks, { endMs: null });
     const grey = () => [...el.querySelectorAll<HTMLElement>('.folded .clock .tone-wait')].map((b) => [b.style.left, b.style.width]);
     expect(grey()).toEqual([['95%', '5%'], ['95%', '5%']]);
+    expect(el.querySelector<HTMLElement>('.scale span.last')?.style.left).toBe('95%');
     const tops = [...el.querySelectorAll<HTMLElement>('.folded .clock i')].map((b) => b.style.top);
     expect(new Set(tops).size).toBe(4);
     fixture.componentRef.setInput('tasks', tasks.map((t) => (t.id === 'find-b' ? { ...t, state: 'running', startedMs: 13_000 } : t)));
@@ -77,6 +78,7 @@ describe('RunTreeComponent', () => {
     fixture.componentRef.setInput('endMs', 20_000);
     fixture.detectChanges();
     expect(grey()).toEqual([]);
+    expect(el.querySelector<HTMLElement>('.scale span.last')?.style.left).toBe('100%');
     fixture.destroy();
   });
 

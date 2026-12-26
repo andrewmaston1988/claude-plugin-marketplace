@@ -110,18 +110,27 @@ export class RunTreeComponent {
     return Math.max(this.endMs() ?? this.nowMs(), this.startMs() + 1000, ...ends);
   });
 
-  private readonly hasWaiting = computed(() => this.endMs() === null && this.tasks().some((t) => agentState(t).tone === 'wait'));
+  private readonly hasWaiting = computed(
+    () =>
+      this.endMs() === null &&
+      this.tree().rows.some(
+        (r) => r.kind !== 'agent' && r.kind !== 'more' && !r.open && r.chains.some((c) => c.every((t) => agentState(t).tone === 'wait')),
+      ),
+  );
+
+  private readonly barScale = computed(() => (this.hasWaiting() ? 100 - WAIT_SLICE : 100));
 
   /** Time since the run started, ending on how long the whole run took. */
   readonly ticks = computed(() => {
     const span = this.clockEnd() - this.startMs();
+    const scale = this.barScale();
     const step = TICK_STEPS.find((s) => span / s <= (this.compact() ? 4 : 6)) ?? span;
     const out: { at: number; text: string }[] = [];
     for (let ms = 0; ms <= span; ms += step) {
-      const at = (ms / span) * 100;
-      if (at <= 80) out.push({ at, text: tickText(ms) });
+      const ratio = ms / span;
+      if (ratio <= 0.8) out.push({ at: ratio * scale, text: tickText(ms) });
     }
-    return [...out, { at: 100, text: shortDur(span) }];
+    return [...out, { at: scale, text: shortDur(span) }];
   });
 
   readonly rows = computed<RowView[]>(() => {
@@ -189,7 +198,7 @@ export class RunTreeComponent {
   private bars(chain: readonly TaskRow[], line: number | null, row: TreeRow): Bar[] {
     const start = this.startMs();
     const span = this.clockEnd() - start;
-    const scale = this.hasWaiting() ? 100 - WAIT_SLICE : 100;
+    const scale = this.barScale();
     const top = line === null ? 0 : line === 0 ? 0 : FILL.gap + ((line - 1) * linesHeight(row.chains.length)) / row.chains.length;
     if (line !== null && this.endMs() === null && chain.every((t) => agentState(t).tone === 'wait')) {
       return [{ id: chain[0].id, left: scale, width: WAIT_SLICE, top, tone: 'wait' }];
