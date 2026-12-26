@@ -52,8 +52,8 @@ async fn fan_out_children_show_and_only_unfinished_ones_run_again() {
 
     run(&dir, &shim, &tasks, &io, false, &[]).await;
     let first = shown(&dir);
-    assert_eq!(row(&first, "each[0]").state, "ok");
-    assert_eq!(row(&first, "each[1]").state, "failed");
+    assert_eq!(row(&first, "each[0]").state, swarm::task_state::TaskState::Ok);
+    assert_eq!(row(&first, "each[1]").state, swarm::task_state::TaskState::Failed);
     assert_eq!(row(&first, "each[0]").provider.as_deref(), Some("codex"));
     assert_ne!(settled_code(&first), 0);
 
@@ -62,9 +62,9 @@ async fn fan_out_children_show_and_only_unfinished_ones_run_again() {
     assert_eq!(betas.len(), 3, "the finished child ran again");
     assert!(betas[2]);
     let second = shown(&dir);
-    assert_eq!(row(&second, "each[0]").state, "ok");
-    assert_eq!(row(&second, "each").state, "ok");
-    assert_eq!(row(&second, "tally").state, "ok", "a finished compute step must not read as pending");
+    assert_eq!(row(&second, "each[0]").state, swarm::task_state::TaskState::Ok);
+    assert_eq!(row(&second, "each").state, swarm::task_state::TaskState::Ok);
+    assert_eq!(row(&second, "tally").state, swarm::task_state::TaskState::Ok, "a finished compute step must not read as pending");
     assert_eq!(settled_code(&second), 0, "a clean fan-out must settle clean");
 
     run(&dir, &shim, &tasks, &io, false, &["each".to_string()]).await;
@@ -176,8 +176,8 @@ async fn child_plan_leaves_show_and_a_dependent_of_a_rerun_child_runs_again() {
     run(&dir, &shim, &node("ALPHA mid, edited"), &io, false, &[]).await;
     assert_eq!(calls(&dir).len(), 6);
     let second = shown(&dir);
-    assert_eq!(row(&second, "node~top").state, "ok");
-    assert_eq!(row(&second, "node~end").state, "ok");
+    assert_eq!(row(&second, "node~top").state, swarm::task_state::TaskState::Ok);
+    assert_eq!(row(&second, "node~end").state, swarm::task_state::TaskState::Ok);
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -274,7 +274,7 @@ async fn blocked_and_stopped_leaves_keep_their_earlier_result() {
 
     run(&dir, &shim, &plan("ALPHA, edited"), &io, false, &[]).await;
     assert_eq!(unmarked(&dir, "beta"), before, "blocked");
-    assert_eq!(row(&shown(&dir), "beta").state, "blocked");
+    assert_eq!(row(&shown(&dir), "beta").state, swarm::task_state::TaskState::Blocked);
 
     let (log, run_dir) = (dir.join("calls.jsonl"), dir.join("run"));
     let stopper = tokio::spawn(async move {
@@ -289,7 +289,7 @@ async fn blocked_and_stopped_leaves_keep_their_earlier_result() {
     tokio::time::timeout(Duration::from_secs(30), stopped).await.expect("the run must stop");
     stopper.await.unwrap();
     assert_eq!(unmarked(&dir, "beta"), before, "stopped");
-    assert_eq!(row(&shown(&dir), "beta").state, "failed:stopped");
+    assert_eq!(row(&shown(&dir), "beta").state, swarm::task_state::TaskState::FailedStopped);
     let _ = fs::remove_dir_all(&dir);
 }
 

@@ -50,6 +50,7 @@ use crate::scheduler::run_task::TaskRunResult;
 use crate::scheduler::session::reset_sessions;
 use crate::scheduler::steps::{eval_when, run_aggregate, run_compute};
 use crate::task_key::task_key;
+use crate::task_state::TaskState;
 
 pub struct RunPlanOptions<'a> {
     pub plugin_root: &'a Path,
@@ -192,18 +193,15 @@ pub async fn run_plan(
                 let Some(id) = t.get("id").and_then(Value::as_str) else {
                     continue;
                 };
-                if states.get(id).map(String::as_str) != Some("pending") {
+                if states.get(id) != Some(&TaskState::Pending) {
                     continue;
                 }
                 let deps = deps_of(t);
-                let any_failed = deps.iter().any(|d| {
-                    states
-                        .get(d)
-                        .map(String::as_str)
-                        .is_some_and(crate::results::render::is_failed_state)
-                });
+                let any_failed = deps
+                    .iter()
+                    .any(|d| states.get(d).is_some_and(TaskState::is_failed));
                 if any_failed {
-                    states.insert(id.to_string(), "blocked".to_string());
+                    states.insert(id.to_string(), TaskState::Blocked);
                     let r = TaskRunResult {
                         ok: false,
                         output: "blocked by failed dependency".to_string(),
@@ -211,8 +209,8 @@ pub async fn run_plan(
                         ..TaskRunResult::default()
                     };
                     // No result file: it may still hold what an earlier attempt produced.
-                    log_task_state(results_dir, id, "blocked", None);
-                    results.insert(id.to_string(), r.to_json(id, "blocked"));
+                    log_task_state(results_dir, id, &TaskState::Blocked, None);
+                    results.insert(id.to_string(), r.to_json(id, &TaskState::Blocked));
                     progressed = true;
                     continue;
                 }
@@ -225,16 +223,16 @@ pub async fn run_plan(
 
                 match eval_when(t, &results) {
                     Ok(false) => {
-                        states.insert(id.to_string(), "skipped".to_string());
+                        states.insert(id.to_string(), TaskState::Skipped);
                         let r = closing::skipped_result();
-                        let val = r.to_json(id, "skipped");
+                        let val = r.to_json(id, &TaskState::Skipped);
                         let _ = append_run_log(
                             results_dir,
                             &json!({
                                 "ts": clock::ms_to_iso(clock::now_ms()),
                                 "event": "state",
                                 "id": id,
-                                "state": "skipped",
+                                "state": TaskState::Skipped.as_str(),
                                 "note": "when: false",
                             }),
                         );
@@ -243,19 +241,19 @@ pub async fn run_plan(
                         continue;
                     }
                     Err(e) => {
-                        states.insert(id.to_string(), "failed".to_string());
+                        states.insert(id.to_string(), TaskState::Failed);
                         let r = TaskRunResult {
                             ok: false,
                             output: e,
                             error_code: Some("when".to_string()),
                             ..TaskRunResult::default()
                         };
-                        let val = r.to_json(id, "failed");
+                        let val = r.to_json(id, &TaskState::Failed);
                         if let Err(e) = write_result(results_dir, id, &val) {
                             claim_lost_err = Some(e.to_string());
                             break;
                         }
-                        log_task_state(results_dir, id, "failed", Some(&r));
+                        log_task_state(results_dir, id, &TaskState::Failed, Some(&r));
                         results.insert(id.to_string(), val);
                         progressed = true;
                         continue;
@@ -292,8 +290,8 @@ pub async fn run_plan(
                                 }
                                 _ => unreachable!(),
                             };
-                            let st = if r.ok { "ok" } else { "failed" };
-                            let mut val = r.to_json(id, st);
+                            let st = if r.ok { TaskState::Ok } else { TaskState::Failed };
+                            let mut val = r.to_json(id, &st);
                             let k = t
                                 .get("_originalKey")
                                 .and_then(Value::as_str)
@@ -304,9 +302,9 @@ pub async fn run_plan(
                                 claim_lost_err = Some(e.to_string());
                                 break;
                             }
-                            log_task_state(results_dir, id, st, Some(&r));
+                            log_task_state(results_dir, id, &st, Some(&r));
                             results.insert(id.to_string(), val);
-                            states.insert(id.to_string(), st.to_string());
+                            states.insert(id.to_string(), st);
                             progressed = true;
                         }
                     }
@@ -318,18 +316,16 @@ pub async fn run_plan(
             let expanded = !newly_expanded.is_empty();
             for c in newly_expanded {
                 if let Some(cid) = c.get("id").and_then(Value::as_str).map(str::to_string) {
-                    if states.get(&cid).map(String::as_str) == Some("morphed") {
-                        if let Some(slot) = tasks
-                            .iter_mut()
-                            .find(|existing| existing.get("id").and_then(Value::as_str) == Some(cid.as_str()))
-                        {
-                            *slot = c;
-                        }
-                        states.insert(cid, "pending".to_string());
+                    if let Some(slot) = tasks
+                        .iter_mut()
+                        .find(|existing| existing.get("id").and_then(Value::as_str) == Some(cid.as_str()))
+                    {
+                        *slot = c;
+                        states.insert(cid, TaskState::Pending);
                         progressed = true;
                         continue;
                     }
-                    states.entry(cid).or_insert_with(|| "pending".to_string());
+                    states.entry(cid).or_insert(TaskState::Pending);
                 }
                 tasks.push(c);
                 progressed = true;
@@ -378,7 +374,7 @@ pub async fn run_plan(
 
         if join_set.is_empty() {
             for id in running.drain() {
-                states.insert(id.clone(), "failed".to_string());
+                states.insert(id.clone(), TaskState::Failed);
                 results.insert(
                     id.clone(),
                     json!({ "id": id, "state": "failed", "ok": false, "output": "leaf task panicked" }),
@@ -398,13 +394,13 @@ pub async fn run_plan(
                     }
                     if valve.was_requeued(&id) && !res.ok {
                         let _ = std::fs::remove_file(crate::results::store::result_path(results_dir, &id));
-                        log_task_state(results_dir, &id, "pending", None);
-                        states.insert(id, "pending".to_string());
+                        log_task_state(results_dir, &id, &TaskState::Pending, None);
+                        states.insert(id, TaskState::Pending);
                     } else {
                         let st = res.terminal_state();
-                        log_task_state(results_dir, &id, st, Some(&res));
-                        results.insert(id.clone(), res.to_json(&id, st));
-                        let limit = if st == "quota" { Some(res.output.clone()) } else { res.kept_on_quota.clone() };
+                        log_task_state(results_dir, &id, &st, Some(&res));
+                        results.insert(id.clone(), res.to_json(&id, &st));
+                        let limit = if st == TaskState::Quota { Some(res.output.clone()) } else { res.kept_on_quota.clone() };
                         if let Some(message) = limit {
                             preflight::mark_waiting_on_quota(
                                 &tasks,
@@ -417,7 +413,7 @@ pub async fn run_plan(
                             );
                             quota_hits.push((id.clone(), message));
                         }
-                        states.insert(id, st.to_string());
+                        states.insert(id, st);
                         spend.observe(&res, cfg, &tasks, &states, results_dir);
                     }
                 }

@@ -10,6 +10,7 @@ use crate::clock;
 use crate::estimate::{for_each_leaf_slot, project_run};
 use crate::results::log::append_run_log;
 use crate::scheduler::run_task::TaskRunResult;
+use crate::task_state::TaskState;
 use crate::text::format_tokens;
 
 const DEFAULT_COST_WARN_USD: f64 = 10.0;
@@ -42,15 +43,13 @@ impl Spend {
     }
 
     /// Leaves not yet settled, an unexpanded fan-out counted at its cap: the worst case.
-    fn remaining(tasks: &[Value], states: &HashMap<String, String>) -> usize {
+    fn remaining(tasks: &[Value], states: &HashMap<String, TaskState>) -> usize {
         let mut left = 0;
         for t in tasks.iter().filter(|t| t.get("aggregate").is_none()) {
-            let alive = t.get("id").and_then(Value::as_str).is_some_and(|id| {
-                matches!(
-                    states.get(id).map(String::as_str),
-                    Some("pending" | "running" | "retrying")
-                )
-            });
+            let alive = t
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| states.get(id).is_some_and(TaskState::is_alive));
             if alive {
                 for_each_leaf_slot(std::slice::from_ref(t), None, |_, copies| left += copies);
             }
@@ -64,7 +63,7 @@ impl Spend {
         res: &TaskRunResult,
         cfg: &Value,
         tasks: &[Value],
-        states: &HashMap<String, String>,
+        states: &HashMap<String, TaskState>,
         results_dir: &Path,
     ) -> Option<Value> {
         // A leaf that never got to work says nothing about the rate.
@@ -146,7 +145,7 @@ mod tests {
         let res = TaskRunResult { ok: true, tokens: tokens(1_010), carried_tokens: tokens(1_000), ..Default::default() };
         let cfg = json!({ "costWarnTokens": 500 });
         let tasks = [json!({ "id": "a" }), json!({ "id": "b" }), json!({ "id": "c", "model": "m" })];
-        let states = HashMap::from([("c".to_string(), "pending".to_string())]);
+        let states = HashMap::from([("c".to_string(), TaskState::Pending)]);
         let mut spend = Spend::new();
         for _ in 0..2 {
             assert!(spend.observe(&res, &cfg, &tasks, &states, &dir).is_none(), "10 tokens each, not 1,010");
@@ -160,7 +159,7 @@ mod tests {
     fn a_leaf_that_used_nothing_still_counts_as_done() {
         let dir = crate::temp_dir::swarm_temp_dir("spend-idle").unwrap();
         let tasks = [json!({ "id": "d", "model": "m" })];
-        let states = HashMap::from([("d".to_string(), "pending".to_string())]);
+        let states = HashMap::from([("d".to_string(), TaskState::Pending)]);
         let cfg = json!({ "costWarnTokens": 500 });
         let used = crate::tokens::Tokens { input: 400, ..Default::default() };
         let worked = TaskRunResult { ok: true, tokens: used, ..Default::default() };

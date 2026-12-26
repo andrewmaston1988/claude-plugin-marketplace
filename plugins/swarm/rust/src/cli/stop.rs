@@ -25,10 +25,6 @@ use crate::ui;
 
 use crate::host::same_host;
 
-fn is_alive_state(state: &str) -> bool {
-    matches!(state, "running" | "pending" | "retrying" | "queued")
-}
-
 fn record_dead_engine_stop(
     dir: &Path,
     cfg: &Value,
@@ -101,11 +97,11 @@ fn record_dead_engine_stop(
 
         if let Some(ref r) = run {
             for t in &r.tasks {
-                let state = if is_alive_state(&t.state) {
+                let state = if t.state.is_alive() {
                     stopped_ids.push(t.id.clone());
-                    "failed:stopped".to_string()
+                    crate::task_state::TaskState::FailedStopped
                 } else {
-                    if t.state == "blocked" {
+                    if t.state == crate::task_state::TaskState::Blocked {
                         blocked_ids.push(t.id.clone());
                     }
                     t.state.clone()

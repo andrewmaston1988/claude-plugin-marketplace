@@ -15,6 +15,7 @@ use crate::scheduler::run_task::TaskRunResult;
 use crate::scheduler::stale::{mark_replaced, replaced_by, unsettled_guards};
 use crate::scheduler::for_each::{expand_child_plan, expand_for_each};
 use crate::task_key::{dependents_closure, task_key};
+use crate::task_state::TaskState;
 
 fn identity_fields(task: &Value) -> Map<String, Value> {
     let who = identity_of(task);
@@ -61,7 +62,7 @@ fn reuse_children(
     children: &[Value],
     results_dir: &Path,
     results: &mut HashMap<String, Value>,
-    states: &mut HashMap<String, String>,
+    states: &mut HashMap<String, TaskState>,
 ) -> Result<(), String> {
     let guards = unsettled_guards(results_dir, children);
     let mut stale: HashSet<String> = HashSet::new();
@@ -81,7 +82,7 @@ fn reuse_children(
     let replaced = replaced_by(children, &stale, &guards, HashSet::new());
     mark_replaced(results_dir, &stale, &replaced)?;
     for (id, prior) in kept.into_iter().filter(|(id, _)| !stale.contains(id)) {
-        states.insert(id.clone(), "ok".to_string());
+        states.insert(id.clone(), TaskState::Ok);
         results.insert(id, prior);
     }
     emit_seeded_run_log(children, states, results, results_dir);
@@ -98,7 +99,7 @@ pub fn apply_expansion(
     t: &Value,
     results_dir: &Path,
     results: &mut HashMap<String, Value>,
-    states: &mut HashMap<String, String>,
+    states: &mut HashMap<String, TaskState>,
     newly_expanded: &mut Vec<Value>,
     truncations: &mut Vec<Value>,
 ) -> Result<(), String> {
@@ -141,7 +142,6 @@ pub fn apply_expansion(
             }
             newly_expanded.push(Value::Object(morphed));
             newly_expanded.extend(children);
-            states.insert(id.to_string(), "morphed".to_string());
         }
         Err(e) => {
             let tag = if kind == InlineKind::ForEach { "forEach" } else { "manifest" };
@@ -152,12 +152,12 @@ pub fn apply_expansion(
                 error_code: Some(tag.to_string()),
                 ..TaskRunResult::default()
             };
-            let mut val = r.to_json(id, "failed");
+            let mut val = r.to_json(id, &TaskState::Failed);
             val["key"] = json!(orig_key);
             write_result(results_dir, id, &val).map_err(|e| e.to_string())?;
-            log_task_state(results_dir, id, "failed", Some(&r));
+            log_task_state(results_dir, id, &TaskState::Failed, Some(&r));
             results.insert(id.to_string(), val);
-            states.insert(id.to_string(), "failed".to_string());
+            states.insert(id.to_string(), TaskState::Failed);
         }
     }
     Ok(())

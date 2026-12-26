@@ -1,6 +1,6 @@
 {
   "name": "swarm",
-  "version": "0.4.14",
+  "version": "0.4.15",
   "description": "Alternative-model fan-out engine. Manifest-driven parallel runs across capable :cloud models and Claude — background execution, digest compression, worktree isolation, and a governance-gated provider path.",
   "author": {
     "name": "Andrew Maston"

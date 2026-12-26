@@ -71,9 +71,9 @@ fn an_ask_run_start_keeps_the_roster_states_tokens_and_start_time() {
         "only the process id is replaced"
     );
     let a = mid.tasks.iter().find(|t| t.id == "a").unwrap();
-    assert_eq!(a.state, "running", "the asked leaf is running");
+    assert_eq!(a.state, swarm::task_state::TaskState::Running, "the asked leaf is running");
     let b = mid.tasks.iter().find(|t| t.id == "b").unwrap();
-    assert_eq!(b.state, "ok", "another leaf keeps its state");
+    assert_eq!(b.state, swarm::task_state::TaskState::Ok, "another leaf keeps its state");
     assert_eq!(b.tokens, b_tokens, "another leaf keeps its tokens");
 
     let mut after = with_ask.clone();
@@ -82,7 +82,7 @@ fn an_ask_run_start_keeps_the_roster_states_tokens_and_start_time() {
     write_log(&dir, &after);
     let done = read_run_log(&fs::read_to_string(dir.join("run.log")).unwrap(), now);
     let a = done.tasks.iter().find(|t| t.id == "a").unwrap();
-    assert_eq!(a.state, "ok", "the asked leaf gets its old state back");
+    assert_eq!(a.state, swarm::task_state::TaskState::Ok, "the asked leaf gets its old state back");
     assert_eq!(
         a.tokens.map(|t| t.total()),
         Some(26),
@@ -128,8 +128,8 @@ fn a_finished_run_reads_finished_once_an_ask_heartbeat_ages() {
     let shown = |now| {
         swarm::runlog::read_run_with_quiet(&dir, now, 60_000, hb).unwrap().tasks[0].state.clone()
     };
-    assert_eq!(shown(clock::now_ms()), "running");
-    assert_eq!(shown(clock::now_ms() + hb * 10), "ok", "a killed ask does not leave its leaf running");
+    assert_eq!(shown(clock::now_ms()), swarm::task_state::TaskState::Running);
+    assert_eq!(shown(clock::now_ms() + hb * 10), swarm::task_state::TaskState::Ok, "a killed ask does not leave its leaf running");
 
     let log = fs::read_to_string(dir.join("run.log")).unwrap();
     let again = [
@@ -137,7 +137,7 @@ fn a_finished_run_reads_finished_once_an_ask_heartbeat_ages() {
         json!({ "ts": ts(9), "id": "a", "state": "running" }),
     ];
     fs::write(dir.join("run.log"), format!("{log}{}\n{}\n", again[0], again[1])).unwrap();
-    assert_eq!(shown(clock::now_ms() + hb * 10), "ok", "nor does a second killed ask");
+    assert_eq!(shown(clock::now_ms() + hb * 10), swarm::task_state::TaskState::Ok, "nor does a second killed ask");
 
     let ended = json!({ "ts": ts(10), "event": "run-end", "ask": "a", "ok": true });
     fs::write(dir.join("run.log"), format!("{log}{ended}\n")).unwrap();
@@ -159,10 +159,13 @@ fn a_run_paints_the_roster_while_a_leaf_works() {
     write_log(&dir, &log);
     fs::write(dir.join("heartbeat"), format!("{} 11\n", ts(1))).unwrap();
     let now = clock::now_ms();
-    let states = |s: &str| {
-        ["a", "b"].map(|id| (id.to_string(), s.to_string())).into_iter().collect::<std::collections::HashMap<_, _>>()
+    let states = |s: swarm::task_state::TaskState| {
+        ["a", "b"].map(|id| (id.to_string(), s.clone())).into_iter().collect::<std::collections::HashMap<_, _>>()
     };
-    let (working, settled) = (states("running"), states("ok"));
+    let (working, settled) = (
+        states(swarm::task_state::TaskState::Running),
+        states(swarm::task_state::TaskState::Ok),
+    );
     let mut printer = RosterPrinter::new();
     let first = printer
         .paint(&dir, &working, now, 60_000, 15_000)
@@ -312,8 +315,8 @@ async fn an_ask_logs_the_asked_leaf_running_then_restores_its_state() {
     let snap = read_run_log(&text, clock::now_ms());
     let a = snap.tasks.iter().find(|t| t.id == "a").unwrap();
     let b = snap.tasks.iter().find(|t| t.id == "b").unwrap();
-    assert_eq!(a.state, "ok", "a failed ask does not downgrade the leaf");
-    assert_eq!(b.state, "ok", "the other leaf keeps its state");
+    assert_eq!(a.state, swarm::task_state::TaskState::Ok, "a failed ask does not downgrade the leaf");
+    assert_eq!(b.state, swarm::task_state::TaskState::Ok, "the other leaf keeps its state");
     let _ = fs::remove_dir_all(&dir);
 }
 

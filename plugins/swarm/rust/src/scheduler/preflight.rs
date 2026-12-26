@@ -17,6 +17,7 @@ use crate::results::store::read_result;
 use crate::scheduler::closing::{Seed, log_task_state};
 use crate::scheduler::for_each::expand_child_plan;
 use crate::task_key::{answered, dependents_closure, reusable};
+use crate::task_state::TaskState;
 use crate::usage::normalize::UsageSnapshot;
 
 const DEFAULT_WARN_PCT: f64 = 80.0;
@@ -169,7 +170,7 @@ pub fn check(
         let Some(id) = t.get("id").and_then(Value::as_str) else {
             continue;
         };
-        if seed.states.get(id).map(String::as_str) != Some("pending") {
+        if seed.states.get(id) != Some(&TaskState::Pending) {
             continue;
         }
         for leaf in leaves_of(t, results_dir, seed.replaced.contains(id)) {
@@ -227,7 +228,7 @@ pub fn check(
 /// a fallback is `quota` ahead of time. A finished leaf below a replaced input keeps its ok result.
 pub fn mark_waiting_on_quota(
     tasks: &[Value],
-    states: &mut HashMap<String, String>,
+    states: &mut HashMap<String, TaskState>,
     results: &mut HashMap<String, Value>,
     results_dir: &Path,
     source: &str,
@@ -251,7 +252,7 @@ pub fn mark_waiting_on_quota(
         let Some(id) = t.get("id").and_then(Value::as_str) else {
             continue;
         };
-        if id == source || states.get(id).map(String::as_str) != Some("pending") {
+        if id == source || states.get(id) != Some(&TaskState::Pending) {
             continue;
         }
         if has_fallback(t) || identity_of(t).provider.as_deref() != Some(provider.as_str()) {
@@ -265,17 +266,17 @@ pub fn mark_waiting_on_quota(
         }
         let prior = (!cold.contains(id)).then(|| read_result(results_dir, id)).flatten();
         if let Some(prior) = prior.filter(|p| answered(p, t)) {
-            states.insert(id.to_string(), "ok".to_string());
-            log_task_state(results_dir, id, "ok", None);
+            states.insert(id.to_string(), TaskState::Ok);
+            log_task_state(results_dir, id, &TaskState::Ok, None);
             results.insert(id.to_string(), prior);
             continue;
         }
-        states.insert(id.to_string(), "quota".to_string());
+        states.insert(id.to_string(), TaskState::Quota);
         results.insert(
             id.to_string(),
             json!({ "id": id, "state": "quota", "ok": false, "provider": provider, "failureClass": "quota", "output": "provider usage exhausted" }),
         );
-        log_task_state(results_dir, id, "quota", None);
+        log_task_state(results_dir, id, &TaskState::Quota, None);
     }
 }
 

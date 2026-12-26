@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use crate::leaf_ids::{DIGEST_ID, child_id, parse_clone_id};
 use crate::runlog::reader::{TaskRow, read_run_log};
+use crate::task_state::TaskState;
 use crate::runlog::run_liveness_at;
 use crate::waves::wave_depths;
 
@@ -39,8 +40,9 @@ impl ReadRun {
         let mut by_state = serde_json::Map::new();
         for t in &self.tasks {
             if !(t.kind == "container" && t.expanded) {
-                let cur = by_state.get(&t.state).and_then(Value::as_u64).unwrap_or(0);
-                by_state.insert(t.state.clone(), Value::from(cur + 1));
+                let key = t.state.as_str();
+                let cur = by_state.get(key).and_then(Value::as_u64).unwrap_or(0);
+                by_state.insert(key.to_string(), Value::from(cur + 1));
             }
         }
         by_state
@@ -93,7 +95,7 @@ pub fn task_row_to_json(t: &TaskRow) -> Value {
     if t.runner_inferred {
         obj.insert("runnerInferred".into(), Value::Bool(true));
     }
-    obj.insert("state".into(), Value::String(t.state.clone()));
+    obj.insert("state".into(), Value::String(t.state.as_str().to_string()));
     if let Some(d) = t.duration_ms {
         obj.insert("durationMs".into(), Value::from(d));
     }
@@ -145,29 +147,31 @@ pub fn task_row_to_json(t: &TaskRow) -> Value {
     Value::Object(obj)
 }
 
-pub fn rollup_state(states: &[&str]) -> String {
-    if states.iter().any(|&s| s == "running" || s == "retrying") {
-        return "running".to_string();
+pub fn rollup_state(states: &[&TaskState]) -> TaskState {
+    if states.iter().any(|s| s.is_running()) {
+        return TaskState::Running;
     }
-    if let Some(&bad) = states
-        .iter()
-        .find(|&&s| s.starts_with("failed") || s.starts_with("blocked"))
-    {
-        return bad.to_string();
+    if let Some(&bad) = states.iter().find(|s| {
+        matches!(
+            s,
+            TaskState::Failed | TaskState::FailedTimeout | TaskState::FailedStopped | TaskState::Blocked
+        ) || matches!(s, TaskState::Other(raw) if raw.starts_with("failed") || raw.starts_with("blocked"))
+    }) {
+        return bad.clone();
     }
     if let Some(&warn) = states
         .iter()
-        .find(|&&s| s == "rate-limited" || s == "quota")
+        .find(|s| matches!(s, TaskState::RateLimited | TaskState::Quota))
     {
-        return warn.to_string();
+        return warn.clone();
     }
-    if states.iter().all(|&s| s == "ok" || s == "skipped") {
-        return "ok".to_string();
+    if states.iter().all(|s| s.is_settled_ok()) {
+        return TaskState::Ok;
     }
-    if states.iter().any(|&s| s != "pending") {
-        "running".to_string()
+    if states.iter().any(|s| **s != TaskState::Pending) {
+        TaskState::Running
     } else {
-        "pending".to_string()
+        TaskState::Pending
     }
 }
 
@@ -272,7 +276,7 @@ pub fn topology(tasks: Vec<TaskRow>, manifest: Option<&Value>) -> Topology {
                 runner: d.get("runner").and_then(Value::as_str).map(str::to_string),
                 provider_inferred: false,
                 runner_inferred: false,
-                state: "pending".to_string(),
+                state: TaskState::Pending,
                 duration_ms: None,
                 started_ms: None,
                 tokens: None,
@@ -357,9 +361,12 @@ pub fn topology(tasks: Vec<TaskRow>, manifest: Option<&Value>) -> Topology {
             .map(|m| m.id.clone())
             .collect();
         sinks.insert((*id).to_string(), sink_ids);
-        let member_states: Vec<&str> = members.iter().map(|m| m.state.as_str()).collect();
+        let member_states: Vec<&TaskState> = members.iter().map(|m| &m.state).collect();
         let rolled = rollup_state(&member_states);
-        if let Some(row) = rows.iter_mut().find(|r| r.id == *id && r.state == "pending") {
+        if let Some(row) = rows
+            .iter_mut()
+            .find(|r| r.id == *id && r.state == TaskState::Pending)
+        {
             row.state = rolled;
         }
     }
@@ -439,7 +446,7 @@ pub fn read_run_with_quiet(
     // An ask that was killed never put its leaf's state back; the run itself is still over.
     if (liveness.finished_ms.is_some() || liveness.stopped_ms.is_some())
         && let Some((id, before)) = snap.before_ask.take()
-        && let Some(t) = snap.tasks.iter_mut().find(|t| t.id == id && matches!(t.state.as_str(), "running" | "retrying"))
+        && let Some(t) = snap.tasks.iter_mut().find(|t| t.id == id && t.state.is_running())
     {
         t.state = before;
     }
