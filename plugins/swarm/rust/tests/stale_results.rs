@@ -187,7 +187,7 @@ fn a_finished_leaf_below_a_still_skipped_step_is_reused() {
 
         assert_eq!(states["extra"], "skipped");
         assert_eq!(results["extra"]["output"], "", "a skipped step reads as nothing");
-        assert_eq!(states["last"], "skipped", "a finished leaf below a skipped step is reused");
+        assert_eq!(states["last"], "ok", "a finished leaf below a skipped step is reused");
         assert!(read_result(dir, "last").unwrap().get("stale").is_none());
         assert_eq!(choose_resume(dir, &last).session_id, None, "nothing below it changed");
     });

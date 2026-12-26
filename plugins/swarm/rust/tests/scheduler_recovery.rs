@@ -62,7 +62,7 @@ async fn fan_out_children_show_and_only_unfinished_ones_run_again() {
     assert_eq!(betas.len(), 3, "the finished child ran again");
     assert!(betas[2]);
     let second = shown(&dir);
-    assert_eq!(row(&second, "each[0]").state, "skipped");
+    assert_eq!(row(&second, "each[0]").state, "ok");
     assert_eq!(row(&second, "each").state, "ok");
     assert_eq!(row(&second, "tally").state, "ok", "a finished compute step must not read as pending");
     assert_eq!(settled_code(&second), 0, "a clean fan-out must settle clean");
@@ -176,7 +176,7 @@ async fn child_plan_leaves_show_and_a_dependent_of_a_rerun_child_runs_again() {
     run(&dir, &shim, &node("ALPHA mid, edited"), &io, false, &[]).await;
     assert_eq!(calls(&dir).len(), 6);
     let second = shown(&dir);
-    assert_eq!(row(&second, "node~top").state, "skipped");
+    assert_eq!(row(&second, "node~top").state, "ok");
     assert_eq!(row(&second, "node~end").state, "ok");
     let _ = fs::remove_dir_all(&dir);
 }

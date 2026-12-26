@@ -51,6 +51,8 @@ interface RowView extends TreeRow {
 }
 
 const TICK_STEPS = [30, 60, 120, 300, 600, 1200, 1800, 3600, 7200, 14_400, 28_800, 86_400].map((s) => s * 1000);
+/** Tail width (%) reserved on a live track when waiting lines sit after the running edge. */
+const WAIT_SLICE = 5;
 
 const tickText = (ms: number): string => (ms === 0 ? 'Start' : shortDur(ms));
 
@@ -108,16 +110,27 @@ export class RunTreeComponent {
     return Math.max(this.endMs() ?? this.nowMs(), this.startMs() + 1000, ...ends);
   });
 
+  private readonly hasWaiting = computed(
+    () =>
+      this.endMs() === null &&
+      this.tree().rows.some(
+        (r) => r.kind !== 'agent' && r.kind !== 'more' && !r.open && r.chains.some((c) => c.every((t) => agentState(t).tone === 'wait')),
+      ),
+  );
+
+  private readonly barScale = computed(() => (this.hasWaiting() ? 100 - WAIT_SLICE : 100));
+
   /** Time since the run started, ending on how long the whole run took. */
   readonly ticks = computed(() => {
     const span = this.clockEnd() - this.startMs();
+    const scale = this.barScale();
     const step = TICK_STEPS.find((s) => span / s <= (this.compact() ? 4 : 6)) ?? span;
     const out: { at: number; text: string }[] = [];
     for (let ms = 0; ms <= span; ms += step) {
-      const at = (ms / span) * 100;
-      if (at <= 80) out.push({ at, text: tickText(ms) });
+      const ratio = ms / span;
+      if (ratio <= 0.8) out.push({ at: ratio * scale, text: tickText(ms) });
     }
-    return [...out, { at: 100, text: shortDur(span) }];
+    return [...out, { at: scale, text: shortDur(span) }];
   });
 
   readonly rows = computed<RowView[]>(() => {
@@ -141,7 +154,7 @@ export class RunTreeComponent {
       ...row,
       link: this.compact() ? [...this.runLink(), 'leaf', lead?.id ?? ''] : [],
       query: this.compact() ? null : { agent: lead?.id ?? '' },
-      tone: state?.tone ?? 'kept',
+      tone: state?.tone ?? 'skip',
       word: state?.word ?? '',
       time: state && lead ? this.timeOf(row.tasks, lead, state.tone, state.quietFor) : '',
       counts: folded ? countText(row.tasks, 2) : '',
@@ -173,25 +186,29 @@ export class RunTreeComponent {
     if (tone === 'run') return lead.startedMs ? shortDur(this.nowMs() - lead.startedMs) : '';
     if (tone !== 'done') return '';
     const ran = tasks.filter((t) => t.startedMs && t.durationMs);
-    if (!ran.length) return '';
-    const from = Math.min(...ran.map((t) => t.startedMs ?? 0));
-    return shortDur(Math.max(...ran.map((t) => (t.startedMs ?? 0) + (t.durationMs ?? 0))) - from);
+    if (ran.length) {
+      const from = Math.min(...ran.map((t) => t.startedMs ?? 0));
+      return shortDur(Math.max(...ran.map((t) => (t.startedMs ?? 0) + (t.durationMs ?? 0))) - from);
+    }
+    const reused = tasks.reduce((sum, t) => sum + (t.durationMs ?? 0), 0);
+    return reused ? shortDur(reused) : '';
   }
 
-  /** No bar for an agent with no start, or one that ran before this attempt began. In a folded row, a line with nothing started yet is held in grey. */
+  /** No bar for an agent with no start, or one that ran before this attempt began. In a folded row, a waiting line sits as a short grey sliver at the right edge where it will start next. */
   private bars(chain: readonly TaskRow[], line: number | null, row: TreeRow): Bar[] {
     const start = this.startMs();
     const span = this.clockEnd() - start;
+    const scale = this.barScale();
     const top = line === null ? 0 : line === 0 ? 0 : FILL.gap + ((line - 1) * linesHeight(row.chains.length)) / row.chains.length;
     if (line !== null && this.endMs() === null && chain.every((t) => agentState(t).tone === 'wait')) {
-      return [{ id: chain[0].id, left: 0, width: 100, top, tone: 'wait' }];
+      return [{ id: chain[0].id, left: scale, width: WAIT_SLICE, top, tone: 'wait' }];
     }
     return chain.flatMap((t) => {
       const { tone } = agentState(t);
       const running = t.state === 'running';
       if (!t.startedMs || t.startedMs < start || !(running || t.durationMs)) return [];
       const end = running ? (this.endMs() ?? this.nowMs()) : t.startedMs + (t.durationMs ?? 0);
-      return [{ id: t.id, left: ((t.startedMs - start) / span) * 100, width: Math.max(0, ((end - t.startedMs) / span) * 100), top, tone }];
+      return [{ id: t.id, left: ((t.startedMs - start) / span) * scale, width: Math.max(0, ((end - t.startedMs) / span) * scale), top, tone }];
     });
   }
 }

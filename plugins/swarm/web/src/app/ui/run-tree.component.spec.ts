@@ -42,18 +42,22 @@ describe('RunTreeComponent', () => {
     fixture.destroy();
   });
 
-  it('draws no bar for an agent kept from an earlier attempt', () => {
+  it('draws no bar for an agent reused from an earlier attempt, and gives it the done tone', () => {
     const { fixture, el } = draw([
-      { id: 'none', state: 'ok', durationMs: 5000 },
+      { id: 'reused', state: 'skipped', durationMs: 5000 },
+      { id: 'unneeded', state: 'skipped' },
       { id: 'before', state: 'ok', startedMs: 2000, durationMs: 5000 },
       { id: 'now', state: 'ok', startedMs: 15_000, durationMs: 5000 },
     ]);
     const bars = [...el.querySelectorAll<HTMLElement>('.tree .clock i')];
     expect(bars.map((b) => [b.style.left, b.style.width])).toEqual([['50%', '50%']]);
+    const dots = [...el.querySelectorAll('circle')].map((c) => c.getAttribute('class'));
+    expect(dots).toEqual(['tone-done', 'tone-skip', 'tone-done', 'tone-done']);
+    expect(el.querySelector('.line .state')?.textContent?.trim()).toBe('Done 5s');
     fixture.destroy();
   });
 
-  it('holds a grey line in a folded track for each row still waiting, until it starts or the run ends', () => {
+  it('places waiting lines in a folded track as a short grey sliver at the right edge until they start or the run ends', () => {
     const tasks: Partial<TaskRow>[] = [
       { id: 'walk', state: 'ok', startedMs: 10_000, durationMs: 2000 },
       { id: 'find-a', state: 'running', startedMs: 12_000, after: ['walk'] },
@@ -64,7 +68,8 @@ describe('RunTreeComponent', () => {
     ];
     const { fixture, el } = draw(tasks, { endMs: null });
     const grey = () => [...el.querySelectorAll<HTMLElement>('.folded .clock .tone-wait')].map((b) => [b.style.left, b.style.width]);
-    expect(grey()).toEqual([['0%', '100%'], ['0%', '100%']]);
+    expect(grey()).toEqual([['95%', '5%'], ['95%', '5%']]);
+    expect(el.querySelector<HTMLElement>('.scale span.last')?.style.left).toBe('95%');
     const tops = [...el.querySelectorAll<HTMLElement>('.folded .clock i')].map((b) => b.style.top);
     expect(new Set(tops).size).toBe(4);
     fixture.componentRef.setInput('tasks', tasks.map((t) => (t.id === 'find-b' ? { ...t, state: 'running', startedMs: 13_000 } : t)));
@@ -73,6 +78,7 @@ describe('RunTreeComponent', () => {
     fixture.componentRef.setInput('endMs', 20_000);
     fixture.detectChanges();
     expect(grey()).toEqual([]);
+    expect(el.querySelector<HTMLElement>('.scale span.last')?.style.left).toBe('100%');
     fixture.destroy();
   });
 

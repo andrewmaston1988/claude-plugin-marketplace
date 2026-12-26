@@ -142,4 +142,31 @@ describe('AgentViewComponent', () => {
     expect(t.text()).not.toContain('As written');
     t.fixture.destroy();
   });
+
+  it('shows a reused agent as Done, and Not needed when condition was false', async () => {
+    const t = open('ok');
+    await t.ready;
+    t.http.expectOne(URL).flush({ prompt: 'p', output: 'ok' });
+    t.fixture.componentRef.setInput('run', {
+      project: 'demo',
+      name: 'run-1',
+      startedMs: 1000,
+      tasks: [{ id: 'find', state: 'skipped', durationMs: 60_000, depth: 0 }],
+    } as RunDetail);
+    await t.settle();
+    expect(t.el.querySelector('swarm-state-icon')?.className).toBe('tone-done');
+    expect(t.text()).toContain('Done in 1m');
+    expect(t.text()).not.toContain('Kept');
+
+    t.fixture.componentRef.setInput('run', {
+      project: 'demo',
+      name: 'run-1',
+      startedMs: 1000,
+      tasks: [{ id: 'find', state: 'skipped', depth: 0 }],
+    } as RunDetail);
+    await t.settle();
+    expect(t.el.querySelector('swarm-state-icon')?.className).toBe('tone-skip');
+    expect(t.text()).toContain('Not needed: its condition was false');
+    t.fixture.destroy();
+  });
 });

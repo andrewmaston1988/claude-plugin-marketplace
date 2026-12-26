@@ -50,6 +50,15 @@ describe('RunDetailPage', () => {
     fixture.destroy();
   });
 
+  it('counts reused agents with done and treats a clean resumed run as finished', () => {
+    const { fixture, text, load } = open({ tasks: [task('a', 'running'), { ...task('b', 'skipped'), durationMs: 4000 }] });
+    expect(text()).toContain('1 working, 1 done');
+    expect(text()).not.toContain('kept');
+    load({ finishedMs: 5000, tasks: [task('a', 'ok'), { ...task('b', 'skipped'), durationMs: 4000 }] });
+    expect(text()).toContain('Finished, 2 agents');
+    fixture.destroy();
+  });
+
   it('says at the top whether the run is running, finished, failed or stopped', () => {
     const { fixture, load } = open({ tasks: [task('a', 'running')] });
     const top = () => [fixture.nativeElement.querySelector('swarm-state-icon').className, fixture.nativeElement.querySelector('.what b').textContent];

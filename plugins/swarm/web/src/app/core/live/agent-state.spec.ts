@@ -14,8 +14,8 @@ describe('agentState', () => {
     [{ state: 'quota' }, 'Out of quota', 'hold'],
     [{ state: 'pending' }, 'Waiting', 'wait'],
     [{ state: 'ok' }, 'Done', 'done'],
-    [{ state: 'skipped', durationMs: 485000 }, 'Kept', 'kept'],
-    [{ state: 'skipped' }, 'Not needed', 'kept'],
+    [{ state: 'skipped', durationMs: 485000 }, 'Done', 'done'],
+    [{ state: 'skipped' }, 'Not needed', 'skip'],
     [{ state: 'failed' }, 'Failed', 'bad'],
     [{ state: 'failed:timeout' }, 'Timed out', 'bad'],
     [{ state: 'failed:stopped' }, 'Stopped', 'bad'],
@@ -62,8 +62,8 @@ describe('agentState', () => {
     expect(countWords(stateCounts(byState, false))).toBe('1 timed out, 2 working, 1 waiting, 3 done');
   });
 
-  it('keeps kept and not needed apart on the run screen, and says skipped in a list', () => {
-    expect(countText([{ state: 'skipped', durationMs: 5 }, { state: 'skipped' }])).toBe('1 kept, 1 not needed');
+  it('counts reused agents with done, keeps not needed apart on the run screen, and says skipped in a list', () => {
+    expect(countText([{ state: 'ok' }, { state: 'skipped', durationMs: 5 }, { state: 'skipped' }])).toBe('2 done, 1 not needed');
     expect(countWords(stateCounts({ skipped: 2 }, false))).toBe('2 skipped');
   });
 });

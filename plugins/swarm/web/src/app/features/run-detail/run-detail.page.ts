@@ -6,7 +6,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { TaskRow } from '../../core/api/models';
 import { SwarmApiService } from '../../core/api/swarm-api.service';
 import { LayoutService } from '../../core/layout/layout.service';
-import { StateFilter, countText, filterOf, isAgent, runStatus } from '../../core/live/agent-state';
+import { StateFilter, agentState, countText, filterOf, isAgent, runStatus } from '../../core/live/agent-state';
 import { fmtTok, shortDur, whenText, workTokens } from '../../core/format';
 import { reconnectDelay, runEndMs } from '../../core/live/live-math';
 import { runTitle } from '../../core/names';
@@ -67,7 +67,7 @@ export class RunDetailPage implements OnDestroy {
   /** "Finished, 12 done" says it twice, so a clean finish gives the number of agents. */
   readonly counts = computed(() => {
     const tasks = this.detail.run()?.tasks ?? [];
-    const clean = this.endMs() && tasks.length > 0 && tasks.every((t) => t.state === 'ok');
+    const clean = this.endMs() && tasks.length > 0 && tasks.every((t) => agentState(t).tone === 'done');
     const agents = tasks.filter(isAgent).length;
     return clean ? `${agents} agent${agents === 1 ? '' : 's'}` : countText(tasks);
   });

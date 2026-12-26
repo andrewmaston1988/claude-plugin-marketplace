@@ -1,7 +1,7 @@
 <div class="axis" aria-hidden="true">
   <span class="scale">
     @for (tick of ticks(); track tick.at) {
-      <span [style.left.%]="tick.at" [class.first]="tick.at === 0" [class.last]="tick.at === 100">{{ tick.text }}</span>
+      <span [style.left.%]="tick.at" [class.first]="$first" [class.last]="$last">{{ tick.text }}</span>
     }
   </span>
 </div>

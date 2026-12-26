@@ -24,7 +24,7 @@ li { display: flex; scroll-margin-block: 80px; }
 .tone-done { --tone: var(--ok); }
 .tone-run { --tone: var(--run); }
 .tone-hold { --tone: var(--warn); }
-.tone-wait, .tone-kept { --tone: var(--rail-line); }
+.tone-wait, .tone-skip { --tone: var(--rail-line); }
 .tone-bad { --tone: var(--bad); }
 
 .line {
