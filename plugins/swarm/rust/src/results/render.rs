@@ -2,6 +2,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
 
+use crate::task_state::TaskState;
 use crate::text::format_tokens;
 
 use crate::results::closing_block::cut_line;
@@ -10,7 +11,7 @@ pub use crate::results::closing_block::{format_closing, is_failed_state};
 /// Paints the roster `status` prints while a run works. A paint re-reads `run.log`, so it
 /// happens only when a leaf's state changed or a heartbeat is due, never on each activity row.
 pub struct RosterPrinter {
-    painted_states: HashMap<String, String>,
+    painted_states: HashMap<String, TaskState>,
     painted_at_ms: i64,
     painted_text: Option<String>,
 }
@@ -29,7 +30,7 @@ impl RosterPrinter {
     pub fn paint(
         &mut self,
         dir: &Path,
-        states: &HashMap<String, String>,
+        states: &HashMap<String, TaskState>,
         now_ms: i64,
         quiet_warn_ms: i64,
         heartbeat_ms: i64,
@@ -53,7 +54,7 @@ impl RosterPrinter {
     pub fn print(
         &mut self,
         dir: &Path,
-        states: &HashMap<String, String>,
+        states: &HashMap<String, TaskState>,
         now_ms: i64,
         quiet_warn_ms: i64,
         heartbeat_ms: i64,
@@ -214,27 +215,27 @@ pub fn render_read_run(
     let mut pend_n = 0usize;
     let mut total_tok = 0u64;
     for t in &leaves {
-        let (icon, dead_tag) = match t.state.as_str() {
-            "ok" => {
+        let (icon, dead_tag) = match &t.state {
+            TaskState::Ok => {
                 ok_n += 1;
                 ("✓", "")
             }
-            "running" | "retrying" if engine_dead => ("✗", "  [interrupted]"),
-            "running" | "retrying" => {
+            s if s.is_running() && engine_dead => ("✗", "  [interrupted]"),
+            s if s.is_running() => {
                 run_n += 1;
                 ("◐", "")
             }
-            s if is_failed_state(s) => {
+            s if s.is_failed() => {
                 fail_n += 1;
                 ("✗", "")
             }
-            "skipped" => ("⊘", ""),
+            TaskState::Skipped => ("⊘", ""),
             _ => {
                 pend_n += 1;
                 ("·", "")
             }
         };
-        let live = !engine_dead && matches!(t.state.as_str(), "running" | "retrying");
+        let live = !engine_dead && t.state.is_running();
         let dur = t
             .started_ms
             .filter(|_| live)

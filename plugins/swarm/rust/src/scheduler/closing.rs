@@ -63,8 +63,8 @@ pub fn skipped_result() -> TaskRunResult {
     }
 }
 
-pub(crate) fn log_task_state(results_dir: &Path, id: &str, st: &str, res: Option<&TaskRunResult>) {
-    let mut ev = json!({ "ts": clock::ms_to_iso(clock::now_ms()), "id": id, "state": st });
+pub(crate) fn log_task_state(results_dir: &Path, id: &str, st: &TaskState, res: Option<&TaskRunResult>) {
+    let mut ev = json!({ "ts": clock::ms_to_iso(clock::now_ms()), "id": id, "state": st.as_str() });
     if let Some(r) = res {
         ev["durationMs"] = json!(r.duration_ms);
         ev["tokens"] = json!({
@@ -86,6 +86,7 @@ use crate::scheduler::RunPlanSummary;
 use crate::scheduler::run_task::TaskRunResult;
 use crate::scheduler::stale::{mark_one, mark_replaced, replaced_by, unsettled_guards};
 use crate::task_key::{dependents_closure, reusable};
+use crate::task_state::TaskState;
 
 pub use crate::task_key::deps_of;
 
@@ -114,7 +115,7 @@ fn on_disk(path: &str) -> bool {
 /// What a run starts from. Deciding it writes nothing, so a run can still be refused.
 pub struct Seed {
     pub results: HashMap<String, Value>,
-    pub states: HashMap<String, String>,
+    pub states: HashMap<String, TaskState>,
     /// Tasks whose stored results, and those of the children they expand to, no longer count.
     pub replaced: HashSet<String>,
     rerun: HashSet<String>,
@@ -151,7 +152,7 @@ pub fn seed_initial_states(
     let redo_seeds: HashSet<String> = redo.iter().cloned().collect();
     let mut cold: HashSet<String> = dependents_closure(tasks, &redo_seeds);
     let mut results: HashMap<String, Value> = HashMap::new();
-    let mut states: HashMap<String, String> = HashMap::new();
+    let mut states: HashMap<String, TaskState> = HashMap::new();
     let mut decided: HashSet<String> = HashSet::new();
 
     loop {
@@ -169,22 +170,22 @@ pub fn seed_initial_states(
             if !force && !cold.contains(id) && !deps_cold {
                 if let Some(prior) = read_result(results_dir, id).filter(|p| reusable(Some(p), t)) {
                     results.insert(id.to_string(), prior);
-                    states.insert(id.to_string(), "ok".to_string());
+                    states.insert(id.to_string(), TaskState::Ok);
                     continue;
                 }
                 if guards.contains(id)
                     && crate::scheduler::steps::eval_when(t, &results).is_ok_and(|pass| !pass)
                 {
-                    states.insert(id.to_string(), "skipped".to_string());
+                    states.insert(id.to_string(), TaskState::Skipped);
                     results.insert(
                         id.to_string(),
-                        skipped_result().to_json(id, "skipped"),
+                        skipped_result().to_json(id, &TaskState::Skipped),
                     );
                     continue;
                 }
             }
             cold.insert(id.to_string());
-            states.insert(id.to_string(), "pending".to_string());
+            states.insert(id.to_string(), TaskState::Pending);
         }
         // An input that is not a task here can never be decided; let it run rather than stall.
         if !progressed {
@@ -194,20 +195,20 @@ pub fn seed_initial_states(
                 {
                     decided.insert(id.to_string());
                     cold.insert(id.to_string());
-                    states.insert(id.to_string(), "pending".to_string());
+                    states.insert(id.to_string(), TaskState::Pending);
                 }
             }
             break;
         }
     }
     for id in dependents_closure(tasks, &cold) {
-        if matches!(states.get(&id).map(String::as_str), Some("ok" | "skipped")) {
+        if states.get(&id).is_some_and(TaskState::is_settled_ok) {
             results.remove(&id);
-            states.insert(id, "pending".to_string());
+            states.insert(id, TaskState::Pending);
         }
     }
     let rerun: HashSet<String> =
-        states.iter().filter(|(_, s)| *s == "pending").map(|(id, _)| id.clone()).collect();
+        states.iter().filter(|(_, s)| **s == TaskState::Pending).map(|(id, _)| id.clone()).collect();
     let asked = if force { rerun.clone() } else { dependents_closure(tasks, &redo_seeds) };
     let replaced = replaced_by(tasks, &rerun, &guards, asked);
     Seed { results, states, replaced, rerun }
@@ -218,7 +219,7 @@ pub fn seed_initial_states(
 /// instead of showing them as `pending`.
 pub fn emit_seeded_run_log(
     tasks: &[Value],
-    states: &HashMap<String, String>,
+    states: &HashMap<String, TaskState>,
     results: &HashMap<String, Value>,
     results_dir: &Path,
 ) {
@@ -226,14 +227,14 @@ pub fn emit_seeded_run_log(
         let Some(id) = t.get("id").and_then(Value::as_str) else {
             continue;
         };
-        let Some(st @ ("ok" | "skipped")) = states.get(id).map(String::as_str) else {
+        let Some(st) = states.get(id).filter(|s| s.is_settled_ok()) else {
             continue;
         };
         let mut ev = serde_json::Map::new();
         ev.insert("ts".to_string(), json!(clock::ms_to_iso(clock::now_ms())));
         ev.insert("id".to_string(), json!(id));
-        ev.insert("state".to_string(), json!(st));
-        if st == "ok"
+        ev.insert("state".to_string(), json!(st.as_str()));
+        if *st == TaskState::Ok
             && let Some(prior) = results.get(id)
         {
             if let Some(d) = prior.get("durationMs").and_then(Value::as_i64) {
@@ -256,7 +257,7 @@ pub fn emit_seeded_run_log(
 pub fn finalize_run(
     plan: &Value,
     tasks: &[Value],
-    states: &mut HashMap<String, String>,
+    states: &mut HashMap<String, TaskState>,
     results: &mut HashMap<String, Value>,
     stop_reason: Option<&str>,
     mem_parks: usize,
@@ -274,17 +275,17 @@ pub fn finalize_run(
             let Some(id) = t.get("id").and_then(Value::as_str) else {
                 continue;
             };
-            if states.get(id).map(String::as_str) == Some("pending") {
-                states.insert(id.to_string(), "failed:stopped".to_string());
+            if states.get(id) == Some(&TaskState::Pending) {
+                states.insert(id.to_string(), TaskState::FailedStopped);
                 let r = TaskRunResult {
                     ok: false,
                     output: "stopped".to_string(),
                     error_code: Some("stopped".to_string()),
                     ..TaskRunResult::default()
                 };
-                let val = r.to_json(id, "failed:stopped");
+                let val = r.to_json(id, &TaskState::FailedStopped);
                 // Never a result file: this leaf did not run, and it may hold an earlier attempt's output.
-                log_task_state(results_dir, id, "failed:stopped", None);
+                log_task_state(results_dir, id, &TaskState::FailedStopped, None);
                 results.insert(id.to_string(), val);
             }
         }

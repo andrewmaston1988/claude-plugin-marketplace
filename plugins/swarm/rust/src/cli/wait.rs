@@ -26,7 +26,7 @@ pub fn settled_code(run: &ReadRun) -> i32 {
         .tasks
         .iter()
         .filter(|t| t.kind != "agentless" || t.last_event_ms.is_some())
-        .any(|t| t.state != "ok" && t.state != "skipped");
+        .any(|t| !t.state.is_settled_ok());
     if any_unsettled {
         EXIT_FAILED
     } else {

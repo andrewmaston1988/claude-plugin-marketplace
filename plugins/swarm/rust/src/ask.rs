@@ -138,9 +138,9 @@ pub async fn ask_leaf(
         let prior_state = prior_result
             .get("state")
             .and_then(Value::as_str)
-            .unwrap_or("ok")
-            .to_string();
-        log_ask_state(results_dir, task_id, "running", None)?;
+            .map(crate::task_state::TaskState::parse)
+            .unwrap_or(crate::task_state::TaskState::Ok);
+        log_ask_state(results_dir, task_id, &crate::task_state::TaskState::Running, None)?;
 
         let work = run_task(
             &task,
@@ -234,7 +234,7 @@ pub async fn ask_leaf(
 fn log_ask_state(
     results_dir: &Path,
     id: &str,
-    state: &str,
+    state: &crate::task_state::TaskState,
     result: Option<&Value>,
 ) -> Result<(), String> {
     let mut ev = json!({ "ts": clock::ms_to_iso(clock::now_ms()), "id": id, "state": state });

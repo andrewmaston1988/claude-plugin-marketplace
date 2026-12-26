@@ -1,6 +1,7 @@
 use serde_json::{Map, Value, json};
 
 use crate::stream::ShellRefusal;
+use crate::task_state::TaskState;
 use crate::tokens::Tokens;
 
 #[derive(Debug, Clone, Default)]
@@ -44,26 +45,26 @@ pub struct TaskRunResult {
 }
 
 impl TaskRunResult {
-    pub fn terminal_state(&self) -> &'static str {
+    pub fn terminal_state(&self) -> TaskState {
         if self.ok {
-            "ok"
+            TaskState::Ok
         } else if self.quota_hit {
-            "quota"
+            TaskState::Quota
         } else if self.rate_limited {
-            "rate-limited"
+            TaskState::RateLimited
         } else if self.error_code.as_deref() == Some("timeout") {
-            "failed:timeout"
+            TaskState::FailedTimeout
         } else if self.error_code.as_deref() == Some("stopped") {
-            "failed:stopped"
+            TaskState::FailedStopped
         } else {
-            "failed"
+            TaskState::Failed
         }
     }
 
-    pub fn to_json(&self, task_id: &str, state: &str) -> Value {
+    pub fn to_json(&self, task_id: &str, state: &TaskState) -> Value {
         let mut map = Map::new();
         map.insert("id".to_string(), json!(task_id));
-        map.insert("state".to_string(), json!(state));
+        map.insert("state".to_string(), json!(state.as_str()));
         map.insert("ok".to_string(), json!(self.ok));
         if let Some(c) = self.exit_code {
             map.insert("exit".to_string(), json!(c));
@@ -106,8 +107,8 @@ impl TaskRunResult {
         if let Some(ref ec) = self.error_code {
             map.insert("errorCode".to_string(), json!(ec));
         }
-        if matches!(state, "quota" | "rate-limited") {
-            map.insert("failureClass".to_string(), json!(state));
+        if matches!(state, TaskState::Quota | TaskState::RateLimited) {
+            map.insert("failureClass".to_string(), json!(state.as_str()));
         }
         if let Some(ref at) = self.quota_resets_at {
             map.insert("quotaResetsAt".to_string(), json!(at));
@@ -163,7 +164,7 @@ mod tests {
             runner: Some("claude".to_string()),
             ..TaskRunResult::default()
         };
-        let row = res.to_json("t1", "ok");
+        let row = res.to_json("t1", &TaskState::Ok);
         assert_eq!(row["model"], json!("claude-sonnet-4-5-20250929"));
         assert_eq!(row["modelAlias"], json!("sonnet"));
 
@@ -176,7 +177,7 @@ mod tests {
             runner: Some("claude".to_string()),
             ..TaskRunResult::default()
         };
-        let ol_row = ol.to_json("t2", "ok");
+        let ol_row = ol.to_json("t2", &TaskState::Ok);
         assert_eq!(ol_row["model"], json!("qwen3:cloud"));
         assert!(ol_row.get("modelAlias").is_none());
     }

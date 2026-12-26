@@ -112,7 +112,7 @@ pub async fn launch_leaf(
             error_code: Some("outputDir".to_string()),
             ..TaskRunResult::default()
         };
-        let row = res.to_json(task_id, "failed");
+        let row = res.to_json(task_id, &crate::task_state::TaskState::Failed);
         persist_leaf_result(results_dir, task_id, &row, &mut res, &cancelled);
         return res;
     }
@@ -179,7 +179,7 @@ pub async fn launch_leaf(
                             error_code: Some("worktree".to_string()),
                             ..TaskRunResult::default()
                         };
-                        let row = res.to_json(task_id, "failed");
+                        let row = res.to_json(task_id, &crate::task_state::TaskState::Failed);
                         persist_leaf_result(results_dir, task_id, &row, &mut res, &cancelled);
                         return res;
                     }
@@ -193,7 +193,7 @@ pub async fn launch_leaf(
                     error_code: Some("worktree".to_string()),
                     ..TaskRunResult::default()
                 };
-                let row = res.to_json(task_id, "failed");
+                let row = res.to_json(task_id, &crate::task_state::TaskState::Failed);
                 persist_leaf_result(results_dir, task_id, &row, &mut res, &cancelled);
                 return res;
             }
@@ -444,7 +444,7 @@ pub async fn launch_leaf(
     }
 
     let state = cur.terminal_state();
-    let mut row = cur.to_json(task_id, state);
+    let mut row = cur.to_json(task_id, &state);
     row["key"] = json!(crate::task_key::task_key(task));
     row["cwd"] = json!(task_cwd.to_string_lossy().replace('\\', "/"));
     persist_leaf_result(results_dir, task_id, &row, &mut cur, &cancelled);

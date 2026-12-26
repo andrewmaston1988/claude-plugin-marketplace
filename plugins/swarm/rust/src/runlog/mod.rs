@@ -19,22 +19,23 @@ use crate::markers::{now_ms, parse_iso_ms};
 use crate::results::log::read_heartbeat;
 use crate::results::store::read_summary;
 use crate::task_key::STALE_FIELD;
+use crate::task_state::TaskState;
 
-pub const ALIVE_STATES: &[&str] = &["pending", "running", "retrying"];
-
-pub fn result_superseded(state: Option<&str>) -> bool {
+pub fn result_superseded(state: Option<&TaskState>) -> bool {
     match state {
         None => true,
-        Some(s) => ALIVE_STATES.contains(&s),
+        Some(s) => s.is_alive(),
     }
 }
 
 /// Whether the stored result belongs to an earlier run than the state shown: it is marked stale,
 /// or the leaf was blocked or stopped before it launched and kept its last ok result on disk.
-pub fn result_outdated(state: Option<&str>, result: Option<&Value>) -> bool {
+pub fn result_outdated(state: Option<&TaskState>, result: Option<&Value>) -> bool {
     let stale = result.is_some_and(|r| r.get(STALE_FIELD).is_some());
     let ok = result.and_then(|r| r.get("ok")).and_then(Value::as_bool) == Some(true);
-    result_superseded(state) || stale || (ok && state.is_some_and(|s| s == "blocked" || s == "failed:stopped"))
+    result_superseded(state)
+        || stale
+        || (ok && matches!(state, Some(TaskState::Blocked | TaskState::FailedStopped)))
 }
 
 #[derive(Debug, Clone, Default)]
@@ -423,6 +424,53 @@ mod extra_tests {
         fs::write(tmp.join("run.log"), raw).unwrap();
         let run = read_run_with_quiet(&tmp, 1_797_800_000_000, 60_000, 15_000).unwrap();
         assert_eq!(run.tasks[0].model, "gpt-6.2-sol");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn read_run_log_normalizes_legacy_reused_skipped_and_preserves_guards() {
+        let raw = [
+            json!({"ts":"2026-12-20T00:00:01.000Z","event":"run-start","tasks":[{"id":"reused"},{"id":"guard"},{"id":"zero"}]}),
+            json!({"ts":"2026-12-20T00:00:02.000Z","id":"reused","state":"skipped","durationMs":4500}),
+            json!({"ts":"2026-12-20T00:00:02.000Z","id":"guard","state":"skipped"}),
+            json!({"ts":"2026-12-20T00:00:02.000Z","id":"zero","state":"skipped","durationMs":0}),
+        ]
+        .iter()
+        .map(|v| v.to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+            + "\n";
+        let snap = read_run_log(&raw, 1_797_800_000_000);
+        assert_eq!(snap.tasks[0].state, TaskState::Ok);
+        assert_eq!(snap.tasks[1].state, TaskState::Skipped);
+        assert_eq!(snap.tasks[2].state, TaskState::Skipped);
+    }
+
+    #[test]
+    fn interrupted_ask_on_legacy_reused_task_restores_ok() {
+        let tmp = swarm_temp_dir("runlog-ask-legacy-").unwrap();
+        fs::write(
+            tmp.join("summary.json"),
+            json!({"finished": "2026-12-20T00:00:03.000Z", "tasks": []}).to_string(),
+        )
+        .unwrap();
+        let raw = [
+            json!({"ts":"2026-12-20T00:00:01.000Z","event":"run-start","tasks":[{"id":"a"}]}),
+            json!({"ts":"2026-12-20T00:00:02.000Z","id":"a","state":"skipped","durationMs":4500}),
+            json!({"ts":"2026-12-20T00:00:03.000Z","event":"run-end","ok":true}),
+            json!({"ts":"2026-12-20T00:00:04.000Z","event":"run-start","ask":"a","pid":123}),
+            json!({"ts":"2026-12-20T00:00:05.000Z","id":"a","state":"running"}),
+        ]
+        .iter()
+        .map(|v| v.to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+            + "\n";
+        fs::write(tmp.join("run.log"), raw).unwrap();
+        let run = read_run_with_quiet(&tmp, 1_797_800_000_000, 60_000, 15_000).unwrap();
+        assert_eq!(run.tasks[0].state, TaskState::Ok);
+        assert_eq!(run.by_state().get("ok").and_then(Value::as_u64), Some(1));
+        assert!(run.by_state().get("skipped").is_none());
         let _ = fs::remove_dir_all(&tmp);
     }
 }

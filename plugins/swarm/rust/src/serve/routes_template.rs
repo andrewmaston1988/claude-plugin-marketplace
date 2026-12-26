@@ -47,7 +47,8 @@ pub fn answers(dir: &Path, req: &Request, cfg: &RouteConfig) -> Response {
     let Some(run) = runlog::read_run_with_quiet(dir, serve_now_ms(), cfg.quiet_warn_ms, cfg.heartbeat_ms) else {
         return not_found();
     };
-    let states: HashMap<&str, &str> = run.tasks.iter().map(|t| (t.id.as_str(), t.state.as_str())).collect();
+    let states: HashMap<&str, &crate::task_state::TaskState> =
+        run.tasks.iter().map(|t| (t.id.as_str(), &t.state)).collect();
     let ids = req.query_get("ids").unwrap_or_default();
     let answers = ids
         .split(',')
@@ -56,7 +57,7 @@ pub fn answers(dir: &Path, req: &Request, cfg: &RouteConfig) -> Response {
         .filter_map(|id| {
             let state = states.get(id)?;
             let stored = ModelHost::stored_result(dir, id)?;
-            (!runlog::result_outdated(Some(state), Some(&stored))).then(|| (id.to_string(), answer(&stored)))
+            (!runlog::result_outdated(Some(*state), Some(&stored))).then(|| (id.to_string(), answer(&stored)))
         })
         .collect();
     send(&RunAnswers { answers })

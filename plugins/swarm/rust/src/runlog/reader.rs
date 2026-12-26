@@ -7,6 +7,7 @@ use crate::contracts::infer_stored_identity;
 use crate::jsonl::parse_json_lines;
 use crate::leaf_ids::clone_id;
 use crate::markers::parse_iso_ms;
+use crate::task_state::TaskState;
 use crate::tokens::Tokens;
 
 /// Canonical coverage summary emitted by `/api/runs/:project/:name` and exported to
@@ -76,7 +77,7 @@ pub struct TaskRow {
     pub runner: Option<String>,
     pub provider_inferred: bool,
     pub runner_inferred: bool,
-    pub state: String,
+    pub state: TaskState,
     pub duration_ms: Option<i64>,
     pub started_ms: Option<i64>,
     pub tokens: Option<Tokens>,
@@ -98,7 +99,7 @@ pub struct RunLogSnapshot {
     pub engine_pid: Option<i64>,
     pub tasks: Vec<TaskRow>,
     /// The leaf of the last ask and the state it had before, for an ask that died part way.
-    pub before_ask: Option<(String, String)>,
+    pub before_ask: Option<(String, TaskState)>,
 }
 
 #[derive(Debug, Clone)]
@@ -161,12 +162,21 @@ fn parse_ts_or(v: &Value, now: i64) -> i64 {
         .unwrap_or(now)
 }
 
+/// Legacy `run.log` files logged reused results as `skipped` with a positive `durationMs`.
+fn normalize_legacy_state(st: TaskState, duration_ms: Option<i64>) -> TaskState {
+    if st == TaskState::Skipped && duration_ms.is_some_and(|d| d > 0) {
+        TaskState::Ok
+    } else {
+        st
+    }
+}
+
 /// Port of `readRunLog(content, { now })` (`src/runlog.mjs:41-169`).
 pub fn read_run_log(content: &str, now: i64) -> RunLogSnapshot {
     let mut roster: Vec<RosterItem> = Vec::new();
     let mut started_ms: Option<i64> = None;
     let mut engine_pid: Option<i64> = None;
-    let mut state: HashMap<String, String> = HashMap::new();
+    let mut state: HashMap<String, TaskState> = HashMap::new();
     let mut tokens: HashMap<String, Tokens> = HashMap::new();
     let mut turns: HashMap<String, u64> = HashMap::new();
     let mut durations: HashMap<String, i64> = HashMap::new();
@@ -175,7 +185,7 @@ pub fn read_run_log(content: &str, now: i64) -> RunLogSnapshot {
     let mut coverage: HashMap<String, CoverageSummary> = HashMap::new();
     let mut last_event: HashMap<String, i64> = HashMap::new();
 
-    let mut before_ask: Option<(String, String)> = None;
+    let mut before_ask: Option<(String, TaskState)> = None;
     for entry in parse_json_lines(content) {
         let ev = entry.get("event").and_then(Value::as_str);
         if ev == Some("run-start") {
@@ -185,11 +195,15 @@ pub fn read_run_log(content: &str, now: i64) -> RunLogSnapshot {
             engine_pid = entry.get("pid").and_then(Value::as_i64);
             // An earlier ask that was killed left its leaf reading as running.
             if let Some((id, was)) = before_ask.take()
-                && matches!(state.get(&id).map(String::as_str), Some("running" | "retrying"))
+                && state.get(&id).is_some_and(TaskState::is_running)
             {
                 state.insert(id, was);
             }
-            before_ask = ask.and_then(|id| Some((id.to_string(), state.get(id)?.clone())));
+            before_ask = ask.and_then(|id| {
+                let prev = state.get(id)?.clone();
+                let normalized = normalize_legacy_state(prev, durations.get(id).copied());
+                Some((id.to_string(), normalized))
+            });
             if ask.is_some() {
                 continue;
             }
@@ -348,16 +362,17 @@ pub fn read_run_log(content: &str, now: i64) -> RunLogSnapshot {
                 .filter(|v| v.is_object())
                 .unwrap_or(&entry);
             coverage.insert(id.to_string(), CoverageSummary::from_value(src));
-        } else if let Some(st) = entry.get("state").and_then(Value::as_str) {
-            let was = state.insert(id.to_string(), st.to_string());
-            if st == "running" {
+        } else if let Some(st_raw) = entry.get("state").and_then(Value::as_str) {
+            let st = TaskState::parse(st_raw);
+            let was = state.insert(id.to_string(), st.clone());
+            if st == TaskState::Running {
                 // The retry note is over, but the leaf has been going since its first attempt.
                 activity.remove(id);
                 // One held for memory shows as retrying before it has ever run.
-                if was.as_deref() != Some("retrying") || !running_since.contains_key(id) {
+                if was != Some(TaskState::Retrying) || !running_since.contains_key(id) {
                     running_since.insert(id.to_string(), ts);
                 }
-            } else if !super::ALIVE_STATES.contains(&st) {
+            } else if !st.is_alive() {
                 activity.remove(id);
             }
             if let Some(d) = entry.get("durationMs").and_then(Value::as_i64) {
@@ -379,15 +394,10 @@ pub fn read_run_log(content: &str, now: i64) -> RunLogSnapshot {
             let raw_st = state
                 .get(&item.id)
                 .cloned()
-                .unwrap_or_else(|| "pending".to_string());
-            // Legacy run.log files logged reused results as `skipped` with a positive durationMs.
-            let st = if raw_st == "skipped" && duration_ms.is_some_and(|d| d > 0) {
-                "ok".to_string()
-            } else {
-                raw_st
-            };
+                .unwrap_or(TaskState::Pending);
+            let st = normalize_legacy_state(raw_st, duration_ms);
             let last = last_event.get(&item.id).copied();
-            let quiet_ms = if st == "running" {
+            let quiet_ms = if st == TaskState::Running {
                 last.map(|l| now - l)
             } else {
                 None

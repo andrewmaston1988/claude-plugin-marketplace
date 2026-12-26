@@ -130,18 +130,15 @@ pub fn live_runs(home: &Path, now: i64, session: &SessionInfo) -> Vec<LiveRun> {
                 let mut model = HashMap::new();
                 let mut leaf_tokens = HashMap::new();
                 for t in &rr.tasks {
-                    let is_running = t.state == "running" || t.state == "retrying";
+                    let is_running = t.state.is_running();
                     if is_running {
                         running.push(t.id.clone());
                     }
                     model.insert(t.id.clone(), identity_label(&t.model));
                     leaf_tokens.insert(t.id.clone(), work_tokens(t.tokens));
-                    if t.state == "ok" || t.state == "skipped" {
+                    if t.state.is_settled_ok() {
                         ok += 1;
-                    } else if matches!(
-                        t.state.as_str(),
-                        "failed" | "failed:timeout" | "failed:stopped" | "blocked"
-                    ) {
+                    } else if t.state.is_failed() {
                         failed += 1;
                     }
                     if is_running {

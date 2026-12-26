@@ -18,6 +18,7 @@ use crate::scheduler::closing::{deps_of, log_task_state};
 use crate::scheduler::launch::{launch_leaf, tree_name};
 use crate::scheduler::run_task::TaskRunResult;
 use crate::scheduler::tree_group::TreeGroups;
+use crate::task_state::TaskState;
 
 /// The two free-memory thresholds the run loop keeps.
 pub struct MemoryLimits {
@@ -120,7 +121,7 @@ impl Valve {
         }
         if !self.shown {
             self.shown = true;
-            log_task_state(results_dir, id, "retrying", None);
+            log_task_state(results_dir, id, &TaskState::Retrying, None);
             let row = json!({ "ts": clock::ms_to_iso(clock::now_ms()), "id": id, "event": "activity", "activity": "⏸ low memory" });
             let _ = append_run_log(results_dir, &row);
         }
@@ -129,19 +130,19 @@ impl Valve {
 }
 
 /// Whether a dependency finished in a way that lets what follows it start.
-pub fn settled_ok(states: &HashMap<String, String>, id: &str) -> bool {
-    matches!(states.get(id).map(String::as_str), Some("ok" | "skipped"))
+pub fn settled_ok(states: &HashMap<String, TaskState>, id: &str) -> bool {
+    states.get(id).is_some_and(TaskState::is_settled_ok)
 }
 
 /// Pending leaves whose dependencies have all settled.
-pub fn ready_tasks(tasks: &[Value], states: &HashMap<String, String>) -> Vec<Value> {
+pub fn ready_tasks(tasks: &[Value], states: &HashMap<String, TaskState>) -> Vec<Value> {
     tasks
         .iter()
         .filter(|t| {
             let Some(id) = t.get("id").and_then(Value::as_str) else {
                 return false;
             };
-            states.get(id).map(String::as_str) == Some("pending")
+            states.get(id) == Some(&TaskState::Pending)
                 && inline_kind(t).is_none()
                 && deps_of(t)
                     .iter()
@@ -161,7 +162,7 @@ pub fn admit_ready(
     running_order: &mut Vec<(String, Arc<AtomicBool>)>,
     valve: &mut Valve,
     opened_trees: &mut HashSet<String>,
-    states: &mut HashMap<String, String>,
+    states: &mut HashMap<String, TaskState>,
     results: &HashMap<String, Value>,
     bases: &HashMap<String, String>,
     cfg: &Value,
@@ -221,8 +222,8 @@ pub fn admit_ready(
             .map(|name| groups.members_of(name).to_vec())
             .unwrap_or_default();
         let leaf_cancel = Arc::new(AtomicBool::new(false));
-        states.insert(id.clone(), "running".to_string());
-        log_task_state(opts.results_dir, &id, "running", None);
+        states.insert(id.clone(), TaskState::Running);
+        log_task_state(opts.results_dir, &id, &TaskState::Running, None);
         running.insert(id.clone());
         running_order.push((id.clone(), Arc::clone(&leaf_cancel)));
         started += 1;
