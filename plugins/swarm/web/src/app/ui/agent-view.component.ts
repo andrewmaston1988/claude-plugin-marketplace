@@ -79,7 +79,6 @@ export class AgentViewComponent {
     const took = t.durationMs != null ? shortDur(t.durationMs) : '';
     if (s.quietFor !== undefined) return `Quiet for ${shortDur(s.quietFor * 1000)}`;
     if (s.tone === 'run') return t.startedMs ? `Working for ${shortDur(this.nowMs() - t.startedMs)}` : 'Working';
-    if (s.word === 'Kept') return 'Kept from an earlier attempt';
     if (s.word === 'Not needed') return 'Not needed: its condition was false';
     if (s.word === 'Blocked') return 'Never started: one before it failed';
     if (s.word === 'Done') return took ? `Done in ${took}` : 'Done';

@@ -141,7 +141,7 @@ export class RunTreeComponent {
       ...row,
       link: this.compact() ? [...this.runLink(), 'leaf', lead?.id ?? ''] : [],
       query: this.compact() ? null : { agent: lead?.id ?? '' },
-      tone: state?.tone ?? 'kept',
+      tone: state?.tone ?? 'skip',
       word: state?.word ?? '',
       time: state && lead ? this.timeOf(row.tasks, lead, state.tone, state.quietFor) : '',
       counts: folded ? countText(row.tasks, 2) : '',

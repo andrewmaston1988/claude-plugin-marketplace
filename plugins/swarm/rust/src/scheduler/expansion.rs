@@ -81,7 +81,7 @@ fn reuse_children(
     let replaced = replaced_by(children, &stale, &guards, HashSet::new());
     mark_replaced(results_dir, &stale, &replaced)?;
     for (id, prior) in kept.into_iter().filter(|(id, _)| !stale.contains(id)) {
-        states.insert(id.clone(), "skipped".to_string());
+        states.insert(id.clone(), "ok".to_string());
         results.insert(id, prior);
     }
     emit_skipped_run_log(children, states, results, results_dir);

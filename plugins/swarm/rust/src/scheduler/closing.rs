@@ -169,7 +169,7 @@ pub fn seed_initial_states(
             if !force && !cold.contains(id) && !deps_cold {
                 if let Some(prior) = read_result(results_dir, id).filter(|p| reusable(Some(p), t)) {
                     results.insert(id.to_string(), prior);
-                    states.insert(id.to_string(), "skipped".to_string());
+                    states.insert(id.to_string(), "ok".to_string());
                     continue;
                 }
                 if guards.contains(id)
@@ -201,7 +201,7 @@ pub fn seed_initial_states(
         }
     }
     for id in dependents_closure(tasks, &cold) {
-        if states.get(&id).map(String::as_str) == Some("skipped") {
+        if matches!(states.get(&id).map(String::as_str), Some("ok" | "skipped")) {
             results.remove(&id);
             states.insert(id, "pending".to_string());
         }
@@ -213,8 +213,9 @@ pub fn seed_initial_states(
     Seed { results, states, replaced, rerun }
 }
 
-/// Emit `state: "skipped"` events into `run.log` after a resumed `run-start` so
-/// `runlog` replay and the dashboard show reused tasks as skipped instead of pending.
+/// Emit seeded `"ok"` (reused) and `"skipped"` (`when: false`) events into `run.log`
+/// after a resumed `run-start` so `runlog` replay and the dashboard preserve prior state
+/// instead of showing them as `pending`.
 pub fn emit_skipped_run_log(
     tasks: &[Value],
     states: &HashMap<String, String>,
@@ -225,13 +226,13 @@ pub fn emit_skipped_run_log(
         let Some(id) = t.get("id").and_then(Value::as_str) else {
             continue;
         };
-        if states.get(id).map(String::as_str) != Some("skipped") {
+        let Some(st @ ("ok" | "skipped")) = states.get(id).map(String::as_str) else {
             continue;
-        }
+        };
         let mut ev = serde_json::Map::new();
         ev.insert("ts".to_string(), json!(clock::ms_to_iso(clock::now_ms())));
         ev.insert("id".to_string(), json!(id));
-        ev.insert("state".to_string(), json!("skipped"));
+        ev.insert("state".to_string(), json!(st));
         if let Some(prior) = results.get(id) {
             if let Some(d) = prior.get("durationMs").and_then(Value::as_i64) {
                 ev.insert("durationMs".to_string(), json!(d));

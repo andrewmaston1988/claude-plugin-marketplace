@@ -4,7 +4,7 @@ import { abortCounts, quietSecs, runEnded } from './live-math';
 /** How long without a sign of life counts as quiet, when the run does not say. */
 const QUIET_WARN_MS = 60_000;
 
-export type Tone = 'done' | 'run' | 'hold' | 'wait' | 'kept' | 'bad';
+export type Tone = 'done' | 'run' | 'hold' | 'wait' | 'skip' | 'bad';
 
 export interface AgentState {
   word: string;
@@ -28,12 +28,12 @@ const FIXED: Record<string, AgentState> = {
 
 export type StateInput = Pick<TaskRow, 'state' | 'durationMs' | 'lastEventMs' | 'quiet'>;
 
-/** The engine writes `skipped` both for work kept from an earlier attempt, which has a duration, and for a false condition, which has none. */
+/** The engine writes `skipped` both for work reused from an earlier attempt, which has a duration, and for a false condition, which has none. */
 export const ranNothing = (task: StateInput): boolean => task.state === 'skipped' && !task.durationMs;
 
 export function agentState(task: StateInput, now = 0, quietWarnMs?: number | null): AgentState {
   if (task.state === 'skipped') {
-    return { word: ranNothing(task) ? 'Not needed' : 'Kept', tone: 'kept' };
+    return ranNothing(task) ? { word: 'Not needed', tone: 'skip' } : { word: 'Done', tone: 'done' };
   }
   if (task.state === 'running') {
     const quiet = quietSecs(task, now);
@@ -114,7 +114,7 @@ const COUNT_WORDS: Record<string, string> = {
   'Out of quota': 'out of quota',
 };
 
-const COUNT_ORDER = ['Failed', 'Timed out', 'Stopped', 'Cut off', 'Blocked', 'Working', 'Retrying', 'Rate limit', 'Out of quota', 'Waiting', 'Done', 'Skipped', 'Kept', 'Not needed'];
+const COUNT_ORDER = ['Failed', 'Timed out', 'Stopped', 'Cut off', 'Blocked', 'Working', 'Retrying', 'Rate limit', 'Out of quota', 'Waiting', 'Done', 'Skipped', 'Not needed'];
 
 /** One entry for each word, trouble first. */
 function counted(states: readonly (AgentState & { n: number })[]): StateCount[] {
@@ -130,8 +130,8 @@ export const countText = (tasks: readonly StateInput[], limit = Infinity): strin
 export const countWords = (counts: readonly StateCount[], limit = Infinity): string =>
   counts.slice(0, limit).map((c) => `${c.n} ${c.word}`).join(', ');
 
-/** The totals of a run in a list. Only its agents could say whether skipped work was kept or not needed. */
+/** The totals of a run in a list. Only its agents could say whether skipped work was reused or not needed. */
 export function stateCounts(byState: Record<string, number>, cutShort: boolean): StateCount[] {
   const states = Object.entries(cutShort ? abortCounts(byState) : byState).filter(([, n]) => n > 0);
-  return counted(states.map(([state, n]) => ({ ...(state === 'skipped' ? { word: 'Skipped', tone: 'kept' as const } : agentState({ state })), n })));
+  return counted(states.map(([state, n]) => ({ ...(state === 'skipped' ? { word: 'Skipped', tone: 'skip' as const } : agentState({ state })), n })));
 }

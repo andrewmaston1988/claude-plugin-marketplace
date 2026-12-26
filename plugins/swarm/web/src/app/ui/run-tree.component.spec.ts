@@ -42,14 +42,17 @@ describe('RunTreeComponent', () => {
     fixture.destroy();
   });
 
-  it('draws no bar for an agent kept from an earlier attempt', () => {
+  it('draws no bar for an agent reused from an earlier attempt, and gives it the done tone', () => {
     const { fixture, el } = draw([
-      { id: 'none', state: 'ok', durationMs: 5000 },
+      { id: 'reused', state: 'skipped', durationMs: 5000 },
+      { id: 'unneeded', state: 'skipped' },
       { id: 'before', state: 'ok', startedMs: 2000, durationMs: 5000 },
       { id: 'now', state: 'ok', startedMs: 15_000, durationMs: 5000 },
     ]);
     const bars = [...el.querySelectorAll<HTMLElement>('.tree .clock i')];
     expect(bars.map((b) => [b.style.left, b.style.width])).toEqual([['50%', '50%']]);
+    const dots = [...el.querySelectorAll('circle')].map((c) => c.getAttribute('class'));
+    expect(dots).toEqual(['tone-done', 'tone-skip', 'tone-done', 'tone-done']);
     fixture.destroy();
   });
 
